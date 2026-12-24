@@ -11,7 +11,8 @@ a nevypne alarm, takú žiadosť musí potvrdiť človek.
 > preto ho nikdy neskúšajte na počítači, na ktorom máte svoje údaje. Keď bude verzia pripravená na používanie, napíšeme to sem.
 
 ## Čo má vedieť
-- **Rozumieť po slovensky.** Jednoduché povely aj bez internetu. Na voľný rozhovor treba vlastný účet AI, zvyčajne platený.
+- **Rozumieť po slovensky.** Jednoduché povely aj bez internetu, hlasom vtedy menej presne. Na voľný rozhovor treba vlastný účet
+  AI, zvyčajne platený.
 - **Postarať sa o každodenné veci.** Svetlá, budík, kúrenie, ráno a večer, odchod z domu, upozornenia na vodu, mrazničku či
   otvorené okno.
 - **Fungovať samostatne.** Na bežnú prevádzku nepotrebuje naše servery ani iné domácnosti.
@@ -45,8 +46,9 @@ Dokumenty opisujú, ako má Redimo Domov fungovať. Viaceré sú návrhy a do ve
 - Ak si pripojíte účet AI, hlas a text rozhovoru spracúva jeho poskytovateľ podľa svojich podmienok.
 - Agent AI, ktorý dom stavia, má počas práce prístup k počítaču. Čo pritom číta, spracúva jeho poskytovateľ. Po inštalácii mu
   prístup odoberiete.
-- Podporu si môžete zapnúť. Redimo potom dostane vašu otázku, číslo verzie, dotknutú časť, čo ste už skúsili, a záznam o chybe bez
-  osobných údajov. Každú otázku pred odoslaním vidíte a schválite. Technický stav domácnosti odchádza sám, len ak to raz povolíte.
+- Podpora je na začiatku vypnutá. Keď si ju zapnete, Redimo dostane vašu otázku, číslo verzie, dotknutú časť, čo ste už skúsili, záznam
+  o chybe bez osobných údajov a internetovú adresu, z ktorej sa pripájate. Každú otázku pred odoslaním vidíte a schválite. Technický
+  stav domácnosti odchádza sám, len ak to raz povolíte.
 - Sieť domácností sa zapne, len keď s ňou pri inštalácii súhlasíte, a vypnúť ju môžete kedykoľvek. Ostatným domácnostiam v sieti
   potom samy odchádzajú technické správy bez voľného textu. Texty najprv 24 hodín čakajú, kde si ich môžete pozrieť a zastaviť. Potom
   odídu samy, skôr len s vaším súhlasom.
