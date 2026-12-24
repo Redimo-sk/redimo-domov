@@ -1,0 +1,20 @@
+{
+  "issues": {
+    "straz": {
+      "title": "Strážca citlivých zariadení nebeží",
+      "description": "Home Assistant sa pravdepodobne zmenil aktualizáciou a strážca v ňom prestal platiť. Zámky, brány, alarm, uzávery a ohrev som preto stiahla z ponuky pre hlas a AI. Nové ani premenované zariadenia sa teraz posudzujú len raz za desať minút. Povedzte svojmu agentovi, aby aktualizoval Redimo Domov a spustil krok 08-hlas."
+    },
+    "obchadzka": {
+      "title": "Vlastná veta obchádza potvrdenie človekom",
+      "description": "Tieto automatizácie alebo vlastné vety ovládajú alebo môžu ovládať citlivé zariadenie hneď, ako niekto povie vetu: {mena}.\n\nNič som na nich nezmenila. Ak to tak nechcete, odstráňte z nich spúšťač s vetou a zariadenie si pýtajte cez Redimo Domov, ktoré počká na potvrdenie."
+    },
+    "tlacidlo": {
+      "title": "Tlačidlo na potvrdenie nie je fyzické",
+      "description": "Týmto sa žiadosť potvrdiť nedá: {mena}.\n\nPotvrdzovať smie len tlačidlo skutočného prístroja, ktoré niekto stlačí prstom. Vypočítané alebo softvérové by vedel stlačiť aj hlas. Povedzte svojmu agentovi, aby v profile domácnosti zmenil rolu potvrdenie.tlacidlo a spustil krok 08-hlas."
+    },
+    "ziadosti": {
+      "title": "Žiadosti o potvrdenie nefungujú",
+      "description": "Nastavenie strážcu sa nedá použiť alebo sa žiadosti nepodarilo spustiť. Citlivé zariadenia ostávajú mimo dosahu hlasu a AI, ovládajte ich zatiaľ ručne. Povedzte svojmu agentovi, aby znova spustil krok 08-hlas."
+    }
+  }
+}

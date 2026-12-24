@@ -1,0 +1,10 @@
+{
+  "domain": "redimo_domov",
+  "name": "Redimo Domov",
+  "codeowners": [],
+  "dependencies": [],
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "requirements": [],
+  "version": "1.0.0"
+}

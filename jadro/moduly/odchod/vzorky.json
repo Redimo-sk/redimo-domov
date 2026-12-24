@@ -1,0 +1,22 @@
+[
+  {"veta": "odchádzame", "zamer": "RedimoDomovOdchodOdchadzame"},
+  {"veta": "odchádzam", "zamer": "RedimoDomovOdchodOdchadzame"},
+  {"veta": "už odchádzame z domu", "zamer": "RedimoDomovOdchodOdchadzame"},
+  {"veta": "ideme preč", "zamer": "RedimoDomovOdchodOdchadzame"},
+  {"veta": "idem už preč", "zamer": "RedimoDomovOdchodOdchadzame"},
+  {"veta": "ideme z domu", "zamer": "RedimoDomovOdchodOdchadzame"},
+  {"veta": "prišli sme", "zamer": "RedimoDomovOdchodPrisli"},
+  {"veta": "prišla som domov", "zamer": "RedimoDomovOdchodPrisli"},
+  {"veta": "už sme doma", "zamer": "RedimoDomovOdchodPrisli"},
+  {"veta": "som doma", "zamer": "RedimoDomovOdchodPrisli"},
+  {"veta": "sme späť", "zamer": "RedimoDomovOdchodPrisli"},
+  {"veta": "vrátili sme sa domov", "zamer": "RedimoDomovOdchodPrisli"},
+  {"veta": "ešte som doma", "zamer": "RedimoDomovOdchodPrisli"},
+  {"veta": "niekto je doma", "zamer": "RedimoDomovOdchodPrisli"},
+  {"veta": "odchádzame na dovolenku", "zamer": null},
+  {"veta": "vrátili sme sa z dovolenky", "zamer": null},
+  {"veta": "kedy odchádzame", "zamer": null},
+  {"veta": "je niekto doma", "zamer": null},
+  {"veta": "zajtra ideme preč", "zamer": null},
+  {"veta": "ideme spať", "zamer": null}
+]

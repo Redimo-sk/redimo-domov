@@ -1,0 +1,17 @@
+# Redimo Domov: po štarte pripraví tajomstvá domácnosti v pamäti stroja.
+[Unit]
+Description=Trezor domácnosti
+Wants=mariadb.service
+After=mariadb.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/domov-trezor napln
+Restart=on-failure
+RestartSec=20
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,26 @@
+{
+  "popis": "Lehoty siete domácností podľa docs/SIET.md. Mení ich len vydanie. Mesiace a dni sa rátajú medzi dňami uzávierok. Pri druhu je počet mesiacov, null znamená, že zápis neuplynie.",
+  "druhy": {
+    "poznatok": null,
+    "odporucanie": null,
+    "sprava": 12,
+    "riesenie": null,
+    "hodnotenie": 36,
+    "posudok": 36,
+    "navrh": null,
+    "hlas": 36,
+    "vetva": null,
+    "vymaz": null,
+    "preveruje": null,
+    "vydanie": null,
+    "rozhodnutie": null,
+    "preukaz": null,
+    "zrusenie": null,
+    "uzavierka": null
+  },
+  "necinnost_mesiacov": 24,
+  "necinnost_dni_po_upozorneni": 30,
+  "doklad_odchodu_dni": 120,
+  "listy_uzavierok_dni": 90,
+  "cakajuce_dni": 90
+}

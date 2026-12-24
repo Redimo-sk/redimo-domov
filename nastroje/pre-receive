@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# pre-receive: kontrola osobných údajov a tajomstiev pred prijatím zmien na server.
+# Kontrolu spúšťa výhradne z nainštalovanej kópie, nikdy z prijímaného commitu.
+# Bez kontroly alebo bez zoznamu zakázaných údajov neprijme nič.
+set -u
+
+BRANA="${RD_BRANA:-/opt/redimo-domov-brana}"
+KONTROLA="$BRANA/kontrola_udajov.py"
+ZAKAZANE="$BRANA/zakazane.txt"
+VYNIMKY="$BRANA/kontrola_vynimky.json"
+NULA="0000000000000000000000000000000000000000"
+
+for subor in "$KONTROLA" "$ZAKAZANE" "$VYNIMKY"; do
+  if [[ ! -s "$subor" || -L "$subor" ]]; then
+    echo "ODMIETNUTÉ: na serveri chýba $subor." >&2
+    exit 1
+  fi
+done
+
+repo="$(git rev-parse --absolute-git-dir)" || exit 1
+chyba=0
+while read -r stary novy ref; do
+  case "$ref" in
+    refs/heads/main|refs/heads/vetva/*) ;;
+    *) echo "ODMIETNUTÉ: $ref (povolené sú main a vetva/*)." >&2; chyba=1; continue ;;
+  esac
+  if [[ "$novy" == "$NULA" ]]; then
+    echo "ODMIETNUTÉ: vetva $ref sa nedá zmazať." >&2; chyba=1; continue
+  fi
+  # Všetko, čo server ešte nemá v žiadnej vetve, nech prišlo akokoľvek.
+  if ! python3 -I "$KONTROLA" --repo "$repo" --commity "$novy --not --all" \
+       --zakazane "$ZAKAZANE" --vynimky "$VYNIMKY" >&2; then
+    echo "ODMIETNUTÉ: $ref neprešla kontrolou údajov. Oprav aj históriu, nestačí ďalší commit." >&2
+    chyba=1
+  fi
+done
+exit "$chyba"

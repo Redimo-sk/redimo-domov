@@ -1,0 +1,18 @@
+# Redimo Domov: bezpečné nové zariadenia ponúkne hlasu, o citlivých raz povie. Spúšťa ho redimo-domov-ponuka.timer.
+[Unit]
+Description=Nové zariadenia pre hlas
+Wants=trezor-kardea.service
+After=network-online.target trezor-kardea.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/kardea/bin/kardea_ha_poistky.py nove
+TimeoutStartSec=300
+MemoryMax=256M
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kardea
+ProtectHome=yes
+PrivateTmp=yes

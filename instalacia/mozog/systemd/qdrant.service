@@ -1,0 +1,22 @@
+# Redimo Domov: pamäť podľa významu, dostupná len z tohto stroja.
+[Unit]
+Description=Qdrant, pamäť domácnosti
+After=network.target
+
+[Service]
+User=qdrant
+Group=qdrant
+StateDirectory=qdrant/ulozisko qdrant/zalohy
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/qdrant/ulozisko
+ExecStart=/usr/bin/qdrant --config-path /etc/qdrant/config.yaml
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,48 @@
+# Redimo Domov: sieť domácností (docs/SIET.md). Zapína ju krok 14-siet, len so zapnutým modulom siet a po súhlase.
+# Vlastný používateľ bez práv: z trezora dostane jediný kľúč, sieťový. Podpisový kľúč ani trezor nevidí.
+# Kam smie po sieti, určuje redimo-domov-siet-ochrana.service. Bez nej sa táto služba nespustí.
+[Unit]
+Description=Sieť domácností Redimo Domov
+Wants=network-online.target
+Requires=redimo-domov-siet-ochrana.service
+After=network-online.target mariadb.service trezor-kardea.service redimo-domov-siet-ochrana.service
+ConditionPathExists=/etc/redimo-domov/siet/suhlas.json
+StartLimitIntervalSec=0
+
+[Service]
+User=redimo-siet
+Group=redimo-siet
+ExecStart=/opt/redimo-siet/venv/bin/python -I /opt/redimo-siet/jadro/siet/sluzba_siet.py sluzba
+LoadCredential=sietovy:/run/kardea/trezor/siet_sietovy
+StateDirectory=redimo-siet
+StateDirectoryMode=0750
+Restart=always
+RestartSec=60
+# Nikdy nesmie spomaliť hlas ani svetlá.
+MemoryMax=128M
+MemorySwapMax=0
+CPUQuota=25%
+TasksMax=64
+Nice=10
+IOSchedulingClass=idle
+UMask=0027
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/kardea -/etc/kardea-trezor -/run/kardea -/var/lib/kardea
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=multicast
+
+[Install]
+WantedBy=multi-user.target

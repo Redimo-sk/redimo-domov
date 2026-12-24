@@ -1,0 +1,63 @@
+{
+  "id": "rano_vecer",
+  "nazov": "Ráno a večer",
+  "popis": "Ráno povie, čo vás čaká, a na dobrú noc upokojí dom.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "kalendar.rodina",
+      "domena": "calendar",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktorý kalendár má domácnosť spoločný?"
+    },
+    {
+      "rola": "kalendar.osobne",
+      "domena": "calendar",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré osobné kalendáre smie dom čítať nahlas, keď to zapnete?"
+    },
+    {
+      "rola": "pocasie.domov",
+      "domena": "weather",
+      "povinna": false,
+      "viac": false,
+      "otazka": "Ktorá predpoveď počasia platí pre váš dom?"
+    },
+    {
+      "rola": "svetla.nocne",
+      "domena": ["light", "switch"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré svetlá majú ostať svietiť po dobrej noci?"
+    },
+    {
+      "rola": "svetla.nezhasinat",
+      "domena": ["light", "switch"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré svetlá majú svietiť, aj keď zhasínam celý dom? Napríklad akvárium."
+    },
+    {
+      "rola": "media.vypnut_v_noci",
+      "domena": "media_player",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré reproduktory a televízory sa majú na dobrú noc zastaviť?"
+    },
+    {
+      "rola": "dom.nehlasit",
+      "domena": ["binary_sensor", "sensor", "cover", "lock", "valve", "switch", "alarm_control_panel"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Čo smie ostať otvorené alebo zapnuté a nechcete o tom počuť?"
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_rano_vecer_pripomienka", "predvolene": false},
+    {"entita": "input_datetime.redimo_domov_rano_vecer_pripomienka_cas", "predvolene": "19:00:00"},
+    {"entita": "input_boolean.redimo_domov_rano_vecer_osobne", "predvolene": false}
+  ],
+  "pre_ai": ["script.redimo_domov_rano_vecer_rano", "script.redimo_domov_rano_vecer_noc"]
+}

@@ -1,0 +1,8 @@
+# Redimo Domov - mozog: MariaDB pocuva len lokalne, pristup cez unix_socket bez prihlasenia.
+# Hodnotu innodb_buffer_pool_size doplna krok 02-mozog podla pamate stroja (20 %, min 256 MB, max 1 GB).
+[mariadbd]
+bind-address = 127.0.0.1
+innodb_buffer_pool_size = {buffer_pool_mb}M
+character-set-server = utf8mb4
+collation-server = utf8mb4_unicode_ci
+max_connections = 80

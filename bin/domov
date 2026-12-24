@@ -1,0 +1,566 @@
+#!/usr/bin/env python3
+"""domov – spúšťač krokov inštalácie Redima Domov.
+
+Použitie:
+  domov kroky                     zoznam krokov a ich stav
+  domov over [krok]               overenie (všetkých alebo jedného kroku)
+  domov over --samo               nočná kontrola z časovača: človeku povie len nový problém, ktorý trvá dve noci
+  domov sprav <krok> [--nasucho]  vykonanie kroku
+  domov dalsi                     ďalší nehotový krok
+  domov prijmi-profil             človek potvrdil návrh profilu (krok 06-domacnost)
+  domov navrh-profilu             nový návrh, keď v Home Assistante pribudla izba alebo zariadenie
+  domov modul zapni|vypni <id>    zapne alebo vypne modul v profile (krok 09-moduly ho potom nasadí)
+  domov skus-obnovu               obnoví zálohu stroja mozog nabok, vyskúša ju a zmaže (krok 12-zalohy)
+  domov skus-s-clovekom           navrhne tri veci, ktoré si má človek vyskúšať (krok 13-odovzdanie)
+  domov skus-s-clovekom <vec> ano|nie [poznámka]   zapíše, ako to dopadlo
+  domov aktualizacia              nainštalovaná verzia a čo príde
+  domov aktualizuj [verzia]       nasadí nové vydanie hneď (--samo: podľa nastavenia, spúšťa časovač)
+  domov vrat                      späť na verziu, ktorá bežala tesne predtým
+  domov aktualizacie bezpecnostne|funkcne zapnut|vypnut
+  domov aktualizacie odlozit <dni 1 až 14>
+  domov kanal-registracia         vypíše JSON s verejnými kľúčmi domácnosti pre Redimo (krok 11-kanal)
+  domov kanal-kod dom-…           zapíše kód domácnosti od Redima a spustí kanál
+  domov kanal stav|navrhy         prehľad radu správ a čakajúce návrhy
+  domov kanal ukaz|schval <id>    presné znenie návrhu; schváliť ho smie len človek vo svojom termináli
+  domov siet stav                 čo do siete domácností odchádza a čo nikdy, a ako je na tom (krok 14-siet)
+  domov siet suhlasim             človek súhlasí so sieťou; celú ju kedykoľvek vypne: domov modul vypni siet
+  domov siet priame|dobrovolnicke zapnut|vypnut    kto ďalší smie vidieť internetovú adresu domácnosti
+  domov skupina stav [dom]        domy skupiny, alebo posledný známy stav iného domu a jeho vek
+  domov skupina zaloz | odid      založí domácu skupinu alebo z nej tento dom odíde, potvrdí to správca v telefóne
+  domov skupina pridaj            kód pre ďalší dom, 10 minút a na jeden raz; v tom dome: skupina pridaj --kod
+  domov skupina vypni|zapni <položka>    čo tento dom s ostatnými zdieľa
+  domov skupina zaloha            zašifrovaná záloha tohto domu pre dva iné domy skupiny
+  domov skupina vydaj-zalohu <dom>       kód, ktorým si nový počítač toho domu stiahne jeho zálohu
+  domov skupina obnov [dokonci]   na novom počítači: zadá kód a stiahne zálohu, potom z nej domácnosť obnoví
+  domov licencia                  autor, licencia a záruka
+  každý príkaz aj s --json: na štandardný výstup ide len JSON, vety pre človeka na chybový výstup
+
+Návratové kódy: 0 v poriadku, 1 kontrola neprešla, 2 chybné použitie,
+3 treba človeka (krok má `clovek` a kontrola neprešla).
+
+Pre testy a nasucho beh: REDIMO_DOMOV_STROJE = modul s funkciou stroje(),
+REDIMO_DOMOV_STAV_SUBOR = cesta k súboru stavu,
+REDIMO_DOMOV_KROKY_EXTRA = adresár s ďalšími krokmi k??_*.py.
+"""
+import argparse
+import contextlib
+import importlib
+import json
+import os
+import shlex
+import sys
+import time
+from dataclasses import asdict
+
+STROM = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def prejdi_na_zapnutu(argumenty: list) -> None:
+    """Po aktualizácii pracuje strom zapnutej verzie, aj keď človek spustí príkaz v pôvodnom priečinku.
+
+    Cesta sa rozvinie na skutočný priečinok, aby prepnutie verzie nevymenilo program počas behu.
+    """
+    odkaz = os.path.join(STROM, "aktualna")
+    program = os.path.join(os.path.realpath(odkaz), "bin", "domov")
+    if os.path.islink(odkaz) and os.path.isfile(program):
+        os.execv(sys.executable, [sys.executable, program, *argumenty])
+
+
+if __name__ == "__main__":
+    prejdi_na_zapnutu(sys.argv[1:])
+
+sys.path.insert(0, STROM)
+
+from rd import aktualizacia as A
+from rd import kroky as K
+from rd import zaloha as Z
+from rd.kontext import ChybaNastavenia
+from rd.stroj import ChybaPrikazu, Lokalny
+from rd.vydanie import ChybaVydania
+
+VYSTUP = None                         # skutočný štandardný výstup, keď sa pýta JSON
+SYMBOL = {"hotovy": "✓", "nehotovy": "✗", "caka": "…"}
+
+
+def vytvor_stroje() -> dict | None:
+    modul = os.environ.get("REDIMO_DOMOV_STROJE")
+    if modul:
+        return importlib.import_module(modul).stroje()
+    return None                       # bez testovacieho modulu načíta rd.kontext
+
+
+def vytvor_kontext() -> K.Kontext:
+    stroje = vytvor_stroje()
+    if stroje is not None:
+        nastavenie = {}
+        if os.environ.get("REDIMO_DOMOV_STAV_SUBOR"):
+            nastavenie["stav_subor"] = os.environ["REDIMO_DOMOV_STAV_SUBOR"]
+        return K.Kontext(stroje=stroje, nastavenie=nastavenie, profil=None,
+                         zapis=lambda m: print(m))
+    from rd.kontext import nacitaj
+    kontext = nacitaj()
+    if os.environ.get("REDIMO_DOMOV_STAV_SUBOR"):
+        kontext.nastavenie["stav_subor"] = os.environ["REDIMO_DOMOV_STAV_SUBOR"]
+    return kontext
+
+
+def vypis_json(udaje, indent=None) -> None:
+    """Jediné, čo pri --json ide na štandardný výstup. Vety pre človeka idú vtedy na chybový výstup."""
+    print(json.dumps(udaje, ensure_ascii=False, indent=indent), file=VYSTUP or sys.stdout)
+
+
+def extra_cesta():
+    return os.environ.get("REDIMO_DOMOV_KROKY_EXTRA")
+
+
+def vypis_zistenia(zistenia: list, json_rezim: bool, zoznam: list) -> None:
+    if json_rezim:
+        zoznam.extend(asdict(z) for z in zistenia)
+        return
+    for z in zistenia:
+        riadok = ("✓ " if z.ok else "✗ ") + z.co
+        if not z.ok and z.rada:
+            riadok += f" Rada: {z.rada}"
+        print(riadok)
+
+
+def prikaz_kroky(args) -> int:
+    kontext = vytvor_kontext()
+    kroky = K.nacitaj_kroky(extra_cesta())
+    stavy = K.stav(kontext, extra_cesta())
+    if args.json:
+        vypis_json({"kroky": [
+            {"id": i, "nazov": kroky[i].nazov, "zavisi": list(kroky[i].zavisi),
+             "clovek": kroky[i].clovek, "stav": stavy[i]}
+            for i in sorted(kroky)
+        ]})
+    else:
+        for i in sorted(kroky):
+            print(f"{SYMBOL[stavy[i]]} {i} {kroky[i].nazov} [{stavy[i]}]")
+    return 0
+
+
+def prikaz_over(args) -> int:
+    if args.samo and args.krok:
+        print("S --samo sa krok nezadáva, kontroluje sa celá domácnosť.", file=sys.stderr)
+        return 2
+    kontext = vytvor_kontext()
+    kroky = K.nacitaj_kroky(extra_cesta())
+    if args.krok and args.krok not in kroky:
+        print(f"Neznámy krok '{args.krok}'. Známe: {', '.join(sorted(kroky))}.",
+              file=sys.stderr)
+        return 2
+    if args.samo:
+        from rd import kontrola
+        kod = _ukaz(args, kontrola.nocna(kontext, kroky))
+        _nocna_zaloha(kontext)
+        return kod
+    ciele = [args.krok] if args.krok else sorted(kroky)
+    celok_ok = True
+    clovek_treba = False
+    json_vystup = []
+    for kluc in ciele:
+        krok = kroky[kluc]
+        zistenia = K.over_krok(krok, kontext)
+        ok = K._vsetky_ok(zistenia)
+        zoznam = []
+        vypis_zistenia(zistenia, args.json, zoznam)
+        if args.json:
+            json_vystup.append({"id": kluc, "ok": ok, "zistenia": zoznam})
+        elif not ok and krok.clovek:
+            print(f"Treba človeka: {krok.clovek}")
+        if not ok:
+            celok_ok = False
+            if krok.clovek:
+                clovek_treba = True
+    if args.json:
+        vypis_json({"ok": celok_ok, "kroky": json_vystup})
+    if celok_ok:
+        return 0
+    return 3 if clovek_treba else 1
+
+
+def _nocna_zaloha(kontext) -> None:
+    """Raz za noc nová záloha pre domy skupiny. Bez skupiny sa nedeje nič; chyba ide do záznamu časovača, chýbajúcu
+    zálohu ukáže človeku domov skupina stav."""
+    try:
+        if Z.program_skupiny(kontext, "zaloha-treba").kod == 0:
+            kod, text = Z.zaloha_do_skupiny(kontext)
+            if kod:
+                print(text, file=sys.stderr)
+    except Z.ChybaZalohy as e:
+        if "nasadená" not in str(e):
+            print(e, file=sys.stderr)
+    except (ChybaPrikazu, OSError) as e:
+        print(f"Záloha do skupiny sa nepodarila: {e}", file=sys.stderr)
+
+
+def prikaz_sprav(args) -> int:
+    kroky = K.nacitaj_kroky(extra_cesta())
+    if args.krok not in kroky:
+        print(f"Neznámy krok '{args.krok}'. Známe: {', '.join(sorted(kroky))}.",
+              file=sys.stderr)
+        return 2
+    kontext = vytvor_kontext()
+    try:
+        zistenia = K.sprav(args.krok, kontext, extra_cesta(), nanecisto=args.nasucho)
+    except K.NesplneneZavislosti as e:
+        print(f"Krok sa nedá spustiť: {e}", file=sys.stderr)
+        return 2
+    if args.nasucho:
+        if args.json:
+            vypis_json({"id": args.krok, "nasucho": zistenia})
+            return 0
+        print(f"Nasucho: krok {args.krok} by urobil {len(zistenia)} zmien, nič sa nezmenilo.")
+        for z in zistenia:
+            co = shlex.join(z["prikaz"]) if "prikaz" in z else (
+                f"zápis {z['zapis']} ({z['velkost']} B, práva {z['prava']:04o}, {z['vlastnik']})")
+            print(f"  [{z['stroj']}] {co}")
+        return 0
+    krok = kroky[args.krok]
+    ok = K._vsetky_ok(zistenia)
+    if args.json:
+        vypis_json({"id": args.krok, "ok": ok,
+                    "zistenia": [asdict(z) for z in zistenia]})
+    else:
+        zoznam = []
+        vypis_zistenia(zistenia, False, zoznam)
+        if not ok and krok.clovek:
+            print(f"Treba človeka: {krok.clovek}")
+    if ok:
+        return 0
+    return 3 if krok.clovek else 1
+
+
+def prikaz_dalsi(args) -> int:
+    kontext = vytvor_kontext()
+    kroky = K.nacitaj_kroky(extra_cesta())
+    stavy = K.stav(kontext, extra_cesta())
+    for kluc in sorted(kroky):
+        if stavy[kluc] != "hotovy":
+            krok = kroky[kluc]
+            if args.json:
+                vypis_json({"dalsi": {"id": kluc, "nazov": krok.nazov,
+                                      "stav": stavy[kluc], "clovek": krok.clovek}})
+            else:
+                print(f"{SYMBOL[stavy[kluc]]} {kluc} {krok.nazov} [{stavy[kluc]}]")
+                if krok.clovek and stavy[kluc] == "nehotovy":
+                    print(f"Treba človeka: {krok.clovek}")
+            return 0
+    if args.json:
+        vypis_json({"dalsi": None})
+    else:
+        print("Všetky kroky sú hotové.")
+    return 0
+
+
+def prikaz_prijmi_profil(args) -> int:
+    kroky = K.nacitaj_kroky(extra_cesta())
+    krok = kroky.get("06-domacnost")
+    if krok is None or not hasattr(krok, "prijmi"):
+        print("Krok 06-domacnost nie je dostupný.", file=sys.stderr)
+        return 2
+    kontext = vytvor_kontext()
+    hlasenia = []
+    kontext = K.Kontext(stroje=kontext.stroje, nastavenie=kontext.nastavenie,
+                        profil=kontext.profil, zapis=hlasenia.append)
+    try:
+        kod = krok.prijmi(kontext)
+    except (ChybaPrikazu, OSError) as e:
+        print(f"Nepodarilo sa prijať návrh: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        vypis_json({"id": "06-domacnost", "prijmi_profil": kod,
+                    "hlasenia": hlasenia})
+    else:
+        for m in hlasenia:
+            print(m)
+        print("Návrh profilu overený a prijatý do /etc/kardea/domacnost." if kod == 0
+              else "Návrh profilu sa nepodarilo overiť, /etc/kardea/domacnost zostal nezmenený.")
+    return kod
+
+
+def prikaz_navrh_profilu(args) -> int:
+    kontext, hlasenia = vytvor_kontext(), []
+    if args.json:
+        kontext.zapis = hlasenia.append
+    try:
+        K.nacitaj_kroky(extra_cesta())["06-domacnost"].navrhni(kontext)
+    except (ChybaPrikazu, OSError) as e:
+        print(f"Návrh profilu sa nepodarilo pripraviť: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        vypis_json({"id": "06-domacnost", "navrh_profilu": 0, "hlasenia": hlasenia})
+    return 0
+
+
+def prikaz_modul(args) -> int:
+    from rd.kroky.k09_moduly import KROKY
+    kontext, hlasenia = vytvor_kontext(), []
+    if args.json:
+        kontext.zapis = hlasenia.append
+    kroky = K.nacitaj_kroky(extra_cesta())
+    kod = kroky["09-moduly"].prepni(kontext, args.modul, args.co == "zapni")
+    if kod == 0 and args.co == "vypni" and KROKY.get(args.modul) in kroky:
+        kroky[KROKY[args.modul]].sprav(kontext)       # kto vypne kanál, čaká, že sa zastaví hneď
+    if args.json:
+        vypis_json({"id": args.modul, "modul": kod, "hlasenia": hlasenia})
+    return kod
+
+
+def prikaz_skus_obnovu(args) -> int:
+    krok = K.nacitaj_kroky(extra_cesta())["12-zalohy"]
+    kontext = vytvor_kontext()
+    hlasenia = []
+    if args.json:
+        kontext.zapis = hlasenia.append
+    kod = krok.skus_obnovu(kontext)
+    if args.json:
+        vypis_json({"id": "12-zalohy", "skus_obnovu": kod, "hlasenia": hlasenia})
+    return kod
+
+
+def prikaz_skus_s_clovekom(args) -> int:
+    if (args.vec is None) != (args.vysledok is None):
+        print("Použitie: bin/domov skus-s-clovekom, alebo bin/domov skus-s-clovekom <vec> ano|nie [poznámka].",
+              file=sys.stderr)
+        return 2
+    kontext, hlasenia = vytvor_kontext(), []
+    if args.json:
+        kontext.zapis = hlasenia.append
+    kod, udaje = K.nacitaj_kroky(extra_cesta())["13-odovzdanie"].skus_s_clovekom(
+        kontext, args.vec, args.vysledok, " ".join(args.poznamka))
+    if args.json:
+        vypis_json({"id": "13-odovzdanie", "skus_s_clovekom": kod, **udaje, "hlasenia": hlasenia})
+    return kod
+
+
+def _ukaz(args, vysledok, hlasenia=()) -> int:
+    if args.json:
+        vypis_json({"ok": vysledok.kod == 0, "text": vysledok.text, **vysledok.udaje,
+                    "hlasenia": list(hlasenia)})
+    else:
+        print(vysledok.text)
+    return vysledok.kod
+
+
+def _ohlas_udrzbu(kontext, minut: int) -> None:
+    """Ostatné domy skupiny vedia, že ticho je zámer. Bez skupiny sa nedeje nič a aktualizáciu to nikdy nezastaví."""
+    try:
+        Z.program_skupiny(kontext, "udrzba", str(minut), cas=120)
+    except (ChybaPrikazu, OSError):
+        pass
+
+
+def _s_aktualizaciou(args, praca, udrzba: bool = True) -> int:
+    kontext, hlasenia = vytvor_kontext(), []
+    if args.json:
+        kontext.zapis = hlasenia.append
+    if udrzba:
+        _ohlas_udrzbu(kontext, 60)
+    try:
+        vysledok = praca(A.Aktualizacia(kontext, extra=extra_cesta()))
+    except (ChybaPrikazu, ChybaNastavenia, ChybaVydania, OSError) as e:
+        vysledok = A.Vysledok(1, f"Nepodarilo sa dokončiť: {e}")
+    if udrzba and vysledok.kod == 0:            # po chybe môžu stroje ešte nabiehať, ohlásenie vyprší samo
+        _ohlas_udrzbu(kontext, 0)
+    return _ukaz(args, vysledok, hlasenia)
+
+
+def prikaz_aktualizacia(args) -> int:
+    return _s_aktualizaciou(args, lambda a: a.prehlad(), udrzba=False)
+
+
+def prikaz_aktualizuj(args) -> int:
+    if args.samo and args.verzia:
+        print("S --samo sa verzia nezadáva, vyberie ju nastavenie.", file=sys.stderr)
+        return 2
+    return _s_aktualizaciou(args, lambda a: a.samo() if args.samo else a.aktualizuj(args.verzia))
+
+
+def prikaz_vrat(args) -> int:
+    return _s_aktualizaciou(args, lambda a: a.vrat())
+
+
+def prikaz_aktualizacie(args) -> int:
+    """Vypnúť alebo odložiť sa dá vždy, aj keď sú stroje domácnosti nedostupné."""
+    if args.co == "odlozit" and args.hodnota in {str(d) for d in range(1, 15)}:
+        return _ukaz(args, A.odloz(int(args.hodnota), time.time()))
+    if args.co != "odlozit" and args.hodnota in ("zapnut", "vypnut"):
+        return _ukaz(args, A.nastav_druh(args.co, args.hodnota == "zapnut"))
+    print("Zadajte zapnut alebo vypnut, pri odložení počet dní 1 až 14.", file=sys.stderr)
+    return 2
+
+
+def _krok_kanal():
+    return K.nacitaj_kroky(extra_cesta())["11-kanal"]
+
+
+def prikaz_kanal_registracia(args) -> int:
+    kontext = vytvor_kontext()
+    kontext.zapis = lambda m: print(m, file=sys.stderr)          # na výstupe smie byť len JSON
+    data = _krok_kanal().registracia(kontext)
+    if data is None:
+        return 1
+    vypis_json(data, indent=2)
+    return 0
+
+
+def prikaz_kanal_kod(args) -> int:
+    kontext, hlasenia = vytvor_kontext(), []
+    if args.json:
+        kontext.zapis = hlasenia.append
+    kod = _krok_kanal().zadaj_kod(kontext, args.kod)
+    if args.json:
+        vypis_json({"id": "11-kanal", "kanal_kod": kod, "hlasenia": hlasenia})
+    return kod
+
+
+def prikaz_kanal(args) -> int:
+    krok = _krok_kanal()
+    s_id = args.co in ("ukaz", "schval")
+    from rd.kroky.k11_kanal import je_id_spravy
+    if (args.id is None) == s_id or (s_id and not je_id_spravy(args.id)):
+        print("Použitie: bin/domov kanal stav | navrhy | ukaz <id> | schval <id>. Id návrhu vypíše kanal navrhy.",
+              file=sys.stderr)
+        return 2
+    if args.co == "schval" and not (sys.stdin.isatty() and (VYSTUP or sys.stdout).isatty()):
+        print(f"Schváliť smie len človek. Nech vo svojom termináli spustí: bin/domov kanal schval {args.id}",
+              file=sys.stderr)
+        return 3
+    kontext, hlasenia = vytvor_kontext(), []
+    kontext.zapis = hlasenia.append if args.json else lambda m: print(m, file=sys.stderr)
+    kod, text = krok.program(kontext, args.co, args.id)
+    if args.json:
+        vypis_json({"id": "11-kanal", "kanal": kod, "vystup": text, "hlasenia": hlasenia})
+    else:
+        print(text, end="")
+    return kod
+
+
+def prikaz_siet(args) -> int:
+    """Sieť domácností: čo odchádza a stav, súhlas, a dve voľby, ktoré prezradia internetovú adresu domácnosti."""
+    from rd.kroky.k14_siet import VOLBY
+    if (args.co in VOLBY) != (args.hodnota is not None):
+        print("Použitie: bin/domov siet stav | suhlasim | priame zapnut|vypnut | dobrovolnicke zapnut|vypnut. "
+              "Celú sieť vypne bin/domov modul vypni siet.", file=sys.stderr)
+        return 2
+    krok, kontext, hlasenia = K.nacitaj_kroky(extra_cesta())["14-siet"], vytvor_kontext(), []
+    if args.json:
+        kontext.zapis = hlasenia.append
+    if args.co == "suhlasim":
+        kod = krok.suhlas(kontext)
+    elif args.co == "stav":
+        kod = krok.stav(kontext)
+    else:
+        kod = krok.volba(kontext, args.co, args.hodnota == "zapnut")
+    if args.json:
+        vypis_json({"id": "14-siet", "siet": kod, "hlasenia": hlasenia})
+    return kod
+
+
+def _precitaj_kod() -> str:
+    """Kód nikdy nejde v argumente, ten vidia aj iné programy a ostane v histórii terminálu."""
+    if sys.stdin.isatty():
+        print("Kód z druhého domu: ", end="", file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip()
+
+
+def prikaz_skupina(args) -> int:
+    """Domáca skupina. O práve rozhodujú podpísané listiny na stroji mozog, tu sa len odovzdá, čo človek chce."""
+    s_hodnotou, nepovinna = ("vypni", "zapni", "vydaj-zalohu"), ("stav", "obnov")
+    if ((args.co in s_hodnotou and args.hodnota is None) or (args.co not in s_hodnotou + nepovinna and args.hodnota is not None)
+            or (args.kod and args.co != "pridaj") or (args.co == "obnov" and args.hodnota not in (None, "dokonci"))):
+        print("Použitie: bin/domov skupina stav [dom] | zaloz | pridaj [--kod] | odid | vypni|zapni <položka> | zaloha | "
+              "vydaj-zalohu <dom> | obnov [dokonci].", file=sys.stderr)
+        return 2
+    kontext = vytvor_kontext()
+    if args.co == "zaloha":
+        kod, text = Z.zaloha_do_skupiny(kontext)
+    elif args.co == "obnov":
+        kod, text = Z.obnov_zo_skupiny(kontext) if args.hodnota else Z.zacni_obnovu(kontext, _precitaj_kod)
+    else:
+        out = Z.program_skupiny(kontext, "zadaj-kod" if args.kod else args.co, args.hodnota,
+                                vstup=_precitaj_kod() if args.kod else None)
+        kod, text = out.kod, (out.text if out.kod in (0, 3) else out.chyba or out.text).strip()
+    if args.json:
+        vypis_json({"id": "skupina", "skupina": kod, "hlasenia": text.splitlines()})
+    else:
+        print(text, file=sys.stderr if kod == 1 else sys.stdout)
+    return kod
+
+
+def prikaz_licencia(args) -> int:
+    """Autor, licencia a záruka. AGPL-3.0 žiada, aby sa k nim človek dostal priamo z programu."""
+    with open(os.path.join(STROM, "NOTICE"), encoding="utf-8") as f:
+        text = f.read()
+    if args.json:
+        vypis_json({"id": "licencia", "text": text})
+    else:
+        print(text, end="")
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="domov", description="Spúšťač krokov inštalácie Redima Domov.")
+    pod = parser.add_subparsers(dest="prikaz", required=True)
+    for meno in ("kroky", "over", "sprav", "dalsi", "prijmi-profil", "navrh-profilu", "modul", "skus-obnovu",
+                 "skus-s-clovekom", "aktualizacia", "aktualizuj", "vrat", "aktualizacie", "kanal-registracia",
+                 "kanal-kod", "kanal", "siet", "skupina", "licencia"):
+        p = pod.add_parser(meno, help="autor, licencia a záruka" if meno == "licencia" else None)
+        p.add_argument("--json", action="store_true", help="výpis ako JSON")
+    pod.choices["over"].add_argument("krok", nargs="?",
+                                     help="id kroku (bez neho sa overia všetky)")
+    pod.choices["over"].add_argument("--samo", action="store_true",
+                                     help="beh z časovača: človeku povie len problém, ktorý trvá dve noci")
+    pod.choices["skus-s-clovekom"].add_argument("vec", nargs="?", help="čo človek vyskúšal, napríklad povel")
+    pod.choices["skus-s-clovekom"].add_argument("vysledok", nargs="?", choices=("ano", "nie"))
+    pod.choices["skus-s-clovekom"].add_argument("poznamka", nargs="*", help="čo sa stalo")
+    pod.choices["sprav"].add_argument("krok", help="id kroku na vykonanie")
+    pod.choices["sprav"].add_argument("--nasucho", action="store_true",
+                                     help="nič nevykoná, len zaznamená")
+    pod.choices["modul"].add_argument("co", choices=("zapni", "vypni"))
+    pod.choices["modul"].add_argument("modul", help="id modulu, napríklad svetla")
+    pod.choices["aktualizuj"].add_argument("verzia", nargs="?", help="číslo vydania (bez neho najnovšie možné)")
+    pod.choices["aktualizuj"].add_argument("--samo", action="store_true",
+                                          help="beh z časovača: podľa nastavenia, okna a upozornenia")
+    pod.choices["aktualizacie"].add_argument("co", choices=("bezpecnostne", "funkcne", "odlozit"))
+    pod.choices["aktualizacie"].add_argument("hodnota", help="zapnut, vypnut alebo počet dní 1 až 14")
+    pod.choices["kanal-kod"].add_argument("kod", help="kód domácnosti od Redima, dom-…")
+    pod.choices["kanal"].add_argument("co", choices=("stav", "navrhy", "ukaz", "schval"))
+    pod.choices["kanal"].add_argument("id", nargs="?", help="id návrhu pri ukaz a schval")
+    pod.choices["siet"].add_argument("co", choices=("stav", "suhlasim", "priame", "dobrovolnicke"))
+    pod.choices["siet"].add_argument("hodnota", nargs="?", choices=("zapnut", "vypnut"))
+    pod.choices["skupina"].add_argument("co", choices=("stav", "zaloz", "pridaj", "odid", "vypni", "zapni", "zaloha",
+                                                       "vydaj-zalohu", "obnov"))
+    pod.choices["skupina"].add_argument("hodnota", nargs="?", help="dom pri stav, položka pri vypni a zapni")
+    pod.choices["skupina"].add_argument("--kod", action="store_true", help="zadať kód, ktorý vydal druhý dom")
+    args = parser.parse_args(argv)
+    handler = {"kroky": prikaz_kroky, "over": prikaz_over,
+               "sprav": prikaz_sprav, "dalsi": prikaz_dalsi,
+               "prijmi-profil": prikaz_prijmi_profil,
+               "navrh-profilu": prikaz_navrh_profilu,
+               "modul": prikaz_modul,
+               "skus-obnovu": prikaz_skus_obnovu,
+               "skus-s-clovekom": prikaz_skus_s_clovekom,
+               "aktualizacia": prikaz_aktualizacia, "aktualizuj": prikaz_aktualizuj,
+               "vrat": prikaz_vrat, "aktualizacie": prikaz_aktualizacie,
+               "kanal-registracia": prikaz_kanal_registracia,
+               "kanal-kod": prikaz_kanal_kod,
+               "kanal": prikaz_kanal, "siet": prikaz_siet, "skupina": prikaz_skupina,
+               "licencia": prikaz_licencia}[args.prikaz]
+    global VYSTUP
+    VYSTUP = sys.stdout if args.json else None
+    try:
+        with contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
+            return handler(args)
+    except (ChybaPrikazu, ChybaNastavenia, K.ChybaKrokov, OSError) as e:
+        print(f"Nepodarilo sa dokončiť: {e}", file=sys.stderr)
+        return 1
+    finally:
+        VYSTUP = None
+
+
+if __name__ == "__main__":
+    sys.exit(main())

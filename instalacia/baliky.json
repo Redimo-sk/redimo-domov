@@ -1,0 +1,42 @@
+{
+  "pravidlo": "Krok 02-mozog inštaluje cez apt len skupinu zaklad. Ostatné skupiny inštalujú až ich moduly. Každý balík má povinný dôvod, prečo ho domácnosť potrebuje.",
+  "skupiny": {
+    "zaklad": {
+      "baliky": [
+        { "nazov": "ca-certificates", "dovod": "overené HTTPS spojenia pri sťahovaní súborov" },
+        { "nazov": "curl", "dovod": "sťahovanie súborov s overením odtlačku" },
+        { "nazov": "git", "dovod": "verzovanie konfigurácie domácnosti" },
+        { "nazov": "locales", "dovod": "slovenské locale sk_SK.UTF-8" },
+        { "nazov": "openssh-client", "dovod": "správa Home Assistanta cez jeho doplnok SSH" },
+        { "nazov": "tzdata", "dovod": "časové pásma podľa profilu domácnosti" },
+        { "nazov": "mariadb-server", "dovod": "databáza domácnosti, počúva len na 127.0.0.1" },
+        { "nazov": "mariadb-client", "dovod": "klient príkazového riadka k databáze cez unix_socket" },
+        { "nazov": "nftables", "dovod": "ochrana brány modelov, zo siete sa k nej dostane len Home Assistant" },
+        { "nazov": "python3-venv", "dovod": "virtuálne prostredie brány modelov v /opt/litellm-kardea" },
+        { "nazov": "python3-yaml", "dovod": "čítanie nastavení vo formáte YAML" },
+        { "nazov": "python3-jinja2", "dovod": "šablóny konfigurácií služieb" },
+        { "nazov": "python3-websockets", "dovod": "WebSocket spojenia služieb domácnosti" },
+        { "nazov": "python3-aiohttp", "dovod": "asynchrónny HTTP klient služieb" },
+        { "nazov": "python3-cryptography", "dovod": "šifrovanie, podpisy a odtlačky" },
+        { "nazov": "python3-pymysql", "dovod": "prístup k MariaDB čisto cez Python" },
+        { "nazov": "mosquitto-clients", "dovod": "MQTT klient na testovanie zbernice zariadení" },
+        { "nazov": "ffmpeg", "dovod": "spracovanie zvuku a obrazu (hlas, kamery)" }
+      ]
+    },
+    "hudba": {
+      "baliky": [
+        { "nazov": "liquidsoap", "dovod": "lokálne vysielanie hudby pre domácnosť" },
+        { "nazov": "icecast2", "dovod": "stream hudby z mozgu do reproduktorov" }
+      ]
+    },
+    "portal": {
+      "baliky": [
+        { "nazov": "python3-qrcode", "dovod": "QR kódy pre prihlásenie na portáli domácnosti" }
+      ]
+    },
+    "kamery": {
+      "baliky": [],
+      "poznamka": "go2rtc pre kamery sa nesťahuje ako apt balík, ale cez overený súbor v instalacia/stiahnutia.json (len modul kamery)."
+    }
+  }
+}

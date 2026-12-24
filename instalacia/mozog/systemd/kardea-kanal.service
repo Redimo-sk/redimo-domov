@@ -1,0 +1,29 @@
+# Redimo Domov: kanál medzi domácnosťou a Redimo ID. Zapína ho krok 11-kanal len so zapnutým modulom kanal
+# a s kódom domácnosti.
+# Beží ako root: kľúč trezora smie čítať len root a program sa do databázy prihlasuje ako root cez unix_socket.
+# Vlastný používateľ by musel dostať kľúč, ktorý otvára všetky tajomstvá domácnosti. Preto root bez oprávnení jadra.
+[Unit]
+Description=Kanál medzi domácnosťou a Redimo ID
+Wants=network-online.target
+After=network-online.target mariadb.service trezor-kardea.service
+ConditionPathExists=/etc/kardea/kanal.json
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/kardea/bin/kardea_kanal.py sluzba
+Restart=always
+RestartSec=60
+MemoryMax=128M
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Nepočúva: nesmie si vziať žiadny port. Von chodí len HTTPS na dve adresy z protokolu, stráži to program.
+SocketBindDeny=any
+
+[Install]
+WantedBy=multi-user.target

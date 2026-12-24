@@ -1,0 +1,12 @@
+# Redimo Domov: pozrie zoznam vydaní a podľa nastavenia domácnosti nasadí nové. Spúšťa ho časovač.
+# Program z /opt/redimo-domov sa sám prepne na zapnutú verziu. Prerušený beh dokončí ten ďalší.
+[Unit]
+Description=Redimo Domov: aktualizácia domácnosti
+Wants=network-online.target
+After=network-online.target pve-guests.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/redimo-domov/bin/domov aktualizuj --samo
+# Nasadenie, sťahovanie a prípadný návrat trvajú aj hodiny, systém ich nesmie prerušiť.
+TimeoutStartSec=infinity

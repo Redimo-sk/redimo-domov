@@ -1,0 +1,30 @@
+{
+  "overene": "2026-12-23",
+  "pravidlo": "Inštalácia použije len súbor, ktorého odtlačok sedí. Verziu mení len vydanie Redimo Domov.",
+  "subory": {
+    "haos": {
+      "nazov": "Home Assistant OS pre virtuálny stroj",
+      "verzia": "18.4",
+      "url": "https://github.com/home-assistant/operating-system/releases/download/18.4/haos_ova-18.4.qcow2.xz",
+      "velkost": 508539728,
+      "sha256": "756ec485b1b153099ca53e88a5eebd63a801d56b791afe5c6d63ef94a35dc02d",
+      "licencia": "Apache-2.0"
+    },
+    "qdrant": {
+      "nazov": "Qdrant, pamäť podľa významu",
+      "verzia": "1.21.0",
+      "url": "https://github.com/qdrant/qdrant/releases/download/v1.21.0/qdrant_1.21.0-1_amd64.deb",
+      "velkost": 26501484,
+      "sha256": "ec6854e9544c1be5aa618d4f7ef63435015ee55f78bcee3e7eb006928d765051",
+      "licencia": "Apache-2.0"
+    },
+    "go2rtc": {
+      "nazov": "go2rtc, obraz a zvuk kamier (len modul kamery)",
+      "verzia": "1.11.0",
+      "url": "https://github.com/AlexxIT/go2rtc/releases/download/v1.11.0/go2rtc_linux_amd64",
+      "velkost": 6224924,
+      "sha256": "1929e3f41bbb9dae76e0180a25271f019c66e291aef316e225fd044fbb51686c",
+      "licencia": "MIT"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+[
+  {"veta": "zhasni všetky svetlá", "zamer": "RedimoDomovSvetlaZhasniVsetky"},
+  {"veta": "zhasni všetko", "zamer": "RedimoDomovSvetlaZhasniVsetky"},
+  {"veta": "vypni všetky svetlá v celom dome", "zamer": "RedimoDomovSvetlaZhasniVsetky"},
+  {"veta": "pozhasínaj všade", "zamer": "RedimoDomovSvetlaZhasniVsetky"},
+  {"veta": "zapni svetlá na prízemí", "zamer": "RedimoDomovSvetlaZapniPoschodie", "hodnoty": {"poschodie": "prizemie"}},
+  {"veta": "rozsvieť hore", "zamer": "RedimoDomovSvetlaZapniPoschodie", "hodnoty": {"poschodie": "hore"}},
+  {"veta": "zhasni svetlá na poschodí", "zamer": "RedimoDomovSvetlaZhasniPoschodie", "hodnoty": {"poschodie": "poschodie"}},
+  {"veta": "dole zhasni všetky svetlá", "zamer": "RedimoDomovSvetlaZhasniPoschodie", "hodnoty": {"poschodie": "dole"}},
+  {"veta": "je zapnuté svetlo v spálni", "zamer": "RedimoDomovSvetlaStavIzby", "hodnoty": {"izba": "spalna"}},
+  {"veta": "svieti sa ešte v kuchyni", "zamer": "RedimoDomovSvetlaStavIzby", "hodnoty": {"izba": "kuchyna"}},
+  {"veta": "ostalo svetlo v kúpeľni zapnuté", "zamer": "RedimoDomovSvetlaStavIzby", "hodnoty": {"izba": "kupelna"}},
+  {"veta": "ktoré svetlá svietia", "zamer": "RedimoDomovSvetlaKtoreSvietia"},
+  {"veta": "čo všetko ešte svieti", "zamer": "RedimoDomovSvetlaKtoreSvietia"},
+  {"veta": "ostalo niekde zapnuté svetlo", "zamer": "RedimoDomovSvetlaKtoreSvietia"},
+  {"veta": "vypni všetko", "zamer": null},
+  {"veta": "svieti dnes slnko", "zamer": null},
+  {"veta": "je v spálni teplo", "zamer": null}
+]

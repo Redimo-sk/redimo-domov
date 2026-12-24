@@ -1,0 +1,7 @@
+# Redimo Domov: adresy relé a centrály sa môžu zmeniť, preto sa pravidlá ochrany pravidelne obnovia.
+[Unit]
+Description=Obnova adries pre ochranu siete domácností
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl reload redimo-domov-siet-ochrana.service

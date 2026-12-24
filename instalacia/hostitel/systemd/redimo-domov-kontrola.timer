@@ -1,0 +1,11 @@
+# Redimo Domov: raz za noc, pred nočnou zálohou a mimo času, keď sa mení letný čas.
+[Unit]
+Description=Redimo Domov: nočná kontrola domácnosti
+
+[Timer]
+OnCalendar=*-*-* 01:20
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

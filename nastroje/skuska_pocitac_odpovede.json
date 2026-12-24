@@ -1,0 +1,29 @@
+{
+  "ucet": {"meno": "Jana Vzorová", "prihlasenie": "jana"},
+  "izby": [
+    {"nazov": "Obývačka", "zariadenia": {"light.ceiling_lights": "Stropné svetlo"}},
+    {"nazov": "Kuchyňa", "zariadenia": {"light.kitchen_lights": "Kuchynské svetlo"}},
+    {"nazov": "Spálňa", "zariadenia": {"light.bed_light": "Nočná lampa"}},
+    {"nazov": "Predsieň", "zariadenia": {"lock.front_door": "Vchodové dvere"}},
+    {"nazov": "Garáž", "zariadenia": {"cover.garage_door": "Garážová brána"}}
+  ],
+  "profil": {
+    "domacnost": {
+      "id": "skusobna-domacnost",
+      "nazov": "Skúšobná domácnosť",
+      "osoby": [
+        {"meno": "Jana Vzorová", "oslovenie": "Jana", "rola": "vlastnik"},
+        {"id": "peter", "meno": "Peter", "oslovenie": "Peter", "rola": "dospely", "pritomnost": null}
+      ],
+      "moduly": {"hlas": true, "svetla": true},
+      "citlive": {"zamky": false, "brany": false}
+    },
+    "miestnosti": {},
+    "roly": {}
+  },
+  "zalohy": null,
+  "vety": [
+    {"text": "Zapni svetlo v obývačke.", "zariadenie": "light.ceiling_lights", "stav": "on", "bez_internetu": true},
+    {"text": "Zhasni svetlo v kuchyni.", "zariadenie": "light.kitchen_lights", "stav": "off"}
+  ]
+}

@@ -1,0 +1,10 @@
+# Redimo Domov: aspoň každých 10 minút skontroluje, čo hlas ovláda, aj s náhodným posunom a časom behu.
+[Unit]
+Description=Kontrola zariadení pre hlas aspoň každých 10 minút
+
+[Timer]
+OnCalendar=*:0/8
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

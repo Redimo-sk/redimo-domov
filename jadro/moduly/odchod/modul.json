@@ -1,0 +1,76 @@
+{
+  "id": "odchod",
+  "nazov": "Odchod a príchod",
+  "popis": "Pri odchode zhasne, zastaví hudbu a pripomenie, čo ostalo otvorené. Po návrate rozsvieti.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "svetla.prichod",
+      "domena": ["light", "switch"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré svetlá sa majú rozsvietiť, keď prídete domov potme?"
+    },
+    {
+      "rola": "svetla.nezhasinat",
+      "domena": ["light", "switch"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré svetlá majú svietiť, aj keď zhasínam celý dom? Napríklad akvárium."
+    },
+    {
+      "rola": "svetla.pohyb_{miestnost}",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktorý snímač pohybu je v miestnosti?"
+    },
+    {
+      "rola": "tv.televizor",
+      "domena": "media_player",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré prehrávače sú televízory?"
+    },
+    {
+      "rola": "dvere.vchod",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré snímače sú na vchodových dverách?"
+    },
+    {
+      "rola": "dvere.garaz",
+      "domena": ["binary_sensor", "cover"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Podľa čoho sa pozná, že je garáž otvorená?"
+    },
+    {
+      "rola": "odchod.kontrola",
+      "domena": ["binary_sensor", "valve", "cover", "switch"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Čo ďalšie mám pri odchode skontrolovať, či neostalo otvorené alebo netečie?"
+    },
+    {
+      "rola": "pocasie.dazd",
+      "domena": ["binary_sensor", "weather"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Podľa čoho sa pozná, že prší? Dažďový snímač alebo predpoveď počasia."
+    },
+    {
+      "rola": "dom.nehlasit",
+      "domena": ["binary_sensor", "sensor", "cover", "lock", "valve", "switch", "alarm_control_panel"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Čo smie ostať otvorené alebo zapnuté a nechcete o tom počuť?"
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_odchod_prec", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_odchod_niekto_doma", "predvolene": false}
+  ],
+  "pre_ai": ["script.redimo_domov_odchod_odchadzame", "script.redimo_domov_odchod_prisli"]
+}

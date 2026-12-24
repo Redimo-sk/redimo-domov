@@ -1,0 +1,11 @@
+# Redimo Domov: každých 15 minút a krátko po štarte, keď už ide preklad mien.
+[Unit]
+Description=Obnova adries pre ochranu siete domácností každých 15 minút
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

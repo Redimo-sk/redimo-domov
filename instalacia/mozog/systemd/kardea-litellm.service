@@ -1,0 +1,30 @@
+# Redimo Domov: brána modelov domácnosti. Zo siete sa k nej dostane len Home Assistant,
+# stráži to redimo-domov-brana.service; bez nej táto služba vôbec nenabehne.
+# Tajomstvá (kľúče poskytovateľov, hlavný kľúč brány) číta systemd ako root
+# zo súborov trezora; LiteLLM ich dostane už len v prostredí procesu.
+[Unit]
+Description=Brána modelov (LiteLLM) domácnosti
+Wants=trezor-kardea.service
+Requires=redimo-domov-brana.service
+After=trezor-kardea.service redimo-domov-brana.service
+
+[Service]
+User=kardea
+Group=kardea
+EnvironmentFile=/etc/kardea/litellm.env
+EnvironmentFile=-/etc/kardea/mistral.env
+EnvironmentFile=-/etc/kardea/anthropic.env
+EnvironmentFile=-/etc/kardea/openai.env
+ExecStart=/opt/litellm-kardea/bin/litellm --config /opt/kardea/litellm/config.yaml --host 0.0.0.0 --port 4000
+Restart=on-failure
+RestartSec=5
+MemoryMax=1200M
+Environment=HOME=/tmp
+Environment=LITELLM_LOCAL_MODEL_COST_MAP=True
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

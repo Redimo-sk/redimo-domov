@@ -1,0 +1,79 @@
+{
+  "verzia": 1,
+  "id": "vzorova-domacnost",
+  "nazov": "Vzorová domácnosť",
+  "jazyk": "sk",
+  "casove_pasmo": "Europe/Bratislava",
+  "asistentka": {
+    "meno": "Kardea",
+    "budiace_slovo": "hej kardea",
+    "oslovovanie": "vykanie"
+  },
+  "osoby": [
+    {
+      "id": "jana",
+      "meno": "Jana",
+      "oslovenie": "Jana",
+      "rola": "vlastnik",
+      "pritomnost": "device_tracker.vzor_telefon_jana"
+    },
+    {
+      "id": "peter",
+      "meno": "Peter",
+      "oslovenie": "Peter",
+      "rola": "dospely",
+      "pritomnost": "device_tracker.vzor_telefon_peter"
+    },
+    {
+      "id": "ema",
+      "meno": "Ema",
+      "oslovenie": "Ema",
+      "rola": "dieta",
+      "pritomnost": null
+    }
+  ],
+  "moduly": {
+    "hlas": true,
+    "svetla": true,
+    "hudba": true,
+    "budik": true,
+    "rano_vecer": true,
+    "kurenie": true,
+    "portal": true,
+    "pamat": true,
+    "kamery": false,
+    "tv": false,
+    "zavlaha": false,
+    "agenti": true,
+    "kanal": false,
+    "odchod": true,
+    "dohlad": true,
+    "siet": true
+  },
+  "miesta": [
+    {
+      "id": "domov",
+      "nazov": "Domov",
+      "kde": "doma",
+      "opis": null
+    },
+    {
+      "id": "chata",
+      "nazov": "Chata",
+      "kde": "na chate",
+      "opis": "Vymyslená chata pri vode."
+    }
+  ],
+  "citlive": {
+    "zamky": false,
+    "brany": false,
+    "alarm": false,
+    "kamery": false,
+    "ventily": false,
+    "ohrev": false,
+    "teplota": {
+      "najmenej": 7,
+      "najviac": 26
+    }
+  }
+}

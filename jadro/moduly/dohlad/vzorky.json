@@ -1,0 +1,19 @@
+[
+  {"veta": "je všetko v poriadku", "zamer": "RedimoDomovDohladStav"},
+  {"veta": "je doma všetko v poriadku", "zamer": "RedimoDomovDohladStav"},
+  {"veta": "je všetko doma v poriadku", "zamer": "RedimoDomovDohladStav"},
+  {"veta": "a je všetko okej", "zamer": "RedimoDomovDohladStav"},
+  {"veta": "skontroluj dom", "zamer": "RedimoDomovDohladStav"},
+  {"veta": "skontroluj mi celý byt", "zamer": "RedimoDomovDohladStav"},
+  {"veta": "deje sa doma niečo zlé", "zamer": "RedimoDomovDohladStav"},
+  {"veta": "viem o tom", "zamer": "RedimoDomovDohladViem"},
+  {"veta": "už o tom viem", "zamer": "RedimoDomovDohladViem"},
+  {"veta": "áno viem o tom ďakujem", "zamer": "RedimoDomovDohladViem"},
+  {"veta": "beriem na vedomie", "zamer": "RedimoDomovDohladViem"},
+  {"veta": "dobre už to riešim", "zamer": "RedimoDomovDohladViem"},
+  {"veta": "neviem o tom", "zamer": null},
+  {"veta": "vieš o tom", "zamer": null},
+  {"veta": "vypni poplach", "zamer": null},
+  {"veta": "koľko je hodín", "zamer": null},
+  {"veta": "je v spálni teplo", "zamer": null}
+]

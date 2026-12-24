@@ -1,0 +1,26 @@
+[
+ {
+  "subor": "jadro/moduly/rano_vecer/meniny.tpl",
+  "druh": "verejny_zoznam",
+  "sha256": "85fa3ff7ac4e36ffbbebb406e569d9e48fc4b2297f4a51888828e42816035504",
+  "dovod": "Slovenský kalendár menín, obsahuje všetky bežné krstné mená."
+ },
+ {
+  "subor": "NOTICE",
+  "druh": "verejny_zoznam",
+  "sha256": "50ca87874e95d822945bbca16466a31a2f05e761e9111c461cc5111805e12b71",
+  "dovod": "Meno autora v licencii. Platí len pre presné znenie súboru."
+ },
+ {
+  "subor": "ADDITIONAL-TERMS.md",
+  "druh": "verejny_zoznam",
+  "sha256": "9344d9929f485cd475056792bcff39a0493a1e47898e9895d24d9278602896c6",
+  "dovod": "Meno autora v licencii. Platí len pre presné znenie súboru."
+ },
+ {
+  "subor": "TRADEMARKS.md",
+  "druh": "verejny_zoznam",
+  "sha256": "249ae5afff2db53138c2ce3b9395e7dddcf386cdc45f64a769daf9781702087b",
+  "dovod": "Meno autora v licencii. Platí len pre presné znenie súboru."
+ }
+]

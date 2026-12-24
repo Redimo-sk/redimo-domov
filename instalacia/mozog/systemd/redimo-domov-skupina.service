@@ -1,0 +1,56 @@
+# Redimo Domov: domáca skupina (docs/SIET.md). Nasadí ju krok 14-siet a bin/domov skupina, len kým má dom skupinu.
+# Vlastný používateľ bez práv. Do internetu nechodí: zašifrované správy odovzdá cez zásuvku v /run/redimo-skupina službe
+# siete, ktorá ich obsah nevidí. Kód 0 znamená, že dom už skupinu nemá, vtedy ju systemd znova nespustí.
+[Unit]
+Description=Domáca skupina Redimo Domov
+After=mariadb.service trezor-kardea.service
+StartLimitIntervalSec=0
+
+[Service]
+User=redimo-skupina
+Group=redimo-skupina
+# Skupina kardea číta profil domácnosti, redimo-siet smie otvoriť zásuvku.
+SupplementaryGroups=kardea redimo-siet
+ExecStart=/opt/redimo-siet/venv/bin/python -I /opt/redimo-siet/jadro/siet/sluzba_skupiny.py sluzba
+LoadCredential=sietovy:/run/kardea/trezor/siet_sietovy
+LoadCredential=ulozenie:/run/kardea/trezor/skupina_ulozenie
+LoadCredential=ha_token:/run/kardea/trezor/ha_token
+# Keď prístup do Home Assistanta v trezore ešte nie je, služba aj tak sťahuje zálohu a hovorí s ostatnými domami.
+SetCredential=ha_token:nema
+StateDirectory=redimo-skupina
+StateDirectoryMode=0750
+RuntimeDirectory=redimo-skupina
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=60
+WatchdogSec=15min
+# Nikdy nesmie spomaliť hlas ani svetlá. Záloha iného domu má do 64 MB a pri overení je v pamäti dvakrát.
+MemoryMax=256M
+MemorySwapMax=0
+CPUQuota=25%
+TasksMax=64
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/kardea-trezor -/run/kardea -/var/lib/kardea -/var/log/kardea -/var/lib/redimo-siet
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Z domácej siete potrebuje len Home Assistant.
+IPAddressDeny=any
+IPAddressAllow=localhost 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+
+[Install]
+WantedBy=multi-user.target

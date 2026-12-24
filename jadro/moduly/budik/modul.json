@@ -1,0 +1,36 @@
+{
+  "id": "budik",
+  "nazov": "Budík",
+  "popis": "Zobudí vás svetlom a zvukom, aj keď nejde internet.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "budik.reproduktor",
+      "domena": "media_player",
+      "povinna": true,
+      "viac": true,
+      "otazka": "Ktoré reproduktory majú budiť? Prvý je hlavný, napríklad v spálni."
+    },
+    {
+      "rola": "budik.svetlo",
+      "domena": "light",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré svetlo sa má pred budíkom pomaly rozsvietiť?"
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_number.redimo_domov_budik_hlasitost", "predvolene": 40},
+    {"entita": "input_number.redimo_domov_budik_trvanie", "predvolene": 15},
+    {"entita": "input_number.redimo_domov_budik_svitanie", "predvolene": 20},
+    {"entita": "input_boolean.redimo_domov_budik_radio", "predvolene": false},
+    {"entita": "input_text.redimo_domov_budik_stanica", "predvolene": null}
+  ],
+  "pre_ai": [
+    "script.redimo_domov_budik_nastav",
+    "script.redimo_domov_budik_zrus",
+    "script.redimo_domov_budik_zastav",
+    "script.redimo_domov_budik_kedy"
+  ],
+  "zvuky": [{"subor": "budik.wav", "program": "vytvor_melodiu.py"}]
+}

@@ -1,0 +1,11 @@
+# Redimo Domov: nočná kontrola domácnosti. Spúšťa ju časovač. Na strojoch nič nemení.
+# Človeku povie len nový problém, ktorý našla dve noci po sebe. Kód 1 znamená, že niečo našla, nie že zlyhala.
+[Unit]
+Description=Redimo Domov: nočná kontrola domácnosti
+After=pve-guests.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/redimo-domov/bin/domov over --samo
+SuccessExitStatus=1
+TimeoutStartSec=1h

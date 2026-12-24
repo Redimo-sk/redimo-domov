@@ -1,0 +1,197 @@
+{
+"popis": "Spoločné vzorky polí kanála podľa docs/KANAL-PROTOKOL.md 1.1, vymyslené údaje. Každá nesprávna sada má práve jednu chybu, pole je meno poľa na najvyššej úrovni, na ktorom kontrola skončí.",
+"vzorky": [
+{"akcia": "podpora.otazka", "cast": "params",
+ "spravne": [
+  {"verzia": "2027.1.0", "modul": "hlas", "krok": "08-hlas", "kod": "k08.cas_vyprsal", "zavaznost": "obmedzene", "skusane": ["Reštart hlasovej služby."], "zaznam": [{"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}]},
+  {"verzia": "2027.1.0", "modul": "hlas", "krok": null, "kod": null, "zavaznost": "obmedzene", "skusane": [], "zaznam": []}
+ ],
+ "nespravne": [
+  {"pole": "modul", "polia": {"verzia": "2027.1.0", "modul": "Hlas", "krok": "08-hlas", "kod": "k08.cas_vyprsal", "zavaznost": "obmedzene", "skusane": ["Reštart hlasovej služby."], "zaznam": [{"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}]}},
+  {"pole": "verzia", "polia": {"verzia": "2027.13.0", "modul": "hlas", "krok": "08-hlas", "kod": "k08.cas_vyprsal", "zavaznost": "obmedzene", "skusane": ["Reštart hlasovej služby."], "zaznam": [{"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}]}},
+  {"pole": "krok", "polia": {"verzia": "2027.1.0", "modul": "hlas", "kod": "k08.cas_vyprsal", "zavaznost": "obmedzene", "skusane": ["Reštart hlasovej služby."], "zaznam": [{"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}]}},
+  {"pole": "zavaznost", "polia": {"verzia": "2027.1.0", "modul": "hlas", "krok": "08-hlas", "kod": "k08.cas_vyprsal", "zavaznost": "vysoka", "skusane": ["Reštart hlasovej služby."], "zaznam": [{"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}]}},
+  {"pole": "skusane", "polia": {"verzia": "2027.1.0", "modul": "hlas", "krok": "08-hlas", "kod": "k08.cas_vyprsal", "zavaznost": "obmedzene", "skusane": ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"], "zaznam": [{"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}]}},
+  {"pole": "skusane", "polia": {"verzia": "2027.1.0", "modul": "hlas", "krok": "08-hlas", "kod": "k08.cas_vyprsal", "zavaznost": "obmedzene", "skusane": ["x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x"], "zaznam": [{"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}]}},
+  {"pole": "zaznam", "polia": {"verzia": "2027.1.0", "modul": "hlas", "krok": "08-hlas", "kod": "k08.cas_vyprsal", "zavaznost": "obmedzene", "skusane": ["Reštart hlasovej služby."], "zaznam": [{"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal", "text": "x"}]}},
+  {"pole": "zaznam", "polia": {"verzia": "2027.1.0", "modul": "hlas", "krok": "08-hlas", "kod": "k08.cas_vyprsal", "zavaznost": "obmedzene", "skusane": ["Reštart hlasovej služby."], "zaznam": [{"cas": "2027-01-10T08:15:00+00:00", "modul": "hlas", "kod": "k08.cas_vyprsal"}]}},
+  {"pole": "zaznam", "polia": {"verzia": "2027.1.0", "modul": "hlas", "krok": "08-hlas", "kod": "k08.cas_vyprsal", "zavaznost": "obmedzene", "skusane": ["Reštart hlasovej služby."], "zaznam": [{"cas": "2027-02-30T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}]}},
+  {"pole": "zaznam", "polia": {"verzia": "2027.1.0", "modul": "hlas", "krok": "08-hlas", "kod": "k08.cas_vyprsal", "zavaznost": "obmedzene", "skusane": ["Reštart hlasovej služby."], "zaznam": [{"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}, {"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}]}},
+  {"pole": "kod", "polia": {"verzia": "2027.1.0", "modul": "hlas", "krok": "08-hlas", "kod": "K 8", "zavaznost": "obmedzene", "skusane": ["Reštart hlasovej služby."], "zaznam": [{"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}]}},
+  {"pole": "navyse", "polia": {"verzia": "2027.1.0", "modul": "hlas", "krok": "08-hlas", "kod": "k08.cas_vyprsal", "zavaznost": "obmedzene", "skusane": ["Reštart hlasovej služby."], "zaznam": [{"cas": "2027-01-10T08:15:00Z", "modul": "hlas", "kod": "k08.cas_vyprsal"}], "navyse": "x"}}
+ ]},
+{"akcia": "podpora.odpoved", "cast": "result",
+ "spravne": [
+  {"stav": "treba_viac", "navod": "NAVOD-CLOVEK.md", "verzia": "2027.1.1"},
+  {"stav": "vyriesene", "navod": null, "verzia": null}
+ ],
+ "nespravne": [
+  {"pole": "stav", "polia": {"stav": "hotovo", "navod": "NAVOD-CLOVEK.md", "verzia": "2027.1.1"}},
+  {"pole": "navod", "polia": {"stav": "treba_viac", "navod": "../NAVOD.md", "verzia": "2027.1.1"}},
+  {"pole": "navod", "polia": {"stav": "treba_viac", "navod": "navod.md", "verzia": "2027.1.1"}},
+  {"pole": "verzia", "polia": {"stav": "treba_viac", "navod": "NAVOD-CLOVEK.md", "verzia": "vyvoj"}},
+  {"pole": "verzia", "polia": {"stav": "treba_viac", "navod": "NAVOD-CLOVEK.md"}}
+ ]},
+{"akcia": "vydanie.oznam", "cast": "params",
+ "spravne": [
+  {"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["Rýchlejšia odpoveď hlasu."]}
+ ],
+ "nespravne": [
+  {"pole": "odtlacok_supisu", "polia": {"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d", "zmeny": ["Rýchlejšia odpoveď hlasu."]}},
+  {"pole": "odtlacok_supisu", "polia": {"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "A1B2C3D4A1B2C3D4A1B2C3D4A1B2C3D4A1B2C3D4A1B2C3D4A1B2C3D4A1B2C3D4", "zmeny": ["Rýchlejšia odpoveď hlasu."]}},
+  {"pole": "zmeny", "polia": {"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": []}},
+  {"pole": "zmeny", "polia": {"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x"]}},
+  {"pole": "zmeny", "polia": {"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]}},
+  {"pole": "zmeny", "polia": {"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": [""]}},
+  {"pole": "zavaznost", "polia": {"verzia": "2027.2.0", "zavaznost": null, "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["Rýchlejšia odpoveď hlasu."]}},
+  {"pole": "najstarsia", "polia": {"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.01.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["Rýchlejšia odpoveď hlasu."]}}
+ ]},
+{"akcia": "vydanie.vysledok", "cast": "params",
+ "spravne": [
+  {"verzia": "2027.2.0", "z_verzie": "2027.1.0", "vysledok": "vratena", "kod": "kontrola-nepresla", "trvanie_s": 420},
+  {"verzia": "2027.2.0", "z_verzie": "2027.1.0", "vysledok": "nasadena", "kod": null, "trvanie_s": 0}
+ ],
+ "nespravne": [
+  {"pole": "trvanie_s", "polia": {"verzia": "2027.2.0", "z_verzie": "2027.1.0", "vysledok": "vratena", "kod": "kontrola-nepresla", "trvanie_s": true}},
+  {"pole": "trvanie_s", "polia": {"verzia": "2027.2.0", "z_verzie": "2027.1.0", "vysledok": "vratena", "kod": "kontrola-nepresla", "trvanie_s": 86401}},
+  {"pole": "trvanie_s", "polia": {"verzia": "2027.2.0", "z_verzie": "2027.1.0", "vysledok": "vratena", "kod": "kontrola-nepresla", "trvanie_s": -1}},
+  {"pole": "trvanie_s", "polia": {"verzia": "2027.2.0", "z_verzie": "2027.1.0", "vysledok": "vratena", "kod": "kontrola-nepresla", "trvanie_s": "420"}},
+  {"pole": "vysledok", "polia": {"verzia": "2027.2.0", "z_verzie": "2027.1.0", "vysledok": "ok", "kod": "kontrola-nepresla", "trvanie_s": 420}},
+  {"pole": "z_verzie", "polia": {"verzia": "2027.2.0", "z_verzie": null, "vysledok": "vratena", "kod": "kontrola-nepresla", "trvanie_s": 420}},
+  {"pole": "kod", "polia": {"verzia": "2027.2.0", "z_verzie": "2027.1.0", "vysledok": "vratena", "trvanie_s": 420}}
+ ]},
+{"akcia": "stav.technicky", "cast": "params",
+ "spravne": [
+  {"verzia": "2027.1.0", "zostava": "zakladna", "moduly": ["hlas", "svetla"], "kontroly": [{"krok": "02-mozog", "ok": true, "kod": "ok"}], "miestnosti": 5, "zariadenia": 40},
+  {"verzia": "2027.1.0", "zostava": "zakladna", "moduly": [], "kontroly": [], "miestnosti": 0, "zariadenia": 0},
+  {"verzia": "2027.1.0", "zostava": "zakladna", "moduly": ["hlas"], "kontroly": [{"krok": "02-mozog", "ok": true, "kod": null}], "miestnosti": 5, "zariadenia": 40}
+ ],
+ "nespravne": [
+  {"pole": "miestnosti", "polia": {"verzia": "2027.1.0", "zostava": "zakladna", "moduly": ["hlas", "svetla"], "kontroly": [{"krok": "02-mozog", "ok": true, "kod": "ok"}], "miestnosti": 201, "zariadenia": 40}},
+  {"pole": "zariadenia", "polia": {"verzia": "2027.1.0", "zostava": "zakladna", "moduly": ["hlas", "svetla"], "kontroly": [{"krok": "02-mozog", "ok": true, "kod": "ok"}], "miestnosti": 5, "zariadenia": 5001}},
+  {"pole": "miestnosti", "polia": {"verzia": "2027.1.0", "zostava": "zakladna", "moduly": ["hlas", "svetla"], "kontroly": [{"krok": "02-mozog", "ok": true, "kod": "ok"}], "miestnosti": false, "zariadenia": 40}},
+  {"pole": "moduly", "polia": {"verzia": "2027.1.0", "zostava": "zakladna", "moduly": ["hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas", "hlas"], "kontroly": [{"krok": "02-mozog", "ok": true, "kod": "ok"}], "miestnosti": 5, "zariadenia": 40}},
+  {"pole": "moduly", "polia": {"verzia": "2027.1.0", "zostava": "zakladna", "moduly": ["rano_vecer"], "kontroly": [{"krok": "02-mozog", "ok": true, "kod": "ok"}], "miestnosti": 5, "zariadenia": 40}},
+  {"pole": "kontroly", "polia": {"verzia": "2027.1.0", "zostava": "zakladna", "moduly": ["hlas", "svetla"], "kontroly": [{"krok": "02-mozog", "ok": 1, "kod": "ok"}], "miestnosti": 5, "zariadenia": 40}},
+  {"pole": "kontroly", "polia": {"verzia": "2027.1.0", "zostava": "zakladna", "moduly": ["hlas", "svetla"], "kontroly": [{"krok": "02-mozog", "ok": false}], "miestnosti": 5, "zariadenia": 40}},
+  {"pole": "kontroly", "polia": {"verzia": "2027.1.0", "zostava": "zakladna", "moduly": ["hlas", "svetla"], "kontroly": [{"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}, {"krok": "02-mozog", "ok": true, "kod": "ok"}], "miestnosti": 5, "zariadenia": 40}},
+  {"pole": "zostava", "polia": {"verzia": "2027.1.0", "zostava": "", "moduly": ["hlas", "svetla"], "kontroly": [{"krok": "02-mozog", "ok": true, "kod": "ok"}], "miestnosti": 5, "zariadenia": 40}}
+ ]},
+{"akcia": "poznatok.ponuka", "cast": "params",
+ "spravne": [
+  {"nazov": "Tichší hlas v noci", "modul": "hlas", "verzia": "2027.1.0", "druh": "skusenost"},
+  {"nazov": "Tichší hlas v noci", "modul": "hlas", "verzia": "2027.1.0", "druh": "navod"}
+ ],
+ "nespravne": [
+  {"pole": "nazov", "polia": {"nazov": "", "modul": "hlas", "verzia": "2027.1.0", "druh": "skusenost"}},
+  {"pole": "nazov", "polia": {"nazov": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "modul": "hlas", "verzia": "2027.1.0", "druh": "skusenost"}},
+  {"pole": "druh", "polia": {"nazov": "Tichší hlas v noci", "modul": "hlas", "verzia": "2027.1.0", "druh": "rada"}},
+  {"pole": "modul", "polia": {"nazov": "Tichší hlas v noci", "modul": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "verzia": "2027.1.0", "druh": "skusenost"}},
+  {"pole": "verzia", "polia": {"nazov": "Tichší hlas v noci", "modul": "hlas", "verzia": "2027.1", "druh": "skusenost"}}
+ ]},
+{"akcia": "navrh.novy", "cast": "params",
+ "spravne": [
+  {"nazov": "Pripomienka vetrania", "modul": "kurenie", "komu_pomoze": "Domácnostiam s plynovým kúrením."}
+ ],
+ "nespravne": [
+  {"pole": "komu_pomoze", "polia": {"nazov": "Pripomienka vetrania", "modul": "kurenie", "komu_pomoze": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}},
+  {"pole": "komu_pomoze", "polia": {"nazov": "Pripomienka vetrania", "modul": "kurenie"}},
+  {"pole": "nazov", "polia": {"nazov": 5, "modul": "kurenie", "komu_pomoze": "Domácnostiam s plynovým kúrením."}},
+  {"pole": "modul", "polia": {"nazov": "Pripomienka vetrania", "modul": null, "komu_pomoze": "Domácnostiam s plynovým kúrením."}},
+  {"pole": "cislo", "polia": {"nazov": "Pripomienka vetrania", "modul": "kurenie", "komu_pomoze": "Domácnostiam s plynovým kúrením.", "cislo": 1}}
+ ]},
+{"akcia": "balik.ponuka", "cast": "params",
+ "spravne": [
+  {"nazov": "Počítadlo zálievky", "modul": "zavlaha", "verzia": "1.0.3", "pre_verziu": "2027.1.0", "odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "velkost": 20480, "suhlas": "1.0", "uviest_meno": false},
+  {"nazov": "Počítadlo zálievky", "modul": "zavlaha", "verzia": "1.0.3", "pre_verziu": "2027.1.0", "odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "velkost": 2097152, "suhlas": "2", "uviest_meno": true}
+ ],
+ "nespravne": [
+  {"pole": "velkost", "polia": {"nazov": "Počítadlo zálievky", "modul": "zavlaha", "verzia": "1.0.3", "pre_verziu": "2027.1.0", "odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "velkost": 0, "suhlas": "1.0", "uviest_meno": false}},
+  {"pole": "velkost", "polia": {"nazov": "Počítadlo zálievky", "modul": "zavlaha", "verzia": "1.0.3", "pre_verziu": "2027.1.0", "odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "velkost": 2097153, "suhlas": "1.0", "uviest_meno": false}},
+  {"pole": "velkost", "polia": {"nazov": "Počítadlo zálievky", "modul": "zavlaha", "verzia": "1.0.3", "pre_verziu": "2027.1.0", "odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "velkost": true, "suhlas": "1.0", "uviest_meno": false}},
+  {"pole": "uviest_meno", "polia": {"nazov": "Počítadlo zálievky", "modul": "zavlaha", "verzia": "1.0.3", "pre_verziu": "2027.1.0", "odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "velkost": 20480, "suhlas": "1.0", "uviest_meno": "Redimo"}},
+  {"pole": "uviest_meno", "polia": {"nazov": "Počítadlo zálievky", "modul": "zavlaha", "verzia": "1.0.3", "pre_verziu": "2027.1.0", "odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "velkost": 20480, "suhlas": "1.0", "uviest_meno": 1}},
+  {"pole": "verzia", "polia": {"nazov": "Počítadlo zálievky", "modul": "zavlaha", "verzia": "1.0", "pre_verziu": "2027.1.0", "odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "velkost": 20480, "suhlas": "1.0", "uviest_meno": false}},
+  {"pole": "suhlas", "polia": {"nazov": "Počítadlo zálievky", "modul": "zavlaha", "verzia": "1.0.3", "pre_verziu": "2027.1.0", "odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "velkost": 20480, "suhlas": "1.0.0", "uviest_meno": false}},
+  {"pole": "odtlacok", "polia": {"nazov": "Počítadlo zálievky", "modul": "zavlaha", "verzia": "1.0.3", "pre_verziu": "2027.1.0", "odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d40", "velkost": 20480, "suhlas": "1.0", "uviest_meno": false}},
+  {"pole": "pre_verziu", "polia": {"nazov": "Počítadlo zálievky", "modul": "zavlaha", "verzia": "1.0.3", "pre_verziu": "1.0.3", "odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "velkost": 20480, "suhlas": "1.0", "uviest_meno": false}}
+ ]},
+{"akcia": "balik.stav", "cast": "params",
+ "spravne": [
+  {"odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "stav": "zaradeny", "kod": null, "vo_verzii": "2027.3.0"},
+  {"odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "stav": "vrateny", "kod": "testy-chybaju", "vo_verzii": null}
+ ],
+ "nespravne": [
+  {"pole": "stav", "polia": {"odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "stav": "prijaty", "kod": null, "vo_verzii": "2027.3.0"}},
+  {"pole": "kod", "polia": {"odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "stav": "zaradeny", "kod": "", "vo_verzii": "2027.3.0"}},
+  {"pole": "vo_verzii", "polia": {"odtlacok": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "stav": "zaradeny", "kod": null}},
+  {"pole": "odtlacok", "polia": {"odtlacok": null, "stav": "zaradeny", "kod": null, "vo_verzii": "2027.3.0"}}
+ ]},
+{"akcia": "ping", "cast": "params",
+ "spravne": [
+  {}
+ ],
+ "nespravne": [
+  {"pole": "pong", "polia": {"pong": true}},
+  {"pole": "last_seq", "polia": {"last_seq": 1}},
+  {"pole": "text", "polia": {"text": "x"}}
+ ]},
+{"akcia": "ping", "cast": "result",
+ "spravne": [
+  {"pong": true, "last_seq": 41},
+  {"pong": true, "last_seq": 0}
+ ],
+ "nespravne": [
+  {"pole": "pong", "polia": {"pong": false, "last_seq": 41}},
+  {"pole": "pong", "polia": {"pong": 1, "last_seq": 41}},
+  {"pole": "last_seq", "polia": {"pong": true, "last_seq": true}},
+  {"pole": "last_seq", "polia": {"pong": true, "last_seq": -1}},
+  {"pole": "last_seq", "polia": {"pong": true, "last_seq": 9007199254740992}},
+  {"pole": "last_seq", "polia": {"pong": true}},
+  {"pole": "verzia", "polia": {"pong": true, "last_seq": 41, "verzia": "2027.1.0"}}
+ ]}
+],
+"obnova": {
+"popis": "Vzorky k popisu 1.3: čo spraví príjemca so správou, ktorá prišla znova, a čo odosielateľ, keď druhá strana obnovila zálohu. Kľúče sú skúšobné, vznikli len pre tento súbor, ich súkromnú časť nikto nemá a do vydania nepatria. Odpovede peers sú zo skutočného kódu portálu.",
+"domacnost": "dom-bkrtzmwqfh",
+"teraz": "2027-01-12T09:00:00+00:00",
+"skusobne_kluce": {
+ "hlavny": {"kty": "OKP", "crv": "Ed25519", "x": "Xn1bVgpVlaYUXQlR9tDPg9nF72UT6xP0LznbM44P5h0", "kid": "V17QZx9BH49DVgyi4ON0cQmlSGXnS27lAbDCu49C_Og"},
+ "nahradny": {"kty": "OKP", "crv": "Ed25519", "x": "etTQMwWW-eDF3398Y59WxAgR1vbRikmP9uOECvE9uWM", "kid": "bdDh_2RAdxDRGlzxR8eNDLywS_DlNbphOqr67LF6XYw"}
+},
+"uz_prijata": {"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "ts": "2027-01-10T08:15:00+00:00", "from": "redimo-podpora", "agent": null, "to": "side:client", "project": "dom-bkrtzmwqfh", "thread": "33333333-3333-4333-8333-333333333333", "type": "request", "priority": "info", "reply_to": null, "seq": 17, "body": {"subject": "Nová verzia", "action": "vydanie.oznam", "needs_approval": false, "text": null, "params": {"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["Rýchlejšia odpoveď hlasu."]}}, "v": 3, "human": null, "kid": "V17QZx9BH49DVgyi4ON0cQmlSGXnS27lAbDCu49C_Og", "body_sha256": "70168d1876c715f74745a11c7db0afb5e0a203d6c7b4b2b52f14996b150adb6d", "sig": "A8g4T01BStY21/9eDq8elFOZEFGanhCzuHcFoZ7+lOSrWI8V4pMIHoiwzzhm+XdGhR2rzhNJWyFH0LWFwv52Bw=="},
+"prijem": [
+ {"nazov": "známe id s novým ts a podpisom", "zneplatnene": [],
+  "obalka": {"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "ts": "2027-01-12T09:00:00+00:00", "from": "redimo-podpora", "agent": null, "to": "side:client", "project": "dom-bkrtzmwqfh", "thread": "33333333-3333-4333-8333-333333333333", "type": "request", "priority": "info", "reply_to": null, "seq": 17, "body": {"subject": "Nová verzia", "action": "vydanie.oznam", "needs_approval": false, "text": null, "params": {"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["Rýchlejšia odpoveď hlasu."]}}, "v": 3, "human": null, "kid": "V17QZx9BH49DVgyi4ON0cQmlSGXnS27lAbDCu49C_Og", "body_sha256": "70168d1876c715f74745a11c7db0afb5e0a203d6c7b4b2b52f14996b150adb6d", "sig": "HNbvAUPoVbitBsELqzWSNsppYFYb1OHoEl18PCKrYrpmh610x+92gDaprPeC4Wm0D5jQvOhdzKSZs1PEJXXeCQ=="},
+  "vysledok": "zname", "potvrdenie": {"state": "delivered"}},
+ {"nazov": "známe id s iným telom", "zneplatnene": [],
+  "obalka": {"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "ts": "2027-01-12T09:00:00+00:00", "from": "redimo-podpora", "agent": null, "to": "side:client", "project": "dom-bkrtzmwqfh", "thread": "33333333-3333-4333-8333-333333333333", "type": "request", "priority": "info", "reply_to": null, "seq": 17, "body": {"subject": "Nová verzia", "action": "vydanie.oznam", "needs_approval": false, "text": null, "params": {"verzia": "2027.3.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["Rýchlejšia odpoveď hlasu."]}}, "v": 3, "human": null, "kid": "V17QZx9BH49DVgyi4ON0cQmlSGXnS27lAbDCu49C_Og", "body_sha256": "af18a117a6439657d92c8d0465a47166d2ff2358237e59c51059b16a42cb46ea", "sig": "9HnFmqr7+LVoB8rxnd7uVUMiOcPT0PlEcr0arkH4aBaPpsePk0FQmrwygoR9+ywiEV0S7dTYXMEBhdf5m38xDg=="},
+  "vysledok": "replay", "potvrdenie": {"state": "rejected", "reason_code": "replay"}},
+ {"nazov": "nové id s už spracovaným číslom", "zneplatnene": [],
+  "obalka": {"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "ts": "2027-01-12T09:00:00+00:00", "from": "redimo-podpora", "agent": null, "to": "side:client", "project": "dom-bkrtzmwqfh", "thread": "33333333-3333-4333-8333-333333333333", "type": "request", "priority": "info", "reply_to": null, "seq": 17, "body": {"subject": "Nová verzia", "action": "vydanie.oznam", "needs_approval": false, "text": null, "params": {"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["Rýchlejšia odpoveď hlasu."]}}, "v": 3, "human": null, "kid": "V17QZx9BH49DVgyi4ON0cQmlSGXnS27lAbDCu49C_Og", "body_sha256": "70168d1876c715f74745a11c7db0afb5e0a203d6c7b4b2b52f14996b150adb6d", "sig": "dw6vEZLsdcT/bNAcmGm9AH94a/seSXcxie2BaJSn6ToKLYPLRTp19XPVD1rtKSdWMASqBSY3ufBbuSrBycHYAQ=="},
+  "vysledok": "replay", "potvrdenie": {"state": "rejected", "reason_code": "replay"}},
+ {"nazov": "náhradný kľúč", "zneplatnene": [],
+  "obalka": {"id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "ts": "2027-01-12T09:00:00+00:00", "from": "redimo-podpora", "agent": null, "to": "side:client", "project": "dom-bkrtzmwqfh", "thread": "33333333-3333-4333-8333-333333333333", "type": "request", "priority": "info", "reply_to": null, "seq": 18, "body": {"subject": "Nová verzia", "action": "vydanie.oznam", "needs_approval": false, "text": null, "params": {"verzia": "2027.2.1", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["Rýchlejšia odpoveď hlasu."]}}, "v": 3, "human": null, "kid": "bdDh_2RAdxDRGlzxR8eNDLywS_DlNbphOqr67LF6XYw", "body_sha256": "618f8012250bc6e6fabf6a9d74204ee0aa3269d9d41d47a6b21db673b1aff2fb", "sig": "YNL43h6Kz5Yb6pmr4Eg/wO/N/wSEEM/XpLXfNsaYDkgTJCidRjlqm8MmqZwoAvHJ/0/9l//Bm4qSY0or4pRIDQ=="},
+  "vysledok": "nova", "potvrdenie": {"state": "delivered"}},
+ {"nazov": "zneplatnený hlavný kľúč", "zneplatnene": ["hlavny"],
+  "obalka": {"id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "ts": "2027-01-12T09:00:00+00:00", "from": "redimo-podpora", "agent": null, "to": "side:client", "project": "dom-bkrtzmwqfh", "thread": "33333333-3333-4333-8333-333333333333", "type": "request", "priority": "info", "reply_to": null, "seq": 18, "body": {"subject": "Nová verzia", "action": "vydanie.oznam", "needs_approval": false, "text": null, "params": {"verzia": "2027.2.1", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["Rýchlejšia odpoveď hlasu."]}}, "v": 3, "human": null, "kid": "V17QZx9BH49DVgyi4ON0cQmlSGXnS27lAbDCu49C_Og", "body_sha256": "618f8012250bc6e6fabf6a9d74204ee0aa3269d9d41d47a6b21db673b1aff2fb", "sig": "/fQZ2+uqtVNslBPWZpeeQythVH8zgdny7VyCG4Rqc7p0kiiYPzu52xLCOI6j+h32tq9oSU0NKnS4iNia6t8YBw=="},
+  "vysledok": "unknown_key", "potvrdenie": {"state": "rejected", "reason_code": "unknown_key"}},
+ {"nazov": "kid mimo vydania: nepotvrdiť a upozorniť", "zneplatnene": [],
+  "obalka": {"id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "ts": "2027-01-12T09:00:00+00:00", "from": "redimo-podpora", "agent": null, "to": "side:client", "project": "dom-bkrtzmwqfh", "thread": "33333333-3333-4333-8333-333333333333", "type": "request", "priority": "info", "reply_to": null, "seq": 18, "body": {"subject": "Nová verzia", "action": "vydanie.oznam", "needs_approval": false, "text": null, "params": {"verzia": "2027.2.1", "zavaznost": "bezna", "najstarsia": "2027.1.0", "odtlacok_supisu": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4", "zmeny": ["Rýchlejšia odpoveď hlasu."]}}, "v": 3, "human": null, "kid": "72DKHOZUuDZFl_bCOPKlo3eeW8gVYIYRFJJe4JkIlco", "body_sha256": "618f8012250bc6e6fabf6a9d74204ee0aa3269d9d41d47a6b21db673b1aff2fb", "sig": "AfhKBLtyWCRyCJL5cU/cOutZEdQC83Xc7tLHkSWvqPPYAX1Q4HbRn+oYR2GWiMhawonNVE6AyNKy6pnc57ppAA=="},
+  "vysledok": "unknown_key", "potvrdenie": null}
+],
+"peers": [
+ {"nazov": "súhlas chýba alebo je pozastavený", "zneplatnene": [], "citatelna": false, "odpoved": {"peers": [], "revoked": []}},
+ {"nazov": "hlavný active, náhradný pending (nie je vidieť)", "zneplatnene": [], "citatelna": true, "odpoved": {"peers": [{"gateway": "redimo-podpora", "side": "redimo", "kind": "adapter", "keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "V17QZx9BH49DVgyi4ON0cQmlSGXnS27lAbDCu49C_Og", "x": "Xn1bVgpVlaYUXQlR9tDPg9nF72UT6xP0LznbM44P5h0", "status": "active", "accept_until": null, "pinned_by_you": false}]}], "revoked": []}},
+ {"nazov": "hlavný compromised, náhradný ešte pending", "zneplatnene": ["hlavny"], "citatelna": true, "odpoved": {"peers": [], "revoked": [{"kty": "OKP", "crv": "Ed25519", "kid": "V17QZx9BH49DVgyi4ON0cQmlSGXnS27lAbDCu49C_Og", "x": "Xn1bVgpVlaYUXQlR9tDPg9nF72UT6xP0LznbM44P5h0", "status": "compromised", "gateway": "redimo-podpora", "compromised_since": "2027-01-12T08:00:00+00:00", "quarantined_seq": []}]}},
+ {"nazov": "hlavný compromised, náhradný active", "zneplatnene": ["hlavny"], "citatelna": true, "odpoved": {"peers": [{"gateway": "redimo-podpora", "side": "redimo", "kind": "adapter", "keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "bdDh_2RAdxDRGlzxR8eNDLywS_DlNbphOqr67LF6XYw", "x": "etTQMwWW-eDF3398Y59WxAgR1vbRikmP9uOECvE9uWM", "status": "active", "accept_until": null, "pinned_by_you": false}]}], "revoked": [{"kty": "OKP", "crv": "Ed25519", "kid": "V17QZx9BH49DVgyi4ON0cQmlSGXnS27lAbDCu49C_Og", "x": "Xn1bVgpVlaYUXQlR9tDPg9nF72UT6xP0LznbM44P5h0", "status": "compromised", "gateway": "redimo-podpora", "compromised_since": "2027-01-12T08:00:00+00:00", "quarantined_seq": []}]}},
+ {"nazov": "hlavný compromised, náhradný retired", "zneplatnene": ["hlavny", "nahradny"], "citatelna": true, "odpoved": {"peers": [], "revoked": [{"kty": "OKP", "crv": "Ed25519", "kid": "V17QZx9BH49DVgyi4ON0cQmlSGXnS27lAbDCu49C_Og", "x": "Xn1bVgpVlaYUXQlR9tDPg9nF72UT6xP0LznbM44P5h0", "status": "compromised", "gateway": "redimo-podpora", "compromised_since": "2027-01-12T08:00:00+00:00", "quarantined_seq": []}, {"kty": "OKP", "crv": "Ed25519", "kid": "bdDh_2RAdxDRGlzxR8eNDLywS_DlNbphOqr67LF6XYw", "x": "etTQMwWW-eDF3398Y59WxAgR1vbRikmP9uOECvE9uWM", "status": "retired", "gateway": "redimo-podpora"}]}}
+],
+"medzery": {"posledne_spracovane": 16, "prve_za_medzerou": 40, "spracovane_potom": 39, "odpoved": {"from": "redimo-podpora", "after": 16, "before": 40, "gaps": [{"first": 17, "last": 18, "reason": "expired"}, {"first": 19, "last": 39, "reason": "skipped"}]}},
+"po_obnove_druhej_strany": [
+ {"nazov": "všetko je uložené", "ulozene": [1, 2, 3, 4], "nase_seq": 5, "odpoved": {"error": "seq_conflict", "expected_seq": 3}, "poslat_znova": [3, 4], "obsadit_ping": []},
+ {"nazov": "text čísla 3 už nemáme", "ulozene": [1, 2, 4], "nase_seq": 5, "odpoved": {"error": "seq_conflict", "expected_seq": 2}, "poslat_znova": [2, 3, 4], "obsadit_ping": [3]},
+ {"nazov": "čakané číslo je nižšie než najstaršia uložená správa: zastaviť rad", "ulozene": [3, 4], "nase_seq": 5, "odpoved": {"error": "seq_conflict", "expected_seq": 2}, "poslat_znova": [], "obsadit_ping": []}
+]
+}
+}

@@ -1,0 +1,15 @@
+# Redimo Domov: používateľ redimo-siet smie von len na relé, centrálu a preklad mien.
+# Pravidlá zapisuje ochrana_siet.py. Keď sa nedajú načítať, sieť domácností sa nespustí.
+[Unit]
+Description=Ochrana siete domácností
+Wants=network-online.target
+# Služba nftables pri štarte aj zastavení maže všetky tabuľky, naša sa preto načíta vždy až po nej.
+After=network-online.target nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I /opt/redimo-siet/jadro/siet/ochrana_siet.py nastav
+ExecReload=/usr/bin/python3 -I /opt/redimo-siet/jadro/siet/ochrana_siet.py nastav

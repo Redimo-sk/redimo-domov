@@ -1,0 +1,50 @@
+{
+  "poznamka": "Slová a vety pre kardea_brana_pravda.py. Vzory sú regulárne výrazy a porovnávajú sa s textom malými písmenami bez diakritiky. Vety počuje človek.",
+  "slovesa": ["zapla", "vypla", "zhasla", "rozsvietila", "zasvietila", "nastavila", "stlmila", "zosilnila", "stisila", "zvysila", "znizila", "otvorila", "zatvorila", "zavrela", "zamkla", "odomkla", "spustila", "zastavila", "pustila", "stiahla", "vytiahla", "prepla", "zrusila"],
+  "hotovo": [
+    "^(?:(?:ano|dobre|jasne|ok|okej|v poriadku|samozrejme|prosim)[\\s,.!]+)*(?:hotovo|vybavene|spravene|urobene|je to hotove)\\b(?!\\s+(?:bude|by|nie|este))(?!\\s*\\?)",
+    "\\b(?:urobila|spravila) som (?:to|vsetko)\\b",
+    "\\bto som (?:uz |prave )?(?:urobila|spravila)\\b"
+  ],
+  "neplati_vo_vete": ["\\b(?:keby|aby|ked|ak|ci|ze|kym|nez|hoci|by|akoby)\\b"],
+  "davno": ["\\b(?:vcera|predvcerom|predtym|minule|naposledy|vtedy|kedysi|davno|predosle|rano som|vecer som|poobede som|dnes rano|dnes vecer|v noci som)\\b", "\\bpred (?:chvilou|minutou|hodinou|par|\\w+ (?:minutami|hodinami|dnami|tyzdnami))\\b", "\\bo \\w+ (?:rano|vecer) som\\b"],
+  "povel": ["\\b(?:zapn|vypn|zhasn|rozsviet|rozsvi|zasviet|zazn|nastav|stlm|zosiln|stis|zvys|zniz|otvor|zatvor|zavr|zamkn|odomkn|spust|zastav|pust|stiahn|vytiahn|zatiahn|prepn|zrus|zakur|prehraj|urob|sprav)(?:i|ite|it|ut|is|es|ete|te|iet|ies|iete)?\\b"],
+  "suhlas": ["^(?:ano|hej|jasne|dobre|ok|okej|prosim|mozes|mozete|pod|podme|urob|sprav|samozrejme|iste)\\b"],
+  "minulost": ["\\b\\w+(?:la|li) (?:si|ste)\\b", "\\b(?:si|ste) (?:\\w+ ){0,5}?\\w+(?:la|li)\\b"],
+  "otazka": ["^(?:a |ale )?(?:kto|co|kde|kedy|preco|ako|kolko|aky|aka|ake|ktory|ktora|ktore|je(?! (?:mi|nam)\\b)|su|bol|bola|bolo|boli|svieti|svietia|bezi|hra|ide|hori)\\b"],
+  "tvorba": ["\\b(?:napis|napiste|vymysli|vymyslite|preloz|prelozte|recituj|zarecituj|zarecitujte|zopakuj|zopakujte|zaspievaj|zaspievajte)\\b", "\\b(?:povedz|povedzte|porozpravaj|porozpravajte|poznas|poznate)\\b.*\\b(?:basen|basnick|basnic|rozpravk|pribeh|vtip|citat|hadank|riekank)"],
+  "priznanie": ["nepodar", "nereag", "neposluch", "\\bneda(?:lo|ju|ri)?\\b", "\\bnejd", "\\bneslo", "\\bneviem", "\\bnevedela", "nemoz", "nemohla", "nesmiem", "\\bnemam\\b", "nenasla", "nenajd", "nepozna", "neovlad", "nedostupn", "neodpoved", "neprij", "nehlas", "nefung", "zlyha", "\\bchyb", "bohuzial", "\\bzial\\b", "prepac", "lutujem", "neurobila", "nespravila", "nezapla", "nevypla", "nezhasla", "nerozsvietila", "nenastavila", "nezatvorila", "neotvorila", "nezamkla", "neodomkla", "potvrd", "\\bziados", "\\bokrem\\b", "\\baz na\\b", "\\brucne\\b"],
+  "o_stave": ["\\b(?:ne)?(?:sviet|svieti|zhas|zapnut|vypnut|rozsviet|otvoren|zatvoren|zamknut|odomknut|nastaven|spusten|hotov|pripraven|vybaven|bezi|poriadku)"],
+  "zdvorilost": ["\\b(?:na|podla) (?:(?:vas|tvoj)\\w* )?ziados\\w*", "\\bpotvrdzujem\\b"],
+  "vseobecne": ["svet", "lamp", "zasu", "vypi", "role", "zalu", "term", "klim", "kure", "ziar", "hlav", "vent", "zari", "dver", "okno", "okna", "zapn", "vypn", "pros", "pan", "pre", "na", "vo", "do", "za", "pri", "nad", "pod"],
+  "citacie_nastroje": ["^(?:Hass)?(?:Climate|List|Timer)?(?:Get|Status)", "^(?:get|list|search|render|find|read)(?:_|$)", "_(?:get|list|search)(?:_|$)", "^(?:HassNevermind|HassRespond)$"],
+  "druhy_chyb": {
+    "potvrdit": ["potvrdi vzdy clovek"],
+    "nepozna": ["matchfailed", "nostatesmatched", "no_valid_targets", "no entities", "not exposed", "not found"],
+    "nereaguje": ["failed_to_handle", "failed to call", "timeout"]
+  },
+  "vety": {
+    "nepozna": {
+      "vykanie": "Nič som neurobila, také zariadenie nepoznám alebo ho hlasom neovládam. Skúste ho, prosím, nazvať inak.",
+      "tykanie": "Nič som neurobila, také zariadenie nepoznám alebo ho hlasom neovládam. Skús ho, prosím, nazvať inak."
+    },
+    "nereaguje": {
+      "vykanie": "Nepodarilo sa mi to, zariadenie nereaguje. Pozrite sa, prosím, či je zapnuté.",
+      "tykanie": "Nepodarilo sa mi to, zariadenie nereaguje. Pozri sa, prosím, či je zapnuté."
+    },
+    "potvrdit": "Toto sama urobiť nesmiem, musí to potvrdiť človek.",
+    "ine": "Nepodarilo sa mi to urobiť.",
+    "neiste": {
+      "vykanie": "Neviem potvrdiť, či sa to podarilo. Skontrolujte to, prosím.",
+      "tykanie": "Neviem potvrdiť, či sa to podarilo. Skontroluj to, prosím."
+    },
+    "cast": "Nepodarilo sa: {mena}.",
+    "ostatne": "Ostatné sa podarilo.",
+    "cast_vela": "Pri niektorých zariadeniach sa to nepodarilo, je ich {pocet}.",
+    "neurobila": {
+      "vykanie": "Toto som neurobila. Skúste to povedať inak.",
+      "tykanie": "Toto som neurobila. Skús to povedať inak."
+    }
+  },
+  "pokyn_znova": "Nič si neurobila. Použi nástroj alebo povedz pravdu."
+}

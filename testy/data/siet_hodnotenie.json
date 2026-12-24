@@ -1,0 +1,824 @@
+{
+ "popis": "Pevné vzorky výpočtu hodnotenia. Podpisy v zápisoch nie sú platné, výpočet ich neoveruje.",
+ "verzia": 1,
+ "centrala": "uzol-xgfsjgztnv",
+ "den": "2027-05-01",
+ "zapisy": [
+  [
+   {
+    "v": 1,
+    "uzol": "uzol-xjjsjmxfzv",
+    "kid": "ca978112ca1bbdcafac231b39a23dc4da786eff8147",
+    "cislo": 1,
+    "predosly": null,
+    "uzavierka": [
+     1,
+     "bb82030dbc2bcaba32a90bf2e207a84a856fc5f033b77c480836ab6f77f40f19"
+    ],
+    "cas": "2027-01-12T10:00:00Z",
+    "druh": "riesenie",
+    "telo_sha256": "64b4d363b0f0a4697e1fe50dc43ea959dc8ae2035ce702751e20f307e9e82920",
+    "telo_bajtov": 255,
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   {
+    "sol": "DcoGQrHo9XVdN15qWAOvqA",
+    "nazov": "Svitanie",
+    "popis": "Svetlo sa rozjasní pomaly.",
+    "modul": "svetla",
+    "verzia": "1.0.0",
+    "odtlacok": "092d7e98fc737013aa365859e37afffb8b8e602b5888aa116b07bd2c1554a6f9",
+    "velkost": 1024,
+    "licencia": "Apache-2.0",
+    "suhlas": "1.0"
+   }
+  ],
+  [
+   {
+    "v": 1,
+    "uzol": "uzol-xgfsjgztnv",
+    "kid": "3b27a03f00ba60463416ad2677ce7e890afdb9768a5",
+    "cislo": 1,
+    "predosly": null,
+    "uzavierka": [
+     1,
+     "bb82030dbc2bcaba32a90bf2e207a84a856fc5f033b77c480836ab6f77f40f19"
+    ],
+    "cas": "2027-01-12T10:00:00Z",
+    "druh": "rozhodnutie",
+    "telo_sha256": "7eec1175bf644a000736cb5f2b8783778830ee22df8c26f3e8669701a4f2c9ea",
+    "telo_bajtov": 162,
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   {
+    "sol": "zNIlxjMB9lDXAtNSsao1Hw",
+    "vec": "8c14d93a4a99cd9d41da740a59f5b44b586c5061f5da64a1eefa77b6603bb505",
+    "uzol": null,
+    "hlasy": [],
+    "vysledok": "prijate",
+    "dovod": null
+   }
+  ],
+  [
+   {
+    "v": 1,
+    "uzol": "uzol-mkgnnthsfx",
+    "kid": "3e23e8160039594a33894f6564e1b1348bbd7a0088d",
+    "cislo": 1,
+    "predosly": null,
+    "uzavierka": [
+     1,
+     "bb82030dbc2bcaba32a90bf2e207a84a856fc5f033b77c480836ab6f77f40f19"
+    ],
+    "cas": "2027-01-12T10:00:00Z",
+    "druh": "riesenie",
+    "telo_sha256": "b600f5e65bc062ff7cace9a00df106380fcc79e810af28a4d2fe00cb1c9e91a2",
+    "telo_bajtov": 254,
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   {
+    "sol": "aFz0g5imFaIonKpcxT2SEw",
+    "nazov": "Súmrak",
+    "popis": "Svetlo sa rozjasní pomaly.",
+    "modul": "svetla",
+    "verzia": "1.0.0",
+    "odtlacok": "fa420f5fb020ce00c40ef7d9ddb263b9316a6e093a3a0e94e66584906029d852",
+    "velkost": 1024,
+    "licencia": "Apache-2.0",
+    "suhlas": "1.0"
+   }
+  ],
+  [
+   {
+    "v": 1,
+    "uzol": "uzol-xgfsjgztnv",
+    "kid": "3b27a03f00ba60463416ad2677ce7e890afdb9768a5",
+    "cislo": 2,
+    "predosly": "e638fd2243b231d52e772e1be498644c4ccdba6be3f4b43448f2678dc5a51a1b",
+    "uzavierka": [
+     1,
+     "bb82030dbc2bcaba32a90bf2e207a84a856fc5f033b77c480836ab6f77f40f19"
+    ],
+    "cas": "2027-01-12T10:00:00Z",
+    "druh": "rozhodnutie",
+    "telo_sha256": "aeb6139891701d5cde17a8675ce8423218bc0a86ece8124418efc0aa60092639",
+    "telo_bajtov": 176,
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   {
+    "sol": "M3HjofMH-iLD4eEl2SBezA",
+    "vec": "8a5c71075f37875aee85a34f7cf4d9defcb2e5e2c760b1fa88780559c27aedf1",
+    "uzol": null,
+    "hlasy": [],
+    "vysledok": "vratene",
+    "dovod": "nepravdivy_popis"
+   }
+  ],
+  [
+   {
+    "v": 1,
+    "uzol": "uzol-mkgnnthsfx",
+    "kid": "3e23e8160039594a33894f6564e1b1348bbd7a0088d",
+    "cislo": 2,
+    "predosly": "e638fd2243b231d52e772e1be498644c4ccdba6be3f4b43448f2678dc5a51a1b",
+    "uzavierka": [
+     1,
+     "bb82030dbc2bcaba32a90bf2e207a84a856fc5f033b77c480836ab6f77f40f19"
+    ],
+    "cas": "2027-01-12T10:00:00Z",
+    "druh": "hodnotenie",
+    "telo_sha256": "56e402811d4f8f73d95456c5946e8e4f63ce67293aa06e4f3572d0a911f42bef",
+    "telo_bajtov": 144,
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   {
+    "sol": "oEFuGtz6lfcQ9b0IgJy6jA",
+    "odtlacok": "092d7e98fc737013aa365859e37afffb8b8e602b5888aa116b07bd2c1554a6f9",
+    "dni": 30,
+    "znamka": 5,
+    "dovod": "ine"
+   }
+  ],
+  [
+   {
+    "v": 1,
+    "uzol": "uzol-ntnthtmzcp",
+    "kid": "2e7d2c03a9507ae265ecf5b5356885a53393a2029d2",
+    "cislo": 1,
+    "predosly": null,
+    "uzavierka": [
+     1,
+     "bb82030dbc2bcaba32a90bf2e207a84a856fc5f033b77c480836ab6f77f40f19"
+    ],
+    "cas": "2027-01-12T10:00:00Z",
+    "druh": "hodnotenie",
+    "telo_sha256": "4d786dcd1c07989fdd47d8f1c144cdb4c95a15f2f373d37a0c003df0bc4d6f70",
+    "telo_bajtov": 144,
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   {
+    "sol": "mzGqyf9EgUC6UUchHTg6IA",
+    "odtlacok": "092d7e98fc737013aa365859e37afffb8b8e602b5888aa116b07bd2c1554a6f9",
+    "dni": 30,
+    "znamka": 4,
+    "dovod": "ine"
+   }
+  ],
+  [
+   {
+    "v": 1,
+    "uzol": "uzol-ntnthtmzcp",
+    "kid": "2e7d2c03a9507ae265ecf5b5356885a53393a2029d2",
+    "cislo": 2,
+    "predosly": "e638fd2243b231d52e772e1be498644c4ccdba6be3f4b43448f2678dc5a51a1b",
+    "uzavierka": [
+     2,
+     "6ca202c88e549dff68c09bfafbfc60b2fac074debc1e6777e9ba4b6c703ed114"
+    ],
+    "cas": "2027-01-12T10:00:00Z",
+    "druh": "riesenie",
+    "telo_sha256": "a36a2a3d0c7155a4cdc29ecc5d811800a94676137b78690ab153423ea6e7d0db",
+    "telo_bajtov": 261,
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   {
+    "sol": "8x2VI58VXh3GBCaFtmUecQ",
+    "nazov": "Tichý vetrák",
+    "popis": "Svetlo sa rozjasní pomaly.",
+    "modul": "svetla",
+    "verzia": "1.0.0",
+    "odtlacok": "b46be05947f8b00f0af27dd8a0caaab4dca8f0bc61e45e84ef09d501cceb44a0",
+    "velkost": 1024,
+    "licencia": "Apache-2.0",
+    "suhlas": "1.0"
+   }
+  ],
+  [
+   {
+    "v": 1,
+    "uzol": "uzol-xgfsjgztnv",
+    "kid": "3b27a03f00ba60463416ad2677ce7e890afdb9768a5",
+    "cislo": 3,
+    "predosly": "e638fd2243b231d52e772e1be498644c4ccdba6be3f4b43448f2678dc5a51a1b",
+    "uzavierka": [
+     2,
+     "6ca202c88e549dff68c09bfafbfc60b2fac074debc1e6777e9ba4b6c703ed114"
+    ],
+    "cas": "2027-01-12T10:00:00Z",
+    "druh": "rozhodnutie",
+    "telo_sha256": "6e35ee78ce0fd3aee568feff890ef52c704b7919f7876b51a66f89b826eed1ae",
+    "telo_bajtov": 162,
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   {
+    "sol": "FprP1Bm1AVKJ3Ox2WW3z5g",
+    "vec": "2d8532e4ba6edb18148297e6893a34f28be9675abe50c527501ed551119d38af",
+    "uzol": null,
+    "hlasy": [],
+    "vysledok": "prijate",
+    "dovod": null
+   }
+  ],
+  [
+   {
+    "v": 1,
+    "uzol": "uzol-xjjsjmxfzv",
+    "kid": "ca978112ca1bbdcafac231b39a23dc4da786eff8147",
+    "cislo": 2,
+    "predosly": "e638fd2243b231d52e772e1be498644c4ccdba6be3f4b43448f2678dc5a51a1b",
+    "uzavierka": [
+     2,
+     "6ca202c88e549dff68c09bfafbfc60b2fac074debc1e6777e9ba4b6c703ed114"
+    ],
+    "cas": "2027-01-12T10:00:00Z",
+    "druh": "hodnotenie",
+    "telo_sha256": "6aef84bce185631d130357c153698afd16479264224332f5cbb813752d58f8bb",
+    "telo_bajtov": 144,
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   {
+    "sol": "K6_ihj3RvnGiuIUHuAiO9Q",
+    "odtlacok": "b46be05947f8b00f0af27dd8a0caaab4dca8f0bc61e45e84ef09d501cceb44a0",
+    "dni": 30,
+    "znamka": 5,
+    "dovod": "ine"
+   }
+  ],
+  [
+   {
+    "v": 1,
+    "uzol": "uzol-ntnthtmzcp",
+    "kid": "2e7d2c03a9507ae265ecf5b5356885a53393a2029d2",
+    "cislo": 3,
+    "predosly": "e638fd2243b231d52e772e1be498644c4ccdba6be3f4b43448f2678dc5a51a1b",
+    "uzavierka": [
+     2,
+     "6ca202c88e549dff68c09bfafbfc60b2fac074debc1e6777e9ba4b6c703ed114"
+    ],
+    "cas": "2027-01-12T10:00:00Z",
+    "druh": "hodnotenie",
+    "telo_sha256": "c1b1ee762f8282891c3e8d4daa8a5d2e8859c0a729e8cadac8692dd8ea5397c3",
+    "telo_bajtov": 144,
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   {
+    "sol": "98NN6kisD8Fas0jGAHt6WQ",
+    "odtlacok": "092d7e98fc737013aa365859e37afffb8b8e602b5888aa116b07bd2c1554a6f9",
+    "dni": 30,
+    "znamka": 5,
+    "dovod": "ine"
+   }
+  ]
+ ],
+ "uzavierky": {
+  "1": {
+   "sol": "gWSRpwgENxj8RtESaHZS8w",
+   "cislo": 1,
+   "epocha": 0,
+   "den": "2027-01-01",
+   "predosla": null,
+   "vydal": "centrala",
+   "koren": "7e20ce364b90b05b327ac2626a76d78ddca9b3c767335b05fad2d1d6fd9e27c0",
+   "listov": 0,
+   "hodnotenie": "c68391d7c68595928c54a4f484c42f484d63ba58dae9f8220f4cf313892af880",
+   "verzia_hodnotenia": 1,
+   "hlasovania": [],
+   "rada": [],
+   "odchody": [],
+   "podpisy": [
+    {
+     "kid": "ebqPSdubGrkwfQsZxxXdLdzRL353BFVab6FVlYRpq7M",
+     "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    }
+   ]
+  },
+  "2": {
+   "sol": "gWSRpwgENxj8RtESaHZS8w",
+   "cislo": 2,
+   "epocha": 0,
+   "den": "2027-02-01",
+   "predosla": "96dca3a611db50e1f246ed814350f01dde26375b57ba42f0f4abb2e7a6cd4dd9",
+   "vydal": "centrala",
+   "koren": "7e20ce364b90b05b327ac2626a76d78ddca9b3c767335b05fad2d1d6fd9e27c0",
+   "listov": 0,
+   "hodnotenie": "0f9b22bb85329f23fa7cf4e86b6db7a6763b03eee00499678d5d18b29350910e",
+   "verzia_hodnotenia": 1,
+   "hlasovania": [],
+   "rada": [],
+   "odchody": [],
+   "podpisy": [
+    {
+     "kid": "ebqPSdubGrkwfQsZxxXdLdzRL353BFVab6FVlYRpq7M",
+     "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    }
+   ]
+  },
+  "3": {
+   "sol": "gWSRpwgENxj8RtESaHZS8w",
+   "cislo": 3,
+   "epocha": 0,
+   "den": "2027-03-01",
+   "predosla": "e1607e1b899356b532abbad66c495b63df2b845d7c34185cc437fd3d8cf6c305",
+   "vydal": "centrala",
+   "koren": "7e20ce364b90b05b327ac2626a76d78ddca9b3c767335b05fad2d1d6fd9e27c0",
+   "listov": 0,
+   "hodnotenie": "894f41a7267d92704f8fdc9440307549cd877d6774da72016a3a5f5dce648160",
+   "verzia_hodnotenia": 1,
+   "hlasovania": [],
+   "rada": [],
+   "odchody": [],
+   "podpisy": [
+    {
+     "kid": "ebqPSdubGrkwfQsZxxXdLdzRL353BFVab6FVlYRpq7M",
+     "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    }
+   ]
+  },
+  "4": {
+   "sol": "gWSRpwgENxj8RtESaHZS8w",
+   "cislo": 4,
+   "epocha": 0,
+   "den": "2027-04-01",
+   "predosla": "251295bb572a2562221f93db6ba3dda3d8992498df0b8be8bcb3885b48f85e72",
+   "vydal": "centrala",
+   "koren": "7e20ce364b90b05b327ac2626a76d78ddca9b3c767335b05fad2d1d6fd9e27c0",
+   "listov": 0,
+   "hodnotenie": "0ff1efda23541507dc1492a2ca4a1bbffa71d4cebd7b88ac09cba92a5affcf65",
+   "verzia_hodnotenia": 1,
+   "hlasovania": [],
+   "rada": [],
+   "odchody": [],
+   "podpisy": [
+    {
+     "kid": "ebqPSdubGrkwfQsZxxXdLdzRL353BFVab6FVlYRpq7M",
+     "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    }
+   ]
+  }
+ },
+ "preukazy": {
+  "uzol-xjjsjmxfzv": [
+   {
+    "hlas": true,
+    "seria": 1,
+    "od_uzavierky": 1
+   }
+  ],
+  "uzol-mkgnnthsfx": [
+   {
+    "hlas": true,
+    "seria": 1,
+    "od_uzavierky": 1
+   }
+  ],
+  "uzol-ntnthtmzcp": [
+   {
+    "hlas": true,
+    "seria": 1,
+    "od_uzavierky": 1
+   }
+  ]
+ },
+ "predosla": {
+  "v": 1,
+  "den": "2027-04-01",
+  "uzly": {
+   "uzol-mkgnnthsfx": {
+    "mesiac": 3,
+    "po": 2,
+    "cinne": [
+     [
+      0,
+      "0743da6abda2489bf33d2faf27c4cb0905b55db31e3cdec896d3d930e27bcfd6"
+     ]
+    ],
+    "tiche": [
+     [
+      1,
+      "e1607e1b899356b532abbad66c495b63df2b845d7c34185cc437fd3d8cf6c305"
+     ],
+     [
+      2,
+      "251295bb572a2562221f93db6ba3dda3d8992498df0b8be8bcb3885b48f85e72"
+     ]
+    ],
+    "od": "2027-01-01",
+    "uroven": "novy",
+    "vaha": 104,
+    "hodnotenie": 12,
+    "zlozky": [
+     100,
+     400,
+     0,
+     27
+    ]
+   },
+   "uzol-ntnthtmzcp": {
+    "mesiac": 3,
+    "po": 3,
+    "cinne": [
+     [
+      0,
+      "665c41c5e508437b6f9dccd8f8b7087c3de4a1114cc5cb099175c62e364e354a"
+     ],
+     [
+      1,
+      "2d8532e4ba6edb18148297e6893a34f28be9675abe50c527501ed551119d38af"
+     ]
+    ],
+    "tiche": [
+     [
+      2,
+      "251295bb572a2562221f93db6ba3dda3d8992498df0b8be8bcb3885b48f85e72"
+     ]
+    ],
+    "od": "2027-01-01",
+    "uroven": "novy",
+    "vaha": 141,
+    "hodnotenie": 103,
+    "zlozky": [
+     525,
+     600,
+     8,
+     69
+    ]
+   },
+   "uzol-rnpwwbqqvb": {
+    "mesiac": 3,
+    "po": 2,
+    "cinne": [
+     [
+      0,
+      "8ddd63794e0a1e4b1e5c70a9d96b8ce54fb207d2dadedc0ffc43112ac4ca2735"
+     ],
+     [
+      1,
+      "69d4c3d4af14da465e1bfe670ae944f0b12db40d4b67be89af22de0410335e26"
+     ]
+    ],
+    "tiche": [
+     [
+      2,
+      "251295bb572a2562221f93db6ba3dda3d8992498df0b8be8bcb3885b48f85e72"
+     ]
+    ],
+    "od": "2027-01-01",
+    "uroven": "novy",
+    "vaha": 118,
+    "hodnotenie": 47,
+    "zlozky": [
+     300,
+     500,
+     0,
+     41
+    ]
+   },
+   "uzol-xjjsjmxfzv": {
+    "mesiac": 3,
+    "po": 2,
+    "cinne": [
+     [
+      0,
+      "8c14d93a4a99cd9d41da740a59f5b44b586c5061f5da64a1eefa77b6603bb505"
+     ],
+     [
+      1,
+      "8da089df5e4d9712cfccd65127b800506a37baba69f6de560881d7400cd06eca"
+     ]
+    ],
+    "tiche": [
+     [
+      2,
+      "251295bb572a2562221f93db6ba3dda3d8992498df0b8be8bcb3885b48f85e72"
+     ]
+    ],
+    "od": "2027-01-01",
+    "uroven": "novy",
+    "vaha": 142,
+    "hodnotenie": 106,
+    "zlozky": [
+     525,
+     600,
+     19,
+     69
+    ]
+   }
+  },
+  "sucty": {},
+  "hodnotenia": {
+   "092d7e98fc737013aa365859e37afffb8b8e602b5888aa116b07bd2c1554a6f9": {
+    "0743da6abda2489bf33d2faf27c4cb0905b55db31e3cdec896d3d930e27bcfd6": [
+     104,
+     5,
+     1
+    ],
+    "73e0a2d1857ed80806f5967a16f7e67fc950dde6ae62a6385eb425c9bbc3b82d": [
+     70,
+     5,
+     1
+    ],
+    "8ddd63794e0a1e4b1e5c70a9d96b8ce54fb207d2dadedc0ffc43112ac4ca2735": [
+     118,
+     1,
+     1
+    ]
+   },
+   "b46be05947f8b00f0af27dd8a0caaab4dca8f0bc61e45e84ef09d501cceb44a0": {
+    "8da089df5e4d9712cfccd65127b800506a37baba69f6de560881d7400cd06eca": [
+     71,
+     5,
+     1
+    ]
+   }
+  }
+ },
+ "tabulka": {
+  "v": 1,
+  "den": "2027-05-01",
+  "uzly": {
+   "uzol-mkgnnthsfx": {
+    "mesiac": 4,
+    "po": 2,
+    "cinne": [
+     [
+      0,
+      "0743da6abda2489bf33d2faf27c4cb0905b55db31e3cdec896d3d930e27bcfd6"
+     ]
+    ],
+    "tiche": [
+     [
+      1,
+      "e1607e1b899356b532abbad66c495b63df2b845d7c34185cc437fd3d8cf6c305"
+     ],
+     [
+      2,
+      "251295bb572a2562221f93db6ba3dda3d8992498df0b8be8bcb3885b48f85e72"
+     ],
+     [
+      3,
+      "f2302ec2ef3a6094be48ea90b737f6dc4d705be97a821113a6bfe37769ba1c31"
+     ]
+    ],
+    "od": "2027-01-01",
+    "uroven": "novy",
+    "vaha": 104,
+    "hodnotenie": 12,
+    "zlozky": [
+     100,
+     400,
+     0,
+     41
+    ]
+   },
+   "uzol-ntnthtmzcp": {
+    "mesiac": 4,
+    "po": 3,
+    "cinne": [
+     [
+      0,
+      "665c41c5e508437b6f9dccd8f8b7087c3de4a1114cc5cb099175c62e364e354a"
+     ],
+     [
+      1,
+      "2d8532e4ba6edb18148297e6893a34f28be9675abe50c527501ed551119d38af"
+     ]
+    ],
+    "tiche": [
+     [
+      2,
+      "251295bb572a2562221f93db6ba3dda3d8992498df0b8be8bcb3885b48f85e72"
+     ],
+     [
+      3,
+      "f2302ec2ef3a6094be48ea90b737f6dc4d705be97a821113a6bfe37769ba1c31"
+     ]
+    ],
+    "od": "2027-01-01",
+    "uroven": "novy",
+    "vaha": 142,
+    "hodnotenie": 105,
+    "zlozky": [
+     525,
+     600,
+     8,
+     83
+    ]
+   },
+   "uzol-xjjsjmxfzv": {
+    "mesiac": 4,
+    "po": 2,
+    "cinne": [
+     [
+      0,
+      "8c14d93a4a99cd9d41da740a59f5b44b586c5061f5da64a1eefa77b6603bb505"
+     ],
+     [
+      1,
+      "8da089df5e4d9712cfccd65127b800506a37baba69f6de560881d7400cd06eca"
+     ]
+    ],
+    "tiche": [
+     [
+      2,
+      "251295bb572a2562221f93db6ba3dda3d8992498df0b8be8bcb3885b48f85e72"
+     ],
+     [
+      3,
+      "f2302ec2ef3a6094be48ea90b737f6dc4d705be97a821113a6bfe37769ba1c31"
+     ]
+    ],
+    "od": "2027-01-01",
+    "uroven": "novy",
+    "vaha": 142,
+    "hodnotenie": 107,
+    "zlozky": [
+     525,
+     600,
+     18,
+     83
+    ]
+   }
+  },
+  "sucty": {
+   "092d7e98fc737013aa365859e37afffb8b8e602b5888aa116b07bd2c1554a6f9": [
+    0,
+    0,
+    118,
+    0
+   ]
+  },
+  "hodnotenia": {
+   "092d7e98fc737013aa365859e37afffb8b8e602b5888aa116b07bd2c1554a6f9": {
+    "0743da6abda2489bf33d2faf27c4cb0905b55db31e3cdec896d3d930e27bcfd6": [
+     104,
+     5,
+     1
+    ],
+    "73e0a2d1857ed80806f5967a16f7e67fc950dde6ae62a6385eb425c9bbc3b82d": [
+     70,
+     5,
+     1
+    ]
+   },
+   "b46be05947f8b00f0af27dd8a0caaab4dca8f0bc61e45e84ef09d501cceb44a0": {
+    "8da089df5e4d9712cfccd65127b800506a37baba69f6de560881d7400cd06eca": [
+     71,
+     5,
+     1
+    ]
+   }
+  }
+ },
+ "odtlacok": "cfbff5b95f81dd89fba4a3d2535b81d65795d6cfbaff020376dce7e8a986b7a7",
+ "body": {
+  "uzol-mkgnnthsfx": [
+   [
+    "D",
+    -400,
+    "69b9b7bb099c2d2eb6f855dbd37285ce23176215cce2b8300aa2b63654d8f092",
+    "nepravdivy_popis"
+   ],
+   [
+    "S",
+    -100,
+    "69b9b7bb099c2d2eb6f855dbd37285ce23176215cce2b8300aa2b63654d8f092",
+    "riesenie_vratene"
+   ],
+   [
+    "V",
+    13,
+    "e1607e1b899356b532abbad66c495b63df2b845d7c34185cc437fd3d8cf6c305",
+    "tichy_mesiac"
+   ],
+   [
+    "V",
+    14,
+    "251295bb572a2562221f93db6ba3dda3d8992498df0b8be8bcb3885b48f85e72",
+    "tichy_mesiac"
+   ],
+   [
+    "V",
+    14,
+    "f2302ec2ef3a6094be48ea90b737f6dc4d705be97a821113a6bfe37769ba1c31",
+    "tichy_mesiac"
+   ]
+  ],
+  "uzol-ntnthtmzcp": [
+   [
+    "D",
+    25,
+    "f74ecd7ab1b44322319096e1084693c721e5cb1131efb6920286dcc62f107da1",
+    "prijaty"
+   ],
+   [
+    "S",
+    100,
+    "f74ecd7ab1b44322319096e1084693c721e5cb1131efb6920286dcc62f107da1",
+    "riesenie_prijate"
+   ],
+   [
+    "P",
+    8,
+    "2d8532e4ba6edb18148297e6893a34f28be9675abe50c527501ed551119d38af",
+    "pouzivane"
+   ],
+   [
+    "V",
+    27,
+    "665c41c5e508437b6f9dccd8f8b7087c3de4a1114cc5cb099175c62e364e354a",
+    "cinny_mesiac"
+   ],
+   [
+    "V",
+    28,
+    "2d8532e4ba6edb18148297e6893a34f28be9675abe50c527501ed551119d38af",
+    "cinny_mesiac"
+   ],
+   [
+    "V",
+    14,
+    "251295bb572a2562221f93db6ba3dda3d8992498df0b8be8bcb3885b48f85e72",
+    "tichy_mesiac"
+   ],
+   [
+    "V",
+    14,
+    "f2302ec2ef3a6094be48ea90b737f6dc4d705be97a821113a6bfe37769ba1c31",
+    "tichy_mesiac"
+   ]
+  ],
+  "uzol-xjjsjmxfzv": [
+   [
+    "D",
+    25,
+    "4b95aea0827674a4c4a43cdbc20dc848c8a52668d8e1ddecd5d4e8bc996a2961",
+    "prijaty"
+   ],
+   [
+    "S",
+    100,
+    "4b95aea0827674a4c4a43cdbc20dc848c8a52668d8e1ddecd5d4e8bc996a2961",
+    "riesenie_prijate"
+   ],
+   [
+    "P",
+    18,
+    "8c14d93a4a99cd9d41da740a59f5b44b586c5061f5da64a1eefa77b6603bb505",
+    "pouzivane"
+   ],
+   [
+    "V",
+    27,
+    "8c14d93a4a99cd9d41da740a59f5b44b586c5061f5da64a1eefa77b6603bb505",
+    "cinny_mesiac"
+   ],
+   [
+    "V",
+    28,
+    "8da089df5e4d9712cfccd65127b800506a37baba69f6de560881d7400cd06eca",
+    "cinny_mesiac"
+   ],
+   [
+    "V",
+    14,
+    "251295bb572a2562221f93db6ba3dda3d8992498df0b8be8bcb3885b48f85e72",
+    "tichy_mesiac"
+   ],
+   [
+    "V",
+    14,
+    "f2302ec2ef3a6094be48ea90b737f6dc4d705be97a821113a6bfe37769ba1c31",
+    "tichy_mesiac"
+   ]
+  ]
+ },
+ "log100": {
+  "0": 0,
+  "100": 13,
+  "500": 58,
+  "1000": 100,
+  "2718": 189,
+  "10000": 345,
+  "165000": 737
+ },
+ "body_riesenia": [
+  [
+   2000,
+   8000,
+   0,
+   158
+  ],
+  [
+   2500,
+   7000,
+   7,
+   96
+  ],
+  [
+   90000,
+   300000,
+   41,
+   111
+  ]
+ ]
+}

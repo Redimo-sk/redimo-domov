@@ -1,0 +1,52 @@
+[
+  {
+    "id": "obyvacka",
+    "nazov": "Obývačka",
+    "kde": "v obývačke",
+    "kam": "do obývačky",
+    "oblast_ha": "vzor_obyvacka",
+    "satelit": "assist_satellite.vzor_obyvacka",
+    "reproduktor": "media_player.vzor_reproduktor_obyvacka",
+    "hlasenia": true
+  },
+  {
+    "id": "kuchyna",
+    "nazov": "Kuchyňa",
+    "kde": "v kuchyni",
+    "kam": "do kuchyne",
+    "oblast_ha": "vzor_kuchyna",
+    "satelit": "assist_satellite.vzor_kuchyna",
+    "reproduktor": "media_player.vzor_reproduktor_kuchyna",
+    "hlasenia": true
+  },
+  {
+    "id": "spalna",
+    "nazov": "Spálňa",
+    "kde": "v spálni",
+    "kam": "do spálne",
+    "oblast_ha": "vzor_spalna",
+    "satelit": null,
+    "reproduktor": null,
+    "hlasenia": false
+  },
+  {
+    "id": "detska",
+    "nazov": "Detská izba",
+    "kde": "v detskej izbe",
+    "kam": "do detskej izby",
+    "oblast_ha": "vzor_detska",
+    "satelit": "assist_satellite.vzor_detska",
+    "reproduktor": "media_player.vzor_reproduktor_detska",
+    "hlasenia": true
+  },
+  {
+    "id": "kupelna",
+    "nazov": "Kúpeľňa",
+    "kde": "v kúpeľni",
+    "kam": "do kúpeľne",
+    "oblast_ha": "vzor_kupelna",
+    "satelit": null,
+    "reproduktor": null,
+    "hlasenia": false
+  }
+]

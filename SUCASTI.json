@@ -1,0 +1,31 @@
+{
+  "overene": "2026-12-23",
+  "poznamka": "Licencie boli čítané pri zdroji. Právne posúdenie šírenia ešte neprebehlo.",
+  "sucasti": [
+    {"nazov": "Home Assistant Core, OS a doplnky", "licencia": "Apache-2.0", "zdroj": "https://github.com/home-assistant", "sposob": "sťahuje sa od výrobcu"},
+    {"nazov": "Proxmox VE", "licencia": "AGPL-3.0", "zdroj": "https://www.proxmox.com", "sposob": "inštaluje používateľ", "overit": true},
+    {"nazov": "Debian", "licencia": "rôzne slobodné licencie", "zdroj": "https://www.debian.org", "sposob": "sťahuje sa od výrobcu"},
+    {"nazov": "MariaDB", "licencia": "GPL-2.0", "zdroj": "https://mariadb.org", "sposob": "balík Debianu", "overit": true},
+    {"nazov": "Qdrant", "licencia": "Apache-2.0", "zdroj": "https://github.com/qdrant/qdrant", "sposob": "sťahuje sa od výrobcu"},
+    {"nazov": "LiteLLM", "licencia": "MIT", "zdroj": "https://github.com/BerriAI/litellm", "sposob": "balík Pythonu", "pozor": "Priečinok enterprise a balík litellm-enterprise majú osobitnú licenciu. Neinštalujú sa."},
+    {"nazov": "iroh a iroh-relay", "licencia": "Apache-2.0 alebo MIT", "zdroj": "https://github.com/n0-computer/iroh", "sposob": "balík Pythonu, modul siet", "verzia": "iroh 2.0.0 (instalacia/mozog/iroh.lock), iroh-relay 1.7.0", "odtlacok_rele": "5465f4ec019f1d6feb0dcf5d0f311d9ed4660034f834d6c1f36a0f9974109149", "pozor": "iroh-relay patrí na prepojovací server, do domácnosti sa neinštaluje."},
+    {"nazov": "Liquidsoap", "licencia": "GPL-2.0", "zdroj": "https://github.com/savonet/liquidsoap", "sposob": "balík Debianu"},
+    {"nazov": "Icecast", "licencia": "GPL-2.0", "zdroj": "https://icecast.org", "sposob": "balík Debianu", "overit": true},
+    {"nazov": "FFmpeg", "licencia": "LGPL-2.1 alebo GPL-2.0 podľa zostavenia", "zdroj": "https://ffmpeg.org", "sposob": "balík Debianu", "overit": true},
+    {"nazov": "Piper", "licencia": "GPL-3.0", "zdroj": "https://github.com/OHF-Voice/piper1-gpl", "sposob": "doplnok Home Assistanta"},
+    {"nazov": "Slovenský hlas Piper lili", "licencia": "údaje CC0", "zdroj": "https://huggingface.co/rhasspy/piper-voices", "sposob": "doplnok Home Assistanta", "overit": true},
+    {"nazov": "faster-whisper", "licencia": "MIT", "zdroj": "https://github.com/SYSTRAN/faster-whisper", "sposob": "doplnok Home Assistanta"},
+    {"nazov": "Fluid Speech Pro (FluidVoice), odvodený od NVIDIA Parakeet TDT 0.6b v3", "licencia": "CC-BY-4.0", "zdroj": "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx", "sposob": "model miestneho prepisu, sťahuje ho doplnok Whisper", "pozor": "Licencia žiada uviesť autora."},
+    {"nazov": "sherpa-onnx", "licencia": "Apache-2.0", "zdroj": "https://github.com/k2-fsa/sherpa-onnx", "sposob": "doplnok Home Assistanta, spúšťa model prepisu"},
+    {"nazov": "openWakeWord", "licencia": "Apache-2.0", "zdroj": "https://github.com/dscripka/openWakeWord", "sposob": "doplnok Home Assistanta", "overit": true, "pozor": "Hotové modely budiacich slov majú licenciu CC BY-NC-SA, len na nekomerčné použitie. Do produktu nejdú."},
+    {"nazov": "microWakeWord", "licencia": "Apache-2.0", "zdroj": "https://github.com/kahrendt/microWakeWord", "sposob": "budiace slovo v hlasovej jednotke"},
+    {"nazov": "ESPHome a firmvér Voice Preview Edition", "licencia": "MIT a GPL-3.0", "zdroj": "https://github.com/esphome/esphome", "sposob": "sťahuje sa od výrobcu"},
+    {"nazov": "Music Assistant", "licencia": "Apache-2.0", "zdroj": "https://github.com/music-assistant/server", "sposob": "doplnok Home Assistanta, modul hudba"},
+    {"nazov": "Frigate", "licencia": "MIT", "zdroj": "https://github.com/blakeblackshear/frigate", "sposob": "doplnok Home Assistanta, modul kamery"},
+    {"nazov": "go2rtc", "licencia": "MIT", "zdroj": "https://github.com/AlexxIT/go2rtc", "sposob": "sťahuje sa od výrobcu, modul kamery"},
+    {"nazov": "Instrument Sans", "licencia": "OFL-1.1", "zdroj": "https://github.com/Instrument/instrument-sans", "sposob": "písmo portálu, do repozitára príde s portálom"},
+    {"nazov": "Codex CLI", "licencia": "Apache-2.0", "zdroj": "https://github.com/openai/codex", "sposob": "inštaluje sa od výrobcu, účet domácnosti"},
+    {"nazov": "Mistral Vibe", "licencia": "Apache-2.0", "zdroj": "https://github.com/mistralai/mistral-vibe", "sposob": "inštaluje sa od výrobcu, účet domácnosti"},
+    {"nazov": "Claude Code", "licencia": "podmienky Anthropic", "zdroj": "https://code.claude.com", "sposob": "inštaluje sa od výrobcu bez zmeny, prihlási sa domácnosť vlastným účtom alebo kľúčom"}
+  ]
+}

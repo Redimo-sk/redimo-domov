@@ -1,0 +1,9 @@
+{
+  "termostat.hlavny": "climate.vzor_termostat_hlavny",
+  "svetla.obyvacka": "light.vzor_svetla_obyvacka",
+  "budik.reproduktor": "media_player.vzor_reproduktor_spalna",
+  "dvere.vchod": [
+    "binary_sensor.vzor_dvere_vchod",
+    "binary_sensor.vzor_dvere_chodba"
+  ]
+}

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Redimo Domov - mozog: spúšťač trezora domácnosti (len root).
+exec /usr/bin/python3 -I /opt/kardea/bin/kardea_trezor_domov.py "$@"

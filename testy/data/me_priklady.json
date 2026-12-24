@@ -1,0 +1,220 @@
+{
+ "popis": "Odpovede zo skutočného kódu Redimo ID s vymyslenou domácnosťou. request_id a token_expires_at sú nahradené pevnou hodnotou.",
+ "odpovede": [
+  {
+   "nazov": "aktívny súhlas, kanál zapnutý",
+   "http": 200,
+   "odpoved": {
+    "agents": [
+     {
+      "display_name": "dom-bkrtzmwqfh-agent",
+      "id": "dom-bkrtzmwqfh-agent",
+      "provider": "anthropic",
+      "status": "active"
+     }
+    ],
+    "gateway": "dom-bkrtzmwqfh",
+    "organization": "dom-bkrtzmwqfh",
+    "projects": [
+     {
+      "channel_open": true,
+      "grants": [
+       {
+        "agent": "dom-bkrtzmwqfh-agent",
+        "max_messages_per_hour": 30,
+        "role": "member",
+        "status": "active"
+       }
+      ],
+      "project": "dom-bkrtzmwqfh"
+     }
+    ],
+    "side": "client",
+    "token_expires_at": 1799744400
+   }
+  },
+  {
+   "nazov": "aktívny súhlas domácnosti, súhlas pre podporu pozastavený",
+   "http": 200,
+   "odpoved": {
+    "agents": [
+     {
+      "display_name": "dom-bkrtzmwqfh-agent",
+      "id": "dom-bkrtzmwqfh-agent",
+      "provider": "anthropic",
+      "status": "active"
+     }
+    ],
+    "gateway": "dom-bkrtzmwqfh",
+    "organization": "dom-bkrtzmwqfh",
+    "projects": [
+     {
+      "channel_open": true,
+      "grants": [
+       {
+        "agent": "dom-bkrtzmwqfh-agent",
+        "max_messages_per_hour": 30,
+        "role": "member",
+        "status": "active"
+       }
+      ],
+      "project": "dom-bkrtzmwqfh"
+     }
+    ],
+    "side": "client",
+    "token_expires_at": 1799744400
+   }
+  },
+  {
+   "nazov": "aktívny súhlas, kanál vypnutý",
+   "http": 200,
+   "odpoved": {
+    "agents": [
+     {
+      "display_name": "dom-bkrtzmwqfh-agent",
+      "id": "dom-bkrtzmwqfh-agent",
+      "provider": "anthropic",
+      "status": "active"
+     }
+    ],
+    "gateway": "dom-bkrtzmwqfh",
+    "organization": "dom-bkrtzmwqfh",
+    "projects": [
+     {
+      "channel_open": false,
+      "grants": [
+       {
+        "agent": "dom-bkrtzmwqfh-agent",
+        "max_messages_per_hour": 30,
+        "role": "member",
+        "status": "active"
+       }
+      ],
+      "project": "dom-bkrtzmwqfh"
+     }
+    ],
+    "side": "client",
+    "token_expires_at": 1799744400
+   }
+  },
+  {
+   "nazov": "POST /messages pri vypnutom kanáli",
+   "http": 403,
+   "odpoved": {
+    "error": "channel_paused",
+    "message": "The channel is not open.",
+    "request_id": "00000000000000000000000000000000"
+   }
+  },
+  {
+   "nazov": "POST /projects/{kód}/threads pri vypnutom kanáli",
+   "http": 403,
+   "odpoved": {
+    "error": "channel_paused",
+    "message": "The request was refused.",
+    "request_id": "00000000000000000000000000000000"
+   }
+  },
+  {
+   "nazov": "súhlas domácnosti pozastavený",
+   "http": 200,
+   "odpoved": {
+    "agents": [
+     {
+      "display_name": "dom-bkrtzmwqfh-agent",
+      "id": "dom-bkrtzmwqfh-agent",
+      "provider": "anthropic",
+      "status": "active"
+     }
+    ],
+    "gateway": "dom-bkrtzmwqfh",
+    "organization": "dom-bkrtzmwqfh",
+    "projects": [
+     {
+      "channel_open": true,
+      "grants": [
+       {
+        "agent": "dom-bkrtzmwqfh-agent",
+        "max_messages_per_hour": 30,
+        "role": "member",
+        "status": "suspended"
+       }
+      ],
+      "project": "dom-bkrtzmwqfh"
+     }
+    ],
+    "side": "client",
+    "token_expires_at": 1799744400
+   }
+  },
+  {
+   "nazov": "POST /messages pri pozastavenom súhlase",
+   "http": 403,
+   "odpoved": {
+    "error": "role_forbidden",
+    "message": "The agent has no active grant or its role may not send.",
+    "request_id": "00000000000000000000000000000000"
+   }
+  },
+  {
+   "nazov": "súhlas domácnosti odvolaný alebo nenavrhnutý",
+   "http": 200,
+   "odpoved": {
+    "agents": [
+     {
+      "display_name": "dom-bkrtzmwqfh-agent",
+      "id": "dom-bkrtzmwqfh-agent",
+      "provider": "anthropic",
+      "status": "active"
+     }
+    ],
+    "gateway": "dom-bkrtzmwqfh",
+    "organization": "dom-bkrtzmwqfh",
+    "projects": [],
+    "side": "client",
+    "token_expires_at": 1799744400
+   }
+  },
+  {
+   "nazov": "GET /me pri pozastavenej bráne",
+   "http": 403,
+   "odpoved": {
+    "error": "gateway_inactive",
+    "message": "The gateway is not active.",
+    "request_id": "00000000000000000000000000000000"
+   }
+  },
+  {
+   "nazov": "súhlas čaká na potvrdenie",
+   "http": 200,
+   "odpoved": {
+    "agents": [
+     {
+      "display_name": "dom-bkrtzmwqfh-agent",
+      "id": "dom-bkrtzmwqfh-agent",
+      "provider": "anthropic",
+      "status": "active"
+     }
+    ],
+    "gateway": "dom-bkrtzmwqfh",
+    "organization": "dom-bkrtzmwqfh",
+    "projects": [
+     {
+      "channel_open": false,
+      "grants": [
+       {
+        "agent": "dom-bkrtzmwqfh-agent",
+        "max_messages_per_hour": 30,
+        "role": "member",
+        "status": "pending"
+       }
+      ],
+      "project": "dom-bkrtzmwqfh"
+     }
+    ],
+    "side": "client",
+    "token_expires_at": 1799744400
+   }
+  }
+ ]
+}

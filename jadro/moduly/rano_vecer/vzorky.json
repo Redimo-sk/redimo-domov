@@ -1,0 +1,21 @@
+[
+  {"veta": "dobré ráno", "zamer": "RedimoDomovRanoVecerRano"},
+  {"veta": "dobré ráno všetkým", "zamer": "RedimoDomovRanoVecerRano"},
+  {"veta": "prajem dobré ráno", "zamer": "RedimoDomovRanoVecerRano"},
+  {"veta": "krásne ráno", "zamer": "RedimoDomovRanoVecerRano"},
+  {"veta": "zopakuj ráno", "zamer": "RedimoDomovRanoVecerZopakuj"},
+  {"veta": "zopakuj mi ranný prehľad", "zamer": "RedimoDomovRanoVecerZopakuj"},
+  {"veta": "povedz nám ranný prehľad ešte raz", "zamer": "RedimoDomovRanoVecerZopakuj"},
+  {"veta": "dobrú noc", "zamer": "RedimoDomovRanoVecerNoc"},
+  {"veta": "dobrú noc všetkým", "zamer": "RedimoDomovRanoVecerNoc"},
+  {"veta": "ideme spať", "zamer": "RedimoDomovRanoVecerNoc"},
+  {"veta": "už idem spať", "zamer": "RedimoDomovRanoVecerNoc"},
+  {"veta": "ide sa spať", "zamer": "RedimoDomovRanoVecerNoc"},
+  {"veta": "ideme do postele", "zamer": "RedimoDomovRanoVecerNoc"},
+  {"veta": "dobrý deň", "zamer": null},
+  {"veta": "koľko je hodín", "zamer": null},
+  {"veta": "zopakuj to", "zamer": null},
+  {"veta": "idem spať o hodinu", "zamer": null},
+  {"veta": "nechce sa mi spať", "zamer": null},
+  {"veta": "zobuď ma ráno o šiestej", "zamer": null}
+]

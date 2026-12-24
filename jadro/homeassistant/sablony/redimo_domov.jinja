@@ -1,0 +1,175 @@
+[# Prvý raz sa súbor vyplní z profilu ([[ ]], [% %]), druhý raz ho číta Home Assistant ({{ }}, {% %}). #]
+{#- Spoločné makrá Redimo Domov. Súbor vzniká z profilu domácnosti, ručné zmeny sa prepíšu.
+    Makro vracia text. Áno je „true“, nie je prázdny text, preto sa dá použiť v podmienke if aj v condition. -#}
+[% set ns = namespace(izby={}, osoby=[], hostia=[], vsetci=true) %]
+[% for m in profil.miestnosti %]
+[% set _ = ns.izby.update({m.id: {"nazov": m.nazov, "kde": m.kde, "oblast": m.oblast_ha or "", "svetla": profil.roly_zoznam("svetla." ~ m.id)}}) %]
+[% endfor %]
+[% for o in profil.osoby %]
+[% if o.rola == "host" %]
+[% set _ = o.pritomnost and ns.hostia.append(o.pritomnost) %]
+[% elif o.pritomnost %]
+[% set _ = ns.osoby.append(o.pritomnost) %]
+[% else %]
+[% set ns.vsetci = false %]
+[% endif %]
+[% endfor %]
+{%- set IZBY = [[ ns.izby | y ]] -%}
+{%- set OSOBY = [[ ns.osoby | y ]] -%}
+{%- set HOSTIA = [[ ns.hostia | y ]] -%}
+{%- set VSETCI = [[ ns.vsetci | y ]] -%}
+{#- Ako ľudia volajú poschodia, prvé je najbežnejšie. -#}
+{%- set PRIZEMIE = ['prizemie', 'spodne_poschodie', 'dole'] -%}
+{%- set POSCHODIE = ['poschodie', 'prve_poschodie', '1_poschodie', 'horne_poschodie', 'hore'] -%}
+{%- set DRUHE = ['druhe_poschodie', '2_poschodie'] -%}
+{%- set PODKROVIE = ['podkrovie', 'povala'] -%}
+{%- set SUTEREN = ['suteren', 'pivnica'] -%}
+
+{#- Je niekto doma? Prázdny je dom, len keď to vieme o každom. Kto nemá v profile prítomnosť alebo ju práve
+    nepoznáme, ten môže byť doma. Hosť sa ráta, len keď je doma určite. -#}
+{%- macro niekto_doma() -%}
+{%- set ns = namespace(doma=not (VSETCI and OSOBY)) -%}
+{%- for o in OSOBY if states(o) in ['home', 'on', 'unknown', 'unavailable'] -%}{%- set ns.doma = true -%}{%- endfor -%}
+{%- for o in HOSTIA if states(o) in ['home', 'on'] -%}{%- set ns.doma = true -%}{%- endfor -%}
+{{- 'true' if ns.doma else '' -}}
+{%- endmacro -%}
+
+{#- Je noc podľa nastavenia domácnosti? Noc môže prejsť cez polnoc. -#}
+{%- macro je_noc() -%}
+{%- set od, po = states('input_datetime.redimo_domov_noc_od'), states('input_datetime.redimo_domov_noc_do') -%}
+{%- set t = now().strftime('%H:%M:%S') -%}
+{%- if od[2:3] == ':' and po[2:3] == ':' and (od <= t < po if od <= po else (t >= od or t < po)) -%}true{%- endif -%}
+{%- endmacro -%}
+
+{#- Má byť ticho? Tichý režim alebo noc. -#}
+{%- macro je_ticho() -%}
+{{- 'true' if is_state('input_boolean.redimo_domov_ticho', 'on') else je_noc() -}}
+{%- endmacro -%}
+
+{#- cislo_slovom(22) = dvadsaťdva. Rod je m, z alebo s a mení len jeden a dva: jedna, dve. -#}
+{%- macro cislo_slovom(n, rod='m') -%}
+{%- set n = n | int(-1) -%}
+{%- set male = ['nula', {'m': 'jeden', 'z': 'jedna', 's': 'jedno'}[rod], 'dva' if rod == 'm' else 'dve', 'tri', 'štyri', 'päť',
+    'šesť', 'sedem', 'osem', 'deväť', 'desať', 'jedenásť', 'dvanásť', 'trinásť', 'štrnásť', 'pätnásť', 'šestnásť',
+    'sedemnásť', 'osemnásť', 'devätnásť'] -%}
+{%- set desiatky = ['', '', 'dvadsať', 'tridsať', 'štyridsať', 'päťdesiat', 'šesťdesiat', 'sedemdesiat', 'osemdesiat',
+    'deväťdesiat'] -%}
+{%- set stovky = ['', 'sto', 'dvesto', 'tristo', 'štyristo', 'päťsto', 'šesťsto', 'sedemsto', 'osemsto', 'deväťsto'] -%}
+{%- if n < 0 or n > 999999 -%}{{ n }}
+{%- elif n >= 1000 -%}
+{{- '' if n < 2000 else cislo_slovom(n // 1000, 'z' if n < 3000 else 'm') -}}tisíc{{- cislo_slovom(n % 1000) if n % 1000 else '' -}}
+{%- elif n >= 100 -%}{{ stovky[n // 100] }}{{- cislo_slovom(n % 100) if n % 100 else '' -}}
+{%- elif n >= 20 -%}{{ desiatky[n // 10] }}{{- cislo_slovom(n % 10) if n % 10 else '' -}}
+{%- else -%}{{ male[n] }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- pocet_slovom(5, 'okno', 'okná', 'okien') = päť okien. Rod: m stupeň, z minúta, s okno. -#}
+{%- macro pocet_slovom(n, jeden, dva, pat, rod='s') -%}
+{%- set n = n | int(0) -%}
+{{- cislo_slovom(n, rod) }} {{ jeden if n == 1 else (dva if 2 <= n <= 4 else pat) -}}
+{%- endmacro -%}
+
+{#- teplota_slovom(21.5) = dvadsaťjeden a pol stupňa. Zaokrúhli na pol stupňa, neplatný údaj je prázdny text. -#}
+{%- macro teplota_slovom(t) -%}
+{%- set x = t | float(none) -%}
+{%- if x is not none -%}
+{%- set p = (x * 2) | round(0) | int -%}
+{%- set a = p | abs -%}
+{{- 'mínus ' if p < 0 else '' -}}
+{%- if a == 1 -%}pol stupňa
+{%- elif a % 2 -%}{{ cislo_slovom(a // 2) }} a pol stupňa
+{%- else -%}{{ pocet_slovom(a // 2, 'stupeň', 'stupne', 'stupňov', 'm') }}
+{%- endif -%}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- cas_slovom('06:30') = je pol siedmej. Tvar: je, o (o pol siedmej), na (na siedmu). Bez času je to teraz,
+    s cast_dna=true pridá ráno, dopoludnia, popoludní, večer alebo v noci. Neplatný čas je prázdny text. -#}
+{%- macro cas_slovom(cas=none, tvar='je', cast_dna=false) -%}
+{%- set text = now().strftime('%H:%M') if cas is none else (cas.strftime('%H:%M') if cas.strftime is defined else cas | string) -%}
+{%- set c = text.split('T')[-1].split(' ')[-1].split(':') -%}
+{%- set h, m = c[0] | int(-1), (c[1] if c | length > 1 else '') | int(-1) -%}
+{%- if 0 <= h < 24 and 0 <= m < 60 -%}
+{%- set pocet = ['', 'jednu', 'dve', 'tri', 'štyri', 'päť', 'šesť', 'sedem', 'osem', 'deväť', 'desať', 'jedenásť', 'dvanásť'] -%}
+{%- set kedy = ['', 'jednej', 'druhej', 'tretej', 'štvrtej', 'piatej', 'šiestej', 'siedmej', 'ôsmej', 'deviatej', 'desiatej',
+    'jedenástej', 'dvanástej'] -%}
+{%- set na = ['', 'jednu', 'druhú', 'tretiu', 'štvrtú', 'piatu', 'šiestu', 'siedmu', 'ôsmu', 'deviatu', 'desiatu',
+    'jedenástu', 'dvanástu'] -%}
+{%- set hod, dalsia = (h - 1) % 12 + 1, h % 12 + 1 -%}
+{%- if m == 0 and h == 0 -%}{{ {'je': 'je polnoc', 'o': 'o polnoci', 'na': 'na polnoc'}[tvar] }}
+{%- elif m in [15, 30, 45] -%}
+{{- tvar }} {{ {15: 'štvrť na ', 30: 'pol ', 45: 'trištvrte na '}[m] }}{{ kedy[dalsia] if m == 30 else pocet[dalsia] -}}
+{%- elif tvar == 'je' -%}
+{{- 'sú' if 2 <= hod <= 4 else 'je' }} {{ pocet_slovom(hod, 'hodina', 'hodiny', 'hodín', 'z') }}
+{{- ' a ' ~ pocet_slovom(m, 'minúta', 'minúty', 'minút', 'z') if m else '' -}}
+{%- else -%}
+{{- tvar }} {{ kedy[hod] if tvar == 'o' else na[hod] }}{{ (' nula ' if m < 10 else ' ') ~ cislo_slovom(m) if m else '' -}}
+{%- endif -%}
+{%- if cast_dna and not (m == 0 and h in [0, 12]) %} {{ 'v noci' if h < 4 or h >= 22 else ('ráno' if h < 9 else
+    ('dopoludnia' if h < 12 else ('popoludní' if h < 18 else 'večer'))) }}{%- endif -%}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- zoznam_slovom(['kuchyňa', 'spálňa', 'kúpeľňa']) = kuchyňa, spálňa a kúpeľňa. -#}
+{%- macro zoznam_slovom(polozky) -%}
+{%- set z = polozky | list -%}
+{{- z[:-1] | join(', ') ~ ' a ' ~ z[-1] if z | length > 1 else z | join -}}
+{%- endmacro -%}
+
+{#- miesto('na prízemí') = id poschodia, miesto('Kuchyňa') = id miestnosti, miesto('dom') = dom. Neznáme miesto je
+    prázdny text. Poschodia sú tie, ktoré má Home Assistant, hľadajú sa podľa id a názvu. -#}
+{%- macro miesto(text) -%}
+{%- set t = text | default('', true) | string | slugify -%}
+{%- set tvary = {'na_prizemi': PRIZEMIE, 'prizemie': PRIZEMIE, 'dole': PRIZEMIE + SUTEREN, 'na_poschodi': POSCHODIE,
+    'poschodie': POSCHODIE, 'na_druhom_poschodi': DRUHE, 'druhe_poschodie': DRUHE, 'v_podkrovi': PODKROVIE,
+    'podkrovie': PODKROVIE, 'hore': POSCHODIE + PODKROVIE, 'v_suterene': SUTEREN, 'suteren': SUTEREN} -%}
+{%- set ns = namespace(id='dom' if t in ['dom', 'v_dome', 'cely_dom', 'vsade'] else '') -%}
+{%- for id_, i in IZBY.items() if t and t in [id_, i.oblast | slugify, i.nazov | slugify, i.kde | slugify] -%}
+{%- set ns.id = ns.id or id_ -%}
+{%- endfor -%}
+{%- for tvar in ([t] if t else []) + tvary.get(t, []) -%}
+{%- for f in floors() if tvar in [f, floor_name(f) | slugify] -%}{%- set ns.id = ns.id or f -%}{%- endfor -%}
+{%- endfor -%}
+{{- ns.id -}}
+{%- endmacro -%}
+
+{#- kde('kuchyna') = v kuchyni, kde('prizemie') = na prízemí. Prijme id miestnosti z profilu, id oblasti aj id poschodia;
+    čo nepozná, je prázdny text. -#}
+{%- macro kde(miesto) -%}
+{%- set ns = namespace(kde='') -%}
+{%- for id_, i in IZBY.items() if miesto and miesto in [id_, i.oblast] -%}{%- set ns.kde = i.kde -%}{%- endfor -%}
+{%- if not ns.kde and miesto and miesto in (floors() | list) -%}
+{%- set nazov = floor_name(miesto) | slugify -%}
+{%- for tvary, slovom in [(PRIZEMIE, 'na prízemí'), (POSCHODIE, 'na poschodí'), (DRUHE, 'na druhom poschodí'),
+    (PODKROVIE, 'v podkroví'), (SUTEREN, 'v suteréne')] if nazov in tvary -%}{%- set ns.kde = slovom -%}{%- endfor -%}
+{%- set ns.kde = ns.kde or 'na podlaží ' ~ floor_name(miesto) -%}
+{%- endif -%}
+{{- ns.kde or ('v miestnosti ' ~ area_name(miesto) if miesto and area_name(miesto) else '') -}}
+{%- endmacro -%}
+
+{#- Veta o tom, ktoré poschodia dom pozná. -#}
+{%- macro poschodia_domu() -%}
+{%- set mena = floors() | map('floor_name') | list -%}
+{{- 'Poschodia, ktoré poznám: ' ~ zoznam_slovom(mena) ~ '.' if mena else 'Poschodia ešte v Home Assistante nie sú nastavené.' -}}
+{%- endmacro -%}
+
+{#- Svetlá domu oddelené čiarkou aj s relé, ktoré má profil v roli svetla.<miestnosť>. Miesto je dom, id miestnosti
+    alebo id poschodia. Vynechá skryté a svetielko na hlasovej jednotke. -#}
+{%- macro svetla_domu(miesto='dom') -%}
+{%- set ns = namespace(z=[], jednotky=[]) -%}
+{%- set oblasti = floor_areas(miesto) | list if miesto in (floors() | list) else [] -%}
+{%- set izba = IZBY.get(miesto, {}).get('oblast', '') -%}
+{%- for s in states.assist_satellite if device_id(s.entity_id) -%}
+{%- set ns.jednotky = ns.jednotky + [device_id(s.entity_id)] -%}
+{%- endfor -%}
+{%- for s in states.light if not is_hidden_entity(s.entity_id) and device_id(s.entity_id) not in ns.jednotky -%}
+{%- if miesto == 'dom' or area_id(s.entity_id) == izba or area_id(s.entity_id) in oblasti -%}
+{%- set ns.z = ns.z + [s.entity_id] -%}
+{%- endif -%}
+{%- endfor -%}
+{%- for id_, i in IZBY.items() if miesto in ['dom', id_] or i.oblast in oblasti -%}
+{%- for e in i.svetla if e not in ns.z and states[e] is not none -%}{%- set ns.z = ns.z + [e] -%}{%- endfor -%}
+{%- endfor -%}
+{{- ns.z | join(',') -}}
+{%- endmacro -%}

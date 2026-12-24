@@ -1,0 +1,45 @@
+{
+  "id": "svetla",
+  "nazov": "Svetlá",
+  "popis": "Rozumie vetám o všetkých svetlách, zhasne zabudnuté svetlá a na chodbe rozsvieti pri pohybe.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "svetla.{miestnost}",
+      "domena": ["light", "switch"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré svetlá alebo vypínače svetiel patria k miestnosti?"
+    },
+    {
+      "rola": "svetla.pohyb_{miestnost}",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktorý snímač pohybu má v miestnosti rozsvecovať?"
+    },
+    {
+      "rola": "svetla.jas_{miestnost}",
+      "domena": "sensor",
+      "povinna": false,
+      "viac": false,
+      "otazka": "Ktorý snímač v miestnosti meria jas?"
+    },
+    {
+      "rola": "svetla.nezhasinat",
+      "domena": ["light", "switch"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré svetlá majú svietiť, aj keď zhasínam celý dom? Napríklad akvárium."
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_svetla_pohyb", "predvolene": true},
+    {"entita": "input_number.redimo_domov_svetla_pohyb_minuty", "predvolene": 3},
+    {"entita": "input_number.redimo_domov_svetla_jas", "predvolene": 50},
+    {"entita": "input_boolean.redimo_domov_svetla_prazdny_dom", "predvolene": true},
+    {"entita": "input_boolean.redimo_domov_svetla_noc", "predvolene": false},
+    {"entita": "input_datetime.redimo_domov_svetla_noc_cas", "predvolene": "01:00:00"}
+  ],
+  "pre_ai": ["script.redimo_domov_svetla_zapni", "script.redimo_domov_svetla_zhasni"]
+}

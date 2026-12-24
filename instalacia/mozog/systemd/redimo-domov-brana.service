@@ -1,0 +1,15 @@
+# Redimo Domov: port 4000 brány modelov je len pre tento stroj a pre Home Assistant.
+# Pravidlá zapisuje /opt/kardea/bin/kardea_brana_siet.py. Bez nich brána modelov nenabehne.
+[Unit]
+Description=Ochrana brány modelov v domácej sieti
+Before=kardea-litellm.service
+# Služba nftables pri štarte aj zastavení maže všetky tabuľky, naša sa preto načíta vždy až po nej.
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/redimo-domov/brana.nft
+ExecReload=/usr/sbin/nft -f /etc/redimo-domov/brana.nft

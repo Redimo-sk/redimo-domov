@@ -1,0 +1,29 @@
+{
+  "id": "hlas",
+  "nazov": "Hlásenia",
+  "popis": "Povie správu v izbe alebo v celom dome. Keď má byť ticho, napíše ju do telefónu.",
+  "zavisi": [],
+  "roly": [
+    {
+      "rola": "oznamenia.telefony",
+      "domena": "notify",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Do ktorých telefónov mám písať?"
+    },
+    {
+      "rola": "potvrdenie.tlacidlo",
+      "domena": ["event", "binary_sensor"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktorým tlačidlom vnútri domu môže človek potvrdiť otvorenie dverí alebo brány?"
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_ticho", "predvolene": false},
+    {"entita": "input_datetime.redimo_domov_noc_od", "predvolene": "22:00:00"},
+    {"entita": "input_datetime.redimo_domov_noc_do", "predvolene": "06:00:00"},
+    {"entita": "input_boolean.redimo_domov_dovolenka", "predvolene": false}
+  ],
+  "pre_ai": ["script.redimo_domov_povedz", "script.redimo_domov_napis"]
+}
