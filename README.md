@@ -1,7 +1,7 @@
 # Redimo Domov
 
 Domácnosť, ktorá rozumie slovenčine. Spája Home Assistant, hlasovú asistentku Kardeu a agentov AI, ktorí ju pomáhajú postaviť
-a udržiavať. Beží u vás doma na jednom bežnom počítači.
+a udržiavať. Má bežať u vás doma na jednom bežnom počítači.
 
 **Rozhodujete vy.** Zmeny, ktoré agenti pripravia, sa majú nasadiť až po vašom schválení. Samotný hlasový povel neotvorí dvere ani bránu
 a nevypne alarm, takú žiadosť musí potvrdiť človek.
@@ -45,6 +45,8 @@ Dokumenty opisujú, ako má Redimo Domov fungovať. Viaceré sú návrhy a do ve
 - Ak si pripojíte účet AI, hlas a text rozhovoru spracúva jeho poskytovateľ podľa svojich podmienok.
 - Agent AI, ktorý dom stavia, má počas práce prístup k počítaču. Čo pritom číta, spracúva jeho poskytovateľ. Po inštalácii mu
   prístup odoberiete.
+- Podporu si môžete zapnúť. Redimo potom dostane vašu otázku, číslo verzie, dotknutú časť, čo ste už skúsili, a záznam o chybe bez
+  osobných údajov. Každú otázku pred odoslaním vidíte a schválite. Technický stav domácnosti odchádza sám, len ak to raz povolíte.
 - Sieť domácností sa zapne, len keď s ňou pri inštalácii súhlasíte, a vypnúť ju môžete kedykoľvek. Ostatným domácnostiam v sieti
   potom samy odchádzajú technické správy bez voľného textu. Texty najprv 24 hodín čakajú, kde si ich môžete pozrieť a zastaviť. Potom
   odídu samy, skôr len s vaším súhlasom.
