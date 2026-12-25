@@ -2,7 +2,8 @@
 
 Človeka netrápi krátkym výpadkom. Povie len problém, ktorý našla dve noci po sebe, a každý povie raz. Keď problém
 zmizne a neskôr sa vráti, je to nový problém. Agent, ktorý dom staval, končí tým, že mu človek odoberie prístup. Že je dom
-odovzdaný, preto zistí a povie táto kontrola. Na strojoch nič nemení, zapíše si len vlastný stav a výsledok odovzdania.
+odovzdaný, preto zistí a povie táto kontrola. Pred ňou dom uprace po výpadku prúdu: odomkne stroje a zmaže rozpísané zálohy.
+Samotná kontrola na strojoch nič nemení, zapíše si len vlastný stav a výsledok odovzdania.
 """
 from __future__ import annotations
 
@@ -130,6 +131,7 @@ def nocna(k, kroky: dict, *, cas=time.time) -> A.Vysledok:
         with A.jediny_beh():                    # počas aktualizácie by sa dom zdal pokazený
             pristup.uprac(k.stroje["hostitel"])      # na kľúč, ktorý zmizol a vráti sa, sa treba pýtať znova
             zaloha.zdvihni_potichu(k)
+            zaloha.uprac_rozpisane(k, cas())
             _zdvihnute(k)
             return _nocna(k, kroky, cas())
     except A.PraveBezi:

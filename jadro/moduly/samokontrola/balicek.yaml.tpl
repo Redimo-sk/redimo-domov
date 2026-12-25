@@ -113,6 +113,10 @@ input_boolean:
   redimo_domov_samokontrola_ai:
     name: "Skúšať aj rozhovor s AI, raz za hodinu za zlomok centa"
     icon: mdi:chat-question
+  # Nula v sume môže byť aj stratené nastavenie. Toto zapne len povel alebo automatizácia nižšie, keď sumu naozaj niekto zrušil.
+  redimo_domov_samokontrola_bez_stropu:
+    name: "Mesačnú sumu za AI zrušil človek"
+    icon: mdi:cash-remove
 
 # Dolár je mena, v ktorej účtuje poskytovateľ. Kurz dom bez internetu nepozná, preto ho neprepočítava.
 input_number:
@@ -124,6 +128,21 @@ input_number:
     step: 1
     unit_of_measurement: "$"
     mode: box
+
+automation:
+  - id: redimo_domov_samokontrola_zrusena_suma
+    alias: "Redimo Domov: zapamätaj si zrušenú mesačnú sumu za AI"
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: input_number.redimo_domov_samokontrola_strop_ai
+    conditions: >-
+      {{ trigger.from_state is not none and trigger.from_state.state | is_number
+         and trigger.to_state is not none and trigger.to_state.state | is_number }}
+    actions:
+      - action: "input_boolean.turn_{{ 'off' if trigger.to_state.state | float > 0 else 'on' }}"
+        target:
+          entity_id: input_boolean.redimo_domov_samokontrola_bez_stropu
 
 template:
   - triggers:
@@ -335,6 +354,10 @@ intent_script:
           entity_id: input_number.redimo_domov_samokontrola_strop_ai
         data:
           value: "{{ suma | default(0) | int(0) }}"
+      # Kde už nula bola, sa jej stav nezmení a automatizácia o povele nevie.
+      - action: "input_boolean.turn_{{ 'off' if suma | default(0) | int(0) else 'on' }}"
+        target:
+          entity_id: input_boolean.redimo_domov_samokontrola_bez_stropu
     speech:
       text: >-
         {%- from 'redimo_domov.jinja' import pocet_slovom -%}

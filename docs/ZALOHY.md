@@ -47,8 +47,11 @@ fungujú hneď, bez obnovovacieho kódu trezora. Kto sa však k zálohe dostane,
    Disks, Directory, Create ho zmaže, tú nepoužite.
 3. V úložisku otvorte Backups. Pre `redimo-domov-mozog`, `redimo-domov-agenti` a `redimo-domov-ha` vyberte
    poslednú zálohu, dajte Restore, nechajte pôvodné číslo a vyberte nový disk. Potom stroje spustite.
-4. Až teraz pustite agenta. Vráti `instalacia.json` a spustí `bin/domov sprav 01-stroje`, ktorý nájde obnovené stroje.
-   Keby ho spustil skôr, vytvoril by nové prázdne.
+4. Až teraz pustite agenta. Na novom disku nemá prístup ani súbory, začne preto bodmi 2 až 5 z
+   [NAVOD-AGENT.md](NAVOD-AGENT.md), časť Začiatok. Keď pripojenie skončí hlásením `REMOTE HOST IDENTIFICATION HAS CHANGED`,
+   počítač má po novej inštalácii nový kľúč: na notebooku spustite `ssh-keygen -R ADRESA` a skúste to znova. Agent potom vráti
+   `instalacia.json` a spustí `bin/domov sprav 01-stroje`, ktorý nájde obnovené stroje. Keby ho spustil skôr, vytvoril by nové
+   prázdne.
 5. V úložisku zapnite starým zálohám Change Protection, aby ich nová denná záloha časom nezmazala. Potom agent
    spustí `bin/domov sprav 12-zalohy`, `bin/domov skus-obnovu` a `bin/domov sprav 13-odovzdanie`, ktorý na novom disku znova zapne nočnú
    kontrolu a aktualizácie. Čo ešte chýba, povie `bin/domov over`.

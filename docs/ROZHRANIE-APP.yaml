@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Redimo Domov – rozhranie aplikácie
-  version: 1.2.0
+  version: 1.3.0
   description: |
     Pravidlá, na ktoré sa smú obe strany spoľahnúť:
     - O tom, kto čo vidí a smie, rozhoduje vždy server. Čo človek nesmie vidieť, v odpovedi nie je. Čo vidí, ale nesmie ovládať, má `smie: false`.
@@ -96,6 +96,7 @@ paths:
       description: |
         Pozvánka je QR kód `redimo-domov://pozvanka?v=1&dom=…&meno=…&ip=…&odtlacok=…&kod=…`, platí raz a 15 minút. `odtlacok` je SHA-256 verejného kľúča servera (SPKI)
         v base64url bez výplne. Zariadenie prijme spojenie, len keď s ním kľúč servera sedí, inak nič nepošle.
+        `meno` má v domácej sieti len tento dom: `domov-<štyri znaky>.local`, nemení sa. Aplikácia prijme len meno, ktoré sa končí na `.local`, a v `ip` len domácu adresu.
         Polia `kod`, `kluc` (verejný kľúč P-256 zariadenia, SPKI v base64url), `podpis`, `nazov`. Podpis je ECDSA so SHA-256 v tvare DER, v base64url, nad piatimi riadkami spojenými znakom nového riadku:
         `redimo-domov-aplikacia/v1`, účel (`nove` alebo `prihlasenie`), `dom`, `odtlacok`, a nakoniec `kod` alebo výzva.
       responses: {"200": {description: "{ok, id, meno}, ďalej stačí id"}, "401": {$ref: "#/components/responses/Vysledok"}}
@@ -103,6 +104,13 @@ paths:
     post: {summary: "Nepovinné. Pole id. Výzva platí minútu a raz", responses: {"200": {description: "{ok, vyzva}"}, "401": {description: "Zariadenie je odhlásené, treba novú pozvánku s novým kľúčom"}}}
   /zariadenie/prihlas:
     post: {summary: "Nepovinné. Polia id, vyzva a podpis s účelom prihlasenie", responses: {"200": {description: "{ok}, prihlásenie je v cookie"}, "401": {$ref: "#/components/responses/Vysledok"}}}
+  /zariadenie/odhlas:
+    post:
+      summary: Nepovinné. Prihlásené zariadenie sa odhlási samo, pole csrf
+      description: |
+        Platí to isté, ako keď ho odhlási správca: skončia všetky jeho prihlásenia aj odber upozornení, otvorené obrazovky dostanú `koniec` a s tým istým kľúčom sa už nevráti,
+        treba novú pozvánku. Zariadenie svoj kľúč zmaže až po odpovedi 200.
+      responses: {"200": {description: "{ok}"}, "401": {$ref: "#/components/responses/Vysledok"}, "403": {$ref: "#/components/responses/Vysledok"}}
 components:
   responses:
     Vysledok: {description: "{ok, sprava} – vetu ukáže aplikácia tak, ako príde"}

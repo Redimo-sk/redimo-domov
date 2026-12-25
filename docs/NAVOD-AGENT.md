@@ -1,15 +1,17 @@
 # Návod na inštaláciu pre agenta
 
 **Vývojová verzia, zatiaľ neotestovaná plnohodnotne.** Inštaluj ju len na počítač, na ktorom človek nič nepotrebuje. Kým ti to jasne
-nepotvrdí, nič na ňom nemeň. Celá inštalácia prešla len nanečisto, na skutočnom počítači ešte neprebehla. Čo je vyskúšané, hovorí tabuľka krokov nižšie.
+nepotvrdí, nič na ňom nemeň. Celá inštalácia prešla trikrát od čistého disku po odovzdanie, zatiaľ však len na virtuálnom
+počítači s Proxmox VE 9. Kroky človeka v nej hral program a zariadenia boli vymyslené. Na skutočnom počítači ešte neprebehla. Čo je
+vyskúšané, hovorí tabuľka krokov nižšie.
 Verzia nemá podpis vydania: podpísané vydania budú až od verzie 1.0. Ako sa podpis overuje, opisuje [VYDAVANIE.md](VYDAVANIE.md).
 
 Slová dom, uzol, domáca skupina a ďalšie používaj tak, ako ich človeku vysvetľuje [NAVOD-CLOVEK.md](NAVOD-CLOVEK.md), časť Slová.
 
 ## Začiatok
 1. **Dve otázky.** „Je tento počítač skúšobný a nepotrebujete na ňom nič?“ a „Je to nový dom, alebo náhrada počítača, ktorý mal
-   zálohu?“ Keď je záloha na disku, kroky nezačínaj a choď podľa [ZALOHY.md](ZALOHY.md), časť Obnova po výmene disku. Keď je v
-   inom dome, choď podľa kapitoly Nový počítač zo zálohy iného domu.
+   zálohu?“ Keď je záloha na disku, kroky nezačínaj a choď podľa [ZALOHY.md](ZALOHY.md), časť Obnova po výmene disku. Stroje
+   najprv obnoví človek, až potom sprav body 2 až 5. Keď je v inom dome, choď podľa kapitoly Nový počítač zo zálohy iného domu.
 2. **Prihlásenie kľúčom.** Heslo správcu Proxmoxu zadáva len človek a výzvu naň ty obslúžiť nevieš. Vytvor si preto kľúč bez hesla
    a človek ho raz pošle na počítač zo svojho okna terminálu. Na otázku, či počítaču dôveruje, odpovie `yes`. Heslo sa pri písaní
    neukazuje.
@@ -42,14 +44,15 @@ Slová dom, uzol, domáca skupina a ďalšie používaj tak, ako ich človeku vy
 - **Riaď sa príkazom `bin/domov dalsi`** od prvého kroku po odovzdanie. Povie presne, čo teraz: ktorý krok spustiť, čo v ňom
   opraviť, alebo čo má urobiť človek. Poradie krokov určuje on, nie číslo: odovzdanie `13-odovzdanie` je posledné, aj po
   `14-siet`, `15-aplikacia`, `16-git` a `17-sluzby`.
-- `bin/domov kroky` ukáže stav všetkých krokov. `bin/domov over <krok>` len číta. `bin/domov sprav <krok>` mení, na konci sa sám
+- `bin/domov kroky` ukáže stav všetkých krokov. Ten aj `dalsi` končia kódom 0, aj keď niečo chýba, preto čítaj ich text.
+  `bin/domov over <krok>` len číta. `bin/domov sprav <krok>` mení, na konci sa sám
   skontroluje a dá sa zopakovať. Naraz spúšťaj len jeden príkaz.
 - Pridaj `--json`, keď chceš výsledok spracovať, a k `sprav` aj `--nasucho`, keď chceš vidieť príkazy bez vykonania.
 - **Návratový kód:** 0 v poriadku. 1 niečo treba opraviť: čítaj riadky so znakom ✗ a ich radu a oprav to sám. 2 chybné použitie
   alebo krok čaká na iný. 3 čaká sa už len na človeka: jeho úloha je za slovami „Treba človeka“. Povedz mu ju, a keď ju urobí,
   krok spusti znova.
-- **Dlhý krok** (`01`, `02`, `04`, `08`, `10` a skúšku obnovy) spusti na pozadí. Inak ho preruší odpojenie alebo časový strop
-  tvojho nástroja. Skončil, keď je posledný riadok „Kód“. Prerušený krok stačí spustiť znova.
+- **Dlhý krok** (`01`, `02`, `04`, `06`, `08`, `09`, `10`, `13`, prvú zálohu a skúšku obnovy) spusti na pozadí. Inak ho preruší
+  odpojenie alebo časový strop tvojho nástroja. Skončil, keď je posledný riadok „Kód“. Prerušený krok stačí spustiť znova.
   ```
   nohup sh -c 'bin/domov sprav 08-hlas; echo "Kód $?"' > /root/krok.log 2>&1 < /dev/null &
   tail -n 30 /root/krok.log
@@ -62,31 +65,36 @@ Slová dom, uzol, domáca skupina a ďalšie používaj tak, ako ich človeku vy
   `redimo-domov-mozog`, záložka Console. Povedz mu presný príkaz a že sa vkladaná hodnota neukazuje a program si ju pýta dvakrát.
   Počkaj, kým povie „hotovo“, a krok spusti znova. Máš síce na počítači plné práva, ale tajomstvá nečítaj. Ak sa ti niektoré
   predsa zobrazí, povedz to človeku, aby ho vymenil.
+- **Pri obnovovacom kóde** povedz človeku vopred: najprv si ho celý odpíše a potom na výzvu prepíše jeho poslednú skupinu znakov.
+  Až tým je potvrdený a z obrazovky zmizne. Keď príkaz skončí bez potvrdenia, nech ho zadá znova a skontroluje, či má odpísaný
+  kód, ktorý vidí teraz. Kód domácnosti je po opakovaní iný.
 
 ## Tabuľka krokov
-Vyskúšaný znamená, že krok bežal v skutočnom systéme. Všetky za sebou prešli len nanečisto na skúšobnom serveri a kroky človeka v
-tom behu nahrádzal program. Na skutočnom počítači, od čistého disku po odovzdanie, ešte nebežali. Časy sú z behov v skúšobnej domácnosti. „Zmeria sa“ znamená, že čas ešte nepoznáme, preto ho človeku nesľubuj.
+Od čistého disku po odovzdanie prešla inštalácia trikrát na virtuálnom počítači s Proxmox VE 9 (4 jadrá, 16 GB pamäte, rýchly
+disk). Kroky človeka hral program, zariadenia boli vymyslené a kroky `11-kanal` a `14-siet` v tom behu nešli. Na skutočnom počítači
+ešte nebežala. Časy sú z posledného behu, pomalší počítač alebo internet ich predĺži. „Zmeria sa“ znamená, že čas ešte nepoznáme,
+preto ho človeku nesľubuj.
 
 | Krok | Čo urobí | Čo robí človek | Trvanie | Stav |
 |---|---|---|---|---|
-| `00-pripravenost` | overí procesor, pamäť, disk, virtualizáciu, sieť, internet a čas | nič; čo chýba, opraví podľa rady | zmeria sa | napísaný |
-| `01-stroje` | stiahne a overí obrazy, vytvorí stroje `ha`, `mozog` a `agenti` | rezervuje strojom adresy v routeri | zmeria sa; prvý štart Home Assistanta môže trvať aj 20 minút | stroje vytvoril na skúšobnom Proxmoxe VE 9, nábeh Home Assistanta v ňom ešte neoverený |
-| `02-mozog` | systém, databáza, úložisko pre pamäť a brána modelov | nič | zmeria sa | vyskúšaný na čistom Debiane 13 |
-| `03-trezor` | založí trezor domácnosti | v konzole zadá `domov-trezor obnovovaci-kluc`, kód odpíše a odloží | zmeria sa | vyskúšaný na čistom Debiane 13 |
-| `04-ha` | nastaví Home Assistant, doplnky Mosquitto a SSH a integráciu MQTT | vytvorí si účet správcu a v konzole vloží token | zmeria sa | vyskúšaný na čistom Home Assistant OS |
-| `05-ucty` | pripojí účty AI k bráne modelov, bez účtu prejde tiež | ak chce rozhovor, v konzole vloží kľúč svojho účtu AI | 9 až 18 sekúnd | vyskúšaný na čistom Debiane 13 |
-| `06-domacnost` | z Home Assistanta navrhne profil: ľudia, izby, zariadenia, moduly ([PROFIL.md](PROFIL.md)), a nasadí členov ([CLENOVIA.md](CLENOVIA.md)) | odpovie na otázky, potvrdí návrh a v konzole založí domácnosť | zmeria sa | profil vyskúšaný na vymyslenej domácnosti, členovia zatiaľ len v testoch |
-| `07-pamat` | pamäť, ktorá si zapamätá, o čo ju človek požiada, a zoznam pripomienok; bez internetu aj bez účtu AI | nič | asi 20 sekúnd | vyskúšaný v Home Assistante 2026.12 aj s pripomienkami |
-| `08-hlas` | citlivé zariadenia dá mimo dosahu hlasu, bezpečné nové ponúka sám; slovenské povely bez internetu, miestny hlas a s účtom AI aj rozhovor; Home Assistant pri tom reštartuje | povie alebo napíše skúšobnú vetu, rozhodne o citlivých zariadeniach | jedna až dve minúty; prvé sťahovanie prepisu a hlasu sa zmeria | vyskúšaný v Home Assistante 2026.12, povely a miestny hlas aj na čistom Home Assistant OS; potvrdzovanie na skutočnom telefóne ešte nie |
-| `09-moduly` | nasadí zapnuté moduly ([MODULY.md](MODULY.md)), poistku teploty, stránku Domov a hlasové jednotky | vyberie, čo chce, a odpovie, čo modulom chýba | do jednej minúty | nasadenie vyskúšané v Home Assistante 2026.12, stav každého modulu je v tabuľke modulov |
-| `10-agenti` | so zapnutým modulom `agenti` pripraví na stroji `agenti` pracovisko agenta domácnosti a jedinú cestu, ktorou odovzdá zmenu; s vypnutým nič | ak agenta chce, prihlási sa v ňom vlastným účtom | zmeria sa | prešiel nanečisto, na skutočnom počítači ešte nie; skutočný agent v ňom ešte nepracoval |
+| `00-pripravenost` | overí procesor, pamäť, disk, virtualizáciu, sieť, internet a čas | nič; čo chýba, opraví podľa rady | zmeria sa | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
+| `01-stroje` | stiahne a overí obrazy, vytvorí stroje `ha`, `mozog` a `agenti` | rezervuje strojom adresy v routeri | asi 6 minút; prvý štart Home Assistanta môže trvať aj 20 minút | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
+| `02-mozog` | systém, databáza, úložisko pre pamäť a brána modelov | nič | asi 4 minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
+| `03-trezor` | založí trezor domácnosti | v konzole zadá `domov-trezor obnovovaci-kluc`, kód odpíše, potvrdí a odloží | asi pol minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
+| `04-ha` | nastaví Home Assistant, doplnky Mosquitto a SSH a integráciu MQTT | vytvorí si účet správcu a v konzole vloží token | asi minútu | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
+| `05-ucty` | pripojí účty AI k bráne modelov a nový kľúč raz za zlomok centa vyskúša, bez účtu prejde tiež | ak chce rozhovor, v konzole vloží kľúč svojho účtu AI | asi 20 sekúnd bez účtu AI | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
+| `06-domacnost` | z Home Assistanta navrhne profil: ľudia, izby, zariadenia, moduly ([PROFIL.md](PROFIL.md)), a nasadí členov ([CLENOVIA.md](CLENOVIA.md)) | odpovie na otázky, potvrdí návrh a v konzole založí domácnosť | asi 2 minúty bez času na odpovede | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
+| `07-pamat` | pamäť, ktorá si zapamätá, o čo ju človek požiada, a zoznam pripomienok; bez internetu aj bez účtu AI | nič | asi pol minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
+| `08-hlas` | citlivé zariadenia dá mimo dosahu hlasu, bezpečné nové ponúka sám; slovenské povely bez internetu, miestny hlas a s účtom AI aj rozhovor; Home Assistant pri tom reštartuje | povie alebo napíše skúšobnú vetu, rozhodne o citlivých zariadeniach | asi 4 minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; potvrdzovanie na skutočnom telefóne ešte nie |
+| `09-moduly` | nasadí zapnuté moduly ([MODULY.md](MODULY.md)), poistku teploty, stránku Domov a hlasové jednotky | vyberie, čo chce, a odpovie, čo modulom chýba | asi 3 minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; stav každého modulu je v tabuľke modulov |
+| `10-agenti` | so zapnutým modulom `agenti` pripraví na stroji `agenti` pracovisko agenta domácnosti a jedinú cestu, ktorou odovzdá zmenu; s vypnutým nič | ak agenta chce, prihlási sa v ňom vlastným účtom | asi minútu | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; skutočný agent v ňom ešte nepracoval |
 | `11-kanal` | so zapnutým modulom `kanal` pripraví spojenie s podporou ([KANAL.md](KANAL.md)); s vypnutým nič | nič, v tejto verzii ho nezapínaj | zmeria sa | napísaný, čaká na kľúč Redima vo vydaní |
-| `12-zalohy` | denná záloha strojov na iný disk a skúška obnovy ([ZALOHY.md](ZALOHY.md)) | vyberie miesto zálohy, alebo zálohu výslovne odloží | zmeria sa | denná úloha nastavená na skúšobnom Proxmoxe VE 9; skutočná záloha a obnova ešte nie |
+| `12-zalohy` | denná záloha strojov na iný disk a skúška obnovy ([ZALOHY.md](ZALOHY.md)) | vyberie miesto zálohy, alebo zálohu výslovne odloží | asi 25 minút aj s prvou zálohou a skúškou obnovy | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
 | `14-siet` | sieť domácností ([SIET.md](SIET.md)): vlastný používateľ, kľúč, ochrana a služba | prečíta si, čo odchádza a čo nikdy, a rozhodne | zmeria sa | prešiel nanečisto, na skutočnom počítači ešte nie; čaká na údaje centrály vo vydaní, dovtedy prejde, nič sa nepýta a nič nespustí |
-| `15-aplikacia` | server aplikácie pre telefóny a tablet na stene ([popis](../jadro/aplikacia/README.md)), len v domácej sieti na `https://domov.local` | nič; keď príde balík pre Android, vo svojom termináli spustí `bin/domov aplikacia pozvi` a QR kód odfotí v aplikácii | asi minútu | prešiel na skúšobnom počítači; obrazovky aplikácie už nesie, telefón sa k nim ešte neprihlási |
-| `16-git` | Git domu na stroji `mozog`: hlavná verzia z vydania a doplnky domácnosti ([SIET.md](SIET.md), Git domu) | nič; kópiu u hostiteľa si môže pripojiť kedykoľvek neskôr | zmeria sa | prešiel nanečisto, na skutočnom počítači ani s ozajstným hostiteľom ešte nie |
-| `17-sluzby` | rozhranie pre služby v domácej sieti, napríklad televíznu ([SLUZBY.md](SLUZBY.md)); samo nič nepripája | nič; službu pripojí kedykoľvek neskôr vo svojom termináli príkazom `bin/domov sluzba pridaj <adresa>` a správca to potvrdí v telefóne | zmeria sa | napísaný, na skutočných strojoch ani so skutočnou službou ešte nebežal |
-| `13-odovzdanie` | overí celok, zapne nočnú kontrolu a aktualizácie, pripraví doklad pre človeka | vyskúša tri veci, prečíta si doklad a odoberie ti prístup | zmeria sa | prešiel nanečisto, na skutočnom počítači ešte nie |
+| `15-aplikacia` | server aplikácie pre telefóny a tablet na stene ([popis](../jadro/aplikacia/README.md)), len v domácej sieti na `https://domov.local` | nič; keď príde balík pre Android, vo svojom termináli spustí `bin/domov aplikacia pozvi` a QR kód odfotí v aplikácii | asi 40 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; obrazovky aplikácie už nesie, telefón sa k nim ešte neprihlási |
+| `16-git` | Git domu na stroji `mozog`: hlavná verzia z vydania a doplnky domácnosti ([SIET.md](SIET.md), Git domu) | nič; kópiu u hostiteľa si môže pripojiť kedykoľvek neskôr | asi 20 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; s ozajstným hostiteľom tiež nie |
+| `17-sluzby` | rozhranie pre služby v domácej sieti, napríklad televíznu ([SLUZBY.md](SLUZBY.md)); samo nič nepripája | nič; službu pripojí kedykoľvek neskôr vo svojom termináli príkazom `bin/domov sluzba pridaj <adresa>` a správca to potvrdí v telefóne | asi 20 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; so skutočnou službou tiež nie |
+| `13-odovzdanie` | overí celok, zapne nočnú kontrolu a aktualizácie, pripraví doklad pre človeka | vyskúša tri veci, prečíta si doklad a odoberie ti prístup | asi 3 minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
 
 Portál ešte len pripravujeme, krok naň nie je a modul `portal` nechaj vypnutý. Balík aplikácie pre
 Android prinesie neskoršie vydanie, jej server z kroku 15 dovtedy len beží.
@@ -98,7 +106,7 @@ Pýtaj sa po jednej a vlastnými slovami, za človeka nerozhoduj. Keď nevie, po
 |---|---|---|
 | po `01-stroje` | „Rezervujete strojom v routeri tieto adresy?“ | adresy a MAC vypíše kontrola kroku; pokračovať sa dá aj bez toho |
 | po `04-ha` | „Nainštalujete si do telefónu aplikáciu Home Assistant a prihlásite sa v nej?“ | bez nej správca nemá čím potvrdzovať zmeny a dom mu nemá kam písať |
-| pred `05-ucty` | „Chcete sa s Kardeou aj voľne rozprávať? Treba na to kľúč API od Googlu, Mistralu, OpenAI alebo Anthropicu, platí sa podľa spotreby.“ | áno: kľúč si vytvorí u poskytovateľa a v konzole zadá `domov-trezor vloz MISTRAL_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` alebo `ANTHROPIC_API_KEY`; nie: povely fungujú ďalej a kľúč sa dá pridať neskôr |
+| pred `05-ucty` | „Chcete sa s Kardeou aj voľne rozprávať? Treba na to kľúč API od Googlu, Mistralu, OpenAI alebo Anthropicu, platí sa podľa spotreby. Pôjdu tam vety, ktorým dom sám nerozumie, a okrem Anthropicu aj zvuk povelov na prepis.“ | áno: kľúč si vytvorí u poskytovateľa a v konzole zadá `domov-trezor vloz MISTRAL_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` alebo `ANTHROPIC_API_KEY`; nie: povely fungujú ďalej a kľúč sa dá pridať neskôr; čo všetko účet dostane, je v [UDAJE.md](UDAJE.md) |
 | pred `06-domacnost` | „Sú vaše zariadenia v Home Assistante a každé vo svojej izbe?“ | kým nie, počkaj; ísť sa dá aj bez nich a doplniť ich neskôr |
 | `06-domacnost` | „Kto u vás býva? Kto je správca domácnosti, kto dospelý a kto dieťa?“ | `osoby` v `domacnost.json`; správca má rolu `vlastnik` |
 | | „Ako sa má domácnosť volať?“ | `nazov` a `id` |
@@ -106,6 +114,8 @@ Pýtaj sa po jednej a vlastnými slovami, za človeka nerozhoduj. Keď nevie, po
 | | „Na aké slovo má počúvať hlasová jednotka?“ | návrh sa to spýta sám, keď jednotku nájde, a navrhne slovo, ktoré má zapnuté; `asistentka.budiace_slovo` |
 | | „Toto bude dom robiť sám od prvého dňa. Čo z toho nechcete?“ Vymenuj mu zapnuté moduly, na závlahu a kamery sa pýta návrh sám | `moduly`, zoznam je v tabuľke modulov |
 | | keď dom má zámok, bránu alebo alarm: „Smie o ne hlas požiadať? Vždy to potvrdí človek v telefóne. Kto to okrem správcu smie byť?“ | `citlive` a v ňom `potvrdzuju`; bez jasného áno ostane `false` |
+| | otázky, ktoré vypíše kontrola kroku: ako sa o izbe hovorí („v kuchyni“, „do kuchyne“), ktorá hlasová jednotka, reproduktor alebo termostat v nej platí, ktorý televízor je hlavný, kde má svetlo zapínať pohyb, ktorý reproduktor budí, ktorá predpoveď počasia platí a ktorý kalendár je spoločný | pri každej je návrh aj súbor a pole, kam odpoveď patrí |
+| | keď je správcov viac: „Kto z vás domácnosť založí?“ | vyberie sa číslom v konzole pri `domov-clenovia zaloz` |
 | po `08-hlas` | „Čo je na týchto vypínačoch?“ | keď ich kontrola vymenuje; odpoveď patrí do `citlive.zariadenia` |
 | `09-moduly` | otázky, ktoré vypíše kontrola, napríklad „Ktoré reproduktory majú budiť?“ | `roly.json` |
 | pred `10-agenti` | „Chcete agenta, ktorý bude domácnosť neskôr zlepšovať?“ | kapitola Agent domácnosti v kroku 10 |
@@ -113,6 +123,7 @@ Pýtaj sa po jednej a vlastnými slovami, za človeka nerozhoduj. Keď nevie, po
 | `14-siet` | „Súhlasíte so sieťou domácností?“, len keď sa krok pýta a až keď mu ukážeš celý text | kapitola Sieť domácností v kroku 14 |
 | pred `13-odovzdanie` | „Máte ešte iný dom, v ktorom Redimo Domov beží alebo bude?“ | kapitola Domáca skupina |
 | `13-odovzdanie` | „Fungovalo to?“ pri každej z troch vecí | kapitola Odovzdanie v kroku 13 |
+| pred poslednou správou | otázky z `bin/domov suhlas`, napríklad na prirodzený hlas | kapitola Na čo sa verzia pýta |
 
 ## Stroje a Home Assistant v krokoch 01 a 04
 1. `bin/domov sprav 01-stroje` skončí skôr, než Home Assistant nabehne. Pri prvom štarte sťahuje asi 1 GB. Opakuj každých pár
@@ -136,7 +147,8 @@ Pýtaj sa po jednej a vlastnými slovami, za človeka nerozhoduj. Keď nevie, po
    odpovede. Opakovaný beh návrh len doplní, úpravy v ňom ostanú. Adresy v `stroje.json` doplní krok sám.
 3. `bin/domov over 06-domacnost` vypíše otázky, najviac dvanásť, a pri každej súbor a pole, kam patrí odpoveď. Vypisuje ich, kým
    návrh neprijmeš, aj keď už odpovede v ňom sú. Na ľudí, ktorí v Home Assistante nemajú účet, na zapnuté moduly a oslovovanie sa
-   návrh nepýta, opýtaj sa sám.
+   návrh nepýta, opýtaj sa sám. Keď je otázok práve dvanásť, mohlo ich byť viac a kontrola to nepovie. Ostatné veci majú
+   navrhnutú hodnotu, prejdi preto s človekom aj `miestnosti.json` a `roly.json` v návrhu.
 4. Odpovede zapíš do súborov návrhu. `tee` im nechá vlastníka aj práva. Kópie na počítači potom zmaž, sú v nich mená ľudí:
    ```
    pct exec ČÍSLO -- cat /etc/kardea/domacnost-navrh/otazky.json
@@ -200,10 +212,10 @@ aplikácii Home Assistant.
 | `dohlad` | voda, dym, mraznička, okná, batérie | snímače | vyskúšaný |
 | `pamat` | zapamätá si a pripomenie | nič | vyskúšaný |
 | `samokontrola` | skúša, či hlas funguje, opraví ho, povie, čo je v neporiadku a čo dom urobil sám, a stráži náklady na AI | nič | ešte nie |
-| `nakup` | nákupný zoznam hlasom, na stránke Domov a v aplikácii | nič | ešte nie |
-| `casovac` | minútky, ktoré sa ozvú tam, kde vznikli, a prežijú reštart | nič | ešte nie |
+| `nakup` | nákupný zoznam hlasom, na stránke Domov a v aplikácii | nič | vyskúšaný |
+| `casovac` | minútky, ktoré sa ozvú tam, kde vznikli, a prežijú reštart | nič | vyskúšaný |
 | `spotrebice` | povie, že práčka skončila, a pošle vysávač upratovať | zásuvka s meraním, pripojený spotrebič alebo vysávač | ešte nie |
-| `vzduch` | povie, aký je vzduch, odsaje vlhkosť, na noc stíši čističku | vlhkomer, na odsávanie ventilátor | ešte nie |
+| `vzduch` | povie, aký je vzduch, odsaje vlhkosť, na noc stíši čističku | vlhkomer, na odsávanie ventilátor | vyskúšaný |
 | `tv` | televízor hlasom | televízor | vyskúšaný |
 | `hudba` | rádio a vlastná hudba | reproduktor | vyskúšaný |
 | `zavlaha` | polievanie po okruhoch | ventily alebo vypínače okruhov | vyskúšaný |
@@ -253,8 +265,8 @@ Ty domácnosť len inštaluješ. Agent, ktorý ju bude neskôr zlepšovať, bež
 4. `bin/domov sprav 12-zalohy` nastaví dennú zálohu a skončí kódom 3, lebo ešte chýba prvá záloha a skúška obnovy.
 5. Prvú zálohu spustí človek v Proxmoxe: Datacenter, Backup, označí úlohu, Run now. Keď ťa o to požiada, spusti ju sám:
    `vzdump ČÍSLO_HA ČÍSLO_MOZGU ČÍSLO_AGENTOV --storage NÁZOV --mode snapshot --compress zstd`.
-6. Potom `bin/domov skus-obnovu`. Potrebuje 4 GB voľnej pamäte a miesto na disku strojov. Keď pamäť na malom počítači nestačí, na
-   ten čas v Proxmoxe vypni stroj `redimo-domov-agenti` a potom ho zapni.
+6. Potom `bin/domov skus-obnovu`. Potrebuje 4 GB voľnej pamäte a na disku strojov miesto na kópiu stroja `mozog`, po ktorej ešte
+   ostane voľných 15 % úložiska. Keď pamäť na malom počítači nestačí, na ten čas v Proxmoxe vypni stroj `redimo-domov-agenti` a potom ho zapni.
 
 ## Sieť domácností v kroku 14
 1. Krok ide pred odovzdaním. Kým vydanie nemá údaje centrály, sám povie, že sieť príde s neskorším vydaním, a nič sa nepýta.
@@ -407,5 +419,7 @@ Ak sa niečo preruší, zopakuj ten istý príkaz. Počítač, na ktorom už dom
 | hlasová jednotka počúva na iné slovo, než uvádza profil | nie je to chyba, platí to na jednotke; iné zapne človek v Home Assistante na stránke zariadenia |
 | stroj stojí, v Proxmoxe ostal zamknutý | `bin/domov zalohy zdvihni`; prerušila ho záloha, viac v [ZALOHY.md](ZALOHY.md) |
 | reštart Home Assistanta sa odložil, lebo beží alarm alebo rozhovor | počkaj, kým skončí, a zopakuj krok, zmenu dokončí |
+| kontrola kroku 05 pripomína, že účet AI pri skúške neodpovedal | krok je hotový a povely fungujú, len voľný rozhovor cez ten účet nejde. Dôvod a radu má to isté hlásenie: nový kľúč, kredit alebo limit vybaví človek u poskytovateľa. Potom spusti `bin/domov sprav 05-ucty`, účet sa vyskúša znova |
+| Kardea hovorí, že umelá inteligencia práve neodpovedá | spusti `bin/domov over 05-ucty`. Keď brána beží a účet pri skúške odpovedal, nastalo to až po nej, najčastejšie sa minul kredit alebo limit: nech ho človek pozrie na stránke poskytovateľa |
 | kontrola pripomína hostiteľa Gitu domu | dom funguje aj bez neho; dôvod a čo s tým povie `bin/domov git stav` |
 | kontrola povie, že nejde internet | dom funguje aj bez neho; skontroluj router, počkaj, kým sa internet vráti, a kontrolu zopakuj |

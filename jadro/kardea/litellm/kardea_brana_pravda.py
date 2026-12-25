@@ -369,6 +369,11 @@ async def _opytaj_znova(data: dict, odpoved):
     ziadost = {k: data[k] for k in POLIA if data.get(k) is not None}
     ziadost["messages"] = [*data["messages"], {"role": "assistant", "content": odpoved.text()},
                            {"role": "user", "content": slova()["pokyn_znova"]}]
+    # Bez poslednej zálohy, ktorou je pevná veta brány. Že AI neodpovedá, by zakrylo, že sa nič nestalo.
+    zalohy = [{model: [z for z in ciele if not str(z).endswith("-veta")]}
+              for f in getattr(llm_router, "fallbacks", None) or [] for model, ciele in f.items()]
+    if zalohy:
+        ziadost["fallbacks"] = zalohy
     nova = await llm_router.acompletion(**ziadost, stream=odpoved.po_castiach)
     return PoCastiach([kus async for kus in nova]) if odpoved.po_castiach else Naraz(nova)
 

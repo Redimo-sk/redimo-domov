@@ -1,11 +1,14 @@
 """Testy snímok všetkých troch strojov (rd/zaloha.py) cez falošný Proxmox so stavom v pamäti."""
 import json
+import os
+import subprocess
 
 import pytest
 
 from rd import kroky as K
 from rd import zaloha as Z
 from rd.kroky import k01_stroje as k01
+from rd.kroky.k12_zalohy import KOMENTAR
 from rd.stroj import ChybaPrikazu, Stroj, Vystup, len_cita
 
 GB = 1024 ** 3
@@ -533,6 +536,154 @@ def test_plny_disk_zdvihnutie_nezastavi(h, monkeypatch):
     s = _vypadok(h, 102)
     monkeypatch.setattr(h, "zapis", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "plno")))
     assert Z.zdvihni(kontext(h)) == (["redimo-domov-mozog"], {}) and s["stav"] == "running"
+
+
+# --- súbory, ktoré výpadok prúdu nechal rozpísané ------------------------------------------------
+
+CAS_MENA = "2026_12_25-03_40_01"
+VM, CT, TMP = f"vzdump-qemu-101-{CAS_MENA}.vma.dat", f"vzdump-lxc-102-{CAS_MENA}.tar.dat", f"vzdump-lxc-103-{CAS_MENA}.tmp"
+
+
+class SDiskom(FalosnyProxmox):
+    """Zálohuje do skutočného priečinka: `find` a `rm` sú naozajstné, aby sa overili aj odkazy a tvar výpisu."""
+
+    def __init__(self, koren):
+        super().__init__()
+        self.koren, self.dump = koren, koren / "dump"
+        self.dump.mkdir()
+        self.typy["zalohy"] = {"path": str(koren)}
+        self.ulohy = [{"id": "cudzia", "storage": "local"}, {"id": "nasa", "comment": KOMENTAR, "storage": "zalohy"}]
+
+    def _find(self, cmd):
+        if not cmd[1].startswith(str(self.koren)):
+            return super()._find(cmd)
+        # Koľko blokov súbor zaberie, závisí od disku, na ktorom testy bežia. Tu sa preto počítajú z veľkosti.
+        kod, text, chyba = self._naozaj([c.replace("%b", "%s") for c in cmd])
+        return kod, "".join(f"{int(v) // 512}\n" for v in text.split()) if "%b\\n" in cmd else text, chyba
+
+    def _rm(self, cmd):
+        assert cmd[-2] == "--" and cmd[-1].startswith(f"{self.dump}/") or cmd[-1].startswith(f"{self.koren}/moje/")
+        return self._naozaj(cmd)
+
+    @staticmethod
+    def _naozaj(cmd):
+        v = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        return v.returncode, v.stdout, v.stderr
+
+    def pridaj(self, meno, vek=25 * 3600, kam=None):
+        cesta = (kam or self.dump) / meno
+        if meno.endswith(".tmp"):
+            cesta.mkdir()
+            (cesta / "pct.conf").write_text("x")
+        else:
+            cesta.write_bytes(b"x" * 3 * 1024 ** 2)
+        os.utime(cesta, (TERAZ - vek, TERAZ - vek))
+        return cesta
+
+    def ostalo(self):
+        return sorted(p.name for p in self.dump.iterdir())
+
+
+@pytest.fixture
+def disk(tmp_path):
+    return SDiskom(tmp_path)
+
+
+def uprac(h):
+    k = kontext(h)
+    Z.uprac_rozpisane(k, TERAZ)
+    return k.hlasenia
+
+
+def test_rozpisane_zalohy_nasich_strojov_zmaze_a_povie_kolko_uvolnil(disk):
+    for meno in (VM, CT, TMP):
+        disk.pridaj(meno)
+    assert uprac(disk) == ["Zvyšky záloh prerušených výpadkom sú zmazané (3), na úložisku zalohy sa uvoľnilo 6 MB."]
+    assert disk.ostalo() == []
+    assert ["rm", "-f", "--one-file-system", "--", f"{disk.dump}/{VM}"] in disk.volania
+    assert uprac(disk) == []                                   # druhý raz už nie je čo
+
+
+@pytest.mark.parametrize("meno", [
+    f"vzdump-qemu-101-{CAS_MENA}.vma.zst", f"vzdump-lxc-102-{CAS_MENA}.tar.zst", f"vzdump-qemu-101-{CAS_MENA}.log",
+    f"vzdump-qemu-101-{CAS_MENA}.vma.zst.notes", f"vzdump-qemu-900-{CAS_MENA}.vma.dat", f"vzdump-qemu-1010-{CAS_MENA}.vma.dat",
+    f"vzdump-lxc-101-{CAS_MENA}.tar.dat", f"vzdump-qemu-102-{CAS_MENA}.vma.dat", f"vzdump-qemu-101-{CAS_MENA}.tar.dat",
+    f"{VM}.bak", f"x{VM}", f"{VM}\n", "vzdump-qemu-101-2026_12_25.vma.dat", "moje.dat", f"vzdump-lxc-900-{CAS_MENA}.tmp"])
+def test_hotovych_cudzich_a_inych_suborov_sa_nedotkne(disk, meno):
+    disk.pridaj(meno)
+    assert uprac(disk) == [] and disk.ostalo() == [meno]
+
+
+def test_mladsi_nez_den_ostane(disk):
+    disk.pridaj(VM, vek=24 * 3600 - 60)
+    disk.pridaj(CT, vek=24 * 3600 + 60)
+    uprac(disk)
+    assert disk.ostalo() == [VM]
+
+
+def test_odkaz_ani_iny_druh_s_rovnakym_menom_sa_nezmaze(disk, tmp_path):
+    ciel = disk.pridaj("ciel.dat", kam=tmp_path)
+    for meno, kam in ((VM, ciel), (TMP, tmp_path)):
+        (disk.dump / meno).symlink_to(kam)
+        os.utime(disk.dump / meno, (0, 0), follow_symlinks=False)
+    (disk.dump / CT).mkdir()
+    os.utime(disk.dump / CT, (0, 0))
+    assert uprac(disk) == [] and disk.ostalo() == sorted((VM, CT, TMP)) and ciel.exists()
+
+
+def test_priecinok_zaloh_ktory_je_odkazom_sa_nenasleduje(disk, tmp_path):
+    disk.pridaj(VM)
+    inde = disk.dump.rename(tmp_path / "inde")
+    disk.dump.symlink_to(inde)
+    assert uprac(disk) == [] and (inde / VM).exists()
+
+
+@pytest.mark.parametrize("uloha", [VZDUMP, {"upid": "x", "type": "qmsnapshot", "id": "103"}])
+def test_kym_bezi_zaloha_alebo_uloha_nasho_stroja_nic_nezmaze(disk, uloha):
+    disk.pridaj(VM)
+    disk.procesy = [uloha]
+    assert uprac(disk) == [] and disk.ostalo() == [VM]
+    disk.procesy = [{**uloha, "endtime": 1}]
+    uprac(disk)
+    assert disk.ostalo() == []
+
+
+@pytest.mark.parametrize("tvar", [{"backup": "moje/zalohy"}, "iso=x,backup=moje/zalohy"])
+def test_premenovany_priecinok_povie_proxmox(disk, tvar):
+    disk.typy["zalohy"]["content-dirs"] = tvar
+    (disk.koren / "moje/zalohy").mkdir(parents=True)
+    zvysok, inde = disk.pridaj(VM, kam=disk.koren / "moje/zalohy"), disk.pridaj(CT)
+    uprac(disk)
+    assert not zvysok.exists() and inde.exists()
+
+
+@pytest.mark.parametrize("pokaz", [
+    lambda d: d.sklady["zalohy"].__setitem__(1, "inactive"), lambda d: d.sklady.pop("zalohy"),
+    lambda d: d.typy.update(zalohy={"server": "192.0.2.9", "datastore": "x"}), lambda d: d.ulohy.pop(),
+    lambda d: d.typy.update(zalohy={"path": f"{d.koren}/nie-je"})])
+def test_ulozisko_ktore_nie_je_sa_ticho_preskoci(disk, pokaz):
+    disk.pridaj(VM)
+    pokaz(disk)
+    assert uprac(disk) == [] and disk.ostalo() == [VM] and disk.zmeny() == []
+
+
+def test_co_sa_neda_zmazat_nezdrzi_ostatne(disk):
+    disk.pridaj(VM), disk.pridaj(CT)
+    disk.zlyhaj[f"rm -f --one-file-system -- {disk.dump}/{CT}"] = "Read-only file system"
+    vety = uprac(disk)
+    assert disk.ostalo() == [CT] and "Read-only" in vety[0] and "(1)" in vety[1] and "3 MB" in vety[1]
+
+
+@pytest.mark.parametrize("chyba", ["Proxmox mlčí", RuntimeError("nečakané")])
+def test_ziadna_chyba_neprejde_von(disk, chyba):
+    disk.pridaj(VM)
+    disk.zlyhaj["pvesh get /cluster/backup"] = chyba
+    [veta] = uprac(disk)
+    assert "nepodarilo upratať" in veta and disk.ostalo() == [VM]
+
+
+def test_miesto_povie_zrozumitelne():
+    assert [Z._miesto(b) for b in (4 * GB + GB // 10, 5 * 1024 ** 2, 100)] == ["4,1 GB", "5 MB", "menej než 1 MB"]
 
 
 def test_snimka_aj_navrat_najprv_pockaju_na_zalohu(h, monkeypatch):

@@ -103,7 +103,7 @@ class FalsenyMozog(Stroj):
                 self.subory[f"{vystup}/stroje.json"] = self.subory[f"{ex}/stroje.json"]
         otazky = self.navrh_otazky if self.navrh_otazky is not None else []
         self.subory[f"{vystup}/otazky.json"] = json.dumps(otazky, ensure_ascii=False).encode("utf-8")
-        return Vystup(0, f"Návrh profilu zapísaný do {vystup}.\n", "")
+        return Vystup(0, f"Návrh profilu zapísaný do {vystup}: 5 miestností.\nĎalších 7 drobností má navrhnutú hodnotu.\n", "")
 
     def spusti(self, prikaz, *, vstup=None, cas=120, over=True, cita=False):
         p = [str(c) for c in prikaz]
@@ -243,6 +243,14 @@ def test_sprav_nahra_programy_pripravi_navrh_a_do_profilu_nic_nezapise():
                               "--ha", f"http://{HA_ADRESA}:80", "--vystup", k06.NAVRH]]
     assert f"{k06.NAVRH}/domacnost.json" in s.subory
     assert not any(c.startswith(k06.PROFIL + "/") for c in s.subory)
+
+
+def test_co_sa_medzi_otazky_nezmesti_krok_povie():
+    vety = []
+    k = kontext(mozog=FalsenyMozog(navrh_otazky=[{"id": "vlastnik", "otazka": "Kto?", "navrh": "Jana", "kam": "domacnost.json"}]))
+    k.zapis = vety.append
+    k06.KROK.sprav(k)
+    assert vety[-1] == "Ďalších 7 drobností má navrhnutú hodnotu." and "prijmi-profil" in vety[-2]
 
 
 def s_profilom(otazky=(), port=80):

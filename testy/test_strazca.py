@@ -18,6 +18,7 @@ import pytest
 
 KOREN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KOREN / "jadro" / "kardea" / "bin"))
+import kardea_brana_config  # noqa: E402
 import kardea_domacnost  # noqa: E402
 import kardea_ha_pokoj  # noqa: E402
 import kardea_ha_upozornenie as upozornenie  # noqa: E402
@@ -824,10 +825,46 @@ def test_mozog_pozna_ziju_branu_odmietnutie_a_vypadok(monkeypatch, tmp_path):
     assert m.brana() and m.internet() and m.ai() == ""
     odpovie(urllib.error.HTTPError("http://x", 429, "x", {}, None))
     assert m.internet() and not m.brana() and m.ai() == s.AI_KODY[429]
+    odpovie(urllib.error.HTTPError("http://x", 400, "x", {}, None))
+    assert m.ai() == s.AI_KODY[403]                                                # odpovedal, hoci odmietavo
+    odpovie(urllib.error.HTTPError("http://x", s.NEVIE_SA, "x", {}, None))
+    assert m.ai() is None
     odpovie(TimeoutError())
     assert not m.internet() and not m.brana() and m.ai() == "poskytovateľ AI neodpovedá"
     (tmp_path / "litellm_key").unlink()
     assert m.ai() == "poskytovateľ AI neodpovedá"
+
+
+def test_skuska_ai_neveri_vete_brany_a_skusi_aj_nahradny_ucet(monkeypatch, tmp_path):
+    """Veta, ktorú brána povie namiesto účtu, nie je odpoveď účtu. Kde je účtov viac, stačí, že odpovie jeden."""
+    monkeypatch.setattr(s, "ETC", tmp_path)
+    monkeypatch.setattr(s, "CIEL", str(tmp_path / "config.yaml"))
+    (tmp_path / "litellm_key").write_text("vzor\n", encoding="utf-8")
+    kody, otazky = {"kardea-auto": 402, "kardea-auto-zaloha1": 401}, []
+
+    def http(adresa, data=None, hlavicky=None, cas=10):
+        otazka = json.loads(data)
+        otazky.append(otazka["model"])
+        assert otazka["disable_fallbacks"] is True
+        if kod := kody.get(otazka["model"]):
+            raise urllib.error.HTTPError(adresa, kod, "x", {}, None)
+        return b"{}"
+    monkeypatch.setattr(s, "_http", http)
+    for kluce in ({"GEMINI_API_KEY"}, {"GEMINI_API_KEY", "MISTRAL_API_KEY"}):
+        (tmp_path / "config.yaml").write_text(json.dumps(kardea_brana_config.zostav(kluce)), encoding="utf-8")
+        assert s.Mozog().ai() == s.AI_KODY[402]
+    del kody["kardea-auto-zaloha1"]
+    assert s.Mozog().ai() == ""
+    assert otazky == ["kardea-auto"] + ["kardea-auto", "kardea-auto-zaloha1"] * 2
+
+
+def test_skuska_ktoru_brana_neposlala_nic_nemeni(dom, monkeypatch):
+    dom.stavy[AI], dom.mozog.dovod_ai = "on", s.AI_KODY[402]
+    dom.beh(25)
+    assert len(dom.spravy) == 1
+    dom.mozog.dovod_ai = None                                                      # minula sa mesačná suma
+    dom.beh(24)
+    assert len(dom.spravy) == 1                                                    # nehlási, že rozhovor už zasa ide
 
 
 def test_restartuje_len_bezuicu_alebo_spadnutu_sluzbu(monkeypatch):

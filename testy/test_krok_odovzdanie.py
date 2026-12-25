@@ -343,6 +343,12 @@ def test_doklad_hovori_o_ai_poskytovateloch_a_hlasicoch(dom):
     dom.mozog.ucty = "Účty AI: Anthropic. Pamäť čaká na účet Mistral, s iným by sa musela celá prepočítať"
     text = dom.sprav()
     assert "inteligencie: Anthropic." in text and "Mistral" not in text and "aj vaša reč" not in text
+    veta = "Účet AI Anthropic pri skúške neodpovedal, lebo nemá kredit alebo dosiahol svoj limit."
+    dom.mozog.ucty = "Účty AI: Anthropic\n" + json.dumps([{"co": veta, "rada": "Doplňte kredit.", "priznaj": True}])
+    text = dom.sprav()
+    assert veta in text and "Doplňte kredit." not in text
+    dom.mozog.ucty = "Účty AI: Anthropic\n" + json.dumps([{"co": "Účet AI odpovedal.", "rada": "", "priznaj": False}])
+    assert "Účet AI" not in dom.sprav()
     dom.mozog.ucty = "Účty AI: žiadny"
     assert "Voľný rozhovor je vypnutý" in dom.sprav()
     dom.mozog.ucty = ""

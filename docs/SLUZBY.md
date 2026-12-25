@@ -6,8 +6,8 @@ smie ju ovládať a povie vám, keď vás na niečo upozorní. Rozhranie je otvo
 Prvá časť je pre domácnosť, zvyšok pre autora služby. Vzor, ktorý sa dá spustiť aj skopírovať, je
 [skusky/sluzba_vzor.py](../skusky/sluzba_vzor.py).
 
-**Stav:** rozhranie je napísané a odskúšané so vzorovou službou v testoch. Na skutočných strojoch, v skutočnom Home Assistante ani so
-službou iného autora ešte nebežalo.
+**Stav:** rozhranie je napísané a odskúšané so vzorovou službou v testoch. Krok `17-sluzby`, ktorý ho pripraví, prešiel na virtuálnom
+počítači s Proxmoxom. Žiadna služba sa cez neho v skutočnom Home Assistante ešte nepripojila, ani vzorová, ani od iného autora.
 
 ## Pre domácnosť
 

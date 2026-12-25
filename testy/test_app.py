@@ -217,7 +217,7 @@ class Telefon:
         from cryptography.hazmat.primitives.asymmetric import ec
         self.svet, self.kluc, self.verzia = svet, ec.generate_private_key(ec.SECP256R1()), verzia
         self.id = self.susienka = self.csrf = ""
-        self.ident, self.webcrypto, self.skuska = secrets.token_hex(16), False, ""
+        self.ident, self.webcrypto, self.skuska, self.meno = secrets.token_hex(16), False, "", "domov.local"
 
     @property
     def verejny(self):
@@ -236,14 +236,14 @@ class Telefon:
 
     def spojenie(self):
         s = socket.create_connection(("127.0.0.1", self.svet.port), timeout=20)
-        return self.svet.ctx.wrap_socket(s, server_hostname="domov.local")
+        return self.svet.ctx.wrap_socket(s, server_hostname=self.meno)
 
     def _hlavicky(self):
         obal = {"User-Agent": f"Mozilla/5.0 sk.redimo.domov{self.skuska}/{self.verzia}"} if self.verzia else {}
-        return {"Host": "domov.local", **obal, **({"Cookie": self.susienka} if self.susienka else {})}
+        return {"Host": self.meno, **obal, **({"Cookie": self.susienka} if self.susienka else {})}
 
     def volaj(self, metoda, cesta, polia=None, **hlavicky):
-        c = http.client.HTTPSConnection("domov.local")
+        c = http.client.HTTPSConnection(self.meno)
         c.sock = self.spojenie()
         telo = None if polia is None else urlencode(polia).encode()
         try:
@@ -404,7 +404,8 @@ class Svet:
 
     def certifikat(self, adresa, kedy=None):
         from cryptography.hazmat.primitives import serialization as s
-        novy = cert.obnov(self.priecinok / "cert", *self.tajne, adresa, kedy or datetime.now(timezone.utc))
+        novy = cert.obnov(self.priecinok / "cert", *self.tajne, adresa, kedy or datetime.now(timezone.utc),
+                          cert.vlastne_meno(app.cislo_domu(self.mozog.db)))
         (self.priecinok / "kluc.pem").write_bytes(cert.kluc(self.tajne[1], "server").private_bytes(
             s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()))
         return novy
@@ -433,7 +434,7 @@ class Svet:
             app._qr = povodny
         udaje = parse_qs(urlsplit(re.search(r"QR (\S+)", "\n".join(videl))[1]).query)
         assert udaje["dom"] == [self.jadro._domacnost.cislo] and udaje["odtlacok"] == [self.jadro.odtlacok]
-        assert udaje["meno"] == ["domov.local"] and udaje["ip"] == [DOMA]
+        assert udaje["meno"] == [self.jadro.meno] and udaje["ip"] == [DOMA]
         return udaje["kod"][0]
 
     def telefon(self, kto, verzia=0):
@@ -1141,6 +1142,47 @@ def test_odhlasene_zariadenie_s_otvorenym_prudom(svet):
     assert app.odhlas(svet.jadro, t.id, videl.append) == 1 and ostatni.get("/app/dom.json").kod == 200
 
 
+def test_zariadenie_sa_odhlasi_samo(svet):
+    """Platí to isté, ako keď ho odhlási správca: na všetkých obrazovkách, natrvalo a len preň."""
+    t, ostatni = svet.telefon("Peter"), svet.telefon("Peter")
+    vydaj(svet, 4)
+    assert t.hlas(3) == 4 and t.stiahni().kod == 200
+    prva, stare_csrf = t.susienka, t.csrf
+    assert t.prihlas().kod == 200                       # to isté zariadenie s druhou obrazovkou
+    nikto = Telefon(svet)
+    o = nikto.volaj("POST", "/zariadenie/odhlas", {"csrf": t.csrf})
+    assert o.kod == 401 and o.json == nikto.volaj("POST", "/dom/povel", {}).json
+    for zle in ({}, {"csrf": stare_csrf}):
+        o = t.volaj("POST", "/zariadenie/odhlas", zle)
+        assert (o.kod, o.hlavicky["X-Portal-Chyba"]) == (403, "csrf") and t.get("/app/dom.json").kod == 200
+    vyzva = t.volaj("POST", "/zariadenie/vyzva", {"id": t.id}).json["vyzva"]
+    with t.prud() as dalsia:
+        dalsia("zmena")
+        o = t.post("/zariadenie/odhlas")
+        assert (o.kod, o.json) == (200, {"ok": True}) and set(o.json) == polia(opis("/zariadenie/odhlas", "post")["description"])
+        assert "Max-Age=0" in o.hlavicky["Set-Cookie"] and dalsia("koniec") == ("koniec", {})
+    assert t.get("/app/dom.json").kod == t.post("/zariadenie/odhlas").kod == 401
+    t.susienka = prva
+    assert t.get("/app/dom.json").kod == 401 and t.stiahni().kod == 404
+    podpis = {"id": t.id, "vyzva": vyzva, "podpis": t.podpis("prihlasenie", vyzva)}
+    assert t.volaj("POST", "/zariadenie/prihlas", podpis).kod == 401 and t.prihlas().kod == 401
+    assert app.odhlas(svet.jadro, t.id, [].append) == 1 and ostatni.get("/app/dom.json").kod == 200
+    assert t.pridaj(svet.pozvanka("Peter")).kod == 401  # s tým istým kľúčom sa nevráti
+
+
+def test_odhlasenie_ktore_sa_nezapisalo_sa_za_hotove_nevydava(svet, monkeypatch):
+    t, povodny = svet.telefon("Jana"), svet.jadro.sklad
+
+    def zmen(*_):
+        raise RuntimeError("databáza sa reštartuje")
+    monkeypatch.setattr(svet.jadro, "sklad", lambda praca: povodny(
+        lambda db: praca(SimpleNamespace(riadky=db.riadky, jeden=db.jeden, zmen=zmen, conn=db.conn))))
+    assert t.post("/zariadenie/odhlas").kod == 503
+    monkeypatch.setattr(svet.jadro, "sklad", povodny)
+    assert t.get("/app/dom.json").kod == 200            # prihlásenie platí ďalej, človek to skúsi znova
+    assert t.post("/zariadenie/odhlas").kod == 200 and t.get("/app/dom.json").kod == 401
+
+
 def test_koniec_clenstva_konci_aj_aplikaciu(svet, monkeypatch):
     peter, hugo = svet.telefon("Peter"), svet.telefon("Hugo")
     with peter.prud() as dalsia:
@@ -1197,6 +1239,15 @@ def test_subory_aplikacie_z_vydania(svet):
     assert app.Subory(p).verzia == ""                   # z dvoch sa vybrať nedá
 
 
+def test_obal_ide_von_presne_ako_prisiel_aj_so_znackou(svet):
+    """Podľa značky obrazovky vedia, že sa majú prihlásiť kľúčom. Bez nej by hľadali prihlasovaciu stránku, ktorá tu nie je."""
+    obal = '<!doctype html>\r\n<html lang="sk" data-prihlasenie="kluc"><title>Dom</title>\r\n'.encode()
+    (svet.priecinok / "aplikacia").mkdir()
+    (svet.priecinok / "aplikacia" / "index.html").write_bytes(obal)
+    svet.jadro.subory = app.Subory(svet.priecinok / "aplikacia")
+    assert svet.telefon("Jana").get("/app/").telo == Telefon(svet).get("/app/").telo == obal
+
+
 def test_bez_zalozenej_domacnosti_je_aplikacia_vypnuta(svet):
     jana = svet.telefon("Jana")
     svet.mozog.db.zmen("DELETE FROM skupina_nastavenie WHERE meno='dom'")
@@ -1214,8 +1265,8 @@ def test_stav_pre_kontrolu_kroku_je_bez_mien_a_po_zmene_profilu_sa_sluzba_spusti
         svet.jadro.strazca(lambda: True, lambda: True)
     text = (svet.priecinok / "stav" / "stav.json").read_text(encoding="utf-8")
     stav = json.loads(text)
-    assert stav.pop("tep") and stav == {"ha": True, "dovod": None, "zalozena": True, "meno_obsadene": True, "zariadeni": 1,
-                                        "subory": False, "databaza": True}
+    assert stav.pop("tep") and stav == {"ha": True, "dovod": None, "zalozena": True, "meno": svet.jadro.meno,
+                                        "meno_obsadene": True, "zariadeni": 1, "subory": False, "databaza": True}
     assert "Jana" not in text and "spúšťam sa znova" in capsys.readouterr().err
 
 
@@ -1235,17 +1286,19 @@ def test_sluzba_sa_spusti_ako_zo_systemd_a_povie_ze_databaza_mlci(tmp_path, monk
     monkeypatch.setattr(cert, "PRIECINOK", tmp_path / "cert")
     monkeypatch.setattr(cert, "PROC_NET", tmp_path)
     smerovanie(tmp_path, DOMA)
+    monkeypatch.setattr(app, "SOKET", str(tmp_path / "nikde"))
     assert app.sluzba() == 1                            # bez certifikátu sa nespustí, systemd to o chvíľu skúsi znova
     assert cert.main(["obnov"]) == 0 and cert.main(["obnov"]) == 0 and cert.main([]) == 2
-    bezi, spustene = [], app.Server
+    bezi, spustene, ohlasene = [], app.Server, []
 
     def nejde(adresa):
         raise ConnectionRefusedError
     for meno, hodnota in {"KLUC_V_PAMATI": tmp_path / "kluc.pem", "STAV": tmp_path / "stav", "PORT": port, "ZAPIS_STAVU": 0,
-                          "SOKET": str(tmp_path / "nikde"), "webova_zasuvka": nejde,
+                          "webova_zasuvka": nejde,
                           "Server": lambda *a: bezi.append(spustene(*a)) or bezi[0]}.items():
         monkeypatch.setattr(app, meno, hodnota)
-    monkeypatch.setattr(mdns, "Ohlasovac", lambda adresa: SimpleNamespace(start=lambda: None, obsadene=False))
+    monkeypatch.setattr(mdns, "Ohlasovac", lambda adresa, mena: ohlasene.append(mena) or SimpleNamespace(
+        start=lambda: None, obsadene=False))
     koniec = threading.Event()
     monkeypatch.setattr(app.os, "_exit", lambda kod: (koniec.set(), sys.exit(kod)))
     vlakno = threading.Thread(target=app.sluzba, daemon=True)
@@ -1257,6 +1310,8 @@ def test_sluzba_sa_spusti_ako_zo_systemd_a_povie_ze_databaza_mlci(tmp_path, monk
         verzia = next((RA / "jadro/aplikacia/s").iterdir()).name        # obrazovky z tohto vydania
         assert f"/s/{verzia}/" in t.get("/app/").telo.decode() and t.get(f"/app/s/{verzia}/app.js").kod == 200
         assert t.get("/app/dom.json").kod == 503
+        assert t.volaj("GET", "/app/", Host="domov-abcd.local").kod == 503      # či je to naše meno, sa bez databázy nevie
+        assert ohlasene[0]() == ("domov.local",)
         stav = json.loads((tmp_path / "stav" / "stav.json").read_text(encoding="utf-8"))
         assert not (stav["ha"] or stav["databaza"] or stav["zalozena"]) and stav["dovod"]
         (tmp_path / "profil" / "roly.json").write_text("{}", encoding="utf-8")
@@ -1489,14 +1544,196 @@ def otazka(meno="domov.local", typ=1, trieda=1, id=0):
 
 
 def test_meno_domov_local_pocuva_len_domaca_siet():
-    sused = (DOMA, 5353)
-    sprava, kam = mdns.co_odpovedat(otazka("Domov.LOCAL"), sused, INDE)
-    assert kam == (str(mdns.SKUPINA), 5353) and mdns.rozober(sprava)[3] == [INDE]
-    assert mdns.co_odpovedat(otazka(trieda=0x8001), sused, INDE)[1] == sused             # telefón chce odpoveď len pre seba
-    sprava, kam = mdns.co_odpovedat(otazka(id=7), (DOMA, 40000), INDE)
+    sused, vlastne = (DOMA, 5353), cert.vlastne_meno("d_vzor")
+    [(sprava, kam)] = mdns.co_odpovedat(otazka("Domov.LOCAL"), sused, INDE)
+    assert kam == (str(mdns.SKUPINA), 5353) and mdns.rozober(sprava)[3] == [("domov.local", INDE)]
+    assert mdns.co_odpovedat(otazka(trieda=0x8001), sused, INDE)[0][1] == sused          # telefón chce odpoveď len pre seba
+    [(sprava, kam)] = mdns.co_odpovedat(otazka(vlastne, id=7), (DOMA, 40000), INDE, ("domov.local", vlastne))
     assert kam == (DOMA, 40000) and mdns.rozober(sprava)[0] == 7
+    assert mdns.rozober(sprava)[2] == [(vlastne, 1, 1)] and mdns.rozober(sprava)[3] == [(vlastne, INDE)]
     for zla, odkial in ((otazka("iny.local"), sused), (mdns.odpoved(DOMA), sused), (otazka(), (ZVONKA, 5353))):
-        assert mdns.co_odpovedat(zla, odkial, INDE) is None
+        assert mdns.co_odpovedat(zla, odkial, INDE) == []
     for pokazena in (b"", b"\0" * 11, otazka()[:20], struct.pack("!6H", 0, 0, 1, 0, 0, 0) + b"\xc0\x0c\0\1\0\1"):
         with pytest.raises((struct.error, IndexError, ValueError)):
             mdns.rozober(pokazena)
+
+
+class Siet:
+    """Domy v jednej sieti. Správu pre všetkých dostane aj ten, kto ju poslal, tak ako v skutočnosti."""
+
+    def __init__(self):
+        self.domy, self.cas, self.poslane = {}, 0.0, 0
+
+    def zapni(self, adresa, cislo):
+        self.domy[adresa] = mdns.Mena(adresa), ("domov.local", cert.vlastne_meno(cislo))
+
+    def bez(self, sekund):
+        do = self.cas + sekund
+        while self.cas < do:
+            self.cas += 0.05
+            fronta = [(a, sprava, (str(mdns.SKUPINA), 5353)) for a, (drzi, mena) in self.domy.items()
+                      for sprava in drzi.tik(mena, self.cas)]
+            while fronta:
+                od, sprava, kam = fronta.pop(0)
+                self.poslane += 1
+                assert self.poslane < 500, "domy sa o meno bijú"
+                fronta += [(a, *von) for a, (drzi, _) in self.domy.items() if kam[0] in (a, str(mdns.SKUPINA))
+                           for von in drzi.prijmi(sprava, (od, 5353), self.cas)]
+
+    def spolocne(self, adresa):
+        """Drží dom aj spoločné meno? Vlastné musí držať vždy."""
+        nase = self.domy[adresa][0].nase()
+        assert self.domy[adresa][1][1] in nase
+        return "domov.local" in nase
+
+
+NIZSIA, VYSSIA = DOMA, str(ipaddress.ip_address(DOMA) + 1)
+
+
+def test_dva_domy_zapnute_naraz_sa_o_spolocne_meno_nebiju():
+    """Po výpadku prúdu nabehnú oba spolu: spoločné meno ostane práve jednému, vlastné majú oba."""
+    s = Siet()
+    s.zapni(VYSSIA, "d_druhy")
+    s.zapni(NIZSIA, "d_prvy")
+    s.bez(5)
+    assert s.spolocne(NIZSIA) and not s.spolocne(VYSSIA)
+    assert s.domy[VYSSIA][0].obsadene("domov.local") and not s.domy[NIZSIA][0].obsadene("domov.local")
+    pred = s.poslane
+    s.bez(300)
+    assert s.poslane == pred                            # potom je v sieti ticho
+
+
+def test_dom_ktory_pride_neskor_spolocne_meno_prevezme_az_ked_je_volne():
+    s = Siet()
+    s.zapni(VYSSIA, "d_prvy")
+    s.bez(5)
+    s.zapni(NIZSIA, "d_druhy")                          # nižšia adresa mu nepomôže, meno už niekto má
+    for _ in range(3):
+        s.bez(610)
+        assert s.spolocne(VYSSIA) and not s.spolocne(NIZSIA) and s.domy[NIZSIA][0].obsadene("domov.local")
+    del s.domy[VYSSIA]
+    s.bez(610)
+    assert s.spolocne(NIZSIA) and not s.domy[NIZSIA][0].obsadene("domov.local")
+
+
+def test_zariadeniu_ktore_meno_nepusti_ho_dom_prenecha():
+    drzi, tvrdi, cudzie = mdns.Mena(INDE), mdns.odpoved(DOMA), (DOMA, 5353)
+    for t in range(5):
+        drzi.tik(("domov.local",), t)
+    assert drzi.nase() == ("domov.local",) and drzi.prijmi(tvrdi, (INDE, 5353), 5) == []       # vlastná správa sa vrátila
+    assert [len(drzi.prijmi(tvrdi, cudzie, 5 + i)) for i in range(5)] == [1, 1, 1, 0, 0] and drzi.obsadene("domov.local")
+    assert drzi.nase() == () and drzi.prijmi(otazka(), cudzie, 12) == []
+
+
+def test_stara_adresa_v_pamati_telefonu_dom_o_meno_nepripravi():
+    """Telefón k otázke prikladá, čo si pamätá. Po zmene adresy domu to nie je dôkaz, že meno má niekto iný."""
+    stary_zaznam = mdns.odpoved(DOMA)[12:12 + len(mdns.zakoduj("domov.local")) + 14]
+    sprava = struct.pack("!6H", 0, 0, 1, 1, 0, 0) + otazka()[12:] + stary_zaznam
+    assert mdns.rozober(sprava)[3] == [("domov.local", DOMA)]
+    drzi = mdns.Mena(INDE)
+    drzi.tik(("domov.local",), 0)
+    assert drzi.prijmi(sprava, (DOMA, 5353), 0) == [] and not drzi.obsadene("domov.local")
+    for t in range(1, 5):
+        drzi.tik(("domov.local",), t)
+    assert drzi.nase() == ("domov.local",) and len(drzi.prijmi(sprava, (DOMA, 5353), 5)) == 1
+
+
+def test_ohlasovac_prida_vlastne_meno_bez_restartu(monkeypatch):
+    """Domácnosť vznikla, až keď služba bežala. Zásuvka aj hodiny sú falošné."""
+    hodiny, poslane, vlastne = [0.0], [], cert.vlastne_meno("d_vzor")
+
+    class FalosnaZasuvka:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            """Zatvorená."""
+
+        def setsockopt(self, *_):
+            """Skupina a karta."""
+
+        def bind(self, kde):
+            assert kde == ("", 5353)
+
+        def sendto(self, sprava, kam):
+            poslane.append((hodiny[0], [m for m, _ in mdns.rozober(sprava)[3]], kam))
+
+        def settimeout(self, cas):
+            self.cas = cas
+
+        def recvfrom(self, _):
+            hodiny[0] += self.cas
+            raise TimeoutError
+    monkeypatch.setattr(mdns, "socket", SimpleNamespace(**{k: getattr(socket, k) for k in dir(socket) if k.isupper()},
+                                                        socket=lambda *_: FalosnaZasuvka()))
+    monkeypatch.setattr(mdns, "time", SimpleNamespace(monotonic=lambda: hodiny[0]))
+    ohlasovac = mdns.Ohlasovac(lambda: INDE, lambda: ("domov.local", vlastne) if hodiny[0] > 20 else ("domov.local",))
+    ohlasovac._cele(DOMA)                               # skončí pri kontrole, že stroj má medzitým inú adresu
+    ohlasene = [(kedy, m) for kedy, mena, _ in poslane for m in mena]
+    assert [m for _, m in ohlasene] == ["domov.local"] * 2 + [vlastne] * 2 and 20 < ohlasene[2][0] < 35
+    assert hodiny[0] >= 60 and not ohlasovac.obsadene and {kam for *_, kam in poslane} == {(str(mdns.SKUPINA), 5353)}
+
+
+# --- vlastné meno domu -------------------------------------------------------------------------------------------------
+
+
+def dns_mena(svet):
+    from cryptography import x509
+    c = x509.load_pem_x509_certificate((svet.priecinok / "cert" / cert.RETAZ).read_bytes())
+    return c.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+
+
+def test_vlastne_meno_je_z_cisla_domacnosti_a_nemeni_sa(svet):
+    """Tvar aj hodnota sú natrvalo: keby sa meno zmenilo, telefóny by stratili svoje úložisko aj prihlásenie."""
+    assert cert.vlastne_meno("d_" + "a" * 20) == "domov-ppa3.local"
+    meno = svet.jadro.meno
+    assert re.fullmatch(r"domov-[a-z2-9]{4}\.local", meno) and meno == cert.vlastne_meno(app.cislo_domu(svet.mozog.db))
+    svet.zmen("uprav", osoba=svet.osoba("peter"), uloha="dospely", miestnosti=["kuchyna"], od=None, do=None, prava={})
+    po_restarte = app.Jadro(None, app.Sklad(lambda: svet.mozog.db), "x", app.Subory(Path("/nikde")), svet.jadro.obal, teraz)
+    assert po_restarte.meno is None
+    po_restarte.obnov()
+    assert po_restarte.meno == meno and len({cert.vlastne_meno(f"d_{i}") for i in range(50)}) == 50
+
+
+def test_server_je_dostupny_na_oboch_menach(svet):
+    jana, nase, cudzie = svet.telefon("Jana"), svet.jadro.meno, cert.vlastne_meno("d_cudzi")
+    assert dns_mena(svet) == ["domov.local", nase]
+    for meno in ("domov.local", nase):
+        t = Telefon(svet)
+        t.meno = meno                                   # overí sa certifikát aj hlavička Host
+        assert t.pridaj(svet.pozvanka("Peter")).kod == 200 and t.prihlas().kod == 200 and t.dom()["v"] == 1
+        assert t.volaj("GET", "/app/dom.json", Host=meno.upper() + ":443").kod == 200
+    assert jana.volaj("GET", "/app/dom.json", Host=cudzie).kod == 421
+    svet.jadro._domacnost = svet.jadro._listiny = None  # hneď po štarte služby, kým ešte nič nečítala
+    assert jana.volaj("GET", "/app/", Host=cudzie).kod == 421
+    svet.jadro._domacnost = svet.jadro._listiny = None
+    assert jana.volaj("GET", "/app/", Host=nase).kod == 200
+
+
+def test_certifikat_dostane_meno_po_zalozeni_a_vypadok_databazy_mu_ho_nevezme(svet, monkeypatch, capsys):
+    from cryptography import x509
+    kde = svet.priecinok / "cert"
+    for subor in kde.iterdir():
+        subor.unlink()
+
+    def nejde():
+        raise ConnectionRefusedError
+    monkeypatch.setattr(cert, "PRIECINOK", kde)
+    monkeypatch.setattr(cert, "moja_adresa", lambda _: DOMA)
+    monkeypatch.setattr(cert, "poverenie", lambda meno: svet.tajne[meno == "kluc"])
+    monkeypatch.setenv("KARDEA_DOMACNOST", str(RA / "domacnost-vzor"))
+    monkeypatch.setattr(app, "databaza", nejde)
+    assert cert.main(["obnov"]) == 0 and dns_mena(svet) == ["domov.local"]
+    assert "nedá prečítať (ConnectionRefusedError)" in capsys.readouterr().err
+    kluc = x509.load_pem_x509_certificate((kde / cert.AUTORITA).read_bytes()).public_key()
+    monkeypatch.setattr(app, "databaza", lambda: svet.mozog.db)
+    assert cert.main(["obnov"]) == 0 and dns_mena(svet) == ["domov.local", svet.jadro.meno]
+    autorita = (kde / cert.AUTORITA).read_bytes()
+    assert x509.load_pem_x509_certificate(autorita).public_key() == kluc                    # telefóny dom spoznajú ďalej
+    t = Telefon(SimpleNamespace(port=svet.port, ctx=ssl.create_default_context(cadata=autorita.decode())))
+    t.meno = svet.jadro.meno
+    assert t.get("/app/").kod == 200                    # autorita smie podpísať aj nové meno
+    retaz = (kde / cert.RETAZ).read_bytes()
+    monkeypatch.setattr(app, "databaza", nejde)
+    assert cert.main(["obnov"]) == 0 and (kde / cert.RETAZ).read_bytes() == retaz
+    assert app.cislo_domu(SimpleNamespace(riadky=lambda _: [])) is None                    # domácnosť ešte nikto nezaložil

@@ -6,6 +6,8 @@ Zo siete sa k bráne dostane len Home Assistant. Kým profil domácnosti nie je,
 """
 from __future__ import annotations
 
+import json
+
 from rd.kroky import Krok, Zistenie, pozri_zaznam
 from rd.kroky.k02_mozog import LOOPBACK, REPO, rozbor_ss_ltnh
 from rd.kroky.k03_trezor import SPUSTAC, nahrad_subor
@@ -45,6 +47,16 @@ def novsi_subor(s, jednotka: str, *kde) -> bool:
     return bool(od) and bool(s.spusti(["find", *kde, "-newermt", od], over=False, cita=True).text.strip())
 
 
+def stav_uctov(text: str) -> list[dict]:
+    """Čo o účtoch ukázala ich posledná skúška: {"co", "rada", "priznaj"}. Je to druhý riadok `kardea_brana_config.py over`,
+    staršie vydanie ho nemá."""
+    try:
+        ucty = json.loads(text.strip().partition("\n")[2])
+        return [{"co": str(u["co"]), "rada": str(u["rada"]), "priznaj": bool(u["priznaj"])} for u in ucty]
+    except (ValueError, KeyError, TypeError):
+        return []
+
+
 class Ucty(Krok):
     id = "05-ucty"
     nazov = "Účty AI a brána modelov"
@@ -57,7 +69,7 @@ class Ucty(Krok):
             return [Zistenie(False, "Stroj mozog nie je zapojený.", "Najprv dokončite krok 01-stroje.")]
         z = []
         out = s.spusti([BRANA, "over"], over=False, cita=True)
-        ucty = out.text.strip()
+        ucty = out.text.strip().partition("\n")[0]
         z.append(Zistenie(
             out.kod == 0,
             f"Nastavenie brány modelov zodpovedá trezoru. {ucty}." if out.kod == 0
@@ -66,6 +78,8 @@ class Ucty(Krok):
         ))
         if out.kod == 0 and ucty.startswith("Účty AI: žiadny"):
             z.append(Zistenie(True, "Rozhovor je vypnutý, zariadenia sa ovládajú miestnymi povelmi. " + CLOVEK_TEXT))
+        if out.kod == 0:                        # odmietnutý účet inštaláciu nezastaví, povely fungujú aj bez neho
+            z += [Zistenie(True, f"{u['co']} {u['rada']}".strip(), priznaj=u["priznaj"]) for u in stav_uctov(out.text)]
         aktivna = s.spusti(["systemctl", "is-active", JEDNOTKA], over=False, cita=True).text.strip() == "active"
         z.append(Zistenie(
             aktivna, f"Služba {JEDNOTKA} beží." if aktivna else f"Služba {JEDNOTKA} nebeží.",
@@ -125,6 +139,8 @@ class Ucty(Krok):
             # Počká, kým brána odpovie, aby ďalší krok nenarazil na štartujúcu službu.
             s.spusti(["curl", "-sS", "-o", "/dev/null", "--retry", "60", "--retry-delay", "2",
                       "--retry-connrefused", "--max-time", "5", ZDRAVIE], cas=180)
+        # Že brána beží, ešte neznamená, že účet odpovie. Nový kľúč sa preto raz naozaj vyskúša, výsledok povie kontrola.
+        s.spusti([BRANA, "skuska"], over=False, cas=600)
 
 
 KROK = Ucty()

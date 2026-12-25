@@ -4,6 +4,7 @@ Pracuje len so strojmi zo stroje.json, ktoré majú našu značku, a len so sní
 Pred každou zmenou sa najprv overia všetky tri stroje, aby domácnosť nezostala napoly vrátená.
 
   zdvihni(k)               odomkne a zapne stroje, ktoré výpadok prúdu nechal zamknuté uprostred zálohy
+  uprac_rozpisane(k, cas)  zmaže súbory, ktoré výpadok prúdu nechal rozpísané v priečinku záloh
   pockaj_na_zalohu(k)      kým beží záloha, snímka ani reštart počítača nesmú začať
   zaloha_do_skupiny(k)     zašifrovaná databáza a profil pre dva iné domy skupiny, hneď skúšobne prečítaná
   zacni_obnovu(k, kod)     nový počítač po kroku 04-ha: zapne sieť, zadá kód a začne takú zálohu sťahovať
@@ -36,6 +37,10 @@ DISK_CT = re.compile(r"rootfs|mp\d+")
 CAS_SNIMKY = 1800
 SNIMKA_PROXMOXU = "vzdump"                   # dočasná snímka nočnej zálohy, volá ju tak sám Proxmox
 CAKANIE_ZALOHY, PAUZA_ZALOHY = 3600, 30     # sekundy: najviac hodinu, potom to treba povedať človeku
+VEK_ROZPISANEJ = 24 * 3600                  # sekundy, mladší súbor môže ešte niekomu patriť
+# Mená, ktoré dáva Proxmox zálohe, kým ju píše. Hotová sa volá .vma.zst alebo .tar.zst.
+ROZPISANA = re.compile(r"vzdump-(qemu|lxc)-(\d+)-\d{4}_\d\d_\d\d-\d\d_\d\d_\d\d\.(vma\.dat|tar\.dat|tmp)", re.ASCII)
+DRUH_ROZPISANEJ = {("qemu", "vma.dat"): "f", ("lxc", "tar.dat"): "f", ("qemu", "tmp"): "d", ("lxc", "tmp"): "d"}
 CAKANIE_RESTARTU = 1500                     # po polhodine systém reštart vynúti (JobTimeoutSec v reboot.target)
 
 
@@ -396,6 +401,81 @@ def zdvihni_potichu(k) -> None:
     with contextlib.suppress(ChybaPrikazu, OSError):
         for veta in opis_zdvihnutia(*zdvihni(k)):
             k.zapis(veta)
+
+
+# --- súbory, ktoré výpadok prúdu nechal rozpísané ---------------------------------
+# Proxmox ich nikdy nezmaže a ďalšia záloha má iné meno. Jeden má aj niekoľko GB, malý disk by časom zaplnili.
+
+def rozpisane(vypis: str, stroje: dict, teraz: float) -> dict:
+    """Z výpisu `druh čas meno`, oddeleného nulovým znakom, vyberie staré rozpísané zálohy našich strojov: meno -> druh, súbor `f`
+    alebo priečinok `d`. Odkaz má druh iný, preto neprejde nikdy."""
+    nase, najdene = {(CESTA_API[kluc], str(id)) for kluc, id in stroje.items()}, {}
+    for zaznam in vypis.split("\0"):
+        druh, _, zvysok = zaznam.partition(" ")
+        cas, _, meno = zvysok.partition(" ")
+        m = ROZPISANA.fullmatch(meno)
+        if m and (m[1], m[2]) in nase and DRUH_ROZPISANEJ.get((m[1], m[3])) == druh and teraz - float(cas) > VEK_ROZPISANEJ:
+            najdene[meno] = druh
+    return najdene
+
+
+def _priecinok_zaloh(h: Stroj, ulozisko: str) -> str | None:
+    """Kam Proxmox na úložisku ukladá zálohy. None, keď nie je pripojené alebo priečinky nemá, napríklad Proxmox Backup Server."""
+    stav = rozbor_ulozisk(h.spusti(["pvesm", "status"], over=False, cita=True).text)
+    if not stav.get(ulozisko, {}).get("aktivne"):
+        return None
+    u = pvesh(h, f"/storage/{ulozisko}")
+    if not str(u.get("path") or "").startswith("/"):
+        return None
+    ine = u.get("content-dirs") or {}                      # správca smie priečinok záloh premenovať
+    if isinstance(ine, str):
+        ine = dict(c.split("=", 1) for c in re.split(r"[,; ]+", ine) if "=" in c)
+    return f"{u['path'].rstrip('/')}/{ine.get('backup', 'dump').strip('/')}"
+
+
+def _zmaz_rozpisanu(h: Stroj, cesta: str, druh: str) -> int:
+    """Vráti, koľko bajtov na disku zaberala."""
+    bloky = h.spusti(["find", cesta, "-xdev", "-printf", "%b\\n"], cas=CAS_SNIMKY, over=False, cita=True).text.split()
+    h.spusti(["rm", "-rf" if druh == "d" else "-f", "--one-file-system", "--", cesta], cas=CAS_SNIMKY)
+    return 512 * sum(int(b) for b in bloky)
+
+
+def _miesto(bajty: int) -> str:
+    if bajty >= 1024 ** 3:
+        return f"{bajty / 1024 ** 3:.1f} GB".replace(".", ",")
+    return f"{bajty // 1024 ** 2} MB" if bajty >= 1024 ** 2 else "menej než 1 MB"
+
+
+def _uprac_rozpisane(k, teraz: float) -> None:
+    from rd.kroky.k12_zalohy import nasa_uloha              # krok 12 stojí na tomto súbore, hore by sa načítali do kruhu
+    h = k.stroje["hostitel"]
+    ulozisko = (nasa_uloha(h) or {}).get("storage")
+    priecinok = _priecinok_zaloh(h, ulozisko) if ulozisko else None
+    if priecinok is None:
+        return
+    stroje = nase_stroje(h)
+    vypis = h.spusti(["find", priecinok, "-mindepth", "1", "-maxdepth", "1", "-name", "vzdump-*", "-printf", "%y %T@ %f\\0"],
+                     over=False, cita=True).text             # priečinok vznikne až s prvou zálohou
+    najdene = rozpisane(vypis, stroje, teraz)
+    if not najdene or any(_bezi_uloha(h, id) for id in stroje.values()):
+        return
+    zmazane, uvolnene = 0, 0
+    for meno, druh in sorted(najdene.items()):
+        try:
+            uvolnene += _zmaz_rozpisanu(h, f"{priecinok}/{meno}", druh)
+            zmazane += 1
+        except ChybaPrikazu as e:                           # jeden súbor, ktorý sa nedá zmazať, nezdrží ostatné
+            k.zapis(f"Rozpísanú zálohu {meno} sa nepodarilo zmazať: {e}")
+    if zmazane:
+        k.zapis(f"Zvyšky záloh prerušených výpadkom sú zmazané ({zmazane}), na úložisku {ulozisko} sa uvoľnilo {_miesto(uvolnene)}.")
+
+
+def uprac_rozpisane(k, teraz: float) -> None:
+    """Pre nočnú kontrolu. Človeku nepíše a kontrola ide ďalej, nech sa tu stane čokoľvek."""
+    try:
+        _uprac_rozpisane(k, teraz)
+    except Exception as e:
+        k.zapis(f"Rozpísané zálohy sa nepodarilo upratať, ďalšia noc to skúsi znova: {e}")
 
 
 def restartuje_sa(h: Stroj) -> bool:

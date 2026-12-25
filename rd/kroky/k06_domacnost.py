@@ -300,8 +300,8 @@ class Domacnost(Krok):
     def _pripravit_navrh(self, k, s, adresy: dict) -> None:
         s.spusti(["install", "-d", "-m", "750", "-o", "root", "-g", "kardea", NAVRH])
         # Rozrobený návrh má prednosť, sú v ňom úpravy, ktoré človek ešte neprijal.
-        s.spusti(["python3", "-I", NAVRH_BIN, "navrh", "--existujuci", NAVRH if self._rozrobeny(s) else PROFIL,
-                  "--ha", f"http://{adresy['ha']}:{PORTY['ha']}", "--vystup", NAVRH], cas=300)
+        vypis = s.spusti(["python3", "-I", NAVRH_BIN, "navrh", "--existujuci", NAVRH if self._rozrobeny(s) else PROFIL,
+                          "--ha", f"http://{adresy['ha']}:{PORTY['ha']}", "--vystup", NAVRH], cas=300).text
         s.zapis(f"{NAVRH}/stroje.json", doplnene_stroje(_citaj_alebo(s, f"{NAVRH}/stroje.json"), adresy), prava=0o644)
         if self._bez_zmeny(s):
             s.spusti(["rm", "-rf", NAVRH])
@@ -309,6 +309,9 @@ class Domacnost(Krok):
             return
         k.zapis(f"Návrh profilu pripravený v {NAVRH}; na prijatie do {PROFIL} ho človek potvrdí "
                 "príkazom bin/domov prijmi-profil.")
+        for veta in vypis.splitlines():         # čo sa už medzi otázky nezmestilo, sa človek inak nedozvie
+            if veta.startswith("Ďalších "):
+                k.zapis(veta)
 
     def _bez_zmeny(self, s) -> bool:
         """Návrh bez otázok, ktorý hovorí to isté čo hotový profil, netreba nikomu predkladať."""

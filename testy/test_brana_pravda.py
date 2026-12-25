@@ -238,6 +238,23 @@ def test_druhy_pokus_pouzije_nastroj_alebo_povie_pravdu(ai):
     assert naraz(tah("zapni svetlo"), "Zapla som svetlo.") == "Také svetlo nepoznám."
 
 
+def test_druhy_pokus_neskonci_vetou_ze_ai_neodpoveda(ai):
+    """Tá by zakryla, že sa nič nestalo. Náhradný účet ostáva."""
+    smerovac = sys.modules["litellm.proxy.proxy_server"].llm_router
+    smerovac.fallbacks = [{"kardea-auto": ["kardea-auto-zaloha1", "kardea-auto-veta"]}, {"kardea-hlbka": ["kardea-hlbka-veta"]}]
+    ai.dalsie = RuntimeError("nejde")
+    assert naraz(tah("zapni svetlo"), "Zapla som svetlo.") == NEUROBILA
+    assert ai.ziadosti[0]["fallbacks"] == [{"kardea-auto": ["kardea-auto-zaloha1"]}, {"kardea-hlbka": []}]
+
+
+def test_vety_brany_kontrola_pravdy_neprepise(ai):
+    """Že AI neodpovedá, nie je tvrdenie, že niečo urobila."""
+    import kardea_brana_strop as strop
+    for veta in {*strop.DOVODY.values(), "Umelá inteligencia práve neodpovedá. Povely v dome fungujú ďalej."}:
+        assert naraz(tah("zapni svetlo"), veta) == veta and naraz(tah("zapni svetlo", [(ZAPNI, vysledok())]), veta) == veta
+    assert ai.ziadosti == []
+
+
 def test_zlyhany_druhy_pokus_klamstvo_nepusti(ai, caplog):
     ai.dalsie = RuntimeError("tajný text rozhovoru")
     assert naraz(tah("zapni svetlo"), "Zapla som svetlo.") == NEUROBILA

@@ -27,13 +27,14 @@ class Mozog(Stroj):
         self.meno, self.ucty, self.subory, self.volania = "mozog", ucty, {}, []
         self.zapisane, self.bezi, self.zapnuta, self.adresa = None, False, False, "0.0.0.0"
         self.chranena, self.nft_chyba = False, False
+        self.stav_uctov = ""                                        # druhý riadok výstupu brány, staršie vydanie ho nemá
         self.kluc_od, self.start = 1766500000.2, 1766500100.0       # kedy trezor naposledy zapísal kľúč a kedy brána naštartovala
 
     def spusti(self, prikaz, *, vstup=None, cas=120, over=True, cita=False):
         self.volania.append(list(prikaz))
         kod, text = 0, ""
         if prikaz == [k05.BRANA, "over"]:
-            kod, text = (0 if self.zapisane == self.ucty else 1), f"Účty AI: {self.ucty}\n"
+            kod, text = (0 if self.zapisane == self.ucty else 1), f"Účty AI: {self.ucty}\n{self.stav_uctov}"
         elif prikaz == [k05.BRANA, "zapis"]:
             text = "nezmenené\n" if self.zapisane == self.ucty else "zmenené\n"
             self.zapisane = self.ucty
@@ -101,6 +102,22 @@ def test_novy_ucet_sa_prejavi_a_druhy_beh_nerestartuje(k):
     assert [x.co for x in K.over_krok(k05.KROK, k) if not x.ok] == ["Kľúče v trezore sú novšie než bežiaca brána modelov."]
     k05.KROK.sprav(k)
     assert ["systemctl", "restart", k05.JEDNOTKA] in s.volania and all(x.ok for x in K.over_krok(k05.KROK, k))
+
+
+def test_odmietnuty_ucet_krok_nezastavi_ale_kontrola_ho_prizna(k):
+    s = k.stroje["mozog"]
+    s.ucty = "Google"
+    k05.KROK.sprav(k)
+    skuska = s.volania.index([k05.BRANA, "skuska"])
+    assert skuska > s.volania.index(["systemctl", "restart", k05.JEDNOTKA])                  # pýta sa už brány s novým kľúčom
+    s.stav_uctov = json.dumps([{"co": "Účet AI Google neodpovedal.", "rada": "Doplňte kredit.", "priznaj": True}]) + "\n"
+    s.volania.clear()
+    z = K.over_krok(k05.KROK, k)
+    assert all(x.ok for x in z) and [x.co for x in z if x.priznaj] == ["Účet AI Google neodpovedal. Doplňte kredit."]
+    assert z[0].co == "Nastavenie brány modelov zodpovedá trezoru. Účty AI: Google." and [k05.BRANA, "skuska"] not in s.volania
+    s.stav_uctov = json.dumps([{"co": "Účet AI Google odpovedal.", "rada": "", "priznaj": False}]) + "\n"
+    z = K.over_krok(k05.KROK, k)
+    assert not any(x.priznaj for x in z) and "Účet AI Google odpovedal." in [x.co for x in z]
 
 
 def test_po_restarte_stroja_nie_je_kluc_novsi_nez_brana(k):

@@ -64,6 +64,7 @@ class Fakty:
     kroky: tuple = ()                # moduly, ktoré obsluhuje vlastný krok inštalácie
     slova: tuple = ()                # na čo hlasové jednotky naozaj počúvajú
     odlozena: str = ""               # dátum, keď človek zálohu výslovne odložil
+    ucty_stav: tuple = ()            # vety o účtoch AI, ktoré pri skúške neodpovedali
 
 
 # --- pomocné ------------------------------------------------------------------------------
@@ -135,6 +136,7 @@ def _uvod(f: Fakty) -> list:
         if set(f.ucty) & set(S_PREPISOM):
             rozhovor += (" Na ten istý účet môže ísť aj vaša reč, aby sa prepísala na text. "
                          "Jednoduchý povel, ktorý napíšete, ostane doma.")
+        rozhovor += "".join(f" {veta}" for veta in f.ucty_stav)
     else:
         rozhovor = "Voľný rozhovor je vypnutý, domácnosť nemá účet u žiadneho poskytovateľa umelej inteligencie."
     return [("h2", "Najprv to dôležité"), ("ul", (

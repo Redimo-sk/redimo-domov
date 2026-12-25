@@ -17,6 +17,9 @@ chýbali, server beží aj bez nich a povie to.
 | `obal/redimo-domov.apk` | `/app/redimo-domov.apk` | podpísaný balík pre Android, meno balíka je natrvalo `sk.redimo.domov` |
 | `obal/vydanie.txt` | `/app/obal` | jeden riadok: číslo vydania, veľkosť, SHA-256 balíka a najstarší Android, oddelené medzerou |
 
+Stránku `index.html` server podá presne tak, ako prišla s vydaním. Keď má `<html>` značku `data-prihlasenie="kluc"`, obrazovky
+vedia, že sa tu zariadenie prihlasuje vlastným kľúčom, a nie prihlasovacou stránkou.
+
 V `s/` má byť práve jeden priečinok so súbormi. Keď sa jeho meno líši od vydania, ktoré má stránka v sebe, obrazovka sa v pokoji
 sama obnoví. Keď tam nie je žiadny alebo sú dva, `verzia` je prázdna.
 
@@ -52,12 +55,19 @@ je. Novšie, ktoré medzitým prinesie bezpečnostná oprava, zariadenia dostan�
 Správca vo svojom termináli na domácom počítači spustí `bin/domov aplikacia pozvi` a vyberie, komu zariadenie patrí. QR kód platí
 raz a 15 minút a je v ňom adresa v tomto tvare:
 
-    redimo-domov://pozvanka?v=1&dom=<číslo domácnosti>&meno=domov.local&ip=<adresa>&odtlacok=<kľúč servera>&kod=<kód>
+    redimo-domov://pozvanka?v=1&dom=<číslo domácnosti>&meno=domov-<štyri znaky>.local&ip=<adresa>&odtlacok=<kľúč servera>&kod=<kód>
 
-`odtlacok` je SHA-256 z verejného kľúča servera (SPKI) v base64url bez výplne. Zariadenie sa pripojí na `https://domov.local`
-alebo na číselnú adresu a spojenie prijme, len keď kľúč servera odtlačku zodpovedá. Kľúč sa pri obnove certifikátu nemení.
-Kto chce certifikátu veriť aj v prehliadači, stiahne si autoritu domácnosti z `/autorita.crt`; podpísať vie len `domov.local`
-a adresy domácej siete.
+`odtlacok` je SHA-256 z verejného kľúča servera (SPKI) v base64url bez výplne. Zariadenie sa pripojí na `meno` alebo na
+číselnú adresu a spojenie prijme, len keď kľúč servera odtlačku zodpovedá. Kľúč sa pri obnove certifikátu nemení.
+
+Dom má v sieti dve mená. Spoločné `domov.local` sa ľahko pamätá, ale má ho každý dom. Vlastné, napríklad `domov-k7m2.local`, je
+odvodené z čísla domácnosti, preto je po reštarte aj po obnove zo zálohy rovnaké. Telefón, ktorý chodí do dvoch domov, má vďaka
+nemu v prehliadači pre každý z nich samostatné úložisko a prihlásenie. Keď sú v jednej sieti dva domy, `domov.local` ostane
+jednému z nich a druhý beží na vlastnom mene ďalej. Vlastné meno dostane dom, keď má založených členov: v certifikáte je
+najneskôr do štvrť hodiny, pri pozvánke hneď.
+
+Kto chce certifikátu veriť aj v prehliadači, stiahne si autoritu domácnosti z `/autorita.crt`; podpísať vie len tieto dve mená
+a adresy domácej siete. Kto si ju stiahol skôr, než mal dom vlastné meno, stiahne si ju raz znova.
 
 1. Zariadenie si vytvorí kľúč P-256, najlepšie v úložisku, z ktorého sa nedá vybrať.
 2. `POST /zariadenie/nove` s poľami `kod`, `kluc` (SPKI v base64url), `podpis` a `nazov` vráti `{ok, id, meno}`. Ďalej stačí `id`.
@@ -76,6 +86,9 @@ Podpis je ECDSA P-256 so SHA-256, zapísaný v base64url. Server prijme dva tvar
 Odpoveď 401 znamená prihlásiť sa znova, trvá to jednu výzvu. Keď 401 vráti už `/zariadenie/vyzva`, zariadenie je odhlásené
 a treba novú pozvánku s novým kľúčom. Zoznam zariadení ukáže `bin/domov aplikacia zariadenia`, stratené odhlási `bin/domov
 aplikacia odhlas <číslo>` a platí to hneď.
+
+Prihlásené zariadenie sa odhlási aj samo: `POST /zariadenie/odhlas` s poľom `csrf` vráti `{ok}` a platí to isté, ako keď ho
+odhlási správca. Kľúč si zariadenie zmaže až po tejto odpovedi.
 
 ## Kto čo smie
 

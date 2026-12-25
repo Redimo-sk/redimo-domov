@@ -49,6 +49,12 @@ JEDNOTKA = f"/etc/systemd/system/{k14.SLUZBA}"
 SIETE = {k14.POUZIVATEL, k14.POUZIVATEL_PERA, k14.POUZIVATEL_RADY, k14.POUZIVATEL_PODPISU}
 
 
+@pytest.fixture(autouse=True)
+def vstup_je_otvoreny(monkeypatch):
+    """Testy sú o sieti, do ktorej smie každý. Vstup na pozvánku má vlastný."""
+    monkeypatch.setattr(k14, "LEN_POZVANI", False)
+
+
 # --- falošný stroj ------------------------------------------------------------------------------------------------
 
 
@@ -294,6 +300,19 @@ def test_dom_ktory_uz_clovek_prevzal_sa_na_siet_spyta_az_s_novou_verziou_a_nevyz
     assert suhlasy.cakaju(k) == {"siet": k14.PRVA_OTAZKA} and "siet stav" in k14.PRVA_OTAZKA
     assert suhlasy.odpovedz(k, "siet", True, {}) == "14-siet"
     assert k14.SLUZBA in k.stroje["mozog"].bezi and suhlasy.cakaju(k) == {}
+
+
+def test_kym_je_vstup_na_pozvanku_krok_sa_nepyta_a_pozvany_zacne_prikazom(k, monkeypatch):
+    monkeypatch.setattr(k14, "LEN_POZVANI", True)
+    s = k.stroje["mozog"]
+    for hostitel in ({}, {"hostitel": Pocitac()}):          # nový dom aj ten, ktorý už človek prevzal
+        k.stroje.update(hostitel)
+        assert stav(k) == [(True, k14.NA_POZVANKU)] and suhlasy.cakaju(k) == {}
+        k14.KROK.sprav(k)
+        assert s.zapisy == [] and s.zmeny() == [] and k.hlasenia[-1] == k14.NA_POZVANKU and "suhlasim" in k14.NA_POZVANKU
+    assert k14.KROK.suhlas(k) == 0 and k14.SLUZBA in s.bezi
+    monkeypatch.setattr(k14, "OBRAZOVKA_VERZIA", k14.OBRAZOVKA_VERZIA + 1)
+    assert suhlasy.cakaju(k) == {"siet": k14.NOVA_OTAZKA}   # nového znenia sa pýta aj toho, kto pozvánku už mal
 
 
 def test_nova_obrazovka_sa_pyta_znova(k, monkeypatch):

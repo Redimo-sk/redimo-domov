@@ -240,6 +240,23 @@ def test_ticho_sa_nedostane_k_zamerom_ani_k_ai(monkeypatch, slovo, po_ai):
     skus(monkeypatch, bez_volby, volba=None, zmeny=zamery([]))
 
 
+@pytest.mark.parametrize("jazyk, povedala, zaznie", [
+    ("sk", "Error talking to API", "Umelá inteligencia práve neodpovedá. Povely v dome fungujú ďalej."),
+    ("en", "Error talking to API", "Error talking to API"), ("sk", "Je päť hodín.", "Je päť hodín.")])
+def test_ked_nejde_brana_anglicka_chyba_nezaznie(monkeypatch, jazyk, povedala, zaznie):
+    """Bez brány modelov nemá kto povedať záložnú vetu a integrácia rozhovoru odpovie po anglicky."""
+    async def rozhovor(hass, text, conversation_id, context, language=None, agent_id=None, device_id=None, satellite_id=None,
+                       extra_system_prompt=None):
+        odpoved = Odpoved()
+        odpoved.async_set_speech(povedala)
+        return SimpleNamespace(response=odpoved)
+
+    async def praca(ha, izba):
+        assert await izba.veta("aké bude počasie", jazyk=jazyk) == zaznie
+    povodne = ph._moduly()["homeassistant.components.conversation"]
+    skus(monkeypatch, praca, zmeny={"components__conversation": {**povodne, "async_converse": rozhovor}})
+
+
 def test_ina_funkcia_home_assistanta_ostane_aka_je(monkeypatch, caplog):
     """Iný podpis by inak zhodil každú udalosť každej jednotky, a chýbajúca funkcia celé nasadenie."""
     prislo = []

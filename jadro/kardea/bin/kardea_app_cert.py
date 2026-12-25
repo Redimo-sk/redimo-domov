@@ -5,9 +5,12 @@
 
 Oba kľúče sú odvodené z tajomstiev v trezore, preto sú po obnove certifikátu aj po výmene disku rovnaké a telefóny si nemusia
 nič nastavovať znova. Tajomstvo autority dostane len tento program, nie služba, ktorá hovorí so sieťou. Von neodchádza nič.
+
+Každý dom má dve mená: spoločné domov.local a vlastné, odvodené z čísla domácnosti. Číslo je v listinách v databáze.
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import os
 import re
@@ -16,11 +19,18 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 MENO = "domov.local"
+ZNAKY = "abcdefghjkmnpqrstuvwxyz23456789"                # bez znakov, ktoré si človek pri opisovaní pletie
 PRIECINOK = Path("/var/lib/redimo-app-cert")
 RETAZ, AUTORITA = "server.pem", "autorita.pem"
 PROC_NET, BEZ_CESTY = Path("/proc/net"), "stroj nemá cestu do domácej siete"
 PLATI, OBNOV_PRED, AUTORITA_PLATI = timedelta(days=397), timedelta(days=30), timedelta(days=20 * 365)
 DOMACE = tuple(ipaddress.ip_network(s) for s in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def vlastne_meno(cislo: str) -> str:
+    """Meno, ktoré má v sieti len tento dom. Z toho istého čísla domácnosti vyjde vždy rovnaké, aj po obnove zo zálohy."""
+    odtlacok_cisla = hashlib.sha256(f"redimo-domov-meno/v1\n{cislo}".encode()).digest()
+    return "domov-" + "".join(ZNAKY[b % len(ZNAKY)] for b in odtlacok_cisla[:4]) + ".local"
 
 
 def kluc(tajomstvo: bytes, ucel: str):
@@ -38,7 +48,6 @@ def kluc(tajomstvo: bytes, ucel: str):
 def odtlacok(verejny) -> str:
     """SHA-256 z verejného kľúča (SPKI) v base64url. Telefón podľa neho spozná svoj dom, aj keď sa certifikát obnoví."""
     import base64
-    import hashlib
 
     from cryptography.hazmat.primitives import serialization as s
     spki = verejny.public_bytes(s.Encoding.DER, s.PublicFormat.SubjectPublicKeyInfo)
@@ -83,7 +92,7 @@ def _meno(text: str):
     return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, text)])
 
 
-def _autorita(k, teraz: datetime):
+def _autorita(k, mena: list, teraz: datetime):
     """Podpíše len tento dom: keby sa jej kľúč stratil, cudziu stránku ním nikto nenapodobní."""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes
@@ -93,7 +102,8 @@ def _autorita(k, teraz: datetime):
             .not_valid_after(teraz + AUTORITA_PLATI)
             .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
             .add_extension(_ucely(podpisuje=True), critical=True)
-            .add_extension(x509.NameConstraints([x509.DNSName(MENO), *(x509.IPAddress(s) for s in DOMACE)], None), critical=True)
+            .add_extension(x509.NameConstraints([*map(x509.DNSName, mena), *(x509.IPAddress(s) for s in DOMACE)], None),
+                           critical=True)
             .add_extension(x509.SubjectKeyIdentifier.from_public_key(k.public_key()), critical=False)
             .sign(k, hashes.SHA256()))
 
@@ -105,7 +115,7 @@ def _ucely(podpisuje: bool):
                          decipher_only=False)
 
 
-def _server(k, ca, ca_kluc, adresa: str, teraz: datetime):
+def _server(k, ca, ca_kluc, mena: list, adresa: str, teraz: datetime):
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes
     from cryptography.x509.oid import ExtendedKeyUsageOID
@@ -115,7 +125,7 @@ def _server(k, ca, ca_kluc, adresa: str, teraz: datetime):
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .add_extension(_ucely(podpisuje=False), critical=True)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName(MENO), x509.IPAddress(ipaddress.ip_address(adresa))]),
+            .add_extension(x509.SubjectAlternativeName([*map(x509.DNSName, mena), x509.IPAddress(ipaddress.ip_address(adresa))]),
                            critical=False)
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_kluc.public_key()), critical=False)
             .sign(ca_kluc, hashes.SHA256()))
@@ -134,18 +144,37 @@ def koniec(cert) -> datetime:
     return getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=timezone.utc)
 
 
-def _staci(cert, k, vydal, adresa: str, teraz: datetime) -> bool:
-    """Netreba nový: je od našej autority, na tento kľúč a túto adresu a ešte dosť dlho platí."""
+def _mena_servera(cert) -> list:
+    """Mená, na ktoré certifikát servera platí."""
+    from cryptography import x509
+    try:
+        return cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+    except (AttributeError, ValueError, x509.ExtensionNotFound):       # certifikát ešte nie je alebo je pokazený
+        return []
+
+
+def _smie_podpisat(ca) -> list:
+    """Mená, na ktoré autorita smie vydať certifikát."""
+    from cryptography import x509
+    try:
+        dovolene = ca.extensions.get_extension_for_class(x509.NameConstraints).value.permitted_subtrees or []
+    except (ValueError, x509.ExtensionNotFound):
+        return []
+    return [x.value for x in dovolene if isinstance(x, x509.DNSName)]
+
+
+def _staci(cert, k, vydal, mena: list, adresa: str, teraz: datetime) -> bool:
+    """Netreba nový: je od našej autority, na tento kľúč, tieto mená a túto adresu a ešte dosť dlho platí."""
     from cryptography import x509
     from cryptography.exceptions import InvalidSignature
     if cert is None or cert.public_key() != k.public_key() or koniec(cert) - teraz < OBNOV_PRED:
         return False
     try:
         cert.verify_directly_issued_by(vydal)
-        mena = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        plati_na = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     except (ValueError, TypeError, InvalidSignature, x509.ExtensionNotFound):
         return False
-    return adresa in [str(a) for a in mena.get_values_for_type(x509.IPAddress)]
+    return _mena_servera(cert) == mena and adresa in [str(a) for a in plati_na.get_values_for_type(x509.IPAddress)]
 
 
 def _zapis(cesta: Path, obsah: bytes) -> None:
@@ -155,19 +184,24 @@ def _zapis(cesta: Path, obsah: bytes) -> None:
     os.replace(novy, cesta)
 
 
-def obnov(priecinok: Path, tajne_autority: bytes, tajne_servera: bytes, adresa: str, teraz: datetime) -> bool:
-    """True, keď vznikol nový certifikát. Kľúče ostávajú vždy tie isté."""
+def obnov(priecinok: Path, tajne_autority: bytes, tajne_servera: bytes, adresa: str, teraz: datetime,
+          vlastne: str | None = None) -> bool:
+    """True, keď vznikol nový certifikát. Kľúče ostávajú vždy tie isté. `vlastne` je vlastné meno domu; None znamená, že sa teraz
+    nevie, a certifikát si vtedy nechá to, ktoré už má."""
     from cryptography.hazmat.primitives import serialization as s
     if not any(ipaddress.ip_address(adresa) in siet for siet in DOMACE):
         raise ValueError("adresa nie je z domácej siete")
     ca_kluc, k = kluc(tajne_autority, "autorita"), kluc(tajne_servera, "server")
+    stary = _nacitaj(priecinok / RETAZ)
+    mena = [MENO, *([vlastne] if vlastne else [m for m in _mena_servera(stary) if m != MENO])]
     ca = _nacitaj(priecinok / AUTORITA)
-    if ca is None or ca.public_key() != ca_kluc.public_key() or koniec(ca) - teraz < PLATI:
-        ca = _autorita(ca_kluc, teraz)
+    if (ca is None or ca.public_key() != ca_kluc.public_key() or koniec(ca) - teraz < PLATI
+            or not set(mena) <= set(_smie_podpisat(ca))):
+        ca = _autorita(ca_kluc, mena, teraz)
         _zapis(priecinok / AUTORITA, ca.public_bytes(s.Encoding.PEM))
-    if _staci(_nacitaj(priecinok / RETAZ), k, ca, adresa, teraz):
+    if _staci(stary, k, ca, mena, adresa, teraz):
         return False
-    cert = _server(k, ca, ca_kluc, adresa, teraz)
+    cert = _server(k, ca, ca_kluc, mena, adresa, teraz)
     _zapis(priecinok / RETAZ, cert.public_bytes(s.Encoding.PEM) + ca.public_bytes(s.Encoding.PEM))
     return True
 
@@ -175,6 +209,17 @@ def obnov(priecinok: Path, tajne_autority: bytes, tajne_servera: bytes, adresa: 
 def poverenie(meno: str) -> bytes:
     """Tajomstvo, ktoré podal systemd (LoadCredential)."""
     return (Path(os.environ["CREDENTIALS_DIRECTORY"]) / meno).read_bytes().strip()
+
+
+def _meno_z_databazy() -> str | None:
+    """Vlastné meno domu, alebo None, keď domácnosť ešte nie je založená alebo databáza nejde. Certifikát sa obnoví aj tak."""
+    try:
+        import kardea_app
+        cislo = kardea_app.cislo_domu(kardea_app.databaza())
+    except Exception as e:
+        print(f"Číslo domácnosti sa teraz nedá prečítať ({type(e).__name__}), mená v certifikáte ostávajú.", file=sys.stderr)
+        return None
+    return vlastne_meno(cislo) if cislo else None
 
 
 def main(argv: list) -> int:
@@ -185,7 +230,8 @@ def main(argv: list) -> int:
     import kardea_domacnost
     try:
         adresa = moja_adresa(kardea_domacnost.nacitaj().adresa("ha"))
-        novy = obnov(PRIECINOK, poverenie("autorita"), poverenie("kluc"), adresa, datetime.now(timezone.utc))
+        novy = obnov(PRIECINOK, poverenie("autorita"), poverenie("kluc"), adresa, datetime.now(timezone.utc),
+                     _meno_z_databazy())
     except Exception as e:                              # text chyby by mohol obsahovať cestu k tajomstvu, stačí druh
         print(f"Certifikát domácnosti sa nepodarilo obnoviť ({type(e).__name__}).", file=sys.stderr)
         return 1

@@ -56,14 +56,19 @@ prepisovať sám, dovtedy vám hlasová jednotka nemusí rozumieť.
 - „Miestny hlas nejde ani po reštarte“: v Home Assistante otvorte Nastavenia, Doplnky, Piper a pozrite jeho záznam. Pri
   prepise reči je to doplnok Whisper.
 - „Poskytovateľ AI odmieta kľúč“: v konzole stroja `mozog` vložte nový, postup je v kroku `05-ucty`.
+- „Účet u poskytovateľa AI nemá kredit alebo sa minul jeho limit“: doplňte kredit alebo zvýšte limit na stránke poskytovateľa.
+  Rozhovor sa potom vráti sám.
+- „Poskytovateľ AI odmieta otázky domácnosti“: na stránke poskytovateľa pozrite, či je účet aktívny a či smie používať modely AI.
 - „Neviem, či hlas funguje“: strážca nebeží. Spustite `bin/domov over 08-hlas`.
 - „Denník domu sa nespustil“ alebo „sa mi nepodarilo prečítať“: integrácia je staršia alebo sa nenačítala.
   Spustite `bin/domov sprav 08-hlas`.
 - „Mesačnú sumu na umelú inteligenciu teraz neviem ustrážiť“: dom nevie prečítať strop alebo zapísať náklady, preto nič platené
-  neposiela. Počkajte päť minút, a keď to neprejde, určte sumu na stránke Domov znova.
+  neposiela. Počkajte päť minút, a keď to neprejde, určte sumu na stránke Domov znova alebo povedzte „zruš strop na umelú
+  inteligenciu“.
 - „Neviem zistiť, koľko umelá inteligencia tento mesiac stála“: záznam nákladov sa stratil alebo poškodil. Celá suma sa ráta ako
   minutá, rozhovor sa vráti v novom mesiaci alebo keď sumu zvýšite.
 - „O ničom takom neviem“: buď to urobil človek, alebo zariadenie poslúchlo až po dlhšom čase a dom ho s povelom nespojil.
 
 ## Ako to vypnúť
-`bin/domov modul vypni samokontrola` a potom `bin/domov sprav 09-moduly`. Keď hlas prestane fungovať, zistíte to sami.
+`bin/domov modul vypni samokontrola` a potom `bin/domov sprav 09-moduly`. Keď hlas prestane fungovať, zistíte to sami. Mesačná
+suma na AI tým prestane platiť, strop si nechajte v účte u poskytovateľa.

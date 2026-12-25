@@ -1,7 +1,7 @@
-"""Meno domov.local v domácej sieti: odpovie na otázku mDNS (RFC 6762) a nič iné neponúka.
+"""Mená domu v domácej sieti, domov.local a vlastné: odpovie na otázku mDNS (RFC 6762) a nič iné neponúka.
 
 Skupinová adresa mDNS platí len v tej istej sieti, smerovače ju ďalej nepúšťajú. Keď meno používa iné zariadenie, program ho
-nepreberá a povie to; aplikácia sa vtedy pripája číselnou adresou z pozvánky.
+nepreberá a povie to; aplikácia sa vtedy pripája vlastným menom domu alebo číselnou adresou z pozvánky.
 """
 from __future__ import annotations
 
@@ -11,11 +11,13 @@ import struct
 import sys
 import threading
 import time
+from dataclasses import dataclass
 
 MENO, PORT = "domov.local", 5353
 SKUPINA = ipaddress.ip_address(0xE00000FB)              # pevná adresa mDNS z RFC 6762
 A, NSEC, VSETKO, IN = 1, 47, 255, 1
 TTL, OPAKUJ, SKUS_ZNOVA = 120, 60, 600                  # sekúnd: platnosť odpovede, kontrola vlastnej adresy, obsadené meno
+OTAZOK, PAUZY, OBRAN = 3, (0.25, 0.25, 0.5, 1, float("inf")), 3    # prestávka po každej otázke a po dvoch ohláseniach
 ODPOVED = 0x8400                                        # odpoveď a za meno ručí odosielateľ
 
 
@@ -45,7 +47,7 @@ def _meno(sprava: bytes, i: int) -> tuple:
 
 
 def rozober(sprava: bytes) -> tuple:
-    """(id, je to odpoveď, otázky (meno, typ, trieda), adresy, ktoré k menu domov.local hlási niekto iný)"""
+    """(id, je to odpoveď, otázky (meno, typ, trieda), adresy (meno, adresa), ktoré správa k menám uvádza)"""
     id, priznaky, otazok, *zaznamov = struct.unpack_from("!6H", sprava)
     i, otazky, adresy = 12, [], []
     for _ in range(otazok):
@@ -56,15 +58,20 @@ def rozober(sprava: bytes) -> tuple:
         meno, i = _meno(sprava, i)
         typ, _, _, dlzka = struct.unpack_from("!2HIH", sprava, i)
         i += 10
-        if (meno, typ, dlzka) == (MENO, A, 4):
-            adresy.append(str(ipaddress.IPv4Address(sprava[i:i + 4])))
+        if (typ, dlzka) == (A, 4):
+            adresy.append((meno, str(ipaddress.IPv4Address(sprava[i:i + 4]))))
         i += dlzka
     return id, bool(priznaky & 0x8000), otazky, adresy
 
 
-def odpoved(adresa: str, id: int = 0, otazka: tuple | None = None) -> bytes:
+def sonda(meno: str) -> bytes:
+    """Otázka, či meno už niekto má."""
+    return struct.pack("!6H", 0, 0, 1, 0, 0, 0) + zakoduj(meno) + struct.pack("!2H", VSETKO, IN)
+
+
+def odpoved(adresa: str, id: int = 0, otazka: tuple | None = None, meno: str = MENO) -> bytes:
     """Adresa domu a potvrdenie, že inú (IPv6) nemá. `otazka` sa zopakuje len obyčajnému programu, ktorý mDNS nepozná."""
-    meno, vlastne = zakoduj(MENO), 0 if otazka else 0x8000                      # len my hovoríme, čo je pravda
+    meno, vlastne = zakoduj(meno), 0 if otazka else 0x8000                      # len my hovoríme, čo je pravda
     hlavicka = struct.pack("!6H", id, ODPOVED, 1 if otazka else 0, 1, 0, 1)
     zopakuj = meno + struct.pack("!2H", otazka[1], IN) if otazka else b""
     adresa_z = meno + struct.pack("!2HIH", A, IN | vlastne, TTL, 4) + ipaddress.ip_address(adresa).packed
@@ -72,25 +79,98 @@ def odpoved(adresa: str, id: int = 0, otazka: tuple | None = None) -> bytes:
     return hlavicka + zopakuj + adresa_z + meno + struct.pack("!2HIH", NSEC, IN | vlastne, TTL, len(typy)) + typy
 
 
-def co_odpovedat(sprava: bytes, odkial: tuple, adresa: str) -> tuple | None:
-    """(správa, komu), alebo None. Otázka spoza domácej siete odpoveď nedostane."""
-    if not ipaddress.ip_address(odkial[0]).is_private:
-        return None
+def co_odpovedat(sprava: bytes, odkial: tuple, adresa: str, mena: tuple = (MENO,)) -> list:
+    """[(správa, komu)], pre každé z našich mien, na ktoré sa pýta, jedna. Otázka spoza domácej siete odpoveď nedostane."""
     id, je_odpoved, otazky, _ = rozober(sprava)
-    nase = [o for o in otazky if o[0] == MENO and o[1] != NSEC and o[2] & 0x7FFF in (IN, VSETKO)]
-    if je_odpoved or not nase:
-        return None
-    if odkial[1] != PORT:                               # program, ktorý sa pýta ako bežného DNS
-        return odpoved(adresa, id, nase[0]), odkial
-    return odpoved(adresa), odkial if all(o[2] & 0x8000 for o in nase) else (str(SKUPINA), PORT)
+    if je_odpoved or not ipaddress.ip_address(odkial[0]).is_private:
+        return []
+    von = []
+    for meno in mena:
+        nase = [o for o in otazky if o[0] == meno and o[1] != NSEC and o[2] & 0x7FFF in (IN, VSETKO)]
+        if nase and odkial[1] != PORT:                  # program, ktorý sa pýta ako bežného DNS
+            von.append((odpoved(adresa, id, nase[0], meno), odkial))
+        elif nase:
+            kam = odkial if all(o[2] & 0x8000 for o in nase) else (str(SKUPINA), PORT)
+            von.append((odpoved(adresa, meno=meno), kam))
+    return von
+
+
+@dataclass
+class _Drzane:
+    """Jedno meno. Najprv sa OTAZOK ráz opýta, či ho niekto nemá, potom ho dva razy ohlási. `dalej` je čas ďalšieho kroku."""
+    dalej: float
+    krok: int = 0
+    obsadene: bool = False
+    obrany: int = 0
+    branene: float = 0.0
+
+    @property
+    def nase(self) -> bool:
+        return self.krok > OTAZOK
+
+
+class Mena:
+    """Ktoré mená dom práve drží. Čas aj správy dostáva zvonka, so sieťou hovorí Ohlasovac.
+
+    Meno, na ktoré už niekto odpovedá, dom nepreberá. Keď sa dva domy ohlásia naraz, napríklad po výpadku prúdu, meno ostane tomu
+    s nižšou adresou. Druhý ho prenechá a na svojom vlastnom mene beží ďalej."""
+
+    def __init__(self, adresa: str):
+        self.adresa, self._mena = adresa, {}
+
+    def obsadene(self, meno: str) -> bool:
+        return meno in self._mena and self._mena[meno].obsadene
+
+    def nase(self) -> tuple:
+        return tuple(meno for meno, m in self._mena.items() if m.nase)
+
+    def cakaj(self, teraz: float) -> float:
+        """Koľko sekúnd sa dá len počúvať."""
+        return min(10.0, max(0.01, min((m.dalej for m in self._mena.values()), default=teraz) - teraz))
+
+    def tik(self, mena, teraz: float) -> list:
+        """Správy pre celú sieť, na ktoré práve prišiel čas."""
+        self._mena, von = {meno: self._mena.get(meno) or _Drzane(teraz) for meno in mena}, []
+        for meno, m in self._mena.items():
+            if teraz < m.dalej:
+                continue
+            von.append(sonda(meno) if m.krok < OTAZOK else odpoved(self.adresa, meno=meno))
+            m.dalej = teraz + PAUZY[m.krok]
+            m.krok += 1
+            m.obsadene = m.obsadene and not m.nase
+        return von
+
+    def prijmi(self, sprava: bytes, odkial: tuple, teraz: float) -> list:
+        """[(správa, komu)]. Meno má niekto iný, len keď to tvrdí odpoveď. Telefón môže k otázke priložiť našu starú adresu."""
+        _, je_odpoved, _, adresy = rozober(sprava)
+        if not je_odpoved:
+            return co_odpovedat(sprava, odkial, self.adresa, self.nase())
+        von = []
+        for meno, m in self._mena.items():
+            cudzie = [a for komu, a in adresy if komu == meno and a != self.adresa]
+            if odkial[0] == self.adresa or not cudzie:
+                continue
+            if m.nase and self._branit(m, cudzie, teraz):
+                von.append((odpoved(self.adresa, meno=meno), (str(SKUPINA), PORT)))
+            else:
+                self._mena[meno] = _Drzane(teraz + SKUS_ZNOVA, obsadene=True)
+        return von
+
+    def _branit(self, m: _Drzane, cudzie: list, teraz: float) -> bool:
+        """Najviac OBRAN ráz za sebou: kto meno ani potom nepustí, tomu ostane, aby sa oň nebili donekonečna."""
+        if teraz - m.branene > SKUS_ZNOVA:
+            m.obrany = 0
+        m.obrany, m.branene = m.obrany + 1, teraz
+        return m.obrany <= OBRAN and ipaddress.ip_address(self.adresa) < min(map(ipaddress.ip_address, cudzie))
 
 
 class Ohlasovac(threading.Thread):
-    """`adresa()` vráti dnešnú adresu stroja. `obsadene` je True, keď meno domov.local v sieti používa niekto iný."""
+    """`adresa()` vráti dnešnú adresu stroja, `mena()` mená, ktoré má dom ohlasovať. `obsadene` je True, keď meno domov.local
+    v sieti používa niekto iný."""
 
-    def __init__(self, adresa):
+    def __init__(self, adresa, mena=lambda: (MENO,)):
         super().__init__(name="mdns", daemon=True)
-        self._adresa, self.obsadene = adresa, False
+        self._adresa, self._mena, self.obsadene = adresa, mena, False
 
     def run(self) -> None:
         while True:
@@ -108,30 +188,20 @@ class Ohlasovac(threading.Thread):
             s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, SKUPINA.packed + nasa)
             s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, nasa)
             s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
-            s.sendto(struct.pack("!6H", 0, 0, 1, 0, 0, 0) + zakoduj(MENO) + struct.pack("!2H", VSETKO, IN), (str(SKUPINA), PORT))
-            zaciatok, ohlasene, self.obsadene = time.monotonic(), 0, False
-            kontrola = zaciatok + OPAKUJ
+            drzi, kontrola = Mena(adresa), time.monotonic() + OPAKUJ
             while True:
                 teraz = time.monotonic()
-                if self.obsadene and teraz - zaciatok > SKUS_ZNOVA:
-                    return
                 if teraz >= kontrola:
                     if self._adresa() != adresa:
                         return
                     kontrola = teraz + OPAKUJ
-                # Najprv sekunda ticha, aby sa stihol ozvať ten, kto meno už má. Potom sa meno oznámi dva razy.
-                if ohlasene < 2 and teraz >= zaciatok + 1 + ohlasene and not self.obsadene:
-                    s.sendto(odpoved(adresa), (str(SKUPINA), PORT))
-                    ohlasene += 1
-                s.settimeout(1 if ohlasene < 2 else 10)
+                for sprava in drzi.tik(self._mena(), teraz):        # nová domácnosť dostane meno bez reštartu
+                    s.sendto(sprava, (str(SKUPINA), PORT))
+                self.obsadene = drzi.obsadene(MENO)
+                s.settimeout(drzi.cakaj(teraz))
                 try:
                     sprava, odkial = s.recvfrom(9000)
-                    self._prijmi(s, sprava, odkial, adresa)
+                    for von in drzi.prijmi(sprava, odkial, time.monotonic()):
+                        s.sendto(*von)
                 except (TimeoutError, struct.error, IndexError, ValueError):
                     continue                            # ticho alebo správa, ktorá nie je mDNS
-
-    def _prijmi(self, s, sprava: bytes, odkial: tuple, adresa: str) -> None:
-        if odkial[0] != adresa and set(rozober(sprava)[3]) - {adresa}:
-            self.obsadene = True
-        elif not self.obsadene and (von := co_odpovedat(sprava, odkial, adresa)):
-            s.sendto(*von)

@@ -1,8 +1,8 @@
 """Krok 15-aplikacia: server aplikácie pre telefóny a tablet na stene (docs/ROZHRANIE-APP.yaml, jadro/aplikacia/README.md).
 
-Na stroji mozog nasadí službu, ktorá s aplikáciou hovorí cez HTTPS len v domácej sieti, na adrese https://domov.local. Certifikát
-jej podpíše vlastná autorita domácnosti, jej tajomstvo vytvorí trezor a krok ho nevidí. Zariadenia pridáva správca príkazom
-`bin/domov aplikacia pozvi`.
+Na stroji mozog nasadí službu, ktorá s aplikáciou hovorí cez HTTPS len v domácej sieti, na adrese https://domov.local a na
+vlastnom mene domu odvodenom z čísla domácnosti. Certifikát jej podpíše vlastná autorita domácnosti, jej tajomstvo vytvorí trezor
+a krok ho nevidí. Zariadenia pridáva správca príkazom `bin/domov aplikacia pozvi`.
 
 Súbory samotnej aplikácie prináša vydanie v priečinku jadro/aplikacia. Kým tam nie sú, server beží a čaká na ne.
 """
@@ -50,9 +50,11 @@ def subory_aplikacie() -> list:
 
 
 def prikazy_databazy() -> list:
-    """Služba zariadenia zapisuje, pozvánku len označí za použitú, členov len číta. Prihlási sa ako ten istý používateľ stroja."""
-    kto = f"'{POUZIVATEL}'@'localhost'"
-    return [f"CREATE USER IF NOT EXISTS {kto} IDENTIFIED VIA unix_socket;",
+    """Služba zariadenia zapisuje, pozvánku len označí za použitú, členov len číta. Prihlási sa ako ten istý používateľ stroja.
+    Program certifikátu číta len listiny, z čísla domácnosti v nich vyjde vlastné meno domu."""
+    kto, certifikat = f"'{POUZIVATEL}'@'localhost'", f"'{POUZIVATEL_CERT}'@'localhost'"
+    return [*(f"CREATE USER IF NOT EXISTS {u} IDENTIFIED VIA unix_socket;" for u in (kto, certifikat)),
+            f"GRANT SELECT ON kardea.aplikacia_listiny TO {certifikat};",
             f"GRANT SELECT, INSERT, UPDATE ON kardea.aplikacia_zariadenia TO {kto};",
             f"GRANT SELECT, UPDATE ON kardea.aplikacia_pozvanky TO {kto};",
             *(f"GRANT SELECT ON kardea.{pohlad} TO {kto};" for pohlad in ("aplikacia_listiny", "aplikacia_ludia"))]
@@ -105,15 +107,16 @@ class Aplikacia(Krok):
         if self._vek(stav) > MAX_VEK_STAVU:
             return [Zistenie(False, "Server aplikácie beží, ale dlho o sebe nedal vedieť.",
                              f"{RADA} Ak nepomôže, {pozri_zaznam('mozog', SLUZBA)}.")]
-        z = [Zistenie(True, "Server aplikácie beží a dom vidí na adrese https://domov.local.") if stav.get("ha") is True else
+        adresa = f"https://{stav.get('meno') or 'domov.local'}"      # vlastné meno má dom, len čo má členov
+        z = [Zistenie(True, f"Server aplikácie beží a dom vidí na adrese {adresa}.") if stav.get("ha") is True else
              Zistenie(False, "Server aplikácie sa nevie spojiť s Home Assistantom, telefóny ukazujú, že dom neodpovedá.",
                       f"Skontrolujte, či stroj ha beží, a spustite kroky 08-hlas a 15-aplikacia. Dôvod: {stav.get('dovod')}.")]
         if stav.get("databaza") is not True:
             z.append(Zistenie(False, "Server aplikácie sa nedostane k databáze, nikto sa neprihlási.",
                               f"{RADA} Ak nepomôže, {pozri_zaznam('mozog', SLUZBA, 'mariadb')}."))
         if stav.get("meno_obsadene") is True:
-            z.append(Zistenie(True, "Meno domov.local v sieti používa iné zariadenie. Aplikácia sa pripojí číselnou adresou z "
-                                    "pozvánky."))
+            z.append(Zistenie(True, "Meno domov.local v sieti používa iné zariadenie alebo iný dom. Aplikácia sa pripojí "
+                                    "vlastným menom tohto domu alebo číselnou adresou z pozvánky."))
         if stav.get("subory") is not True:
             z.append(Zistenie(True, BEZ_SUBOROV))
         return z
@@ -235,7 +238,8 @@ class Aplikacia(Krok):
         if s is None or not self._je(s, "test", "-f", PROGRAM):
             return 1, NENASADENA
         prikaz = ["python3", "-I", PROGRAM, co, *([cislo] if cislo else [])]
-        if co == "pozvi":
+        if co == "pozvi":                           # domácnosť mohla vzniknúť práve teraz, jej meno má byť v certifikáte hneď
+            s.spusti(["systemctl", "start", CERT], over=False)
             return s.terminal(prikaz), ""
         out = s.spusti(prikaz, over=False, cas=60)
         return out.kod, (out.text or out.chyba).strip()

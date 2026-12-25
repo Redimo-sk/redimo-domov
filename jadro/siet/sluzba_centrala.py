@@ -220,7 +220,9 @@ ZMENY = {
                      lambda c, _, t: c.rozhodni(t["prispevok"], t["vysledok"], t["dovod"]))],
     "preukazy": [({"ziadost": lambda x: isinstance(x, dict), "vyzva": zapis.SOL, "hlas": proto._logicke},
                   lambda c, _, t: c.vydaj_preukaz(t["ziadost"], t["vyzva"], t["hlas"])),
-                 ({"uzol": zapis.UZOL, "hlas": proto._logicke}, lambda c, _, t: c.obnov(t["uzol"], t["hlas"]))],
+                 ({"uzol": zapis.UZOL, "hlas": proto._logicke}, lambda c, _, t: c.obnov(t["uzol"], t["hlas"])),
+                 ({"uzol": zapis.UZOL, "hlas": proto._logicke, **_SCHVALUJE},
+                  lambda c, _, t: c.obnov(t["uzol"], t["hlas"], schvalil=True))],
     f"preukazy/{_U}/zrusenie": [({"dovod": zapis.TELA["zrusenie"]["dovod"], **_MAJITEL}, lambda c, u, t: c.zrus(u, t["dovod"]))],
     f"preukazy/{_U}/sposobilost": [({"uznat": proto._logicke, **_SCHVALUJE}, lambda c, u, t: c.sposobilost(u, t["uznat"]))],
     f"uzly/{_U}/odchod": [(_MAJITEL, lambda c, u, t: c.odchod(u))],
@@ -385,8 +387,8 @@ class Portal:
     def _uzol_kratko(self, uzol) -> dict:
         s, p, x = self.c.sklad, self.c._posledny_preukaz(uzol), self._hodnotenie(uzol)
         return {"uzol": uzol, "plati": s.preukaz(uzol) is not None, **{k: p[k] for k in ("plati_do", "hlas", "rada")},
-                "vydala": s._preukazy(uzol)[-1]["vydal"], **{k: x[k] for k in ("hodnotenie", "uroven", "od")},
-                "cudzie": {"prezyvka": p["prezyvka"]}}
+                "vydala": s._preukazy(uzol)[-1]["vydal"], "prijatych": self.c.prijatych(uzol),
+                **{k: x[k] for k in ("hodnotenie", "uroven", "od")}, "cudzie": {"prezyvka": p["prezyvka"]}}
 
     def _uzly(self, od=""):
         mena = [r["uzol"] for r in self.c.db.riadky("SELECT DISTINCT uzol FROM siet_preukazy WHERE uzol>%s ORDER BY uzol "

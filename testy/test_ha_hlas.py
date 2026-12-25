@@ -93,7 +93,7 @@ class Dom:
         ha.config_entries.litellm = [
             SimpleNamespace(data={"url": "http://192.0.2.99:4000", "api_key": "iny"}, subentries={
                 "a": SimpleNamespace(data={"model": "gpt"})}),
-            SimpleNamespace(data={"url": "http://192.0.2.20:4000/", "api_key": KLUC}, subentries={
+            SimpleNamespace(data={"url": "http://192.0.2.20:4000/v1", "api_key": KLUC}, subentries={
                 "b": SimpleNamespace(data={"model": "kardea-auto"})})]
         self.entita = self.tts.HlasDomu(domov.hlas)
 

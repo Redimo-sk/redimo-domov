@@ -16,7 +16,8 @@ Stačí jeden bežný stolný alebo malý počítač. Server do racku netreba.
 | Sieť | kábel do routera | kábel do routera | kábel do routera |
 
 Počítač beží nepretržite a jeho disk sa pri inštalácii celý prepíše. Časť pamäte si berie grafika, preto počítač so 16 GB
-hlási systému o niečo menej; krok 00 s tým počíta a prijme aspoň 14,3 GiB.
+hlási systému o niečo menej; krok 00 s tým počíta a prijme aspoň 14,3 GiB. Na
+disku chce po inštalácii Proxmoxu aspoň 150 GB voľných.
 
 ## Tri oddelené stroje na ňom
 Vytvorí ich inštalácia. Čísla v prvých dvoch stĺpcoch hovoria, koľko najviac smie stroj použiť. Pevne pridelenú
@@ -59,8 +60,8 @@ v zozname na home-assistant.io/integrations.
 | Účet | Načo | Bez neho |
 |---|---|---|
 | Kľúč API od poskytovateľa AI: Google, Mistral, OpenAI alebo Anthropic | voľný rozhovor s Kardeou; samotné predplatné Gemini, Claude alebo ChatGPT naň nestačí | ostanú jednoduché povely |
-| Prirodzený hlas u toho istého poskytovateľa, len Google alebo Mistral | Kardea hovorí prirodzenejšie; hlasy Mistralu majú po slovensky prízvuk | miestny hlas |
-| Prepis reči u toho istého poskytovateľa, nie Anthropic | spoľahlivejšie rozpoznanie slovenčiny | miestny prepis, ktorý si pomýli asi každé desiate slovo; písané povely fungujú vždy |
+| Prirodzený hlas u toho istého poskytovateľa, len Google alebo Mistral | Kardea hovorí prirodzenejšie; hlasy Mistralu majú po slovensky prízvuk; zapne sa, len keď ho povolíte | miestny hlas |
+| Prepis reči u toho istého poskytovateľa, nie Anthropic | spoľahlivejšie rozpoznanie slovenčiny; s účtom sa zapne samo a zvuk povelov ide k poskytovateľovi | miestny prepis, ktorý si pomýli asi každé desiate slovo; písané povely fungujú vždy |
 | Predplatné Claude alebo ChatGPT pre agenta | agent, ktorý domácnosť postaví a neskôr ju môže zlepšovať | úpravy robíte ručne |
 | Redimo ID | podpora, zatiaľ nebeží: agent má odpovedať nepretržite, zložité otázky prevezme človek v pracovné dni | domácnosť beží ďalej, bez podpory |
 

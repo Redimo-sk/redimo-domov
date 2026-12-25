@@ -446,6 +446,7 @@ class Centrala:
         if kde - {ziadost["uzol"]} or ziadost["obnovovaci"] != stary["obnovovaci"]:
             _chyba("kluce", "Niektorý z kľúčov patrí inému uzlu alebo sa mení obnovovací kľúč. Taký preukaz by sieť neprijala.")
         vymena = any(ziadost[k] != stary[k] for k in ("podpisovy", "sietovy"))
+        self._smie_hlas(stary, hlas)
         # Doterajším kľúčom uzol dopíše dnešok. Keď už neplatí, nový preukaz platí hneď.
         od = self._od(moje) + (vymena and self.sklad.preukaz(stary["uzol"]) is not None)
         rada = stary["rada"] and stary["plati_do"] > self.dnes          # nový kľúč spôsobilosť neberie ani nepredĺži
@@ -463,9 +464,22 @@ class Centrala:
     def _zruseny(self, p) -> bool:
         return any(z["seria"] >= p["seria"] for z in self.sklad._zrusenia(p["uzol"]))
 
-    def obnov(self, uzol: str, hlas: bool) -> dict:
-        """Obnova na ďalší rok, najskôr šesťdesiat dní vopred."""
+    def _smie_hlas(self, stary, hlas):
+        """Dom, ktorý vstúpil bez hlasu, ho dostane až po prvom prijatom príspevku. Účet si založí ktokoľvek a koľkokrát chce,
+        príspevok posúdi človek."""
+        if hlas and not stary["hlas"] and not self.prijatych(stary["uzol"]):
+            _chyba("podmienky", "Hlas dostane dom po prvom prijatom príspevku. Skôr mu ho smie dať len schvaľovateľ.")
+
+    def prijatych(self, uzol) -> int:
+        """Koľko príspevkov uzla prijali do spoločnej knižnice alebo vydania, podľa poslednej uzávierky."""
+        return sum(b["dovod"] == "prijaty" for b in (self.udaje.daj("hodnotenie", uzol) or {"body": []})["body"])
+
+    def obnov(self, uzol: str, hlas: bool, schvalil: bool = False) -> dict:
+        """Obnova na ďalší rok, najskôr šesťdesiat dní vopred. `schvalil`: o hlase rozhodol schvaľovateľ, lebo majiteľa pozná
+        alebo hlas presúva z iného jeho domu."""
         stary = self._posledny_preukaz(uzol)
+        if not schvalil:
+            self._smie_hlas(stary, hlas)
         if stary["rada"]:
             _chyba("posudit", "Uzol je spôsobilý do rady a to sa pri obnove posudzuje znova. Rozhodne schvaľovateľ, preukaz sa "
                    "obnoví s tým.")
@@ -483,7 +497,7 @@ class Centrala:
         if uznat:
             h, prva = self.udaje.daj("hodnotenie", uzol) or {"body": [], "cinnych": 0}, self.sklad._uzavierka(1)
             treba = min(ra.ROK, ho.mesiacov(prva["den"], self.dnes) if prva else 0)
-            prijatych = sum(b["dovod"] == "prijaty" for b in h["body"])
+            prijatych = self.prijatych(uzol)
             if not stary["hlas"] or prijatych < 3 or h["cinnych"] < treba:
                 _chyba("podmienky", f"Do rady treba hlas, tri prijaté príspevky a {treba} činných mesiacov. Tento uzol má "
                        f"{prijatych} prijatých a {h['cinnych']} mesiacov.")

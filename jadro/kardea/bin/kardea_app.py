@@ -125,6 +125,12 @@ def databaza():
         read_timeout=8, write_timeout=8, charset="utf8mb4", cursorclass=pymysql.cursors.DictCursor))
 
 
+def cislo_domu(db) -> str | None:
+    """Číslo domácnosti z jej podpísaných listín, None, kým založená nie je."""
+    listiny = db.riadky("SELECT listina FROM aplikacia_listiny ORDER BY poradie")
+    return cl.Domacnost(json.loads(r["listina"]) for r in listiny).cislo if listiny else None
+
+
 class Sklad:
     """Jedno spojenie pre všetky vlákna. Po reštarte databázy sa otvorí znova."""
 
@@ -425,7 +431,13 @@ class Jadro:
     def zalozena(self) -> bool:
         return self._domacnost is not None
 
-    # --- pridanie a prihlásenie zariadenia ---
+    @property
+    def meno(self) -> str | None:
+        """Vlastné meno domu v sieti, None, kým sa číslo domácnosti nevie."""
+        d = self._domacnost
+        return cert.vlastne_meno(d.cislo) if d else None
+
+    # --- pridanie, prihlásenie a odhlásenie zariadenia ---
 
     def _over(self, kluc: str, podpis: str, ucel: str, vyzva: str) -> None:
         if not self.zalozena or not over_podpis(kluc, podpis, na_podpis(ucel, self._domacnost.cislo, self.odtlacok, vyzva)):
@@ -499,6 +511,19 @@ class Jadro:
             self.relacie = {x.token: x for x in (*ostatne, r) if x not in stare}
         self._ozvalo_sa(r)
         return r
+
+    def odhlas(self, id: str) -> bool:
+        """Koniec zariadenia, či o ňom rozhodol správca alebo ono samo. S tým istým kľúčom sa už nevráti."""
+        return self.sklad(lambda db: db.zmen("UPDATE aplikacia_zariadenia SET odhlasene=%s WHERE id=%s AND odhlasene IS NULL",
+                                             cas(self._hodiny()), id)) == 1
+
+    def odhlas_sa(self, r: Relacia) -> None:
+        """Zariadenie sa odhlásilo samo: skončia všetky jeho prihlásenia aj otvorené obrazovky a nedostane ani nové vydanie."""
+        self.odhlas(r.zariadenie)
+        with self._zamok:
+            self.vyzvy.pop(r.zariadenie, None)
+            self.relacie = {k: x for k, x in self.relacie.items() if x.zariadenie != r.zariadenie}
+        self.obnov()
 
     def _zije(self, r: Relacia) -> bool:
         return r.zariadenie in self._zariadenia and (r.prudy > 0 or time.monotonic() - r.naposledy < NECINNE)
@@ -737,8 +762,9 @@ class Jadro:
                 porucha = type(e).__name__
                 if porucha != pred:
                     print(f"Aplikácia: databáza neodpovedá ({porucha}).", file=sys.stderr, flush=True)
-            stav = {"ha": self.dom.spojene, "dovod": self.ha.dovod, "zalozena": self.zalozena, "meno_obsadene": meno_obsadene(),
-                    "zariadeni": len(self._zariadenia), "subory": bool(self.subory.cesty), "databaza": porucha is None}
+            stav = {"ha": self.dom.spojene, "dovod": self.ha.dovod, "zalozena": self.zalozena, "meno": self.meno,
+                    "meno_obsadene": meno_obsadene(), "zariadeni": len(self._zariadenia), "subory": bool(self.subory.cesty),
+                    "databaza": porucha is None}
             if stav != zapisany or time.monotonic() - kedy > ZAPIS_STAVU:
                 zapisany, kedy = stav, time.monotonic()
                 zapis(STAV / "stav.json", {"tep": cas(teraz()), **stav})
@@ -818,9 +844,9 @@ class Rozhranie(BaseHTTPRequestHandler):
         if udaje is None:
             self.close_connection = True                # telo ostalo neprečítané, spojenie sa ďalej použiť nedá
             return self._json(413, {"ok": False, "sprava": "Požiadavka je príliš dlhá."})
-        if not self._nasa_adresa():                     # cudzia stránka si meno domu presmerovala na jeho adresu
-            return self._json(421, {"ok": False, "sprava": "Táto adresa domácnosti nepatrí."})
         try:
+            if not self._nasa_adresa():                 # cudzia stránka si meno domu presmerovala na jeho adresu
+                return self._json(421, {"ok": False, "sprava": "Táto adresa domácnosti nepatrí."})
             self._trasa(cesta, udaje)
         except Odmietnute as e:
             self._json(401, {"ok": False, "sprava": str(e)})
@@ -868,8 +894,12 @@ class Rozhranie(BaseHTTPRequestHandler):
             return None
 
     def _nasa_adresa(self) -> bool:
-        meno = self.headers.get("Host", "").rpartition(":")[0] or self.headers.get("Host", "")
-        return meno.lower() in (cert.MENO, self.connection.getsockname()[0])
+        meno, j = (self.headers.get("Host", "").rpartition(":")[0] or self.headers.get("Host", "")).lower(), self.server.jadro
+        if meno in (cert.MENO, self.connection.getsockname()[0]):
+            return True
+        if not j.zalozena:                              # po štarte sa vlastné meno ešte nevie, bez databázy odpovie 503
+            j.obnov()
+        return meno == j.meno
 
     def _susienka(self) -> str:
         for cast in self.headers.get("Cookie", "").split(";"):
@@ -891,8 +921,10 @@ class Rozhranie(BaseHTTPRequestHandler):
         self._posli(200, TYPY[p.suffix], p.read_bytes())
 
     def stranka(self, _udaje) -> None:
+        """Obal ide von presne tak, ako prišiel s vydaním, aj so značkou data-prihlasenie, podľa ktorej obrazovky spoznajú, že sa
+        tento server prihlasuje kľúčom zariadenia."""
         p = self.server.jadro.subory.cesty.get("index.html")
-        self._html(p.read_text(encoding="utf-8") if p else BEZ_APLIKACIE)
+        self._posli(200, TYPY[".html"], p.read_bytes() if p else BEZ_APLIKACIE.encode())
 
     def instalacia(self, _udaje) -> None:
         """Návod je pre každého, prehľad zariadení len pre prihláseného správcu."""
@@ -965,6 +997,10 @@ class Rozhranie(BaseHTTPRequestHandler):
     def relacia(self, r, kto, _udaje) -> None:
         self._json(200, self.server.jadro.relacia(r, kto))
 
+    def odhlas(self, r, _kto, _udaje) -> None:
+        self.server.jadro.odhlas_sa(r)
+        self._json(200, {"ok": True}, Set_Cookie=f"{SUSIENKA}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict")
+
     def dom(self, r, kto, _udaje) -> None:
         self._json(200, self.server.jadro.dom_json(r, kto))
 
@@ -1029,7 +1065,7 @@ TRASY = {("GET", "/app/"): ("stranka", True), ("GET", "/app/instalacia"): ("inst
          # Pridanie a prihlásenie zariadenia, celý postup je v jadro/aplikacia/README.md. Autorita je mimo zmluvy.
          ("GET", "/relacia.json"): ("relacia", False), ("GET", "/autorita.crt"): ("autorita", True),
          ("POST", "/zariadenie/nove"): ("nove", True), ("POST", "/zariadenie/vyzva"): ("vyzva", True),
-         ("POST", "/zariadenie/prihlas"): ("prihlas", True)}
+         ("POST", "/zariadenie/prihlas"): ("prihlas", True), ("POST", "/zariadenie/odhlas"): ("odhlas", False)}
 
 
 class Tls:
@@ -1111,7 +1147,7 @@ def sluzba() -> int:
         print(f"Server aplikácie sa nespustil ({type(e).__name__}). Spustite krok 15-aplikacia.", file=sys.stderr)
         return 1
     odtlacky = _profil_na_disku(profil.cesta)
-    ohlasovac = Ohlasovac(lambda: cert.moja_adresa(profil.adresa("ha")))
+    ohlasovac = Ohlasovac(lambda: cert.moja_adresa(profil.adresa("ha")), lambda: tuple(filter(None, (cert.MENO, jadro.meno))))
     ohlasovac.start()
     jadro.ha.start()
     threading.Thread(target=jadro.strazca, args=(lambda: ohlasovac.obsadene, lambda: _profil_na_disku(profil.cesta) != odtlacky),
@@ -1160,7 +1196,7 @@ def pozvi(jadro: Jadro, adresa: str, vypis=print, citaj=input) -> int:
     jadro.sklad(lambda db: db.zmen("DELETE FROM aplikacia_pozvanky WHERE do<%s", cas(kedy - timedelta(days=1))))
     jadro.sklad(lambda db: db.zmen("INSERT INTO aplikacia_pozvanky (odtlacok, osoba, do) VALUES (%s,%s,%s)",
                                    hashlib.sha256(kod.encode()).hexdigest(), osoba, cas(kedy + POZVANKA)))
-    udaje = {"v": 1, "dom": jadro._domacnost.cislo, "meno": cert.MENO, "ip": adresa, "odtlacok": jadro.odtlacok, "kod": kod}
+    udaje = {"v": 1, "dom": jadro._domacnost.cislo, "meno": jadro.meno, "ip": adresa, "odtlacok": jadro.odtlacok, "kod": kod}
     vypis(f"\n{_qr('redimo-domov://pozvanka?' + urlencode(udaje))}\n{meno}: odfoťte kód v aplikácii Redimo Domov. Platí raz a "
           f"15 minút. Nikomu ho neposielajte, kto ho odfotí, bude v aplikácii vystupovať ako {meno}.")
     return 0
@@ -1182,11 +1218,10 @@ def zariadenia(jadro: Jadro, vypis=print) -> int:
 
 def odhlas(jadro: Jadro, id: str, vypis=print) -> int:
     """Služba si to prečíta do sekundy: otvorené obrazovky skončia a ďalšia požiadavka sa odmietne."""
-    n = jadro.sklad(lambda db: db.zmen("UPDATE aplikacia_zariadenia SET odhlasene=%s WHERE id=%s AND odhlasene IS NULL",
-                                       cas(jadro._hodiny()), id))
-    vypis("Zariadenie je odhlásené. Vrátiť sa môže len s novou pozvánkou." if n == 1 else
+    podarilo = jadro.odhlas(id)
+    vypis("Zariadenie je odhlásené. Vrátiť sa môže len s novou pozvánkou." if podarilo else
           "Také zariadenie pridané nie je. Zoznam vypíše bin/domov aplikacia zariadenia.")
-    return 0 if n == 1 else 1
+    return 0 if podarilo else 1
 
 
 def main(argv: list) -> int:

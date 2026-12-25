@@ -25,7 +25,7 @@ from rd.kroky.k02_mozog import REPO
 from rd.kroky.k03_trezor import CLOVEK_TEXT as RADA_KOD
 from rd.kroky.k03_trezor import POTVRDENIE, nahrad_subor
 from rd.kroky.k04_ha import rozbor_zisteni
-from rd.kroky.k05_ucty import BRANA
+from rd.kroky.k05_ucty import BRANA, stav_uctov
 from rd.kroky.k06_domacnost import PROFIL
 from rd.kroky.k09_moduly import KROKY as KROKY_MODULOV
 from rd.kroky.k09_moduly import PROGRAM as MODULY
@@ -136,11 +136,14 @@ class Odovzdanie(Krok):
                                "Spustite kontrolu krokov 06-domacnost a 09-moduly.") from None
         return f
 
-    def _ucty(self, k) -> tuple:
-        m = re.search(r"Účty AI: ([^.\n]+)", self._mozog(k).spusti([BRANA, "over"], over=False, cita=True).text)
+    def _ucty(self, k) -> dict:
+        """Účty domácnosti a čo ich posledná skúška nenašla v poriadku, tou istou vetou ako krok 05-ucty."""
+        text = self._mozog(k).spusti([BRANA, "over"], over=False, cita=True).text
+        m = re.search(r"Účty AI: ([^.\n]+)", text)
         if not m:
             raise ChybaPrikazu("Nedá sa zistiť, aký účet AI má domácnosť. Spustite kontrolu kroku 05-ucty.")
-        return tuple(u.strip() for u in m[1].split(",") if u.strip() != "žiadny")
+        return {"ucty": tuple(u.strip() for u in m[1].split(",") if u.strip() != "žiadny"),
+                "ucty_stav": tuple(u["co"] for u in stav_uctov(text) if u["priznaj"])}
 
     def _zalohy(self, k, h) -> dict | None:
         zal = k.nastavenie.get("zalohy")
@@ -176,7 +179,7 @@ class Odovzdanie(Krok):
         verzia = verzia_stromu()
         kedy = k12.odlozena(k)
         return O.Fakty(
-            **z_profilu, verzia=verzia, ucty=self._ucty(k), zalohy=self._zalohy(k, h), skuska=self._skuska_obnovy(h),
+            **z_profilu, verzia=verzia, **self._ucty(k), zalohy=self._zalohy(k, h), skuska=self._skuska_obnovy(h),
             navody={i: c.read_text(encoding="utf-8") for i, c in navody.items() if c.is_file()},
             aktualizacie={"nastavene": not a._nenastavene(n, verzia), "bezpecnostne": n["bezpecnostne"], "funkcne": n["funkcne"]},
             kanal=kanal if kluce_redima() else "nepripraveny", slova=self._slova(k),

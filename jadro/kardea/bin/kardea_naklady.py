@@ -50,18 +50,25 @@ def uroven(suma: float, strop: float) -> int:
     return 0 if strop <= 0 or suma < UPOZORNI * strop else 80 if suma < strop else 100
 
 
-def doniesol_strop() -> float:
+def _strop_v_subore() -> float | None:
     try:
         return float(json.loads(STROP.read_text(encoding="utf-8"))["strop"])
     except (OSError, ValueError, KeyError, TypeError):
-        return 0.0
+        return None
 
 
-def zapis_strop(strop: float) -> None:
-    """Číta ho služba brány, ktorá nebeží ako správca. Bez stropu súbor nie je."""
-    if strop <= 0:
-        STROP.unlink(missing_ok=True)
-    elif doniesol_strop() != strop:
+def doniesol_strop() -> float:
+    return _strop_v_subore() or 0.0
+
+
+def zapis_strop(strop: float, zrusil_clovek: bool = False) -> None:
+    """Číta ho služba brány, ktorá nebeží ako správca. Nula v súbore znamená, že sumu zrušil človek, a brána potom posiela bez
+    obmedzenia. Nula, ktorú nikto nezadal, môže byť aj stratené nastavenie: súbor vtedy zmizne a kde suma bola, tam brána stojí."""
+    strop, zapisany = max(strop, 0.0), _strop_v_subore()
+    if strop == 0 and not zrusil_clovek:
+        if zapisany != 0:
+            STROP.unlink(missing_ok=True)
+    elif zapisany != strop:
         docasny = STROP.with_name(f".{STROP.name}.{os.getpid()}")
         docasny.write_text(json.dumps({"strop": strop}), encoding="utf-8")
         docasny.chmod(0o644)

@@ -326,7 +326,7 @@ def test_preukaz_od_ziadosti_po_zrusenie(siet):
     # O rok: obnova bez podpisu uzla, výmena kľúča len s ním.
     siet.cas = siet.cas.replace(month=11, day=10)
     siet.denne()
-    assert siet.zmen("preukazy", {"uzol": uzol, "hlas": True})["preukaz"]["plati_do"] == "2028-11-11"
+    assert siet.zmen("preukazy", {"uzol": uzol, "hlas": True, **SCHVALUJE})["preukaz"]["plati_do"] == "2028-11-11"
     siet.denne()
     assert d.sklad.preukaz(uzol)["seria"] == 2 and siet.sklad.preukaz(kod("centrala"))["seria"] == 2    # aj centrále sama
     nove = {**d.kluce, "podpisovy": par("novy-podpisovy2")}
@@ -555,6 +555,29 @@ def test_po_zneuziti_pracovneho_kluca_sa_preukazy_vydaju_znova(siet):
 
 
 # --- portál ----------------------------------------------------------------------------------------------------------
+
+
+def test_dom_bez_hlasu_ho_dostane_az_po_prijatom_prispevku(siet):
+    def pripoj(meno):
+        d = Dom(siet, meno)
+        p = siet.zmen("preukazy", {"ziadost": d.ziadost(), "vyzva": sol(f"výzva {meno}"), "hlas": False})["preukaz"]
+        siet.domy[meno] = d.prijmi_preukaz(p)
+        d.hovor(siet)
+        return d
+    novy, znamy = pripoj("novy"), pripoj("znamy")
+    siet.denne()
+    chce = {"uzol": novy.uzol, "hlas": True}
+    assert siet.odmietne("preukazy", chce) == "podmienky" and siet.daj(f"uzly/{novy.uzol}")["prijatych"] == 0
+    assert siet.odmietne("preukazy", {**chce, **CLOVEK}) == "tvar"                  # skôr len schvaľovateľ
+    assert siet.zmen("preukazy", {**chce, "uzol": znamy.uzol, **SCHVALUJE})["preukaz"]["hlas"]
+    z = id(novy.napis("poznatok", nadpis="Nový dom"))
+    siet.ozvi_sa()
+    siet.zmen("rozhodnutia", {"prispevok": z, "vysledok": "prijat", "dovod": None, **CLOVEK})
+    siet.denne()
+    assert siet.daj(f"uzly/{novy.uzol}")["prijatych"] == 1 and not siet.sklad.preukaz(novy.uzol)["hlas"]
+    assert siet.zmen("preukazy", chce)["preukaz"]["hlas"]
+    siet.denne(2)
+    assert novy.sklad.preukaz(novy.uzol)["hlas"] and novy.sklad.preukaz(znamy.uzol)["hlas"]     # domy si ho stiahli samy
 
 
 def test_opakovana_poziadavka_portalu(siet):

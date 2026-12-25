@@ -38,7 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kardea_domacnost
 import kardea_naklady as naklady
-from kardea_brana_config import CIEL
+from kardea_brana_config import CIEL, NEVIE_SA
 from kardea_ha_pokoj import je_noc
 from kardea_ha_povely import HLAS, HLAS_DOMU, PREPIS, _stroj, skuska
 from kardea_ha_priprava import ETC, ChybaHa, ChybaTokenu, Ha, _doplnok_info
@@ -73,8 +73,8 @@ MENA = {"ha": "Home Assistant", "povely": "slovenské povely", "hlas": "miestny 
         "brana": "voľný rozhovor", "ai": "voľný rozhovor", "ucet": "spojenie s poskytovateľom AI"}
 TICHE = {"ha", "ucet"}                             # o prvom povie veta po návrate, druhé človek pozná ako výpadok internetu
 POSKYTOVATELIA = {"mistral": "api.mistral.ai", "openai": "api.openai.com"}    # kam ide prepis reči cez účet domácnosti
-AI_KODY = {401: "poskytovateľ AI odmieta kľúč domácnosti", 403: "poskytovateľ AI odmieta kľúč domácnosti",
-           402: "účet u poskytovateľa AI nemá kredit", 429: "účet u poskytovateľa AI dosiahol limit"}
+AI_KODY = {401: "poskytovateľ AI odmieta kľúč domácnosti", 403: "poskytovateľ AI odmieta otázky domácnosti",
+           402: "účet u poskytovateľa AI nemá kredit alebo sa minul jeho limit", 429: "účet u poskytovateľa AI dosiahol limit"}
 ZVUK = {"preferred_format": "wav", "preferred_sample_rate": 16000, "preferred_sample_channels": 1, "preferred_sample_bytes": 2}
 NAJVIAC_ZVUKU = 4 * 1024 * 1024
 TICHO = bytes(32000)                               # sekunda ticha: keď hlas nejde, prepis sa skúsi aspoň ňou
@@ -140,17 +140,32 @@ class Mozog:
         except NEODPOVEDA:
             return False
 
-    def ai(self) -> str:
-        """Najkratšia možná otázka poskytovateľovi AI. Prázdny text = odpovedal, inak dôvod."""
+    def ai(self) -> str | None:
+        """Najkratšia možná otázka poskytovateľovi AI. Prázdny text = odpovedal, None = brána ju neposlala, inak dôvod.
+
+        Náhradné účty skúša sama po jednom. Prechod v bráne by sa skončil vetou, že AI neodpovedá, a tá nie je odpoveď účtu."""
+        dovody, koniec = [], time.monotonic() + 60
+        for model in sorted(m for m in self.modely() if m.startswith(MODEL)) or [MODEL]:
+            if dovody and time.monotonic() > koniec:
+                break
+            if not (dovod := self._ai(model)):
+                return dovod
+            dovody.append(dovod)
+        return dovody[0]
+
+    def _ai(self, model: str) -> str | None:
         try:
             kluc = (ETC / "litellm_key").read_text(encoding="utf-8").strip()
-            otazka = {"model": MODEL, "messages": [{"role": "user", "content": "Ahoj."}], "max_tokens": 5,
-                      "metadata": {"redimo_domov": "skuska"}}                    # v nákladoch má vlastný riadok
+            otazka = {"model": model, "messages": [{"role": "user", "content": "Ahoj."}], "max_tokens": 5,
+                      "disable_fallbacks": True, "metadata": {"redimo_domov": "skuska"}}         # v nákladoch má vlastný riadok
             _http(BRANA + "/v1/chat/completions", json.dumps(otazka).encode(),
                   {"Authorization": "Bearer " + kluc, "Content-Type": "application/json"}, 60)
             return ""
         except NEODPOVEDA as e:
-            return AI_KODY.get(getattr(e, "code", 0), "poskytovateľ AI neodpovedá")
+            kod = getattr(e, "code", 0)
+            if kod == NEVIE_SA:
+                return None
+            return AI_KODY.get(kod, AI_KODY[403] if 400 <= kod < 500 else "poskytovateľ AI neodpovedá")
 
     def internet(self) -> bool:
         for adresa in INTERNET:
@@ -407,6 +422,8 @@ class Strazca:
         self.stav["ai"] = self.cas()
         zapis_stav(self.stav)                          # vopred, prerušený beh by sa inak opýtal znova
         dovod = await asyncio.to_thread(self.mozog.ai)
+        if dovod is None:                              # napríklad sa minula mesačná suma, o účte to nič nehovorí
+            return
         if not dovod or await self._internet():        # bez internetu za to poskytovateľ nemôže a človek to vie
             self._zisti("ai", dovod)
 
@@ -416,7 +433,7 @@ class Strazca:
         """Strop zo stránky Domov ide bráne, jej súčty do databázy a späť do domu. Nedostupná databáza sa skúsi nabudúce."""
         try:
             self.strop = float(stavy.get(STROP_AI, "nie je"))
-            naklady.zapis_strop(self.strop)
+            naklady.zapis_strop(self.strop, stavy.get(VOLBA + "bez_stropu") == "on")
         except ValueError:                             # modul v dome ešte nie je alebo sa len načítava
             self.strop = naklady.doniesol_strop()
         if self.napocitane is None:
@@ -696,7 +713,7 @@ def raz(profil, token: str, **svet) -> str:
 
 def vypni(profil, token: str, **svet) -> None:
     """Vypnutý modul po sebe nenechá strop ani miestny prepis namiesto toho, ktorý asistentka mala."""
-    naklady.zapis_strop(0)
+    naklady.zapis_strop(0, True)                       # modul vypol človek, bez neho by sa suma nemala kde zmeniť
     if not NAHRADA.exists():
         return
     with _sam() as sam:

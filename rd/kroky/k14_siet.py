@@ -10,7 +10,8 @@ mien. Podpisový kľúč majú len dva podpisovače bez siete aj databázy: prv�
 a kľúč nevidí. Pomoc v rade vypne `bin/domov siet rada vypnut`, sieť pritom ide ďalej.
 
 Kým vydanie nemá údaje centrály, krok sa nič nepýta, nič nespustí a nič neodchádza. Dom, ktorý už človek prevzal, sa na sieť
-spýta pri aktualizácii, ktorá ju prinesie (`rd/suhlasy.py`).
+spýta pri aktualizácii, ktorá ju prinesie (`rd/suhlasy.py`). Kým sa do siete dá vstúpiť len na pozvánku (`LEN_POZVANI`), krok sa sám
+nepýta nikoho a pozvaný začne príkazom `bin/domov siet suhlasim`.
 
 S programami siete prídu aj programy domácej skupiny. Jej vlastnú službu krok zapne, len keď dom skupinu má (`rd/skupina.py`).
 Počítač, ktorý sa obnovuje zo zálohy iného domu, dostane sieť skôr než profil (`nasad_na_obnovu`).
@@ -114,6 +115,10 @@ ostatným ostane."""
 VYPNUTA = "Sieť domácností je vypnutá, nič neodchádza. Domácnosť funguje rovnako aj bez nej."
 BEZ_VYDANIA = ("Sieť domácností príde s neskorším vydaním. Zatiaľ sa nespája, nič neodchádza a netreba nič robiť. Keď príde, "
                "zapne sa len s vaším súhlasom.")
+# Preukaz do siete sa dnes vydá len pozvanej domácnosti. Ostatní by súhlasili s niečím, čo nemajú ako dokončiť.
+LEN_POZVANI = True
+NA_POZVANKU = ("Sieť domácností je pripravená, pripojiť sa k nej však zatiaľ dá len na pozvánku od Redima. Nič neodchádza a netreba "
+               "nič robiť. Kto pozvánku má, začne príkazom bin/domov siet suhlasim.")
 BEZ_SUHLASU = "Sieť domácností čaká na vaše rozhodnutie, zatiaľ nič neodchádza."
 PRVA_OTAZKA = ("Pribudla sieť domácností. Čo by z vášho domu odchádzalo a čo nikdy, ukáže bin/domov siet stav. Súhlasíte so "
                "zapojením?")
@@ -226,6 +231,10 @@ class Siet(Krok):
         verzia = self._json(s, SUHLAS).get("verzia")
         return type(verzia) is int and verzia >= OBRAZOVKA_VERZIA
 
+    def _bez_pozvanky(self, s) -> bool:
+        """Kto už raz súhlasil, pozvánku mal."""
+        return LEN_POZVANI and not self._json(s, SUHLAS)
+
     def _otazka_verzie(self, k, s) -> str:
         """Na čo sa pýta až nová verzia. Dom, ktorý už človek prevzal alebo v sieti bol, pre ňu nesmie vyzerať pokazený, inak
         by sa aktualizácia vrátila. Pri prvej inštalácii prázdny text, tam sa bez odpovede ďalej nejde."""
@@ -237,7 +246,7 @@ class Siet(Krok):
 
     def caka_na_suhlas(self, k, s) -> str:
         """Otázka pre domov suhlas, alebo prázdny text, keď sa sieť nemá na čo pýtať."""
-        caka = self._zapnuta(s) and vydanie_uplne(udaje_vydania()) and not self._suhlasi(s)
+        caka = self._zapnuta(s) and vydanie_uplne(udaje_vydania()) and not self._suhlasi(s) and not self._bez_pozvanky(s)
         return self._otazka_verzie(k, s) if caka else ""
 
     def _otazka(self, s, otazka: str, jednotka: str) -> str:
@@ -281,6 +290,8 @@ class Siet(Krok):
                 return self._over_stoji(s, VYPNUTA)
             if not vydanie_uplne(vydanie):
                 return self._over_stoji(s, BEZ_VYDANIA)
+            if self._bez_pozvanky(s):
+                return self._over_stoji(s, NA_POZVANKU)
             if not self._suhlasi(s):
                 ok = bool(self._otazka_verzie(k, s))
                 return [Zistenie(ok, BEZ_SUHLASU, OBRAZOVKA, CLOVEK, priznaj=ok), *self._over_stoji(s, BEZ_SUHLASU)[1:]]
@@ -316,6 +327,7 @@ class Siet(Krok):
     def sprav(self, k) -> None:
         s, vydanie = k.stroje["mozog"], udaje_vydania()
         for stoji, veta in ((not self._zapnuta(s), VYPNUTA), (not vydanie_uplne(vydanie), BEZ_VYDANIA),
+                            (self._bez_pozvanky(s), NA_POZVANKU),
                             (not self._suhlasi(s), f"{BEZ_SUHLASU} Čo by odchádzalo a čo nikdy, ukáže bin/domov siet stav.")):
             if stoji:
                 self._zastav(s)

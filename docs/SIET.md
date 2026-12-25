@@ -168,6 +168,7 @@ Uzly sa poznajú aj bez centrály, lebo každý má preukaz, ktorý si druhý ov
 - Kód uzla je náhodný, neodvodený od účtu, mena, adresy ani zariadenia, a nie je to kód domácnosti z kanála. Komu patrí, vie len
   Redimo ID. Kto sieť opustí a vráti sa, dostane nový. Prezývku ponúkne program a pri vlastnej upozorní, aby nebola skutočným menom.
 - `hlas` má najviac jeden uzol z jedného účtu. Len uzol s hlasom sa ráta ako nezávislý hodnotiteľ a drží záväzné kópie.
+  Uzol, ktorý vstúpil bez hlasu, ho dostane po prvom prijatom príspevku. Skôr mu ho smie dať len schvaľovateľ v Redime.
 - `rada` znamená, že centrála uzol vopred uznala za spôsobilý do rady: má aspoň tri prijaté príspevky, rok činnosti (v mladšej sieti
   toľko, koľko má sieť) a posúdil ho človek. Platí rok a pri obnove sa posudzuje znova. Redimo ID overuje účet, nie totožnosť, preto
   o rade nikdy nerozhoduje len počet účtov ani body.

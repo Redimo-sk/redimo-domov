@@ -4,6 +4,7 @@ import io
 import json
 import sys
 import time
+import types
 from pathlib import Path
 from types import SimpleNamespace as N
 
@@ -160,8 +161,10 @@ def test_bez_uctu_odpoveda_brana_aj_na_strope(hodiny):
     b.NASTAVENIE.write_text(json.dumps(config.zostav(set())), encoding="utf-8")
     s = brana()
     urci(1)
-    po(s, 5)
+    po(s, 5, skupina="kardea-stt")                                    # minulo sa, kým účet ešte bol
     assert "mock_response" not in pred(s) and odmietnuta(s, "kardea-stt")
+    po(s, 0)
+    assert s.mesiac() == 5 and "rozhovor" not in n.nacitaj()["dni"]["2026-01-31"]
 
 
 def test_zvysok_sumy_mina_prepis_po_jednom(hodiny):
@@ -434,6 +437,163 @@ def test_zlyhania_za_sebou_ukazu_ze_ucet_nejde(hodiny):
     assert n.nacitaj()["zlyhania"]["za_sebou"] == 0
 
 
+# --- keď účet neodpovie ----------------------------------------------------------------------------------------------
+
+class Chyba(Exception):
+    def __init__(self, kod, text=TAJNE):
+        super().__init__(text)
+        self.status_code = kod
+
+
+def jediny_ucet():
+    b.NASTAVENIE.write_text(json.dumps(config.zostav({"GEMINI_API_KEY"})), encoding="utf-8")
+
+
+DRUH_CHYBY = {400: "BadRequestError", 401: "AuthenticationError", 403: "PermissionDeniedError", 408: "Timeout",
+              429: "RateLimitError", 500: "InternalServerError"}
+
+
+def pred_vetou(strop, chyba, model="kardea-auto-veta", zapisana=True):
+    """Čo povie záložný model. Chybu, ktorú LiteLLM nezapísal, vidno len medzi predošlými pokusmi."""
+    kwargs = {"model": "openai/bez-uctu", "mock_response": config.NEODPOVEDA, "litellm_call_id": "1",
+              "litellm_logging_obj": N(model_call_details={"exception": chyba} if zapisana else {}),
+              "metadata": {"deployment_model_name": model, "previous_models": [
+                  {"litellm_call_id": "1", "exception_type": DRUH_CHYBY.get(getattr(chyba, "status_code", 408)),
+                   "exception_string": str(chyba)},
+                  {"litellm_call_id": "cudzia", "exception_type": "AuthenticationError", "exception_string": "x"}]}}
+    return asyncio.run(strop.async_pre_call_deployment_hook(kwargs, None))["mock_response"]
+
+
+@pytest.mark.parametrize("chyba, kod", [
+    (Chyba(403, "PERMISSION_DENIED: Spend cap breached for project"), 402), (Chyba(400, "Your credit balance is too low"), 402),
+    (Chyba(402, "Insufficient credits"), 402), (Chyba(429), 429), (Chyba(401), 401),
+    (Chyba(400, "API key not valid. Please pass a valid key"), 401),
+    (Chyba(408), 503), (Chyba(500), 503), (TimeoutError(), 503)])
+@pytest.mark.parametrize("zapisana", [True, False])
+def test_jediny_ucet_povie_isty_dovod_po_slovensky(hodiny, chyba, kod, zapisana):
+    jediny_ucet()
+    s = b.Strop()
+    assert b._kod(chyba) == kod and pred_vetou(s, chyba, zapisana=zapisana) == b.DOVODY[kod]
+    assert all("Povely v dome fungujú ďalej." in v for v in b.DOVODY.values())
+
+
+def test_neisty_dovod_alebo_viac_uctov_povie_vseobecnu_vetu(hodiny):
+    s = b.Strop()
+    assert pred_vetou(s, Chyba(401)) == config.NEODPOVEDA                                # dva účty: ktorý z nich?
+    assert pred_vetou(s, Chyba(401), model="kardea-auto") == config.NEODPOVEDA           # iného modelu sa háčik nedotkne
+    jediny_ucet()
+    s = b.Strop()
+    assert pred_vetou(s, Chyba(403)) == pred_vetou(s, Chyba(400)) == config.NEODPOVEDA
+    po(s, 0, chyba=Chyba(401))
+    vynechany = Chyba(429, "No deployments available for selected model")               # brána účet na pár sekúnd vynechala
+    assert pred_vetou(s, vynechany) == b.DOVODY[401]
+
+
+def zaloha(strop, data, chyba, zapisana=True, model="kardea-auto-veta"):
+    """Odpovedala záloha: čo LiteLLM zavolá po nej."""
+    kwargs = {"model": model, "metadata": data.get("metadata"), "litellm_call_id": data["litellm_call_id"],
+              "litellm_logging_obj": N(model_call_details={"exception": chyba} if zapisana else {})}
+    asyncio.run(strop.log_success_fallback_event("kardea-auto", kwargs, chyba))
+    po(strop, 0, data["litellm_call_id"], skupina=model, **data.get("metadata") or {})
+
+
+@pytest.mark.parametrize("zapisana", [True, False])
+@pytest.mark.parametrize("kod, ostane", [(403, []), (429, []), (408, [0.15])])
+def test_veta_zalohy_nic_nestoji_a_nie_je_odpoved_uctu(hodiny, zapisana, kod, ostane):
+    jediny_ucet()
+    s = brana()
+    urci(1)
+    for i in range(1, 4):
+        data, chyba = pred(s, str(i)), Chyba(kod)
+        if zapisana:
+            po(s, 0, str(i), chyba=chyba, **data["metadata"])
+        zaloha(s, data, chyba, zapisana)
+        assert [r["suma"] for r in s.rezervy.values()] == ostane * i                    # vypršanú mohol poskytovateľ zaúčtovať
+    d = n.nacitaj()
+    assert d["dni"] == {"2026-01-31": {"rozhovor": {"pocet": 0, "zlyhalo": 3, "bez_ceny": 0, "cena": 0.0}}}
+    assert (d["zlyhania"]["za_sebou"], s.mesiac(), d["modely"]) == (3, 0, [])
+
+
+def test_vyprsany_nahradny_ucet_necha_cenu_odlozenu(hodiny):
+    """Prvý účet otázku odmietol hneď, druhý neodpovedal včas a mohol ju zaúčtovať. Povie to len uplynutý čas."""
+    s = brana()
+    urci(1)
+    hned, neskoro = pred(s, "1"), pred(s, "2")
+    zaloha(s, hned, Chyba(403))
+    assert len(s.rezervy) == 1
+    hodiny.nastav("2026-01-31 23:51")
+    zaloha(s, neskoro, Chyba(403))
+    assert [r["suma"] for r in s.rezervy.values()] == [0.15]
+    assert b.VYPRSI == min(config.ULOHY[u][0] for u in ("kardea-auto", "kardea-hlbka"))
+
+
+def test_nahradny_ucet_po_nezapisanom_vyprsani(hodiny):
+    """Odpovedal skutočný účet: rozhovor ide, vypršaná cena prvého však ostáva odložená."""
+    s = brana()
+    urci(1)
+    data = pred(s)
+    kwargs = {"model": "kardea-auto-zaloha1", "metadata": data["metadata"], "litellm_call_id": "1"}
+    asyncio.run(s.log_success_fallback_event("kardea-auto", kwargs, Chyba(408)))
+    po(s, 0.02, skupina="kardea-auto-zaloha1", **data["metadata"])
+    assert [r["suma"] for r in s.rezervy.values()] == [0.15] and n.nacitaj()["zlyhania"]["za_sebou"] == 0
+
+
+def test_skuska_uctu_dostane_dovod_cislom_a_nie_vetu(hodiny):
+    s = brana()
+    skuska = {"metadata": {"redimo_domov": "skuska"}, "litellm_call_id": "1"}
+    for chyba, kod in ((Chyba(403, "Spend cap breached"), 402), (Chyba(500), 503), (Chyba(404), 404),
+                       (Chyba(429, "No deployments available"), b.NEVIE_SA)):
+        o = asyncio.run(s.async_post_call_failure_hook(skuska, chyba, None))
+        assert o.status_code == kod and TAJNE not in str(o.detail) and "cap" not in str(o.detail)
+    assert asyncio.run(s.async_post_call_failure_hook({"metadata": {}}, Chyba(500), None)) is None
+    urci(1)
+    po(s, 1)
+    with pytest.raises(b.HTTPException) as e:                                            # minutá suma nehovorí nič o účte
+        pred(s, metadata={"redimo_domov": "skuska"})
+    assert e.value.status_code == b.NEVIE_SA == config.NEVIE_SA
+
+
+@pytest.fixture
+def litellm(monkeypatch):
+    """Triedy, z ktorých LiteLLM skladá odpoveď po častiach."""
+    typy = types.ModuleType("litellm.types.utils")
+    typy.Delta = lambda role=None, content=None: N(role=role, content=content, tool_calls=None)
+    typy.StreamingChoices = lambda delta, finish_reason=None: N(delta=delta, finish_reason=finish_reason)
+    typy.ModelResponseStream = lambda model, choices: N(model=model, choices=choices)
+    for meno in ("litellm", "litellm.types"):
+        monkeypatch.setitem(sys.modules, meno, types.ModuleType(meno))
+    monkeypatch.setitem(sys.modules, "litellm.types.utils", typy)
+
+
+def prud(strop, data, *casti, chyba=None):
+    async def zdroj():
+        for text in casti:
+            yield N(choices=[N(delta=N(content=text, tool_calls=None), finish_reason=None)])
+        if chyba:
+            raise chyba
+
+    async def cele():
+        return [k async for k in strop.async_post_call_streaming_iterator_hook(None, zdroj(), data)]
+    return asyncio.run(cele())
+
+
+def test_chyba_v_prude_pred_prvym_slovom_povie_vetu(hodiny, litellm):
+    """Tu LiteLLM na zálohu neprejde. Po prvom slove sa už odpoveď zmeniť nedá."""
+    jediny_ucet()
+    s = brana()
+    urci(1)
+    data = pred(s)
+    kusy = prud(s, data, "", chyba=Chyba(400, "API key expired"))
+    assert "".join(k.choices[0].delta.content or "" for k in kusy) == b.DOVODY[401]
+    assert kusy[-1].choices[0].finish_reason == "stop" and s.rezervy == {}
+    data = pred(s, "2")
+    assert prud(s, data, chyba=Chyba(408))[0].choices[0].delta.content == b.DOVODY[503] and len(s.rezervy) == 1
+    for ine, casti in ((data, ("Dobr",)), ({**data, "metadata": {"redimo_domov": "skuska"}}, ()), ({"model": "vzor"}, ())):
+        with pytest.raises(Chyba):
+            prud(s, ine, *casti, chyba=Chyba(408))
+    assert len(prud(s, data, "Dobrý ", "deň.")) == 2
+
+
 def test_vlastna_chyba_zastavi_rozhovor_len_so_stropom(hodiny, tmp_path, monkeypatch, caplog):
     """Bez stropu plný disk ani nečakaný tvar nesmú pripraviť človeka o odpoveď. So stropom by sa míňalo bez záznamu."""
     s = brana()
@@ -490,9 +650,21 @@ def test_strop_od_strazcu_brana_precita(hodiny):
     cas = n.STROP.stat().st_mtime_ns
     n.zapis_strop(10.0)
     assert n.STROP.stat().st_mtime_ns == cas
-    n.zapis_strop(0)
-    n.zapis_strop(0)
-    assert n.doniesol_strop() == 0
+    n.zapis_strop(0, True)
+    n.zapis_strop(0)                                                  # raz zrušená suma platí, aj keď si to dom prestane pamätať
+    assert n.STROP.exists() and n.doniesol_strop() == 0
+
+
+def test_po_zruseni_sumy_rozhovor_ide_a_po_strate_nastavenia_nie(hodiny):
+    s = brana()
+    n.zapis_strop(10.0)
+    assert "mock_response" not in pred(s, "1")
+    n.zapis_strop(0, True)
+    assert "mock_response" not in pred(s, "2") and s.znamy == 0
+    n.zapis_strop(10.0)
+    assert "mock_response" not in pred(s, "3")
+    n.zapis_strop(0)                                                  # nulu nikto nezadal
+    assert not n.STROP.exists() and pred(s, "4")["mock_response"] == b.NEVIEM
 
 
 def test_do_databazy_ide_len_suma_a_mensia_vacsiu_neprepise():

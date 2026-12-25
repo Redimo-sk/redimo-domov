@@ -263,9 +263,10 @@ class Hlas:
         self._znakov += len(veta)
         kluc, prislo, riadok = brana["api_key"], 0, b""
         # Každého poskytovateľa pustí brána cez inú hlavičku, kľúč je však vždy len jej. Ku poskytovateľovi nejde.
+        # K adrese brány si Home Assistant dopisuje /v1, cesty k poskytovateľom sú však vedľa neho.
         async with async_get_clientsession(self.hass).post(
-                brana["url"].rstrip("/") + n["cesta"], json=_vypln(n["telo"], ZNACKY.sub(" ", veta), n["hlasy"][hlas]),
-                allow_redirects=False,
+                brana["url"].rstrip("/").removesuffix("/v1") + n["cesta"],
+                json=_vypln(n["telo"], ZNACKY.sub(" ", veta), n["hlasy"][hlas]), allow_redirects=False,
                 headers={**n["hlavicky"], "Authorization": f"Bearer {kluc}", "x-goog-api-key": kluc}) as odpoved:
             if odpoved.status != 200:
                 raise ChybaHlasu(f"brána modelov vrátila kód {odpoved.status}")

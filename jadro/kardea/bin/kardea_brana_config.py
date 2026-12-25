@@ -2,20 +2,30 @@
 """Nastavenie brány modelov (LiteLLM) podľa účtov AI, ktoré má domácnosť v trezore.
 
   kardea_brana_config.py zapis    zapíše nastavenie, vypíše „zmenené“ alebo „nezmenené“
-  kardea_brana_config.py over     nič nemení; 0 = nastavenie zodpovedá účtom v trezore, 1 = nezodpovedá
+  kardea_brana_config.py over     nič nemení; 0 = nastavenie zodpovedá účtom v trezore, 1 = nezodpovedá. Druhý riadok je JSON
+                                  zoznam: čo o ktorom účte ukázala posledná skúška
+  kardea_brana_config.py skuska   účtu, ktorý s dnešným kľúčom ešte neodpovedal, pošle jednu krátku otázku a krátky text pre
+                                  pamäť. Stojí to zlomok centa, platí to účet domácnosti
   kardea_brana_config.py zostav   nastavenie len vypíše
 
-Program pozná iba mená kľúčov (`domov-trezor zoznam`), hodnotu žiadneho nečíta. V nastavení sú
+Program pozná iba mená kľúčov účtov a kedy boli vložené (`domov-trezor zoznam`), hodnotu žiadneho nečíta. V nastavení sú
 odkazy os.environ/MENO, hodnoty dostane až služba LiteLLM. JSON je zároveň platný YAML.
 """
+import http.client
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 
 CIEL = "/opt/kardea/litellm/config.yaml"
 TREZOR = "/usr/local/sbin/domov-trezor"
+BRANA = "http://127.0.0.1:4000"
+KLUC_BRANY = "/etc/kardea/litellm_key"
+SKUSKY = "/var/lib/kardea/ucty_ai.json"        # ako dopadla skúška účtov; z kľúča je v ňom len čas, kedy ho človek vložil
 PAMAT = "kardea-embed"
 # Kontrola, že Kardea netvrdí, čo neurobila. LiteLLM ju hľadá v priečinku nastavenia, prenáša ju tam krok 05-ucty.
 PRAVDA = "kardea_brana_pravda.kontrola"
@@ -50,6 +60,18 @@ ULOHY = {"kardea-auto": (25, None), "kardea-hlbka": (60, None),
 HORNA_CENA = {"kardea-auto": (0.15, 100_000, 8192), "kardea-hlbka": (0.4, 100_000, 16384),
               "kardea-stt": (0.001, 320_000, 0), PAMAT: (0.001, 5_000, 0)}
 BEZ_UCTU = "Rozhovor zatiaľ nie je zapnutý. Zariadenia ovládať môžete."
+# Posledná záloha rozhovoru: keď neodpovie žiadny účet, brána povie túto vetu a nič to nestojí. Pri jedinom účte ju
+# kardea_brana_strop.py spresní dôvodom, pri viacerých by sa dôvody miešali.
+VETA = "-veta"
+NEODPOVEDA = "Umelá inteligencia práve neodpovedá. Povely v dome fungujú ďalej."
+# Kód, ktorým brána odpovie na skúšku účtu: (prečo neodpovedal, čo s tým).
+KREDIT = ("lebo nemá kredit alebo dosiahol svoj limit", "Doplňte kredit alebo zvýšte limit na stránke poskytovateľa.")
+DOVODY = {401: ("lebo poskytovateľ neprijal jeho kľúč",
+                "Vytvorte u poskytovateľa nový kľúč a v konzole stroja mozog zadajte domov-trezor vloz {kluc}."),
+          402: KREDIT, 429: KREDIT, 503: ("lebo poskytovateľ je nedostupný", "Skúste to neskôr.")}
+INY_DOVOD = ("lebo poskytovateľ skúšku odmietol",
+             "Pozrite sa na stránke poskytovateľa, či je účet aktívny a či smie používať modely AI.")
+NEVIE_SA = 423                                 # brána skúšku neposlala, napríklad sa minula mesačná suma
 # Prirodzený hlas: tri hlasy na výber a hotová požiadavka, do ktorej Home Assistant doplní vetu a hlas. Prvý účet v poradí má
 # prednosť. Brána ju len prepustí a pridá kľúč účtu, preto zvuk ide prúdom a dom začne hovoriť skôr, než je veta celá. Google bez
 # `store` ukladá každú požiadavku na 55 dní. Mistral slovenský hlas nemá, jeho hlasy si nechajú svoj prízvuk. OpenAI hlasové
@@ -69,13 +91,13 @@ HLASY = {
                  "response_format": "wav"}}}
 
 
-def aktivne_kluce() -> set:
-    """Mená aktívnych položiek trezora."""
+def vlozene() -> dict:
+    """Aktívne položky trezora a kedy ich človek vložil. Podľa času sa pozná vymenený kľúč."""
     hotovo = subprocess.run([TREZOR, "zoznam"], capture_output=True, text=True, encoding="utf-8", timeout=30)
     if hotovo.returncode != 0:
         raise RuntimeError("trezor sa nepodarilo prečítať: " + hotovo.stderr.strip()[:200])
     riadky = (r.split() for r in hotovo.stdout.splitlines())
-    return {r[0] for r in riadky if len(r) >= 2 and r[-1] == "aktívny"}
+    return {r[0]: " ".join(r[1:-1]) for r in riadky if len(r) >= 2 and r[-1] == "aktívny"}
 
 
 def _model(meno: str, model: str, kluc: str, uloha: str) -> dict:
@@ -86,6 +108,11 @@ def _model(meno: str, model: str, kluc: str, uloha: str) -> dict:
     if druh:
         zaznam["model_info"]["mode"] = druh
     return zaznam
+
+
+def _veta(meno: str, text: str) -> dict:
+    """Model, ktorý nikam nevolá, brána zaň odpovie pevnou vetou."""
+    return {"model_name": meno, "litellm_params": {"model": "openai/bez-uctu", "api_key": "bez-uctu", "mock_response": text}}
 
 
 def model_pamate(nastavenie: dict | None) -> set:
@@ -109,14 +136,17 @@ def zostav(kluce, stare: dict | None = None) -> dict:
             ponuka = [(k, m[PAMAT]) for k, (_, m) in POSKYTOVATELIA.items() if m.get(PAMAT) in model_pamate(stare)] or ponuka[:1]
         mena = [uloha if i == 0 else f"{uloha}-zaloha{i}" for i in range(len(ponuka))]
         modely += [_model(meno, model, kluc, uloha) for meno, (kluc, model) in zip(mena, ponuka)]
+        if uloha in ("kardea-auto", "kardea-hlbka"):
+            if ponuka:
+                mena.append(uloha + VETA)
+                modely.append({**_veta(mena[-1], NEODPOVEDA), "model_info": {"jediny_ucet": len(ponuka) == 1}})
+            else:
+                modely.append(_veta(uloha, BEZ_UCTU))
         if len(mena) > 1:
             zalohy.append({uloha: mena[1:]})
-        if not ponuka and uloha in ("kardea-auto", "kardea-hlbka"):
-            modely.append({"model_name": uloha, "litellm_params": {
-                "model": "openai/bez-uctu", "api_key": "bez-uctu", "mock_response": BEZ_UCTU}})
     return {
         "model_list": modely,
-        # Pri chybe sa neopakuje, hneď odpovie záloha.
+        # Pri chybe sa neopakuje, hneď odpovie záloha. V rozhovore je posledná veta, človek preto nepočuje anglickú chybu.
         "litellm_settings": {"drop_params": True, "num_retries": 0, "request_timeout": 60,
                              "fallbacks": zalohy, "telemetry": False,
                              "callbacks": [STROP, PRAVDA, *([GOOGLE] if "GEMINI_API_KEY" in kluce else [])]},
@@ -141,12 +171,96 @@ def zapis(cesta: str, text: str) -> None:
         raise
 
 
+# --- odpovedá účet naozaj? ---
+
+def modely_uctu(nastavenie: dict, kluc: str) -> dict:
+    """Čím sa účet vyskúša: {"rozhovor": záznam modelu, "pamat": záznam modelu}. Čo cez neho nejde, to chýba."""
+    jeho = [z for z in nastavenie["model_list"] if z["litellm_params"].get("api_key") == f"os.environ/{kluc}"]
+    najdene = {co: next((z for z in jeho if z["model_name"].startswith(meno)), None)
+               for co, meno in (("rozhovor", "kardea-auto"), ("pamat", PAMAT))}
+    return {co: z for co, z in najdene.items() if z}
+
+
+def _opytaj(co: str, model: str, kluc_brany: str) -> int:
+    """Kód odpovede, 0 = nejde samotná brána. Bez záloh, inak by za odmietnutý účet odpovedal iný alebo veta."""
+    telo = {"model": model, "disable_fallbacks": True, "metadata": {"redimo_domov": "skuska"}}
+    if co == "pamat":
+        cesta, telo["input"] = "/v1/embeddings", ["Ahoj."]
+    else:
+        cesta, telo["messages"], telo["max_tokens"] = "/v1/chat/completions", [{"role": "user", "content": "Ahoj."}], 16
+    ziadost = urllib.request.Request(BRANA + cesta, json.dumps(telo).encode(), {
+        "Authorization": "Bearer " + kluc_brany, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(ziadost, timeout=60) as odpoved:
+            return odpoved.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except (OSError, http.client.HTTPException):
+        return 0
+
+
+def _skusky() -> dict:
+    try:
+        with open(SKUSKY, encoding="utf-8") as f:
+            dane = json.load(f)
+        return dane if isinstance(dane, dict) else {}
+    except (OSError, ValueError):               # bez výsledku sa účet len vyskúša znova
+        return {}
+
+
+def _kody(skuska, vlozeny: str, modely: dict) -> dict:
+    """Výsledok skúšky, ak patrí k dnešnému kľúču a dnešným modelom, inak nič."""
+    if not isinstance(skuska, dict) or skuska.get("vlozene") != vlozeny or skuska.get("modely") != _mena(modely):
+        return {}
+    kody = skuska.get("kody")
+    return kody if isinstance(kody, dict) and all(isinstance(k, int) for k in kody.values()) else {}
+
+
+def _mena(modely: dict) -> dict:
+    return {co: z["litellm_params"]["model"] for co, z in modely.items()}
+
+
+def vyskusaj(nastavenie: dict, kluce: dict) -> None:
+    """Účet, ktorý s týmto kľúčom už odpovedal, sa znova neplatí. Odmietnutý áno, človek mu mohol doplniť kredit."""
+    with open(KLUC_BRANY, encoding="utf-8") as f:
+        kluc_brany = f.read().strip()
+    vysledky = {k: v for k, v in _skusky().items() if k in kluce}
+    for kluc in (k for k in POSKYTOVATELIA if k in kluce):
+        modely = modely_uctu(nastavenie, kluc)
+        if set(_kody(vysledky.get(kluc), kluce[kluc], modely).values()) == {200}:
+            continue
+        kody = {co: _opytaj(co, z["model_name"], kluc_brany) for co, z in modely.items()}
+        if not {0, NEVIE_SA} & set(kody.values()):
+            vysledky[kluc] = {"vlozene": kluce[kluc], "modely": _mena(modely), "kody": kody, "kedy": int(time.time())}
+            zapis(SKUSKY, json.dumps(vysledky, ensure_ascii=False) + "\n")       # hneď, aby sa po prerušení neplatilo znova
+
+
+def _stav_uctu(kluc: str, kody: dict) -> dict:
+    ucet = f"Účet AI {POSKYTOVATELIA[kluc][0]}"
+    if not kody:
+        return {"co": f"{ucet} s dnešným kľúčom ešte nie je vyskúšaný, nevie sa teda, či odpovedá.", "priznaj": True,
+                "rada": "Spustite krok 05-ucty. Keď je minutá mesačná suma na AI, vyskúša sa až po jej zvýšení."}
+    zle = next((co for co in ("rozhovor", "pamat") if kody.get(co, 200) != 200), None)
+    if zle is None:
+        return {"co": f"{ucet} pri skúške odpovedal.", "rada": "", "priznaj": False}
+    dovod, rada = DOVODY.get(503 if kody[zle] >= 500 else kody[zle], INY_DOVOD)
+    co = (f"{ucet} pri skúške neodpovedal, {dovod}. Voľný rozhovor cez neho teraz nejde, povely v dome fungujú ďalej."
+          if zle == "rozhovor" else f"{ucet} pri skúške odpovedal, text pre pamäť však nespracoval, {dovod}.")
+    return {"co": co, "priznaj": True, "rada": rada.format(kluc=kluc) + " Potom spustite krok 05-ucty, účet sa vyskúša znova."}
+
+
+def stav_uctov(nastavenie: dict, kluce: dict) -> list:
+    """Čo o účtoch ukázala posledná skúška, vetami pre človeka. Nič neposiela."""
+    vysledky = _skusky()
+    return [_stav_uctu(k, _kody(vysledky.get(k), kluce[k], modely_uctu(nastavenie, k))) for k in POSKYTOVATELIA if k in kluce]
+
+
 def main(argv: list) -> int:
-    if len(argv) != 1 or argv[0] not in ("zapis", "over", "zostav"):
-        print("Použitie: kardea_brana_config.py zapis | over | zostav", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in ("zapis", "over", "zostav", "skuska"):
+        print("Použitie: kardea_brana_config.py zapis | over | zostav | skuska", file=sys.stderr)
         return 2
     try:
-        kluce = aktivne_kluce()
+        kluce = vlozene()
         try:
             with open(CIEL, encoding="utf-8") as f:
                 dnes = f.read()
@@ -161,7 +275,10 @@ def main(argv: list) -> int:
                     if m.get(PAMAT) in model_pamate(json.loads(ma_byt)) and kluc not in kluce]
             print("Účty AI: " + (", ".join(ucty) or "žiadny")
                   + (f". Pamäť čaká na účet {caka[0]}, s iným by sa musela celá prepočítať" if caka else ""))
+            print(json.dumps(stav_uctov(json.loads(ma_byt), kluce), ensure_ascii=False))
             return 0 if dnes == ma_byt else 1
+        elif argv[0] == "skuska":
+            vyskusaj(json.loads(ma_byt), kluce)
         else:
             if dnes != ma_byt:
                 zapis(CIEL, ma_byt)

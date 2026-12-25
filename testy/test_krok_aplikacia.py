@@ -160,8 +160,9 @@ def test_zmena_programu_alebo_strata_spojenia_sluzbu_restartuje(k):
 def test_poruchy_povie_kontrola(k):
     s = k.stroje["mozog"]
     KROK.sprav(k)
-    s.tep(meno_obsadene=True, subory=True)
-    assert vety(k)[1][0] and vety(k)[1][1].startswith("Meno domov.local v sieti používa iné zariadenie.")
+    s.tep(meno_obsadene=True, subory=True, meno="domov-abcd.local")
+    assert vety(k)[0] == (True, "Server aplikácie beží a dom vidí na adrese https://domov-abcd.local.")
+    assert vety(k)[1][0] and vety(k)[1][1].startswith("Meno domov.local v sieti používa iné zariadenie alebo iný dom.")
     s.tep(databaza=False)
     assert vety(k)[1] == (False, "Server aplikácie sa nedostane k databáze, nikto sa neprihlási.")
     s.tep(tep="2026-01-01T00:00:00Z")
@@ -236,13 +237,15 @@ def test_sluzby_maju_vlastnych_pouzivatelov_strop_a_len_svoje_tajomstva():
     certifikat, text = jednotka(CERT)
     assert certifikat["User"] == k15.POUZIVATEL_CERT and certifikat["CapabilityBoundingSet"] == ""
     assert set(re.findall(r"LoadCredential=(\w+):", text)) == {"autorita", "kluc"} and "IPAddressAllow" not in text
+    assert "AF_UNIX" in certifikat["RestrictAddressFamilies"] and "After=mariadb.service " in text       # číslo domácnosti
     for s in (server, certifikat):
         assert s["NoNewPrivileges"] == "yes" and s["IPAddressDeny"] == "any" and s["ProtectHome"] == "yes"
 
 
 def test_databaza_len_pre_aplikaciu_a_bez_uctov_a_klucov():
-    prvy, *prava = k15.prikazy_databazy()
-    assert "unix_socket" in prvy and all(re.search(r" ON kardea\.aplikacia_\w+ TO 'redimo-app'", p) for p in prava)
+    prvy, druhy, certifikat, *prava = k15.prikazy_databazy()
+    assert certifikat == "GRANT SELECT ON kardea.aplikacia_listiny TO 'redimo-app-cert'@'localhost';"
+    assert "unix_socket" in prvy and "unix_socket" in druhy and all(re.search(r" ON kardea\.aplikacia_\w+ TO 'redimo-app'", p) for p in prava)
     assert not any("DELETE" in p for p in prava) and [p for p in prava if "aplikacia_l" in p and "INSERT" in p] == []
     schema = k15.SCHEMA.read_text(encoding="utf-8")
     vznikne = re.findall(r"CREATE (?:TABLE|VIEW) IF NOT EXISTS `(\w+)`", schema)
@@ -303,6 +306,8 @@ def test_schema_a_prava_v_databaze(mariadb):
         return mariadb(text, "skuska")
     assert ako_sluzba("SELECT id FROM aplikacia_listiny ORDER BY poradie").stdout.split() == ["a" * 64, "b" * 64]
     assert ako_sluzba("SELECT osoba, profil, meno FROM aplikacia_ludia").stdout == "o_1\tjana\tJana\n"
+    assert len(mariadb("SELECT listina FROM aplikacia_listiny", "skuska-cert").stdout.splitlines()) == 2
+    assert "denied" in mariadb("SELECT id FROM aplikacia_zariadenia", "skuska-cert").stderr
     zapis = ("INSERT INTO aplikacia_zariadenia (id, osoba, nazov, kluc, pridane, naposledy) "
              "VALUES ('{}', NULL, 'Tablet', 'k', '', '')")
     assert ako_sluzba(zapis.format("a")).returncode == 0 and "Duplicate" in ako_sluzba(zapis.format("b")).stderr
@@ -362,7 +367,9 @@ def test_pozvanku_vidi_len_clovek(k, domov, capsys):
     KROK.sprav(k)
     assert domov("aplikacia", "pozvi", terminal=False) == 3 and domov("aplikacia", "pozvi", "--json", terminal=False) == 3
     assert s.terminaly == [] and "bin/domov aplikacia pozvi" in capsys.readouterr().err
+    s.volania.clear()
     assert domov("aplikacia", "pozvi") == 0 and s.terminaly == [["python3", "-I", PROGRAM, "pozvi"]]
+    assert ["systemctl", "start", CERT] in s.volania    # meno z pozvánky je v certifikáte skôr, než sa ním telefón pripojí
 
 
 def test_zoznam_a_odhlasenie(k, domov, capsys):

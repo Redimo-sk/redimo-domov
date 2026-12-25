@@ -1,9 +1,10 @@
 # Redimo Domov: certifikát servera aplikácie podpíše vlastná autorita domácnosti. Jej tajomstvo dostane len tento krátky
-# program, ktorý sa na sieť nedostane. Spúšťa ho redimo-domov-aplikacia-cert.timer.
+# program, ktorý sa na sieť nedostane. Z databázy na tom istom stroji si prečíta číslo domácnosti, z ktorého je vlastné meno
+# domu. Spúšťa ho redimo-domov-aplikacia-cert.timer.
 [Unit]
 Description=Certifikát domácnosti pre aplikáciu
 Wants=trezor-kardea.service network-online.target
-After=trezor-kardea.service network-online.target
+After=mariadb.service trezor-kardea.service network-online.target
 
 [Service]
 Type=oneshot

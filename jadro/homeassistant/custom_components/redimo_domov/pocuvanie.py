@@ -41,9 +41,22 @@ KONIEC = {"ticho", "nic", "uz nic", "nic viac", "uz nic viac", "to je vsetko", "
           "koniec", "nechaj to", "nechaj to tak", "dakujem", "vdaka", "dakujem to je vsetko", "dakujem uz nic", "dakujem nic",
           "dakujem staci", "nie dakujem"}
 
+# Čo povie integrácia rozhovoru, keď sa nedovolá na bránu modelov. Keď neodpovie len účet AI, vetu povie brána sama.
+CHYBA_AI = "Error talking to API"
+NEODPOVEDA = "Umelá inteligencia práve neodpovedá. Povely v dome fungujú ďalej."
+
 
 def _slova(veta: str) -> str:
     return " ".join(re.findall(r"\w+", _norm(veta)))
+
+
+def _zrozumitelne(vysledok, jazyk: str | None):
+    """Anglickú chybu integrácie nahradí vetou. Každú inú odpoveď aj iný jazyk nechá tak."""
+    odpoved = getattr(vysledok, "response", None)
+    povie = (getattr(odpoved, "speech", None) or {}).get("plain") or {}
+    if str(jazyk).startswith("sk") and povie.get("speech") == CHYBA_AI:
+        odpoved.async_set_speech(NEODPOVEDA)
+    return vysledok
 
 
 @dataclass
@@ -102,8 +115,9 @@ class Pocuvanie:
                 odpoved = intent.IntentResponse(language=language)
                 odpoved.async_set_speech(await self._skonci(satellite_id, text, context))
                 return conversation.ConversationResult(response=odpoved, conversation_id=conversation_id)
-            return await povodna(hass, text, conversation_id, context, language, agent_id, device_id, satellite_id,
-                                 self._s_otazkou(satellite_id, extra_system_prompt))
+            vysledok = await povodna(hass, text, conversation_id, context, language, agent_id, device_id, satellite_id,
+                                     self._s_otazkou(satellite_id, extra_system_prompt))
+            return _zrozumitelne(vysledok, language)
         return s_koncom
 
     def _je_koniec(self, satelit: str | None, jazyk: str | None, veta: str) -> bool:

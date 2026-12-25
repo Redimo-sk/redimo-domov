@@ -8,6 +8,9 @@ poskytovateľovi nepošle: rozhovor odpovie jednou vetou, prepis reči, prirodze
 prepis dom prepne strážca hlasu (kardea_strazca.py). Ten aj prenáša strop zo stránky Domov a súčty ukladá do databázy, preto na
 nej rozhovor nestojí.
 
+Keď neodpovie žiadny účet, poslednou zálohou rozhovoru je pevná veta brány. Nič nestojí a za odpoveď účtu sa neráta. Dôvod sa do nej
+doplní len vtedy, keď je účet jediný a dôvod istý.
+
 Keď sa strop alebo doterajšie náklady nedajú zistiť, platené volania stoja. Bez stropu je len dom, ktorý to má zapísané: nulou
 v súbore stropu, alebo v súbore nákladov, keď strop ešte nikdy nemal. Tam vlastná chyba rozhovor nikdy nezastaví.
 
@@ -53,9 +56,21 @@ STRATENE = ("Neviem zistiť, koľko umelá inteligencia tento mesiac stála, pre
             "od prvého v mesiaci alebo po zvýšení mesačnej sumy. Povely v dome fungujú ďalej.")
 NEVIEM = ("Mesačnú sumu na umelú inteligenciu teraz neviem ustrážiť, preto nič platené neposielam. Keď to potrvá, treba ju na "
           "stránke Domov určiť znova. Povely v dome fungujú ďalej.")
+# Prečo neodpovedal jediný účet. Bez istého dôvodu platí všeobecná veta z nastavenia (kardea_brana_config.py).
+KREDIT = "Umelá inteligencia neodpovedá, lebo jej účet nemá kredit alebo dosiahol svoj limit. Povely v dome fungujú ďalej."
+DOVODY = {401: "Umelá inteligencia neodpovedá, lebo poskytovateľ neprijal kľúč domácnosti. Povely v dome fungujú ďalej.",
+          402: KREDIT, 429: KREDIT, 503: "Poskytovateľ umelej inteligencie práve neodpovedá. Povely v dome fungujú ďalej."}
+VETA = "-veta"                                  # koniec mena modelu, za ktorým je len veta
+NEVIE_SA = 423                                  # skúšku účtu brána neposlala, o účte to nič nehovorí
+# Kód poskytovateľa nestačí: Google minutý limit hlási ako 403 a neplatný kľúč ako 400.
+BEZ_KREDITU = re.compile(r"spend(ing)? (cap|limit)|credit balance|insufficient[_ ](quota|balance|funds|credit)|"
+                         r"(requires?|enable) billing|billing (hard limit|to be enabled)", re.I)
+ZLY_KLUC = re.compile(r"api[_ ]key[_ ](not[_ ]valid|invalid|expired)|(invalid|incorrect|expired)[_ ](x-)?api[-_ ]key|"
+                      r"api key was reported as leaked", re.I)
 STRATA, NEDOKONCENE = "stratený záznam", "bez odpovede"      # vlastné riadky v prehľade, na stránke Domov ich vidno
 ODHAD = (0.4, 100_000, 8192)                    # model, ktorý nastavenie nepozná: dolárov, za koľko znakov, najdlhšia odpoveď
 ZVUK = 1_920_000                                # bajtov, keď sa dĺžka nahrávky nedá zistiť: minúta reči
+VYPRSI = 25                                     # sekúnd najmenej čaká brána na účet, ULOHY v kardea_brana_config.py
 BEZI, HODINA = 180, 3600                        # sekundy: dlhšie odpoveď nečaká nikto; dokedy sa čaká na vyúčtovanie
 DNI = 62                                        # tento a minulý mesiac, staršie sú v databáze
 NOVY = {"pocet": 0, "zlyhalo": 0, "bez_ceny": 0, "cena": 0.0}
@@ -79,12 +94,58 @@ def _velkost(data: dict) -> int:
 
 def _druh(model: str) -> str:
     """Náhradný účet robí tú istú prácu ako hlavný."""
-    return DRUHY.get(re.sub(r"-zaloha\d+$", "", model), "ine")
+    return DRUHY.get(re.sub(r"-(zaloha\d+|veta)$", "", model), "ine")
 
 
 def _vyprsalo(chyba) -> bool:
     """Na odpoveď sa už nečakalo, poskytovateľ ju však mohol zaúčtovať."""
     return getattr(chyba, "status_code", 0) in (408, 504) or "Timeout" in type(chyba).__name__
+
+
+def _povodna(chyba):
+    """Chybu uprostred prúdu LiteLLM zabalí do vlastnej."""
+    return getattr(chyba, "original_exception", None) or chyba
+
+
+def _kod(chyba) -> int:
+    """Prečo účet neodpovedal: 401 kľúč, 402 kredit, 429 limit, 503 nedostupný, 0 nevie sa, inak kód poskytovateľa."""
+    text, kod = str(chyba), getattr(chyba, "status_code", 0)
+    kod = int(kod) if str(kod).isdigit() else 0
+    if "no deployments available" in text.lower():
+        return 0                                # brána účet po chybe na pár sekúnd vynechala, dôvod bol v predošlej
+    if kod in (401, 402, 429):
+        return kod
+    if _vyprsalo(chyba) or kod >= 500:
+        return 503
+    return 402 if BEZ_KREDITU.search(text) else 401 if ZLY_KLUC.search(text) else kod
+
+
+# Druh chyby LiteLLM -> kód, keď je po ruke len jej meno.
+KODY_CHYB = {"AuthenticationError": 401, "RateLimitError": 429, "Timeout": 408, "APIConnectionError": 503, "BadGatewayError": 502,
+             "InternalServerError": 500, "ServiceUnavailableError": 503, "PermissionDeniedError": 403, "BadRequestError": 400}
+
+
+def _zapisana(kwargs: dict):
+    """Chyba predošlého pokusu tej istej otázky, ak ju LiteLLM zapísal medzi náklady."""
+    return (getattr(kwargs.get("litellm_logging_obj"), "model_call_details", None) or {}).get("exception")
+
+
+def _je_skuska(meta: dict | None) -> bool:
+    """Pýta sa strážca alebo inštalácia, či účet odpovedá. Musia dostať pravdu, nie vetu pre človeka."""
+    meta = meta or {}
+    return "skuska" in (meta.get(ZNACKA), (meta.get("requester_metadata") or {}).get(ZNACKA))
+
+
+def _zaznie(kus) -> bool:
+    delta = kus.choices[0].delta if getattr(kus, "choices", None) else None
+    return any(getattr(delta, pole, None) for pole in ("content", "tool_calls", "function_call"))
+
+
+def _prud(model: str, veta: str) -> list:
+    """Veta ako odpoveď po častiach."""
+    from litellm.types.utils import Delta, ModelResponseStream, StreamingChoices
+    return [ModelResponseStream(model=model, choices=[StreamingChoices(delta=Delta(role="assistant", content=veta))]),
+            ModelResponseStream(model=model, choices=[StreamingChoices(finish_reason="stop", delta=Delta())])]
 
 
 class Strop(CustomLogger):
@@ -99,9 +160,12 @@ class Strop(CustomLogger):
         self.znamy: float | None = None         # posledný platný strop, None = nevie sa
         self.strata = False                     # doterajšie súčty sa stratili a ešte nie sú nahradené celou sumou
         self._ceny: dict = {}
+        self._vety: dict = {}                   # model, za ktorým je len veta -> (veta, či smie povedať dôvod)
 
     async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
         if preco := self._preco_nie(data):
+            if _je_skuska(data.get("metadata")):
+                raise HTTPException(NEVIE_SA, preco)
             if _druh(str(data.get("model"))) != "rozhovor":
                 raise HTTPException(429, preco)
             data["mock_response"] = preco
@@ -116,12 +180,85 @@ class Strop(CustomLogger):
 
     async def async_post_call_failure_hook(self, request_data, original_exception, user_api_key_dict, traceback_str=None):
         self._skus(self._bez_odpovede, request_data, original_exception)
+        if _je_skuska(request_data.get("metadata")):            # kód poskytovateľa nestačí, dôvod z neho pozná len _kod
+            return HTTPException(_kod(_povodna(original_exception)) or NEVIE_SA, "Účet AI na skúšku neodpovedal.")
+        return None
+
+    async def async_pre_call_deployment_hook(self, kwargs, call_type):
+        """Tesne pred záložnou vetou: LiteLLM už vie, prečo účet neodpovedal."""
+        return self._skus(self._s_dovodom, kwargs) or kwargs
+
+    async def log_success_fallback_event(self, original_model_group, kwargs, original_exception):
+        self._skus(self._po_zalohe, original_model_group, kwargs, _povodna(original_exception))
+
+    async def async_post_call_streaming_iterator_hook(self, user_api_key_dict, response, request_data):
+        """Keď čas vyprší alebo poskytovateľ odmietne až po začatí prúdu, LiteLLM na zálohu neprejde. Kým človek nič nepočul,
+        povie sa mu veta tu."""
+        zaznelo = False
+        try:
+            async for kus in response:
+                zaznelo = zaznelo or _zaznie(kus)
+                yield kus
+        except Exception as e:
+            vety = None if zaznelo else self._skus(self._namiesto_prudu, request_data or {}, _povodna(e))
+            if not vety:
+                raise
+            for kus in vety:
+                yield kus
 
     def _skus(self, praca, *udaje):
         try:
             return praca(*udaje)
         except Exception as e:                  # do záznamu ide len druh chyby
             _LOGGER.warning("Náklady na AI sa nepodarilo spočítať (%s)", type(e).__name__)
+
+    # --- keď účet neodpovie ---
+
+    def _povedz(self, model: str, kod: int) -> str:
+        """Veta za model rozhovoru, prázdna, keď ju nastavenie nemá."""
+        self._cennik()
+        veta, s_dovodom = self._vety.get(model, ("", False))
+        return DOVODY.get(kod or self.zlyhania["kod"], veta) if s_dovodom else veta
+
+    def _s_dovodom(self, kwargs: dict) -> dict | None:
+        meta = kwargs.get("metadata") or {}
+        model = str(meta.get("deployment_model_name"))
+        if not model.endswith(VETA) or not (veta := self._povedz(model, self._preco_padol(kwargs, meta))):
+            return None
+        return {**kwargs, "mock_response": veta}
+
+    def _preco_padol(self, kwargs: dict, meta: dict) -> int:
+        """Pri prúde od Googlu LiteLLM chybu nezapíše, jej text je potom len medzi predošlými pokusmi tej istej otázky."""
+        if chyba := _zapisana(kwargs):
+            return _kod(_povodna(chyba))
+        for pokus in reversed(meta.get("previous_models") or []):
+            if pokus.get("litellm_call_id") == kwargs.get("litellm_call_id"):
+                chyba = Exception(str(pokus.get("exception_string")))
+                chyba.status_code = KODY_CHYB.get(pokus.get("exception_type"), 0)
+                return _kod(chyba)
+        return 0
+
+    def _po_zalohe(self, model: str, kwargs: dict, chyba) -> None:
+        """Hlavný účet neodpovedal a záloha áno. Neúspech, ktorý LiteLLM nezapísal, sa doráta. Keď odpovedala len veta, uvoľní sa
+        aj odložená cena: na odmietnutej otázke poskytovateľ nič nezarobil."""
+        if _zapisana(kwargs) is None:
+            meta = {**(kwargs.get("metadata") or {}), "model_group": model}
+            self._po({"litellm_params": {"metadata": meta}, "litellm_call_id": kwargs.get("litellm_call_id"), "exception": chyba},
+                     False)
+        if not str(kwargs.get("model")).endswith(VETA):
+            return
+        # Prečo neodpovedal náhradný účet, LiteLLM nepovie. Odmietnutie však príde hneď, vypršanie až po čase z nastavenia.
+        r = self.rezervy.get((kwargs.get("metadata") or {}).get(REZERVA))
+        if r and time.time() - r["cas"] < VYPRSI:
+            self._bez_odpovede(kwargs, chyba)
+
+    def _namiesto_prudu(self, data: dict, chyba) -> list | None:
+        model = str(data.get("model"))
+        if _je_skuska(data.get("metadata")) or not (veta := self._povedz(model + VETA, _kod(chyba))):
+            return None
+        kusy = _prud(model, veta)
+        self._skus(self._bez_odpovede, data, chyba)
+        return kusy
 
     # --- pred otázkou ---
 
@@ -213,6 +350,8 @@ class Strop(CustomLogger):
             try:
                 for m in json.loads(NASTAVENIE.read_text(encoding="utf-8"))["model_list"]:
                     i = m.get("model_info") or {}
+                    if m["model_name"].endswith(VETA):
+                        self._vety[m["model_name"]] = (str(m["litellm_params"]["mock_response"]), bool(i.get("jediny_ucet")))
                     self._ceny[m["model_name"]] = None if m["litellm_params"].get("mock_response") else (
                         float(i.get("strop_dolarov", ODHAD[0])), int(i.get("strop_za", ODHAD[1])), int(i.get("strop_vystup", ODHAD[2])))
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
@@ -261,11 +400,11 @@ class Strop(CustomLogger):
             return                              # odpovedala brána sama, nič to nestálo
         if str(udaje.get("model")) in CENA_ZNAKU:
             return                              # hlas je už zarátaný
-        self._nacitaj()
         model = str(meta.get("model_group") or "")
-        druh = _druh(model)
-        if "skuska" in (meta.get(ZNACKA), (meta.get("requester_metadata") or {}).get(ZNACKA)):
-            druh = "skuska"
+        if self._cennik().get(model, ODHAD) is None:
+            return                              # veta brány: nestála nič a o účte nič nehovorí
+        self._nacitaj()
+        druh = "skuska" if _je_skuska(meta) else _druh(model)
         id_ = next((i for i in (meta.get(REZERVA), udaje.get("litellm_call_id")) if i in self.rezervy), None)
         r = self.rezervy.get(id_)
         d = self._riadok(r["den"] if r else time.strftime("%Y-%m-%d"), druh)
@@ -278,9 +417,8 @@ class Strop(CustomLogger):
             if r and _vyprsalo(udaje.get("exception")):
                 r["visi"] = True
         if druh == "rozhovor":
-            kod = getattr(udaje.get("exception"), "status_code", 0) or 0
-            self.zlyhania = {"za_sebou": 0 if ok else self.zlyhania["za_sebou"] + 1, "kod": 0 if ok else int(kod),
-                             "cas": int(time.time())}
+            kod = 0 if ok else _kod(_povodna(udaje.get("exception"))) or self.zlyhania["kod"]
+            self.zlyhania = {"za_sebou": 0 if ok else self.zlyhania["za_sebou"] + 1, "kod": kod, "cas": int(time.time())}
         self._uloz()
 
     def _bez_odpovede(self, data: dict, chyba) -> None:
