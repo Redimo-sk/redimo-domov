@@ -18,10 +18,9 @@ Voliteľne pribudnú podpora, aplikácia a sieť domácností. Ako časti spolup
 a nevypne alarm, takú žiadosť musí potvrdiť človek.
 
 > **Vývojová verzia, zatiaľ sme ju neotestovali plnohodnotne.**
-> Celá inštalácia prešla od prázdneho disku po hotový dom na virtuálnom počítači na našom serveri. Kroky človeka robil program a
-> zariadenia boli vymyslené, v skutočnej domácnosti sme ju ešte neskúšali. Ak ju chcete vyskúšať, použite samostatný počítač, na ktorom
-> nič nepotrebujete: **inštalácia vymaže celý jeho disk.** Zatiaľ sa na ňu nespoliehajte pri ničom dôležitom, napríklad pri zámkoch,
-> kúrení alebo poplachoch.
+> Inštaláciu sme vyskúšali len na virtuálnom počítači na našom serveri, v skutočnej domácnosti ešte nie. Ak ju chcete vyskúšať, použite
+> samostatný počítač, na ktorom nič nepotrebujete: **inštalácia vymaže celý jeho disk.** Zatiaľ sa na ňu nespoliehajte pri ničom
+> dôležitom, napríklad pri zámkoch, kúrení alebo poplachoch.
 
 ## Čo má vedieť
 - **Rozumieť po slovensky.** Bežné povely a otázky aj bez internetu a bez účtu AI, hlasom vtedy menej presne. Na voľný rozhovor treba
@@ -38,13 +37,14 @@ a nevypne alarm, takú žiadosť musí potvrdiť človek.
 ## V akom stave sú časti
 | Časť | Stav |
 |---|---|
-| Inštalátor po krokoch, trezor na heslá, profil domácnosti | celá inštalácia prešla na virtuálnom počítači s Proxmoxom asi za hodinu, v skutočnej domácnosti ešte nie |
+| Inštalátor po krokoch, trezor na heslá, profil domácnosti | v skutočnej domácnosti ešte nevyskúšané. Na virtuálnom počítači s už nainštalovaným Proxmoxom prešiel inštaláciu až po odovzdanie domu agent AI, ktorý od nás dostal len tento repozitár a adresu počítača. Kroky človeka robil program, zariadenia boli ukážkové a telefón, router, hlasovú jednotku ani účet AI sme nepripájali. Trvalo to asi hodinu, vy rátajte s dlhším časom |
 | Záloha, obnova a návrat domu po výpadku prúdu | vyskúšané na tom istom virtuálnom počítači, aj keď prúd vypadol uprostred zálohy |
 | Slovenské povely, hlásenia, svetlá, budík, kúrenie, ráno a večer, odchod, dohľad, pamäť asistentky, súhrn dňa, nákupný zoznam, minútky, vzduch, televízor, hudba, závlaha, kamery, spotrebiče, opakované pripomienky, členovia domácnosti, „čo je v neporiadku“, náklady na AI, bežné otázky bez účtu AI, jas a farba svetiel hlasom | vyskúšané v Home Assistante s vymyslenými zariadeniami, so skutočnými ešte nie |
 | Prirodzený hlas cez účet AI | vyskúšaný s programom, ktorý účet AI nahrádzal, so skutočným účtom ešte nie |
 | Potvrdzovanie dverí, brány a alarmu | vyskúšané v Home Assistante s vymyslenými zariadeniami, na skutočnom telefóne ešte nie |
 | Agent AI, ktorý v domácnosti ostáva a navrhuje zmeny | napísané, krok inštalácie prešiel, skutočný agent AI v ňom ešte nepracoval |
-| Samočinné aktualizácie a výpis údajov domácnosti | vyskúšané na virtuálnom počítači, v skutočnej domácnosti ešte nie |
+| Samočinné aktualizácie | dom sa po inštalácii sám neaktualizuje, táto vývojová verzia ich nemá nastavené, a tak ostáva na verzii, ktorú ste nainštalovali. Samotné aktualizovanie sme vyskúšali na virtuálnom počítači, v skutočnej domácnosti ešte nie |
+| Výpis údajov domácnosti | vyskúšané na virtuálnom počítači, v skutočnej domácnosti ešte nie |
 | Podpora cez Redimo ID | napísané, ešte nebeží |
 | Sieť domácností | dva naše skúšobné domy si v nej 25. 12. 2026 vymenili správy, aj keď bol jej hlavný server vypnutý; zatiaľ sa do nej vstupuje len na pozvánku a požiadať o ňu sa ešte nedá |
 | Pripojené služby a servery | krok inštalácie prešiel, so skutočnou službou ešte nie |
