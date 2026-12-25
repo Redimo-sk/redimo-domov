@@ -34,6 +34,41 @@
         { "nazov": "python3-qrcode", "dovod": "QR kódy pre prihlásenie na portáli domácnosti" }
       ]
     },
+    "agenti": {
+      "baliky": [
+        { "nazov": "ca-certificates", "dovod": "overené HTTPS spojenia pri sťahovaní nástroja agenta" },
+        { "nazov": "curl", "dovod": "stiahnutie nástroja agenta od výrobcu s overením odtlačku" },
+        { "nazov": "git", "dovod": "doplnky domácnosti a odovzdanie zmeny" },
+        { "nazov": "openssh-client", "dovod": "odovzdanie zmeny stroju mozog" },
+        { "nazov": "python3", "dovod": "pomocník domov-agent a testy doplnkov" },
+        { "nazov": "python3-jinja2", "dovod": "vyplnenie šablón doplnku nasucho" },
+        { "nazov": "python3-pytest", "dovod": "testy doplnkov" },
+        { "nazov": "python3-yaml", "dovod": "kontrola balíkov pre Home Assistant" },
+        { "nazov": "ripgrep", "dovod": "rýchle hľadanie v súboroch pre agenta" }
+      ],
+      "poznamka": "Stroj agenti, len so zapnutým modulom agenti. Nástroj agenta (Claude Code, Codex) je v instalacia/agenti.json."
+    },
+    "skusobna": {
+      "baliky": [
+        { "nazov": "dbus", "dovod": "systemd-run cez systémovú zbernicu čaká, kým oddelená skúška skončí" },
+        { "nazov": "git", "dovod": "strom cudzieho riešenia z karantény a testy ponúk" },
+        { "nazov": "openssl", "dovod": "testy podpisu vydaní" },
+        { "nazov": "python3-cryptography", "dovod": "testy podpisov a šifrovania" },
+        { "nazov": "python3-jinja2", "dovod": "testy šablón modulov" },
+        { "nazov": "python3-pytest", "dovod": "spúšťa testy v skúšobni" },
+        { "nazov": "python3-venv", "dovod": "knižnice s pevnými verziami z instalacia/agenti/skusobna.lock" },
+        { "nazov": "python3-yaml", "dovod": "testy balíkov pre Home Assistant" },
+        { "nazov": "tzdata", "dovod": "testy s časovými pásmami" }
+      ],
+      "poznamka": "Stroj agenti, len so zapnutým modulom agenti. Skúšobňa je po inštalácii vypnutá, zapne ju len človek."
+    },
+    "odovzdavka": {
+      "baliky": [
+        { "nazov": "openssh-server", "dovod": "jediná cesta od stroja agenti, kľúč na nej vie spustiť len odovzdávku" },
+        { "nazov": "procps", "dovod": "pri vypnutí modulu ukončí spojenie, ktoré má agent práve otvorené" }
+      ],
+      "poznamka": "Stroj mozog, len so zapnutým modulom agenti."
+    },
     "kamery": {
       "baliky": [],
       "poznamka": "go2rtc pre kamery sa nesťahuje ako apt balík, ale cez overený súbor v instalacia/stiahnutia.json (len modul kamery)."

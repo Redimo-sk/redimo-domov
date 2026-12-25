@@ -30,6 +30,7 @@ RADA = "Spustite krok 08-hlas znova."
 # Whisper doladený na slovenčinu 16,6 % za 2,5 s. Na „auto“ by si počítač s väčšou pamäťou vybral Canary (13,3 %).
 PREPIS = ("core_whisper", "Whisper", {"language": "sk", "model": "auto", "stt_library": "sherpa"}, "stt.faster_whisper")
 HLAS = ("core_piper", "Piper", {"voice": "sk_SK-lili-medium"}, "tts.piper")
+HLAS_DOMU = "tts.redimo_domov_hlas"             # integrácia redimo_domov: prirodzený hlas, ktorý miestny vždy zastúpi
 
 
 def tvary(miestnost) -> list:
@@ -58,7 +59,7 @@ async def izby(ha, menit: bool, miestnosti) -> dict:
             chyba.append(m.nazov)
     if nezname:
         return zistenie("izby", False, "V Home Assistante chýba oblasť pre: " + ", ".join(nezname) + ".",
-                        "Pripravte nový návrh profilu krokom 06-domacnost a prijmite ho.")
+                        "Vráťte ju tam, alebo miestnosť zmeňte v profile: bin/domov navrh-profilu --uprav.")
     return zistenie("izby", not chyba, "Home Assistant rozumie skloňovaným menám miestností." if not chyba
                     else "Home Assistant ešte nerozumie tvarom miestností: " + ", ".join(chyba) + ".", RADA)
 
@@ -82,6 +83,27 @@ async def _stroj(ha, druh: str, entita: str):
     return None, None
 
 
+async def uprav_asistentku(ha, je: dict, **zmena) -> None:
+    udaje = {k: v for k, v in je.items() if k != "id" and (v is not None or k != "acknowledge_media_id")}
+    await ha.zavolaj("assist_pipeline/pipeline/update", pipeline_id=je["id"], **{**udaje, **zmena})
+
+
+async def hlas_odpovedi(ha, menit: bool, prirodzeny: bool) -> str | None:
+    """Čím asistentka hovorí. Medzi hlasom domu a miestnym prepne podľa súhlasu, iný hlas si vybrala domácnosť a ten ostáva."""
+    zoznam = (await ha.zavolaj("assist_pipeline/pipeline/list"))["pipelines"]
+    je = next((p for p in zoznam if p["name"] == MENO and p["language"] == "sk"), {})
+    ma = je.get("tts_engine")
+    if ma not in (HLAS[3], HLAS_DOMU):
+        return ma
+    chcem, jazyk = await _stroj(ha, "tts", HLAS_DOMU) if prirodzeny else (None, None)
+    if chcem is None:
+        chcem, jazyk = await _stroj(ha, "tts", HLAS[3])
+    if menit and chcem not in (None, ma):
+        await uprav_asistentku(ha, je, tts_engine=chcem, tts_language=jazyk, tts_voice=None)
+        return chcem
+    return ma
+
+
 async def asistent(ha, menit: bool, s_hlasom: bool) -> dict:
     """Asistentka s menom Kardea je predvolená a so zapnutým modulom hlas má prepis aj hlas."""
     async def nas():
@@ -95,11 +117,12 @@ async def asistent(ha, menit: bool, s_hlasom: bool) -> dict:
         await ha.zavolaj("assist_pipeline/pipeline/create", name=MENO, language="sk", conversation_engine=ROZHOVOR,
                          conversation_language="sk", tts_voice=None, wake_word_entity=None, wake_word_id=None, **chcem)
         je, predvoleny = await nas()
+    if je and je.get("tts_engine") == HLAS_DOMU and not (await _stroj(ha, "tts", HLAS_DOMU))[0]:
+        je = {**je, "tts_engine": None, "tts_language": None}      # integrácia ho nemá a asistentka by vôbec neodpovedala
     # Vyplní sa len to, čo je prázdne; lepší hlas alebo prepis, ktorý si domácnosť vybrala, ostáva.
     chyba = {k: v for k, v in chcem.items() if v and je and not je.get(k)}
     if chyba and menit:
-        udaje = {k: v for k, v in je.items() if k != "id" and (v is not None or k != "acknowledge_media_id")}
-        await ha.zavolaj("assist_pipeline/pipeline/update", pipeline_id=je["id"], **{**udaje, **chyba})
+        await uprav_asistentku(ha, je, **chyba)
         je, predvoleny = await nas()
         chyba = {k: v for k, v in chcem.items() if v and not je.get(k)}
     if je and predvoleny != je["id"] and menit:

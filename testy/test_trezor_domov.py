@@ -50,13 +50,13 @@ class FalosnyCursor:
         self._jeden, self._vsetky, self.rowcount = None, [], 0
         if s.startswith("CREATE TABLE"):
             d.tabulky.add(re.search(r"IF NOT EXISTS (\w+)", s).group(1))
-        elif s.startswith("INSERT INTO trezor_haka_audit"):
+        elif s.startswith("INSERT INTO trezor_domov_audit"):
             d.audit.append((params[0], params[1], CAS))
             self.rowcount = 1
-        elif s.startswith("INSERT INTO trezor_haka_historia"):
+        elif s.startswith("INSERT INTO trezor_domov_historia"):
             d.historia.append((params[0], params[1], CAS))
             self.rowcount = 1
-        elif s.startswith("INSERT INTO trezor_haka "):
+        elif s.startswith("INSERT INTO trezor_domov "):
             meno, bal = params[0], params[1]
             if meno in d.hlavna:
                 d.hlavna[meno]["bal"] = bal
@@ -64,17 +64,17 @@ class FalosnyCursor:
             else:
                 d.hlavna[meno] = {"bal": bal, "aktivny": 1, "ulozene": CAS}
             self.rowcount = 1
-        elif s.startswith("SELECT bal FROM trezor_haka"):
+        elif s.startswith("SELECT bal FROM trezor_domov"):
             r = d.hlavna.get(params[0])
             self._jeden = (r["bal"],) if r and (r["aktivny"] or "aktivny=1" not in s) else None
-        elif s.startswith("SELECT 1 FROM trezor_haka"):
+        elif s.startswith("SELECT 1 FROM trezor_domov"):
             r = d.hlavna.get(params[0])
             self._jeden = (1,) if r and r["aktivny"] else None
-        elif s.startswith("SELECT meno, bal FROM trezor_haka"):
+        elif s.startswith("SELECT meno, bal FROM trezor_domov"):
             self._vsetky = [(m, r["bal"]) for m, r in sorted(d.hlavna.items()) if r["aktivny"]]
-        elif s.startswith("SELECT meno, ulozene, aktivny FROM trezor_haka"):
+        elif s.startswith("SELECT meno, ulozene, aktivny FROM trezor_domov"):
             self._vsetky = [(m, r["ulozene"], r["aktivny"]) for m, r in sorted(d.hlavna.items())]
-        elif s.startswith("UPDATE trezor_haka SET aktivny=0"):
+        elif s.startswith("UPDATE trezor_domov SET aktivny=0"):
             r = d.hlavna.get(params[0])
             if r and r["aktivny"]:
                 r["aktivny"] = 0
@@ -139,7 +139,7 @@ def test_zaloz_vytvori_kluc_a_tabulky_a_je_opakovatelny(prostredie, capsys):
     kluc = prostredie.kluc.read_bytes()
     assert len(kluc) == 32
     assert stat.S_IMODE(prostredie.kluc.stat().st_mode) == 0o400
-    assert prostredie.fake.tabulky == {"trezor_haka", "trezor_haka_historia", "trezor_haka_audit"}
+    assert prostredie.fake.tabulky == {"trezor_domov", "trezor_domov_historia", "trezor_domov_audit"}
     assert t.main(["zaloz"]) == 0
     assert prostredie.kluc.read_bytes() == kluc
     assert kluc.hex() not in capsys.readouterr().out  # kľúč sa nevypíše

@@ -23,6 +23,7 @@ class Vystup:
 _OTAZKA = re.compile(r"SELECT (?:COUNT\(\*\)|\w+(?:, ?\w+)*) FROM \w+(?: WHERE \w+ ?= ?(?:\d+|'[\w.-]*'))?"
                      r"|SHOW DATABASES LIKE '\w+'")
 _IP = re.compile(r"-[46oj]|addr|link|route|show|dev|scope|global|default|[a-z]+\d+")
+_UCET = r"[A-Za-z0-9_][\w.-]*\$?"
 _KOD_ODPOVEDE = re.compile(r"-sS -m \d+ -o /dev/null -w %\{http_code\} https?://[\w.:/-]+")
 
 
@@ -40,6 +41,11 @@ _CITACIE = {
     "dpkg-query": None, "pveversion": None, "readlink": None, "ls": None,
     "date": lambda a: len(a) == 1 and a[0].startswith("+"),
     "ss": lambda a: a == ["-ltnH"],
+    # Verejná časť súkromného kľúča, platné nastavenie SSH pre účet a čo účtu dovolí sudo. Všetky len vypíšu.
+    "ssh-keygen": lambda a: len(a) == 5 and a[:4] == ["-y", "-P", "", "-f"]
+    and re.fullmatch(r"/[\w./-]*/\.ssh/id_\w+", a[4]) is not None,
+    "sshd": lambda a: len(a) == 3 and a[:2] == ["-T", "-C"] and re.fullmatch("user=" + _UCET, a[2]) is not None,
+    "sudo": lambda a: len(a) == 4 and a[:3] == ["-n", "-l", "-U"] and re.fullmatch(_UCET, a[3]) is not None,
     "ip": lambda a: "show" in a and all(_IP.fullmatch(c) for c in a),
     "locale": lambda a: a == ["-a"],
     "find": lambda a: not any(c.startswith(("-exec", "-ok", "-delete", "-fprint", "-fls")) for c in a),
@@ -56,7 +62,6 @@ _CITACIE = {
         a[:1] == ["exec"] and a[2:3] == ["--"] and len_cita(a[3:])),
     "curl": lambda a: bool(_KOD_ODPOVEDE.fullmatch(" ".join(a))),
     "mariadb": _otazka,
-    "/opt/litellm-kardea/bin/litellm": lambda a: a == ["--version"],
     "/opt/litellm-kardea/bin/pip": lambda a: a[:1] == ["show"],
     "/usr/local/sbin/domov-trezor": lambda a: a == ["zoznam"],
     "/opt/kardea/bin/kardea_brana_config.py": lambda a: a == ["over"],
@@ -66,11 +71,15 @@ _CITACIE = {
     "/opt/kardea/bin/kardea_ha_povely.py": lambda a: a == ["over"],
     "/opt/kardea/bin/kardea_ha_rozhovor.py": lambda a: a == ["over"],
     "/opt/kardea/bin/kardea_ha_satelity.py": lambda a: a == ["over"],
+    "/opt/kardea/bin/kardea_strazca.py": lambda a: a == ["stav"],
     # `schval`, `kluce`, `raz` a ďalšie menia, preto tu nie sú.
     "/opt/kardea/bin/kardea_kanal.py": lambda a: a in (["stav"], ["navrhy"]) or (
         len(a) == 2 and a[0] == "ukaz" and re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", a[1]) is not None),
     "/opt/kardea/bin/kardea_moduly.py": lambda a: a in (["over"], ["zoznam"]),
     "/opt/kardea/bin/kardea_ha_pomoc.py": lambda a: a == ["over"],
+    "/opt/kardea/bin/kardea_ha_pripomienky.py": lambda a: a in (["over"], ["over", "zelania"], ["over", "nakup"]),
+    # Agentov kľúč na stroji mozog spustí len odovzdávku a `stav` v nej len číta.
+    "runuser": lambda a: a == ["-u", "agent", "--", "ssh", "-F", "/etc/redimo-domov/odovzdavka_ssh", "mozog", "stav"],
     "/opt/kardea/bin/kardea_ha_priprava.py": lambda a: a[:2] == ["over", "--ha"] and len(a) == 3
     and re.fullmatch(r"[A-Za-z0-9][\w.-]*", a[2]) is not None,
     "python3": lambda a: len(a) == 4 and a[:3] == ["-I", "/opt/kardea/bin/kardea_domacnost.py", "over"]
@@ -145,6 +154,14 @@ def zapni(hostitel: Stroj, nastroj: str, id: int, *, cas: int = 300) -> None:
                        f"{riadky[-1] if riadky else 'bez výpisu chyby'}")
 
 
+def bez_pct(prikaz: list) -> list | None:
+    """`pct exec` je len obal: pol sekundy až sekundu sa spúšťa a potom zavolá tento príkaz. Kontrola domácnosti ho volá dvesto
+    razy, preto ide do kontajnera rovno. None, keď o kontajner nejde."""
+    if prikaz[:2] == ["pct", "exec"] and prikaz[3:4] == ["--"]:
+        return ["lxc-attach", "-n", prikaz[2], "--keep-env", "--", *prikaz[4:]]
+    return None
+
+
 class Lokalny(Stroj):
     CISTA_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -152,10 +169,23 @@ class Lokalny(Stroj):
         self.meno = meno
 
     def spusti(self, prikaz, *, vstup=None, cas=120, over=True, cita=False) -> Vystup:
-        obsah = _vstup_bytes(vstup)
+        prikaz, obsah = list(prikaz), _vstup_bytes(vstup)
+        vystup = self._beh(priamo, obsah, cas, False) if (priamo := bez_pct(prikaz)) else None
+        if vystup is None or vystup.kod and vystup.chyba.startswith("lxc-attach:"):     # dôvod povie pct zrozumiteľnejšie
+            vystup = self._beh(prikaz, obsah, cas, over)
+        if over and vystup.kod != 0:
+            riadky = [r for r in vystup.chyba.strip().splitlines() if r.strip()]
+            posledny = riadky[-1] if riadky else "bez výpisu chyby"
+            raise ChybaPrikazu(
+                f"Stroj {self.meno}: príkaz '{prikaz[0]}' skončil kódom "
+                f"{vystup.kod}: {posledny}"
+            )
+        return vystup
+
+    def _beh(self, prikaz: list, obsah: bytes | None, cas, over: bool) -> Vystup:
         try:
             hotovo = subprocess.run(
-                list(prikaz),
+                prikaz,
                 **({"stdin": subprocess.DEVNULL} if obsah is None else {"input": obsah}),
                 capture_output=True,
                 timeout=cas,
@@ -171,19 +201,11 @@ class Lokalny(Stroj):
             raise ChybaPrikazu(
                 f"Stroj {self.meno}: príkaz '{prikaz[0]}' sa nedá spustiť ({e.strerror})."
             ) from None
-        vystup = Vystup(
+        return Vystup(
             kod=hotovo.returncode,
             text=hotovo.stdout.decode("utf-8", "surrogateescape"),
             chyba=hotovo.stderr.decode("utf-8", "surrogateescape"),
         )
-        if over and vystup.kod != 0:
-            riadky = [r for r in vystup.chyba.strip().splitlines() if r.strip()]
-            posledny = riadky[-1] if riadky else "bez výpisu chyby"
-            raise ChybaPrikazu(
-                f"Stroj {self.meno}: príkaz '{prikaz[0]}' skončil kódom "
-                f"{vystup.kod}: {posledny}"
-            )
-        return vystup
 
     def terminal(self, prikaz) -> int:
         env = {"LANG": "C.UTF-8", "PATH": self.CISTA_PATH, "TERM": os.environ.get("TERM", "dumb")}
@@ -203,6 +225,8 @@ class Lokalny(Stroj):
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(_vstup_bytes(obsah) or b"")
+                f.flush()
+                os.fsync(f.fileno())
             if os.geteuid() == 0:
                 shutil.chown(docasny, *vlastnik.split(":"))
             os.chmod(docasny, prava)
@@ -210,6 +234,16 @@ class Lokalny(Stroj):
         except BaseException:
             os.unlink(docasny)
             raise
+        # Zápis prežije aj výpadok prúdu hneď po ňom. Podľa stavu na disku sa po ňom odomyká a zapína zastavený stroj.
+        if os.name == "posix":                   # vývojár na Windows priečinok otvoriť nevie
+            priecinok = os.open(os.path.dirname(os.path.abspath(cesta)), os.O_RDONLY)
+            try:
+                os.fsync(priecinok)
+            finally:
+                os.close(priecinok)
+
+
+ZAPIS_SUBORU = 'umask 077; set -C; cat > "$1" && chown "$2" "$1" && chmod "$3" "$1"'
 
 
 class _CezPrikazy(Stroj):
@@ -219,12 +253,13 @@ class _CezPrikazy(Stroj):
         return self.spusti(["cat", cesta], cita=True).text.encode("utf-8", "surrogateescape")
 
     def zapis(self, cesta, obsah, *, prava=0o600, vlastnik="root:root") -> None:
-        # `install` vytvorí súbor s právami len pre vlastníka a až potom ich zmení.
+        # Obsah môže byť tajomstvo, súbor preto od začiatku číta len vlastník. Vstup sa číta cez `cat`, nie z /dev/stdin: ten sa
+        # v kontajneri otvára nanovo a rúru, ktorú vlastní správca počítača, správca kontajnera otvoriť nesmie.
         docasny = f"{cesta}.docasny-{secrets.token_hex(6)}"
         ucet, _, skupina = vlastnik.partition(":")
         try:
-            self.spusti(["install", "-m", f"{prava:04o}", "-o", ucet, "-g", skupina or ucet,
-                         "/dev/stdin", docasny], vstup=_vstup_bytes(obsah) or b"")
+            self.spusti(["sh", "-c", ZAPIS_SUBORU, "zapis", docasny, f"{ucet}:{skupina or ucet}", f"{prava:04o}"],
+                        vstup=_vstup_bytes(obsah) or b"")
             self.spusti(["mv", "-fT", docasny, cesta])
         except ChybaPrikazu:
             self.spusti(["rm", "-f", docasny], over=False)
@@ -302,12 +337,18 @@ class LenCitanie(Stroj):
 
 
 class Nasucho(Stroj):
-    """Nič nezmení: čítanie prepustí na skutočný stroj, zmeny len zaznamená."""
+    """Nič nezmení: čítanie prepustí na skutočný stroj, zmeny len zaznamená. Čo by už bolo zapísané, prečíta späť, aby sa tá istá
+    zmena neukázala dvakrát a ďalší krok mal na čom stáť."""
 
     def __init__(self, stroj: Stroj):
-        self.__stroj = stroj
+        self.__stroj, self.__zapisane = stroj, {}
         self.meno = f"nasucho:{stroj.meno}"
         self.zaznam: list = []
+
+    def __getattr__(self, meno):
+        if meno in ("id", "adresa", "bezi"):            # stroj s Home Assistantom sa pýta len na ne, nič nemenia
+            return getattr(self.__stroj, meno)
+        raise AttributeError(f"Skúška nasucho nemá prístup k '{meno}' stroja {self.meno}.")
 
     def spusti(self, prikaz, *, vstup=None, cas=120, over=True, cita=False) -> Vystup:
         if cita:
@@ -316,10 +357,10 @@ class Nasucho(Stroj):
         return Vystup(0, "", "")
 
     def citaj(self, cesta) -> bytes:
-        return self.__stroj.citaj(cesta)
+        return self.__zapisane[str(cesta)] if str(cesta) in self.__zapisane else self.__stroj.citaj(cesta)
 
     def zapis(self, cesta, obsah, *, prava=0o600, vlastnik="root:root") -> None:
-        data = _vstup_bytes(obsah) or b""
+        self.__zapisane[str(cesta)] = data = _vstup_bytes(obsah) or b""
         self.zaznam.append({
             "zapis": cesta,
             "velkost": len(data),

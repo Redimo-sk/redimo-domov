@@ -16,6 +16,7 @@ RA = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RA / "jadro" / "kardea" / "bin"))
 
 import kardea_domacnost as kd
+import kardea_moduly as km
 import kardea_navrh_profilu as knp
 
 
@@ -99,12 +100,15 @@ class FalosnyHA:
     async def nacitaj_vsetko(self):
         return self.udaje
 
+    async def budiace_slova(self, entity):
+        return {}
 
-def navrh(udaje=None, existujuci=None):
+
+def navrh(udaje=None, existujuci=None, slova=None):
     if udaje is None:
         udaje = falosne_udaje()
     return knp.navrh_z_udajov(*udaje, existujuci=existujuci,
-                              ha_adresa="http://192.0.2.10:8123")
+                              ha_adresa="http://192.0.2.10:8123", slova=slova)
 
 
 def miestnost(n, id_):
@@ -141,7 +145,7 @@ def test_zakladny_navrh():
     assert n["roly"]["termostat.obyvacka"] == "climate." + vzor("termostat")
     assert n["roly"]["dvere.vchod"] == ["binary_sensor." + vzor("dvere_chodba"),
                                          "binary_sensor." + vzor("dvere_vchod")]
-    assert n["roly"]["pocasie.hlavne"] == "weather." + vzor("pocasie")
+    assert n["roly"]["pocasie.domov"] == "weather." + vzor("pocasie")
     # osoby z person.*, rola dospely, vlastník na človeka
     assert [o["id"] for o in n["domacnost"]["osoby"]] == [vzor("jana"), vzor("peter")]
     assert all(o["rola"] == "dospely" for o in n["domacnost"]["osoby"])
@@ -171,6 +175,14 @@ def test_navrh_prejde_nacitaj_po_doplneni_vlastnika(tmp_path):
         "light." + vzor("svetlo_obyvacka_a"), "light." + vzor("svetlo_obyvacka_b"))
 
 
+def test_samokontrolu_ma_novy_dom_od_prveho_dna_a_beziacemu_sa_sama_nezapne(tmp_path):
+    prvy = navrh()
+    assert prvy["domacnost"]["moduly"]["samokontrola"] is True
+    del prvy["domacnost"]["moduly"]["samokontrola"]                    # profil z verzie, ktorá modul ešte nepoznala
+    knp.zapis_navrh(tmp_path, prvy)
+    assert navrh(existujuci=tmp_path)["domacnost"]["moduly"]["samokontrola"] is False
+
+
 def test_existujuci_profil_nic_neprepise(tmp_path):
     prvy = tmp_path / "prvy"
     knp.zapis_navrh(prvy, navrh())
@@ -179,6 +191,7 @@ def test_existujuci_profil_nic_neprepise(tmp_path):
     dom["osoby"][0]["rola"] = "vlastnik"
     (prvy / "domacnost.json").write_text(json.dumps(dom, ensure_ascii=False),
                                           encoding="utf-8")
+    (prvy / "otazky.json").unlink()                 # prijatý profil otázky nemá
     miest = json.loads((prvy / "miestnosti.json").read_text(encoding="utf-8"))
     for m in miest:
         if m["id"] == "obyvacka":
@@ -224,6 +237,23 @@ def test_nova_oblast_s_rovnakym_nazvom_dostane_ine_id(tmp_path):
 def s_entitami(*nove):
     oblasti, zariadenia, entity, stavy = falosne_udaje()
     return oblasti, zariadenia, entity + [{"entity_id": d + "." + vzor(f"c{i}"), **e} for i, (d, e) in enumerate(nove)], stavy
+
+
+def test_televizory_navrhne_z_izby_po_jednom_a_opyta_sa_na_hlavny(tmp_path):
+    def otazky(n):
+        return [o["navrh"] for o in n["otazky"] if o["id"] == "televizory"]
+    tv = "media_player." + vzor("tv_obyvacka")
+    n = navrh()
+    assert n["roly"]["tv.televizory"] == [tv] and not otazky(n)
+    # Televízor v obývačke sa hlási druhýkrát, v kinosále je ďalší.
+    izby = [("media_player", {"device_class": "tv", "area_id": vzor(i)}) for i in ("obyvacka", "kinosala")]
+    dva = [min(tv, "media_player." + vzor("c0")), "media_player." + vzor("c1")]
+    n = navrh(s_entitami(*izby))
+    assert n["roly"]["tv.televizory"] == sorted(dva) and otazky(n) == [min(dva)]
+    # Čo človek už vyplnil, hoci v staršej role, sa nemení ani sa naň nepýta.
+    (tmp_path / "roly.json").write_text(json.dumps({"tv.televizor": tv}), encoding="utf-8")
+    n = navrh(s_entitami(*izby), existujuci=tmp_path)
+    assert list(n["roly"]["tv.televizory"]) == [tv] and "tv.televizor" not in n["roly"] and not otazky(n)
 
 
 def citliva_otazka(n):
@@ -372,7 +402,309 @@ def test_potvrdenej_miestnosti_nemeni_vybranu_jednotku_ani_nevezme_obsadenu(tmp_
     assert not [o for o in n["otazky"] if o["id"].startswith(("satelit", "reproduktor"))]
 
 
+def idcka(n):
+    return {o["id"] for o in n["otazky"]}
+
+
+def test_hlas_je_zaklad_aj_bez_hlasovej_jednotky():
+    n = navrh(bez_jednotiek("assist_satellite."))
+    assert n["domacnost"]["moduly"]["hlas"] is True and "budiace-slovo" not in idcka(n)
+
+
+SAT = "assist_satellite." + vzor("sat_obyvacka")
+NABU = {SAT: (["Okay Nabu"], ["Okay Nabu", "Hey Jarvis"])}
+
+
+def test_na_budiace_slovo_sa_opyta_ked_jednotka_v_dome_je(tmp_path):
+    n = navrh(slova=NABU)
+    o = next(o for o in n["otazky"] if o["id"] == "budiace-slovo")
+    assert n["domacnost"]["asistentka"]["budiace_slovo"] == o["navrh"] == "Okay Nabu"
+    assert "zapnuté „Okay Nabu“" in o["otazka"] and "„Hey Jarvis“" in o["otazka"]
+    assert o["kam"] == "domacnost.json asistentka.budiace_slovo"
+    assert navrh()["domacnost"]["asistentka"]["budiace_slovo"] == "Okay Nabu"        # jednotka práve neodpovedá
+    # Profil prijatý bez jednotky mal slovo, ktoré nikto nepotreboval. S prvou jednotkou sa opýta, inak nie.
+    knp.zapis_navrh(tmp_path, navrh(bez_jednotiek("assist_satellite.")))
+    (tmp_path / "otazky.json").unlink()
+    n = navrh(existujuci=tmp_path, slova=NABU)
+    assert "budiace-slovo" in idcka(n) and n["domacnost"]["asistentka"]["budiace_slovo"] == "Okay Nabu"
+    dom = json.loads((tmp_path / "domacnost.json").read_text(encoding="utf-8"))
+    dom["asistentka"]["budiace_slovo"] = "Hey Jarvis"                                   # čo človek vybral, to sa nemení
+    (tmp_path / "domacnost.json").write_text(json.dumps(dom), encoding="utf-8")
+    n = navrh(existujuci=tmp_path, slova=NABU)
+    assert "budiace-slovo" not in idcka(n) and n["domacnost"]["asistentka"]["budiace_slovo"] == "Hey Jarvis"
+
+
+def test_na_slovo_jednotky_bez_izby_sa_opyta_raz_a_odpoved_ostane(tmp_path):
+    udaje = bez_jednotiek("assist_satellite.")
+    udaje[2].append({"entity_id": SAT})
+    knp.zapis_navrh(tmp_path, navrh(udaje, slova=NABU))
+    assert "budiace-slovo" in idcka(navrh(udaje, existujuci=tmp_path, slova=NABU))
+    dom = json.loads((tmp_path / "domacnost.json").read_text(encoding="utf-8"))
+    dom["asistentka"]["budiace_slovo"] = "hej kardea"
+    (tmp_path / "domacnost.json").write_text(json.dumps(dom), encoding="utf-8")
+    n = navrh(udaje, existujuci=tmp_path, slova=NABU)
+    assert "budiace-slovo" not in idcka(n) and n["domacnost"]["asistentka"]["budiace_slovo"] == "hej kardea"
+
+
+def test_slova_jednotiek_z_home_assistanta():
+    class Spojenie(knp.HaSpojenie):
+        async def _zavolaj(self, typ, **polia):
+            assert typ == "assist_satellite/get_configuration"
+            if polia["entity_id"].endswith("odmietla"):
+                raise knp.ChybaNavrhu("Home Assistant odmietol príkaz.")
+            if polia["entity_id"].endswith("mlci"):
+                raise TimeoutError
+            return {"available_wake_words": [{"id": "n", "wake_word": "Okay Nabu"}, {"id": "j", "wake_word": "Hey Jarvis"}],
+                    "active_wake_words": ["n"]}
+    entity = [{"entity_id": f"assist_satellite.{e}"} for e in ("vzor", "mlci", "odmietla")] + [{"entity_id": "light.vzor"}]
+    assert asyncio.run(Spojenie("ws://192.0.2.10", "vzor").budiace_slova(entity)) == {
+        "assist_satellite.vzor": (["Okay Nabu"], ["Okay Nabu", "Hey Jarvis"]),
+        "assist_satellite.mlci": ([], []), "assist_satellite.odmietla": ([], [])}
+
+
+def test_opakovany_beh_nezabudne_na_co_sa_este_nedostal_odpoved(tmp_path):
+    knp.zapis_navrh(tmp_path, navrh(s_entitami(("lock", {})), slova=NABU))
+    pred = idcka(navrh(s_entitami(("lock", {})), slova=NABU))
+    assert idcka(navrh(s_entitami(("lock", {})), existujuci=tmp_path, slova=NABU)) == pred
+    dom = json.loads((tmp_path / "domacnost.json").read_text(encoding="utf-8"))
+    dom["nazov"], dom["asistentka"]["budiace_slovo"], dom["osoby"][0]["rola"] = "Vzorová domácnosť", "Hey Jarvis", "vlastnik"
+    (tmp_path / "domacnost.json").write_text(json.dumps(dom), encoding="utf-8")
+    n = navrh(s_entitami(("lock", {})), existujuci=tmp_path, slova=NABU)
+    assert pred - idcka(n) == {"nazov-domacnosti", "budiace-slovo", "vlastnik"} and "citlive" in idcka(n)
+    assert n["domacnost"]["asistentka"]["budiace_slovo"] == "Hey Jarvis"
+
+
 def test_dve_jednotky_v_potvrdenej_miestnosti_su_otazka(tmp_path):
     knp.zapis_navrh(tmp_path, navrh(bez_jednotiek("assist_satellite.")))
     n = navrh(s_entitami(DRUHA_JEDNOTKA), existujuci=tmp_path)
     assert any(o["id"] == "satelit-obyvacka" for o in n["otazky"])
+
+
+# --- dom sa ozve od prvého dňa -------------------------------------------------------------------
+
+def dom(izby, entity=(), stavy=(), zariadenia=()):
+    """Domácnosť napísaná po izbách: meno izby -> (entita, druh, ďalšie atribúty stavu)."""
+    oblasti = [{"area_id": f"o{i}", "name": n} for i, n in enumerate(izby)]
+    e = [{"entity_id": v[0], "area_id": f"o{i}"} for i, veci in enumerate(izby.values()) for v in veci] + list(entity)
+    s = [{"entity_id": v[0], "attributes": {"device_class": (v[1:] or (None,))[0], **(v[2:] or ({},))[0]}}
+         for veci in izby.values() for v in veci] + list(stavy)
+    return oblasti, list(zariadenia), e, s
+
+
+JAS = {"supported_color_modes": ["brightness"]}
+
+
+def plny_dom():
+    """Vymyslený dom, v ktorom je po jednom zo všetkého, čo tabuľka predvolených nastavení sľubuje."""
+    return dom({
+        "Spálňa": [("light.vzor_lampa", None, JAS), ("light.vzor_strop", None, {"supported_color_modes": ["onoff"]}),
+                   ("media_player.vzor_spalna", "speaker"), ("binary_sensor.vzor_pohyb_spalna", "motion")],
+        "Obývacia izba": [("light.vzor_obyvacka", None, JAS), ("media_player.vzor_obyvacka", "speaker"),
+                          ("media_player.vzor_tv", "tv"), ("climate.vzor_hlavica",)],
+        "Horná chodba": [("light.vzor_chodba",), ("binary_sensor.vzor_pohyb_chodba", "occupancy"),
+                         ("sensor.vzor_jas", "illuminance")],
+        "Predsieň": [("light.vzor_predsien",)],
+        "Kúpeľňa": [("sensor.vzor_zasuvka_pracka_odber", "power", {"unit_of_measurement": "W"}), ("vacuum.vzor_vysavac",),
+                     ("sensor.vzor_vlhkost", "humidity"), ("fan.vzor_vetrak",)],
+        "Kuchyňa": [("sensor.vzor_mraznicka_teplota", "temperature"), ("sensor.vzor_mraznicka_cielova_teplota", "temperature"),
+                    ("binary_sensor.vzor_voda", "moisture")],
+        "Záhrada": [("valve.vzor_zahon", "water", {"friendly_name": "Predný záhon"}), ("camera.vzor_dvor",),
+                    ("camera.vzor_dvor_maly",), ("binary_sensor.vzor_dazdovy_snimac", "moisture")],
+    }, [{"entity_id": "person.vzor_jana"}, {"entity_id": "device_tracker.vzor_mobil", "device_id": "z1"},
+        {"entity_id": "notify.vzor_mobil", "platform": "mobile_app", "device_id": "z1"},
+        {"entity_id": "notify.vzor_stary_tablet", "platform": "mobile_app", "device_id": "z2"},
+        {"entity_id": "weather.vzor_pocasie"}, {"entity_id": "calendar.vzor_rodina"},
+        {"entity_id": "calendar.vzor_sviatky", "platform": "holiday"}],
+        [{"entity_id": "person.vzor_jana",
+          "attributes": {"friendly_name": "Jana", "device_trackers": ["device_tracker.vzor_mobil"]}},
+         {"entity_id": "calendar.vzor_rodina", "attributes": {"friendly_name": "Rodina"}}])
+
+
+def test_novy_dom_ma_od_prveho_dna_zapnute_co_vie_a_vie_na_to_zariadenia(tmp_path):
+    n = navrh(plny_dom())
+    assert {m for m, v in n["domacnost"]["moduly"].items() if v} == {
+        "hlas", "svetla", "kurenie", "siet", "dohlad", "rano_vecer", "odchod", "pamat", "samokontrola", "budik", "hudba", "tv",
+        "nakup", "casovac", "spotrebice", "vzduch"}
+    izby = {"svetla.spalna", "svetla.obyvacia_izba", "svetla.horna_chodba", "svetla.predsien"}
+    assert {k: v for k, v in n["roly"].items() if k not in izby and not k.startswith("termostat.")} == {
+        "oznamenia.telefony": ["notify.vzor_mobil"], "tv.televizory": ["media_player.vzor_tv"],
+        "svetla.pohyb_horna_chodba": ["binary_sensor.vzor_pohyb_chodba"], "svetla.jas_horna_chodba": "sensor.vzor_jas",
+        "svetla.prichod": ["light.vzor_predsien"], "chladenie.mraznicka": ["sensor.vzor_mraznicka_teplota"],
+        "pocasie.domov": "weather.vzor_pocasie", "pocasie.dazd": ["binary_sensor.vzor_dazdovy_snimac"],
+        "budik.reproduktor": ["media_player.vzor_spalna"], "budik.svetlo": ["light.vzor_lampa"],
+        "kamery.zoznam": ["camera.vzor_dvor", "camera.vzor_dvor_maly"], "zavlaha.okruhy": ["valve.vzor_zahon"],
+        "zavlaha.pocasie": "weather.vzor_pocasie", "spotrebice.pracka": "sensor.vzor_zasuvka_pracka_odber",
+        "spotrebice.vysavac": "vacuum.vzor_vysavac", "vzduch.ventilator_kupelna": "fan.vzor_vetrak"}
+    assert "svetla.pohyb_spalna" not in n["roly"]                       # kto spí alebo číta, tomu svetlo nezhasne
+    assert {"kamery", "zavlaha", "kalendar", "svetla-pohyb"} <= idcka(n) and "budik" not in idcka(n)
+    text = {o["id"]: o["otazka"] for o in n["otazky"]}
+    assert "Predný záhon" in text["zavlaha"] and "Rodina" in text["kalendar"] and "sviatky" not in text["kalendar"]
+    # Každú rolu, ktorú návrh vyplní, niektorý modul číta, a zapnutým modulom nič nechýba.
+    n["domacnost"]["osoby"][0]["rola"] = "vlastnik"
+    n["domacnost"]["moduly"].update(kamery=True, zavlaha=True)
+    knp.zapis_navrh(tmp_path, n)
+    profil, moduly = kd.nacitaj(tmp_path), km.nacitaj_moduly()
+    znama = {meno: r for m in moduly.values() for r, meno in km.roly_modulu(m, profil)}
+    assert [r for r in n["roly"] if r not in znama and not r.startswith("termostat.")] == []
+    plan = km.rozvrh(profil, moduly)
+    assert not plan.caka and not plan.chyba and {"budik", "kamery", "zavlaha", "dohlad"} <= set(plan.nasadit)
+
+
+def test_prazdny_dom_ma_len_co_zariadenia_nepotrebuje():
+    n = navrh(dom({"Obývačka": []}))
+    assert {m for m, v in n["domacnost"]["moduly"].items() if v} == {"hlas", "siet", "dohlad", "rano_vecer", "odchod", "pamat",
+                                                                     "samokontrola", "nakup", "casovac", "vzduch"}
+    assert n["roly"] == {} and idcka(n) == {"nazov-domacnosti"}
+
+
+def prijmi(cesta, n, **moduly):
+    """Človek návrh prijal: vlastník je určený a otázky zmizli."""
+    n["domacnost"]["osoby"] = n["domacnost"]["osoby"] or [{"id": "jana", "meno": "Jana", "oslovenie": "Jana", "rola": "dospely",
+                                                           "pritomnost": None}]
+    n["domacnost"]["osoby"][0]["rola"] = "vlastnik"
+    n["domacnost"]["moduly"].update(moduly)
+    (cesta / "otazky.json").write_text("[]", encoding="utf-8")
+    knp.zapis_navrh(cesta, n)
+    (cesta / "otazky.json").unlink()
+    return kd.nacitaj(cesta)
+
+
+def test_beziacemu_domu_sa_nic_nezapne_a_co_vypol_ostane_vypnute(tmp_path):
+    """Dom z vydania, ktoré tieto moduly nechávalo vypnuté a rolám nerozumelo."""
+    n = navrh(plny_dom())
+    for rola in [r for r in n["roly"] if r.startswith(tuple(knp.NAJDENE)) or r.startswith(("kamery.", "zavlaha."))]:
+        del n["roly"][rola]
+    stare = dict.fromkeys(("dohlad", "rano_vecer", "odchod", "pamat", "budik", "hudba", "tv"), False)
+    prijmi(tmp_path, n, **stare)
+    dom_json = json.loads((tmp_path / "domacnost.json").read_text(encoding="utf-8"))
+    del dom_json["moduly"]["dohlad"]                                    # profil staršieho vydania modul ani nepoznal
+    (tmp_path / "domacnost.json").write_text(json.dumps(dom_json), encoding="utf-8")
+    n = navrh(plny_dom(), existujuci=tmp_path)
+    assert {m: n["domacnost"]["moduly"][m] for m in stare} == stare
+    # Ponúkne sa len to, čo potrebuje modul, ktorý v dome beží, a vždy s otázkou.
+    assert not {"budik.reproduktor", "chladenie.mraznicka", "svetla.prichod", "pocasie.domov"} & set(n["roly"])
+    assert {"oznamenia.telefony", "svetla.pohyb_horna_chodba"} <= set(n["roly"])
+    assert idcka(n) == {"novinky", "kamery", "zavlaha"}
+    text = next(o["otazka"] for o in n["otazky"] if o["id"] == "novinky")
+    assert "správy do telefónov" in text and "chodbe" in text and "budík" not in text
+    prijmi(tmp_path, n)                                                 # prijaté, aj s kamerami a závlahou, ktoré nechcel
+    dalsi = navrh(plny_dom(), existujuci=tmp_path)
+    assert not dalsi["otazky"] and dalsi["roly"] == json.loads((tmp_path / "roly.json").read_text(encoding="utf-8"))
+
+
+def test_modul_ktory_profil_nepozna_sa_beziacemu_domu_raz_ponukne(tmp_path):
+    prijmi(tmp_path, navrh(dom({"Spálňa": []})))
+    subor = tmp_path / "domacnost.json"
+    dom_json = json.loads(subor.read_text(encoding="utf-8"))
+    del dom_json["moduly"]["nakup"], dom_json["moduly"]["casovac"]                      # profil staršieho vydania
+    subor.write_text(json.dumps(dom_json), encoding="utf-8")
+    assert not kd.nacitaj(tmp_path).modul("nakup")                                      # aktualizácia sama nič nezapne
+    n = navrh(dom({"Spálňa": []}), existujuci=tmp_path)
+    assert idcka(n) == {"novinky"} and "nákupný zoznam, minútky" in n["otazky"][0]["otazka"]
+    prijmi(tmp_path, n, casovac=False)                                                  # minútky nechcel, druhýkrát sa neponúkajú
+    n = navrh(dom({"Spálňa": []}), existujuci=tmp_path)
+    assert n["domacnost"]["moduly"]["nakup"] and not n["domacnost"]["moduly"]["casovac"] and not n["otazky"]
+
+
+def test_prvy_reproduktor_a_televizor_po_prijati_profilu_ponuknu_budik_hudbu_a_tv(tmp_path):
+    prijmi(tmp_path, navrh(dom({"Spálňa": []})))
+    izba = {"Spálňa": [("media_player.vzor_spalna", "speaker"), ("media_player.vzor_tv", "tv")]}
+    n = navrh(dom(izba), existujuci=tmp_path)
+    assert all(n["domacnost"]["moduly"][m] for m in ("budik", "hudba", "tv")) and n["domacnost"]["moduly"]["svetla"] is False
+    assert n["roly"] == {"budik.reproduktor": ["media_player.vzor_spalna"], "tv.televizory": ["media_player.vzor_tv"]}
+    assert idcka(n) == {"novinky"} and "televízor, budík, hudba" in n["otazky"][0]["otazka"]
+    prijmi(tmp_path, n, budik=False)                                    # budík nechcel, druhýkrát sa neponúka
+    n = navrh(dom(izba), existujuci=tmp_path)
+    assert n["domacnost"]["moduly"]["budik"] is False and not n["otazky"]
+
+
+def test_spotrebice_podla_mena_a_stavu(tmp_path):
+    w = {"unit_of_measurement": "W"}
+    izba = {"Práčovňa": [("sensor.vzor_pracka_odber", "power", w), ("sensor.vzor_pracka_operation_state", "enum"),
+                         ("sensor.vzor_susicka_na_vlasy", "power", w), ("sensor.vzor_dishwasher_power", "power", w),
+                         ("sensor.vzor_pracovna_zasuvka", "power", w), ("sensor.vzor_susicka_spotreba", "energy")],
+            "Chodba": [("binary_sensor.vzor_zasobnik", None, {"friendly_name": "Vysávač Plný zásobník"})]}
+    e = [{"entity_id": x, "device_id": z} for x, z in (
+        ("vacuum.vzor_robot", "r"), ("binary_sensor.vzor_robot_bin_full", "r"), ("binary_sensor.vzor_robot_mop", "r"),
+        ("binary_sensor.vzor_dvierka", "u"), ("sensor.vzor_stav", "u"))]
+    e[-1]["translation_key"] = "status"
+    zariadenia = [{"id": "r", "name": "Robot"}, {"id": "u", "name": "Washer Dryer"}]
+    s = [{"entity_id": "binary_sensor.vzor_dvierka", "attributes": {"device_class": "door"}},
+         {"entity_id": "sensor.vzor_stav", "attributes": {"device_class": "enum"}}]
+    roly = {"spotrebice.pracka": "sensor.vzor_pracka_operation_state", "spotrebice.umyvacka": "sensor.vzor_dishwasher_power",
+            "spotrebice.vysavac": "vacuum.vzor_robot", "spotrebice.vysavac_kos": "binary_sensor.vzor_robot_bin_full"}
+    assert navrh(dom(izba, e[:3], s, zariadenia))["roly"] == roly
+    # Práčka so sušičkou je jeden prístroj a jej dvierka sa poznajú podľa neho.
+    assert navrh(dom({"Kúpeľňa": []}, e[3:], s, zariadenia))["roly"] == {"spotrebice.pracka": "sensor.vzor_stav",
+                                                                        "spotrebice.pracka_dvere": "binary_sensor.vzor_dvierka",
+                                                                        "dom.nehlasit": ["binary_sensor.vzor_dvierka"]}
+    # Bežiacemu domu sa s prvým spotrebičom raz ponúknu. Čo nechcel, ostane vypnuté.
+    prijmi(tmp_path, navrh(dom({"Kúpeľňa": []})))
+    n = navrh(dom(izba, e[:3], s, zariadenia), existujuci=tmp_path)
+    assert n["domacnost"]["moduly"]["spotrebice"] and n["roly"] == roly
+    assert "spotrebiče a vysávač. Súhlasíte?" in next(o["otazka"] for o in n["otazky"] if o["id"] == "novinky")
+    prijmi(tmp_path, n, spotrebice=False)
+    n = navrh(dom(izba, e[:3], s, zariadenia), existujuci=tmp_path)
+    assert n["domacnost"]["moduly"]["spotrebice"] is False and not n["otazky"]
+
+
+def test_ventilator_a_cisticka_podla_miestnosti_a_mena(tmp_path):
+    izby = {"Kúpeľňa": [("switch.vzor_zasuvka", "outlet"), ("switch.vzor_vetrak", None, {"friendly_name": "Vetrák"})],
+            "WC hore": [("fan.vzor_wc",), ("switch.vzor_ventilator_wc",)], "Obývačka": [("fan.vzor_stropny",)],
+            "Spálňa": [("fan.vzor_air_purifier",), ("switch.vzor_ventilator_spalna",)]}
+    # Čistička, ktorá to v mene nemá, sa spozná podľa vlastného snímača prachu.
+    e = [{"entity_id": x, "device_id": "d"} for x in ("sensor.vzor_dyson_prach", "fan.vzor_dyson")]
+    s = [{"entity_id": "sensor.vzor_dyson_prach", "attributes": {"device_class": "pm25"}}]
+    n = navrh(dom(izby, e, s, [{"id": "d", "name": "Vzor"}]))
+    assert {k: v for k, v in n["roly"].items() if k.startswith("vzduch.")} == {
+        "vzduch.ventilator_kupelna": "switch.vzor_vetrak", "vzduch.ventilator_wc_hore": "fan.vzor_wc",
+        "vzduch.cisticky": ["fan.vzor_air_purifier", "fan.vzor_dyson"]}
+    # Zásuvka v kúpeľni, o ktorej nič nevie, sa nepoužije.
+    assert not [r for r in navrh(dom({"Kúpeľňa": izby["Kúpeľňa"][:1]}))["roly"] if r.startswith("vzduch.")]
+    # Bežiacemu domu sa vzduch ponúkne raz, a len keď ho má čím zmerať.
+    prijmi(tmp_path, navrh(dom({"Spálňa": []})))
+    subor = tmp_path / "domacnost.json"
+    dom_json = json.loads(subor.read_text(encoding="utf-8"))
+    del dom_json["moduly"]["vzduch"]
+    subor.write_text(json.dumps(dom_json), encoding="utf-8")
+    assert not navrh(dom({"Spálňa": []}), existujuci=tmp_path)["otazky"]
+    n = navrh(dom({"Spálňa": [("sensor.vzor_vlhkost", "humidity")]}), existujuci=tmp_path)
+    assert n["domacnost"]["moduly"]["vzduch"] and "vlhkosť a vzduch" in n["otazky"][0]["otazka"]
+
+
+def test_reproduktor_na_budenie_a_svitanie_podla_izby():
+    def izby(*mena):
+        return {m: [(f"media_player.vzor_{i}", "speaker"), (f"light.vzor_{i}", None, JAS)] for i, m in enumerate(mena)}
+    # Spálňa je prvá, budí sa aj v detskej. Obývacia ani pracovná izba na spanie nie je.
+    n = navrh(dom(izby("Detská izba", "Obývacia izba", "Pracovná izba", "Spálňa", "Detská kúpeľňa")))
+    assert n["roly"]["budik.reproduktor"] == ["media_player.vzor_3", "media_player.vzor_0"]
+    assert n["roly"]["budik.svetlo"] == ["light.vzor_3", "light.vzor_0"] and "budik" not in idcka(n)
+    # Bez spálne budí izba vnútri domu, nie garáž, svetlo sa nerozsvecuje a človek sa opýta.
+    n = navrh(dom(izby("Garáž", "Obývačka")))
+    assert n["roly"]["budik.reproduktor"] == ["media_player.vzor_1"] and "budik.svetlo" not in n["roly"]
+    o = next(o for o in n["otazky"] if o["id"] == "budik")
+    assert "v obývačke" in o["otazka"] and o["navrh"] == "media_player.vzor_1"
+
+
+@pytest.mark.parametrize("nazov, meno, rola", [
+    ("Teplota", "Mraznička", "chladenie.mraznicka"), ("Fridge temperature", "Vzor", "chladenie.chladnicka"),
+    ("Teplota mrazničky", "Chladnička s mrazničkou", "chladenie.mraznicka"), ("Teplota", "Chladnička s mrazničkou", None),
+    ("Cieľová teplota mrazničky", "Vzor", None), ("Teplota", "Spálňa", None)])
+def test_teplomer_v_mraznicke_a_chladnicke_podla_mena(nazov, meno, rola):
+    e = {"entity_id": "sensor.vzor_t", "original_name": nazov, "device_id": "z"}
+    n = navrh(dom({"Kuchyňa": []}, [e], [{"entity_id": "sensor.vzor_t", "attributes": {"device_class": "temperature"}}],
+                  [{"id": "z", "name": meno, "area_id": "o0"}]))
+    assert n["roly"] == ({rola: ["sensor.vzor_t"]} if rola else {})
+
+
+def test_telefon_bez_osoby_sa_pouzije_len_ked_iny_nie_je():
+    telefon = {"entity_id": "notify.vzor_mobil", "platform": "mobile_app", "device_id": "z1"}
+    assert navrh(dom({"Izba": []}, [telefon, {"entity_id": "notify.vzor_mail", "platform": "smtp"}]))["roly"] == {
+        "oznamenia.telefony": ["notify.vzor_mobil"]}
+
+
+def test_co_vyzera_ako_zavlaha_a_co_nie():
+    n = navrh(dom({"Kotolňa": [("valve.vzor_hlavny_uzaver", "water"), ("switch.vzor_okruh_kurenia",)],
+                   "Terasa": [("switch.vzor_zavlaha_travnik",), ("switch.vzor_svetlo_zahrada",),
+                              ("valve.vzor_hlavna_zavlaha", "water")]}))
+    assert n["roly"]["zavlaha.okruhy"] == ["switch.vzor_zavlaha_travnik"] and n["domacnost"]["moduly"]["zavlaha"] is False

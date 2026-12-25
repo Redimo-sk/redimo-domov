@@ -1,0 +1,25 @@
+# Centrála siete domácností: počká na kľúče z trezora (docs/CENTRALA.md, Spustenie). V domácnosti sa nikdy nenasadí.
+# Kľúče do /run/redimo-centrala-kluce prinesie trezor alebo jeho správca, táto jednotka ich nikde nehľadá. Ostatné služby pustí, až keď
+# je všetkých päť súborov celých a patria k certifikátom aj k sieti v nastaveniach. Nevzdá sa nikdy: po výpadku trezora centrála nabehne sama.
+[Unit]
+Description=Centrála Redimo Domov čaká na kľúče z trezora
+Before=redimo-centrala-podpis.service redimo-centrala-uzly.service redimo-centrala-portal.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I /opt/redimo-centrala/nastroje/centrala_kluce.py pockaj /run/redimo-centrala-kluce /etc/redimo-centrala
+TimeoutStartSec=infinity
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

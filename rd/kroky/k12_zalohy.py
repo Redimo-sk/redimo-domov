@@ -1,6 +1,7 @@
 """Krok 12-zalohy: denná záloha troch strojov na iný disk a skúška, či sa z nej dá obnoviť.
 
-Krok vytvorí v Proxmoxe jednu úlohu so svojím komentárom a ďalej sa stará len o ňu. Skúška obnovy
+Krok vytvorí v Proxmoxe jednu úlohu so svojím komentárom a ďalej sa stará len o ňu. Na počítač pridá jednotku, ktorá po štarte
+zdvihne stroje zamknuté po prerušenej zálohe a pred reštartom počítača nechá bežiacu zálohu dobehnúť. Skúška obnovy
 rozbalí zálohu stroja mozog nabok ako nový stroj bez siete, overí databázu a trezor a stroj zmaže.
 Zmaže len stroj, ktorého číslo má zapísané a ktorý nesie značku skúšky.
 """
@@ -11,17 +12,21 @@ import json
 import re
 import time
 
-from rd.kroky import Krok, Zistenie
+from rd.kroky import CLOVEK, Krok, Zistenie
 from rd.kroky import k01_stroje as k01
-from rd.kroky.k02_mozog import schema_verzie, volne_bajty
-from rd.kroky.k03_trezor import JEDNOTKA_MENO, KLUC, MAPA_NA_STROJI, RUN_ADRESAR, povinne_subory, rozbor_modov
+from rd.kroky.k02_mozog import REPO, _citaj_alebo, schema_verzie, volne_bajty
+from rd.kroky.k03_trezor import (JEDNOTKA_MENO, KLUC, MAPA_NA_STROJI, RUN_ADRESAR, nahrad_subor, povinne_subory,
+                                 rozbor_modov)
 from rd.stroj import ChybaPrikazu, Kontajner
 from rd.zaloha import (CESTA_API, MIN_VOLNE_PERCENT, ChybaZalohy, nacitaj_stav, nase_stroje, nastavenie_stroja,
                        pvesh, pvesh_zoznam, rozbor_ulozisk, uloziska_diskov, zapis_stav)
 
 KOMENTAR = "redimo-domov-zaloha"             # podľa komentára spoznáme vlastnú úlohu
+ZALOHA_OD = "/etc/kardea/zaloha_od"          # na stroji mozog, strážca hlasu počas zálohy nič nereštartuje
 SKUSKA = "redimo-domov-skuska"               # meno aj značka dočasného stroja skúšky
 ZAMOK = "/run/redimo-domov-obnova.lock"
+JEDNOTKA = "redimo-domov-zamky.service"      # na počítači, spúšťa bin/domov zalohy zdvihni
+JEDNOTKA_V_REPO, JEDNOTKA_CESTA = REPO / "instalacia" / "hostitel" / "systemd" / JEDNOTKA, f"/etc/systemd/system/{JEDNOTKA}"
 MAX_VEK_ZALOHY = 26 * 3600
 MAX_VEK_SKUSKY = 90 * 86400
 PAMAT_SKUSKY_MB = 3072
@@ -32,6 +37,11 @@ VYBER = ("Vyberte, kam sa bude domácnosť zálohovať: na iný disk v počíta�
          "Nikdy nie na disk, na ktorom stroje bežia, lebo pri jeho poruche by ste prišli o oboje.")
 RADA_VYBER = ("Miesto pridajte v Proxmoxe (Datacenter, Storage, Add, obsah Backup) a jeho názov zapíšte do "
               "/etc/redimo-domov/instalacia.json: \"zalohy\": {\"ulozisko\": \"NÁZOV\"}. Postup je v docs/ZALOHY.md.")
+RADA_ODLOZ = ("Keď zatiaľ nemáte kam zálohovať, smiete zálohu odložiť: bin/domov zalohy odlozit. Inštalácia bude pokračovať, "
+              "domácnosť však bude bez zálohy.")
+BEZ_ZALOHY = ("Domácnosť sa nezálohuje. Keby sa pokazil disk alebo počítač, prídete o jej nastavenie, pamäť aj heslá v trezore "
+              "a domácnosť by ste stavali odznova.")
+RADA_POKRACUJ = "Keď budete mať kam zálohovať: bin/domov zalohy pokracovat."
 RADA_KROK = "Spustite krok 12-zalohy."
 RADA_SKUSKA = "Spustite bin/domov skus-obnovu. Trvá niekoľko minút a domácnosť počas nej beží ďalej."
 KTO_MA_ZALOHU = ("Kľúč trezora je súčasťou zálohy: kto má zálohu, má aj heslá domácnosti. "
@@ -131,6 +141,16 @@ def je_skusobny(nastavenie: dict) -> bool:
 
 # --- čítanie z hostiteľa ------------------------------------------------------
 
+def datum(cas: float, miestny=time.localtime) -> str:
+    c = miestny(cas)
+    return f"{c.tm_mday}. {c.tm_mon}. {c.tm_year}"
+
+
+def odlozena(k) -> int | None:
+    """Kedy človek zálohu odložil. S vybraným miestom už odložená nie je."""
+    return None if k.nastavenie.get("zalohy") else nacitaj_stav(k.stroje["hostitel"]).get("odlozena")
+
+
 def nasa_uloha(h) -> dict | None:
     nase = [u for u in pvesh_zoznam(h, "/cluster/backup") if str(u.get("comment", "")).strip() == KOMENTAR]
     if len(nase) > 1:
@@ -199,22 +219,31 @@ class Zalohy(Krok):
     # --- kontrola (len číta) -------------------------------------------------
 
     def over(self, k) -> list[Zistenie]:
-        zal = k.nastavenie.get("zalohy")
+        zal, h = k.nastavenie.get("zalohy"), k.stroje["hostitel"]
         if not zal:
-            return [Zistenie(False, "Miesto zálohy ešte nie je vybrané, domácnosť sa nezálohuje.",
-                             f"{VYBER} {RADA_VYBER}")]
-        h = k.stroje["hostitel"]
+            return self._over_bez_miesta(k)
         try:
             stroje = nase_stroje(h)
         except ChybaPrikazu as e:
             return [Zistenie(False, str(e), "Najprv dokončite krok 01-stroje.")]
         z = []
-        for cast in (self._over_ulohu, self._over_ulozisko, self._over_disk, self._over_vek, self._over_skusku):
+        for cast in (self._over_ulohu, self._over_jednotku, self._over_ulozisko, self._over_disk, self._over_vek,
+                     self._over_skusku):
             try:
                 z += cast(h, zal, stroje)
             except ChybaPrikazu as e:
                 z.append(Zistenie(False, str(e), "Opravte príčinu a spustite kontrolu znova."))
         return z
+
+    def _over_bez_miesta(self, k) -> list:
+        try:
+            kedy = odlozena(k)
+        except ChybaPrikazu as e:
+            return [Zistenie(False, str(e), "Opravte príčinu a spustite kontrolu znova.")]
+        if kedy:
+            return [Zistenie(True, f"Zálohu ste {datum(kedy)} odložili. {BEZ_ZALOHY} {RADA_POKRACUJ}", priznaj=True)]
+        return [Zistenie(False, "Miesto zálohy ešte nie je vybrané, domácnosť sa nezálohuje.",
+                         f"{VYBER} {RADA_VYBER} {RADA_ODLOZ}", CLOVEK)]
 
     def _over_ulohu(self, h, zal, stroje) -> list:
         uloha = nasa_uloha(h)
@@ -226,13 +255,21 @@ class Zalohy(Krok):
                              RADA_KROK)]
         return [Zistenie(True, f"Denná záloha všetkých troch strojov je zapnutá, každý deň o {zal['cas']}.")]
 
+    def _over_jednotku(self, h, zal, stroje) -> list:
+        ok = _citaj_alebo(h, JEDNOTKA_CESTA) == JEDNOTKA_V_REPO.read_text(encoding="utf-8") and all(
+            h.spusti(["systemctl", f"is-{co}", JEDNOTKA], over=False, cita=True).text.strip() == co
+            for co in ("enabled", "active"))
+        return [Zistenie(
+            ok, "Keby prúd vypadol uprostred zálohy, stroje sa po štarte počítača odomknú a zapnú samy." if ok
+            else "Keby prúd vypadol uprostred zálohy, stroje by po štarte počítača ostali zamknuté a vypnuté.", RADA_KROK)]
+
     def _over_ulozisko(self, h, zal, stroje) -> list:
         stav = rozbor_ulozisk(h.spusti(["pvesm", "status", "--content", "backup"], over=False, cita=True).text)
         ok = stav.get(zal["ulozisko"], {}).get("aktivne", False)
         return [Zistenie(
             ok, f"Miesto zálohy {zal['ulozisko']} je dostupné." if ok
             else f"Miesto zálohy {zal['ulozisko']} nie je dostupné alebo nemá povolené zálohy.",
-            "Skontrolujte, či je disk pripojený a zapnutý a či má v Proxmoxe (Datacenter, Storage) obsah Backup.")]
+            "Skontrolujte, či je disk pripojený a zapnutý a či má v Proxmoxe (Datacenter, Storage) obsah Backup.", CLOVEK)]
 
     def _over_disk(self, h, zal, stroje) -> list:
         strom = _json(h.spusti(["lsblk", "-J", "-o", "NAME,PATH,TYPE,FSTYPE,LABEL,UUID"], cita=True).text, "blockdevices")
@@ -246,7 +283,7 @@ class Zalohy(Krok):
             else f"Zálohy by boli na tom istom mieste ako stroje ({', '.join(sorted(spolocne))}). "
                  f"Pri jeho poruche by ste prišli o oboje.",
             "Ak má byť záloha na USB disku, skontrolujte, či je pripojený. Inak vyberte iný disk alebo sieťový disk "
-            "a jeho názov zapíšte do instalacia.json.")]
+            "a jeho názov zapíšte do instalacia.json.", CLOVEK)]
 
     def _over_vek(self, h, zal, stroje) -> list:
         zoznam, teraz, z = _zoznam_zaloh(h, zal["ulozisko"]), self.cas(), []
@@ -264,13 +301,16 @@ class Zalohy(Krok):
                 co += f"má zálohu starú {vek / 3600:.0f} h" + ("." if ok else ", má byť najviac 26 h.")
             z.append(Zistenie(ok, co, f"Záloha sa robí sama každý deň o {zal['cas']}. Hneď ju spustíte v Proxmoxe: "
                                       f"Datacenter, Backup, označte úlohu, Run now. Ak chýba opakovane, pozrite tam "
-                                      f"jej posledný výpis a hodiny počítača."))
+                                      f"jej posledný výpis a hodiny počítača.", CLOVEK if vek is None else ""))
         return z
 
     def _over_skusku(self, h, zal, stroje) -> list:
         s = nacitaj_stav(h).get("skuska")
         if not s:
-            return [Zistenie(False, "Obnova zo zálohy ešte nebola vyskúšaná.", RADA_SKUSKA)]
+            je = zalohy_stroja(_zoznam_zaloh(h, zal["ulozisko"]), "mozog", stroje["mozog"])
+            return [Zistenie(False, "Obnova zo zálohy ešte nebola vyskúšaná.",
+                             RADA_SKUSKA if je else f"Najprv musí vzniknúť prvá záloha. Potom: {RADA_SKUSKA}",
+                             "" if je else CLOVEK)]
         if not s["ok"]:
             return [Zistenie(False, f"Posledná skúška obnovy neprešla: {s['preco']}", RADA_SKUSKA)]
         if self.cas() - s["cas"] > MAX_VEK_SKUSKY:
@@ -281,17 +321,16 @@ class Zalohy(Krok):
     # --- vykonanie (opakovateľné) --------------------------------------------
 
     def sprav(self, k) -> None:
-        zal = k.nastavenie.get("zalohy")
+        zal, h = k.nastavenie.get("zalohy"), k.stroje["hostitel"]
         if not zal:
-            k.zapis(f"{VYBER} {RADA_VYBER} Zatiaľ sa nič nenastavilo.")
-            return
-        h = k.stroje["hostitel"]
+            return                                  # čo treba vybrať alebo že je záloha odložená, povie kontrola po kroku
         stroje = nase_stroje(h)
         for z in self._over_ulozisko(h, zal, stroje) + self._over_disk(h, zal, stroje):
             if not z.ok:
                 raise ChybaZalohy(f"{z.co} Nič sa nezmenilo. {z.rada}")
         uloha, zelana = nasa_uloha(h), zelana_uloha(zal, stroje)
         self._prevezmi_ulozisko(h, zal, stroje)
+        self._nasad_jednotku(h)                     # skôr než úloha, aby žiadna záloha nebežala bez nej
         volby = [c for pole, hodnota in zelana.items() for c in (f"--{pole}", hodnota)]
         if uloha is None:
             h.spusti(["pvesh", "create", "/cluster/backup", *volby])
@@ -301,7 +340,41 @@ class Zalohy(Krok):
             h.spusti(["pvesh", "set", f"/cluster/backup/{uloha['id']}", *volby,
                       *(["--delete", ",".join(nadbytocne)] if nadbytocne else [])])
             k.zapis("Úloha dennej zálohy je zosúladená s nastavením.")
+        if nacitaj_stav(h).get("odlozena"):
+            zapis_stav(h, odlozena=None)
+        mozog, cas = k.stroje.get("mozog"), f"{zal['cas']}\n"
+        if mozog is not None and _citaj_alebo(mozog, ZALOHA_OD) != cas:
+            mozog.zapis(ZALOHA_OD, cas, prava=0o644)
         k.zapis(KTO_MA_ZALOHU)
+
+    @staticmethod
+    def _nasad_jednotku(h) -> None:
+        zmena = nahrad_subor(h, JEDNOTKA_V_REPO, JEDNOTKA_CESTA, 0o644)
+        if zmena:
+            h.spusti(["systemctl", "daemon-reload"])
+        if h.spusti(["systemctl", "is-enabled", JEDNOTKA], over=False, cita=True).text.strip() != "enabled":
+            h.spusti(["systemctl", "enable", JEDNOTKA])
+        # Kým nie je spustená, systém jej pred reštartom počítača nedá čakať na zálohu.
+        if zmena or h.spusti(["systemctl", "is-active", JEDNOTKA], over=False, cita=True).text.strip() != "active":
+            h.spusti(["systemctl", "restart", JEDNOTKA], cas=900)
+
+    # --- odloženie ------------------------------------------------------------
+
+    def odloz(self, k) -> int:
+        """Človek zatiaľ nemá kam zálohovať a vie, čo mu hrozí. Vráti 0, alebo 1, keď je miesto vybrané."""
+        if zal := k.nastavenie.get("zalohy"):
+            k.zapis(f"Miesto zálohy je vybrané, úložisko {zal['ulozisko']}. Nie je čo odkladať. {RADA_KROK}")
+            return 1
+        if not odlozena(k):
+            zapis_stav(k.stroje["hostitel"], odlozena=int(self.cas()))
+        k.zapis(f"Záloha je odložená. {BEZ_ZALOHY} {RADA_POKRACUJ}")
+        return 0
+
+    def pokracuj(self, k) -> int:
+        """Zruší odloženie. Ak miesto zálohy ešte nie je vybrané, povie, ako ho vybrať."""
+        zapis_stav(k.stroje["hostitel"], odlozena=None)
+        k.zapis("Odloženie zálohy je zrušené. " + (RADA_KROK if k.nastavenie.get("zalohy") else f"{VYBER} {RADA_VYBER}"))
+        return 0
 
     def _prevezmi_ulozisko(self, h, zal, stroje) -> None:
         """Držanie maže staré zálohy podľa čísla stroja. Zálohy spred nás by zmazalo tiež, preto rozhodne človek."""

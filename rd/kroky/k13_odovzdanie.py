@@ -1,14 +1,13 @@
 """Krok 13-odovzdanie: domácnosť preberá človek.
 
-Krok overí celok, zapne to, čo sa má diať samo (aktualizácie a nočnú kontrolu), a pripraví doklad, v ktorom je po
-slovensky, čo dom vie a ako s ním žiť. Potom človek s agentom vyskúša tri veci a agentovi odoberie prístup.
-Záloha (12) a kanál (11) odovzdanie nezdržia, krok len povie, čo v nich chýba. Cudzie kľúče krok nemaže, len ukáže.
+Ide celkom posledný, aj po krokoch s vyšším číslom. Overí celok, zapne to, čo sa má diať samo (aktualizácie a nočnú kontrolu),
+a pripraví doklad, v ktorom je po slovensky, čo dom vie a ako s ním žiť. Potom človek s agentom vyskúša tri veci. Hotové je
+to, až keď človek agentovi odoberie prístup (rd/pristup.py), záverečnú kontrolu preto robí po agentovi on alebo noc.
+Kanál (11), záloha (12) a kroky s vyšším číslom odovzdanie nezdržia, krok len povie, čo v nich chýba. Výpadok internetu nie
+je porucha domu a krok to tak aj povie.
 """
 from __future__ import annotations
 
-import base64
-import binascii
-import hashlib
 import json
 import os
 import re
@@ -18,9 +17,9 @@ from types import SimpleNamespace
 from rd import aktualizacia as A
 from rd import kroky as K
 from rd import odovzdanie as O
-from rd import vydanie, zaloha
+from rd import pristup, vydanie, zaloha
 from rd.kontext import ChybaNastavenia
-from rd.kroky import Krok, Zistenie
+from rd.kroky import CLOVEK, INTERNET, Krok, Zistenie
 from rd.kroky import k12_zalohy as k12
 from rd.kroky.k02_mozog import REPO
 from rd.kroky.k03_trezor import CLOVEK_TEXT as RADA_KOD
@@ -30,11 +29,12 @@ from rd.kroky.k05_ucty import BRANA
 from rd.kroky.k06_domacnost import PROFIL
 from rd.kroky.k09_moduly import KROKY as KROKY_MODULOV
 from rd.kroky.k09_moduly import PROGRAM as MODULY
+from rd.kroky.k09_moduly import SLOVA, STRANKA
 from rd.kroky.k11_kanal import kluce_redima
+from rd.odovzdanie import DOKLAD_HTML
 from rd.stroj import ChybaPrikazu, Nasucho
 from rd.vydanie import ChybaVydania
 
-DOKLAD_HTML = "/etc/redimo-domov/odovzdanie.html"
 DOKLAD_MD = "/etc/redimo-domov/odovzdanie.md"
 KARTICKA_HTML = "/etc/redimo-domov/karticka.html"      # pre hostí, s menom asistentky z profilu
 DOKLAD_MOZOG = "/etc/kardea/odovzdanie.md"             # odtiaľ ho číta program pre Home Assistant
@@ -43,36 +43,13 @@ POMOC = "/opt/kardea/bin/kardea_ha_pomoc.py"
 PROGRAMY = ("kardea_ha_pomoc.py", "kardea_ha_priprava.py", "kardea_domacnost.py")
 JEDNOTKY_V_REPO = REPO / "instalacia" / "hostitel" / "systemd"
 CASOVACE = {"redimo-domov-aktualizacia": "Časovač aktualizácií", "redimo-domov-kontrola": "Časovač nočnej kontroly"}
+DRUHY = ("service", "timer")
 NEBLOKUJU = ("11-kanal", "12-zalohy")
 NEDOKONCENE = "Nedokončené, odovzdanie to nezdrží: "
+BEZ_INTERNETU = "Dom funguje, len práve nejde internet."
 RADA = "Spustite krok 13-odovzdanie."
 RADA_SKUSKA = "Spustite bin/domov skus-s-clovekom a prejdite navrhnuté veci s človekom."
-AUTORIZOVANE = ("/root/.ssh/authorized_keys", "/root/.ssh/authorized_keys2")
-VLASTNE_KLUCE = ("/root/.ssh/id_rsa.pub", "/root/.ssh/id_ed25519.pub", "/root/.ssh/id_ecdsa.pub")
-KLUC_RE = re.compile(r"(?:^|\s)((?:ssh|ecdsa|sk)-[\w@.-]+)\s+(AAAA[A-Za-z0-9+/]+=*)(?:\s+(.*))?$")
 CHYBY = (ChybaPrikazu, ChybaNastavenia, ChybaVydania, OSError)
-
-
-# --- kľúče na prihlásenie do počítača ----------------------------------------
-
-def rozbor_klucov(text: str) -> dict:
-    """Riadky authorized_keys: kľúč -> popis. Riadok, ktorému nerozumieme, ostáva celý, aby sa nestratil."""
-    kluce = {}
-    for riadok in (r.strip() for r in text.splitlines()):
-        if riadok and not riadok.startswith("#"):
-            m = KLUC_RE.search(riadok)
-            popis = m[3] if m and m[3] else ""
-            kluce[m[2] if m else riadok] = "".join(c for c in popis if c.isprintable())
-    return kluce
-
-
-def odtlacok(kluc: str) -> str:
-    """Rovnaký odtlačok, aký ukazuje ssh-keygen."""
-    try:
-        obsah = base64.b64decode(kluc, validate=True)
-    except (binascii.Error, ValueError):
-        return "nečitateľný riadok"
-    return "SHA256:" + base64.b64encode(hashlib.sha256(obsah).digest()).decode("ascii").rstrip("=")
 
 
 def _text(s, cesta: str) -> str:
@@ -81,13 +58,6 @@ def _text(s, cesta: str) -> str:
         return s.citaj(cesta).decode("utf-8", "replace")
     except FileNotFoundError:
         return ""
-
-
-def cudzie_kluce(h) -> list:
-    """Kľúče, ktorými sa dá prihlásiť, okrem vlastného kľúča tohto počítača (ten si pridáva Proxmox)."""
-    vlastne = {k for cesta in VLASTNE_KLUCE for k in rozbor_klucov(_text(h, cesta))}
-    vsetky = {k: p for cesta in AUTORIZOVANE for k, p in rozbor_klucov(_text(h, cesta)).items()}
-    return [f"„{popis or 'bez mena'}“ ({odtlacok(k)})" for k, popis in vsetky.items() if k not in vlastne]
 
 
 # --- podpísané vydanie --------------------------------------------------------
@@ -119,7 +89,7 @@ def zapni_vydanie(k, cas) -> str:
         v = next((v for v in a._zoznam(n).vydania if v.verzia == verzia), None)
         if v is None:
             return f"Vydanie {verzia} nie je v zozname vydaní, domácnosť beží ďalej z priečinka inštalácie."
-        a._over_miesto(4 * v.velkost + A.REZERVA)
+        a._over_miesto(4 * v.velkost + vydanie.MAX_HLAVNA + A.REZERVA)
         with a._docasny() as p:
             a._rozbal(_RovnakaVerzia(k, v.najstarsia, cas)._stiahni(v, n["adresa"], p))
         # Rovnaký zápis ako zapnutá verzia znamená, že pred ňou žiadna nebola a `domov vrat` sa nemá kam vrátiť.
@@ -130,12 +100,17 @@ def zapni_vydanie(k, cas) -> str:
 
 # --- krok ---------------------------------------------------------------------
 
+def verzia_stromu() -> str:
+    return (REPO / "VERZIA").read_text(encoding="utf-8").strip()
+
+
 class Odovzdanie(Krok):
     id = "13-odovzdanie"
     nazov = "Odovzdanie domácnosti človeku"
     zavisi = ("09-moduly",)
+    posledny = True
     clovek = ("Vyskúšajte s agentom tri veci, ktoré navrhne bin/domov skus-s-clovekom. Prečítajte si doklad o odovzdaní. "
-              "Keď agent skončí, odoberte mu prístup podľa dokladu.")
+              "Keď agent skončí, odoberte mu prístup podľa dokladu a overte si to: bin/domov over 13-odovzdanie.")
 
     def __init__(self, cas=time.time, miestny=time.localtime, kroky=K.nacitaj_kroky):
         self.cas, self.miestny, self.kroky = cas, miestny, kroky
@@ -182,19 +157,30 @@ class Odovzdanie(Krok):
         s = zaloha.nacitaj_stav(h).get("skuska")
         if not s:
             return None
-        c = self.miestny(s["cas"])
-        return {"datum": f"{c.tm_mday}. {c.tm_mon}. {c.tm_year}", "ok": s["ok"]}
+        return {"datum": k12.datum(s["cas"], self.miestny), "ok": s["ok"]}
+
+    def _slova(self, k) -> tuple:
+        """Na čo jednotky počúvajú, si pri kroku 09 zapísal jeho program. Bez neho platí slovo z profilu."""
+        try:
+            slova = json.loads(self._mozog(k).citaj(SLOVA))["slova"].values()
+            return tuple(dict.fromkeys(str(s) for jedna in slova for s in jedna))
+        except (OSError, ChybaPrikazu, ValueError, KeyError, TypeError, AttributeError):
+            return ()
 
     def _fakty(self, k) -> O.Fakty:
         h, z_profilu = k.stroje["hostitel"], self._z_profilu(k)
         a, n = A.Aktualizacia(k), A.nacitaj_nastavenie()
         navody = {m["id"]: REPO / "jadro" / "moduly" / m["id"] / "NAVOD.md" for m in z_profilu["moduly"]}
         kanal = "zapnuty" if z_profilu["profil"]["moduly"].get("kanal") else "vypnuty"
+        # Verzia tohto stromu, nie zapnutá: pri aktualizácii beží krok skôr, než sa nová verzia zapne.
+        verzia = verzia_stromu()
+        kedy = k12.odlozena(k)
         return O.Fakty(
-            **z_profilu, verzia=a.verzia(), ucty=self._ucty(k), zalohy=self._zalohy(k, h), skuska=self._skuska_obnovy(h),
+            **z_profilu, verzia=verzia, ucty=self._ucty(k), zalohy=self._zalohy(k, h), skuska=self._skuska_obnovy(h),
             navody={i: c.read_text(encoding="utf-8") for i, c in navody.items() if c.is_file()},
-            aktualizacie={"nastavene": not a._nenastavene(n), "bezpecnostne": n["bezpecnostne"], "funkcne": n["funkcne"]},
-            kanal=kanal if kluce_redima() else "nepripraveny",
+            aktualizacie={"nastavene": not a._nenastavene(n, verzia), "bezpecnostne": n["bezpecnostne"], "funkcne": n["funkcne"]},
+            kanal=kanal if kluce_redima() else "nepripraveny", slova=self._slova(k),
+            odlozena=k12.datum(kedy, self.miestny) if kedy else "",
             kroky=tuple(m for m, krok in KROKY_MODULOV.items() if krok in self.kroky()))
 
     def _doklady(self, k) -> list:
@@ -210,7 +196,12 @@ class Odovzdanie(Krok):
     # --- kontrola (len číta) ----------------------------------------------------
 
     def over(self, k) -> list[Zistenie]:
-        return self._over_kroky(k) + self.vlastne(k)
+        z = self._over_kroky(k) + self.vlastne(k)
+        return [*z, Zistenie(True, O.ODOVZDANY)] if all(x.ok for x in z) else z
+
+    def zdrzi(self, id_: str) -> bool:
+        """Či chyba v kroku odovzdanie zdrží. Kanál, záloha a kroky s vyšším číslom sa dajú dokončiť aj neskôr."""
+        return id_ not in NEBLOKUJU and id_ <= self.id
 
     def vlastne(self, k) -> list[Zistenie]:
         """Kontrola bez predošlých krokov. Nočná kontrola ich spúšťa sama, dvakrát netreba."""
@@ -224,22 +215,27 @@ class Odovzdanie(Krok):
         return z
 
     def _over_kroky(self, k) -> list:
-        z, vsetko = [], True
-        for id_, krok in sorted(self.kroky().items()):
-            if id_ >= self.id:
+        z, vsetko, internet, kroky = [], True, True, self.kroky()
+        for id_ in K.poradie(kroky):
+            if id_ == self.id:
                 continue
             try:
-                zistenia = K.over_krok(krok, k) or [Zistenie(False, "Kontrola nič nezistila.")]
+                zistenia = k.zistene.get(id_) or K.over_krok(kroky[id_], k) or [Zistenie(False, "Kontrola nič nezistila.")]
             except CHYBY as e:
                 zistenia = [Zistenie(False, str(e))]
-            zle = [x for x in zistenia if not x.ok]
-            if id_ in NEBLOKUJU:
+            z += [x for x in zistenia if x.ok and x.priznaj]
+            internet &= all(x.ok or x.caka != INTERNET for x in zistenia)
+            zle = [x for x in zistenia if not x.ok and x.caka != INTERNET]
+            if not self.zdrzi(id_):
                 z += [Zistenie(True, f"{NEDOKONCENE}{x.co} {x.rada}".strip()) for x in zle]
             elif zle:
-                vsetko = False
-                z.append(Zistenie(False, f"Krok {id_} nie je v poriadku: {zle[0].co}",
-                                  zle[0].rada or f"Spustite bin/domov over {id_}."))
-        return ([Zistenie(True, "Predošlé kroky, ktoré domácnosť používa, sú v poriadku.")] if vsetko else []) + z
+                vsetko, prve = False, min(zle, key=lambda x: x.caka == CLOVEK)        # najprv to, čo opraví agent
+                z.append(Zistenie(False, f"Krok {id_} nie je v poriadku: {prve.co}",
+                                  prve.rada or f"Spustite bin/domov over {id_}.", prve.caka))
+        if not internet:
+            return [Zistenie(False, BEZ_INTERNETU if vsetko else "Nejde ani internet.",
+                             "Skontrolujte router a kábel k počítaču. Keď sa internet vráti, kontrolu zopakujte.", INTERNET), *z]
+        return ([Zistenie(True, "Kroky, ktoré domácnosť používa, sú v poriadku.")] if vsetko else []) + z
 
     def _stav(self, h, otazka: str, casovac: str) -> str:
         return h.spusti(["systemctl", otazka, casovac], over=False, cita=True).text.strip()
@@ -250,7 +246,14 @@ class Odovzdanie(Krok):
             ok = (self._stav(h, "is-active", f"{meno}.timer") == "active"
                   and self._stav(h, "is-enabled", f"{meno}.timer") == "enabled")
             z.append(Zistenie(ok, f"{popis} {'beží' if ok else 'nebeží'}.", RADA))
+            # Jednotka volá program cez python3. Staršia ho spúšťa priamo a po strate práva na spustenie by mlčky stála.
+            if not all(self._sedi(h, f"/etc/systemd/system/{meno}.{druh}", self._jednotka(meno, druh)) for druh in DRUHY):
+                z.append(Zistenie(False, f"{popis} nemá nastavenie z tejto verzie, nemusí sa spustiť.", RADA))
         return z
+
+    @staticmethod
+    def _jednotka(meno: str, druh: str) -> str:
+        return (JEDNOTKY_V_REPO / f"{meno}.{druh}").read_text(encoding="utf-8")
 
     def _over_vydanie(self, k) -> list:
         nenastavene, verzia = A.Aktualizacia(k)._nenastavene(A.nacitaj_nastavenie()), vydanie.aktualna(A.KOREN)
@@ -280,7 +283,7 @@ class Odovzdanie(Krok):
     def _over_kod(self, k) -> list:
         ok = self._mozog(k).spusti(["test", "-f", POTVRDENIE], over=False, cita=True).kod == 0
         return [Zistenie(ok, "Človek potvrdil, že má odložený obnovovací kód trezora." if ok
-                         else "Človek ešte nepotvrdil, že má odložený obnovovací kód trezora.", RADA_KOD)]
+                         else "Človek ešte nepotvrdil, že má odložený obnovovací kód trezora.", RADA_KOD, CLOVEK)]
 
     def _over_skusku(self, k) -> list:
         vysledky = self._vysledky(k.stroje["hostitel"])
@@ -290,19 +293,11 @@ class Odovzdanie(Krok):
         return [Zistenie(ok, "Človek vyskúšal tri veci a fungovali." if ok
                          else f"Skúška s človekom nie je hotová, overené sú {len(ano)} z {O.TREBA_ANO} vecí.",
                          (f"Nefungovalo: {', '.join(nie)}. Nájdite príčinu a skúšku zopakujte. " if nie else "")
-                         + RADA_SKUSKA)]
+                         + RADA_SKUSKA, "" if nie else CLOVEK)]
 
     def _over_pristup(self, k) -> list:
-        """Agent krok ešte len dokončuje, preto cudzí kľúč nie je chyba. Človek o ňom musí vedieť."""
-        try:
-            kluce = cudzie_kluce(k.stroje["hostitel"])
-        except (OSError, ChybaPrikazu):
-            return [Zistenie(True, "Nedá sa overiť, kto sa môže do počítača prihlásiť kľúčom. Pozrite súbor "
-                                   f"{AUTORIZOVANE[0]} podľa dokladu, časť Keď agent skončí.")]
-        if not kluce:
-            return [Zistenie(True, "Správca počítača nemá povolený žiadny cudzí kľúč na prihlásenie.")]
-        return [Zistenie(True, f"Do počítača sa ako správca dá prihlásiť cudzím kľúčom: {', '.join(kluce)}. Keď agent "
-                               f"skončí, odoberte mu ho. Postup je v doklade, časť Keď agent skončí.")]
+        """Kým má k počítaču prístup niekto cudzí, dom odovzdaný nie je. Agent, ktorý ho staval, preto skončí kódom 3."""
+        return pristup.zistenia(k.stroje["hostitel"])
 
     # --- vykonanie (opakovateľné) ------------------------------------------------
 
@@ -336,7 +331,7 @@ class Odovzdanie(Krok):
 
     def _casovace(self, h) -> None:
         zmena = {meno: [nahrad_subor(h, JEDNOTKY_V_REPO / f"{meno}.{druh}", f"/etc/systemd/system/{meno}.{druh}", 0o644)
-                        for druh in ("service", "timer")] for meno in CASOVACE}
+                        for druh in DRUHY] for meno in CASOVACE}
         if any(map(any, zmena.values())):
             h.spusti(["systemctl", "daemon-reload"])
         for meno in CASOVACE:
@@ -350,10 +345,13 @@ class Odovzdanie(Krok):
         s = self._mozog(k)
         for meno in PROGRAMY:
             nahrad_subor(s, REPO / "jadro" / "kardea" / "bin" / meno, f"/opt/kardea/bin/{meno}", 0o755)
-        out = s.spusti([POMOC, "nastav"], cas=300, over=False)
-        if not isinstance(h, Nasucho):
-            for z in rozbor_zisteni(out.text, "Doklad sa do Home Assistanta nepodarilo vložiť.", RADA):
-                k.zapis(f"{z.co} {z.rada}".strip())
+        # Čo stránka Domov hovorí o zálohách, má z dokladu. Krok 09 ju robil skôr, než doklad bol.
+        for program, cas, chyba in ((STRANKA, 900, "Stránka Domov sa neobnovila."),
+                                    (POMOC, 300, "Doklad sa do Home Assistanta nepodarilo vložiť.")):
+            out = s.spusti([program, "nastav"], cas=cas, over=False)
+            for z in [] if isinstance(h, Nasucho) else rozbor_zisteni(out.text, chyba, RADA):
+                if program == POMOC or not z.ok:
+                    k.zapis(f"{z.co} {z.rada}".strip())
 
     # --- skúška s človekom --------------------------------------------------------
 

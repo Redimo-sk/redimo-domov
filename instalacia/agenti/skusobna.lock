@@ -1,0 +1,8 @@
+# Knižnice na skúšku viet v skúšobni (krok 10-agenti, rd/skusobna.py), verzie ako v Home Assistante 2026.12.
+# Všetko ostatné, čo testy jadra potrebujú, je balík Debianu zo skupiny skusobna v instalacia/baliky.json.
+hassil==3.13.1 \
+    --hash=sha256:815fe5555275a49cb4e0413ad7182c419dfa39480fbec2e1c8776f29218869b3
+home-assistant-intents==2026.12.1 \
+    --hash=sha256:77fc34bfa72d8f2071b692018c38af9ed14d09e1966575fe3e6c0a4553f68458
+unicode-rbnf==2.5.2 \
+    --hash=sha256:70611f5c2fb4f2a8b82c510df08e73a6bc79832803e212ac117e01fd49e34314

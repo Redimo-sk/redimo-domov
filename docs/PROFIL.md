@@ -24,17 +24,18 @@ Vzorová (vymyslená) domácnosť je v `domacnost-vzor/`.
 | `jazyk` | len `"sk"` |
 | `asistentka` | `meno`, `budiace_slovo`, `oslovovanie`: `vykanie`/`tykanie` |
 | `osoby` | zoznam: `id` (`^[a-z0-9_]{2,24}$`), `meno`, `oslovenie`, `rola` (`vlastnik`/`dospely`/`dieta`/`host`), `pritomnost` (entity_id alebo `null`); aspoň jeden `vlastnik`; id bez duplicít |
-| `moduly` | meno známeho modulu → `true`/`false`; známe: hlas, svetla, hudba, budik, rano_vecer, kurenie, portal, pamat, kamery, tv, zavlaha, agenti, kanal, odchod (odchod a príchod), dohlad (upozornenia na vodu, mrazničku, batérie, okná), siet (sieť domácností, v návrhu zapnutá) |
+| `moduly` | meno známeho modulu → `true`/`false`; známe: hlas, svetla, hudba, budik, rano_vecer, kurenie, portal, pamat, kamery, tv, zavlaha, agenti, kanal, odchod (odchod a príchod), dohlad (upozornenia na vodu, mrazničku, batérie, okná), siet (sieť domácností), samokontrola (či hlas funguje a čo v dome nejde), nakup (nákupný zoznam), casovac (minútky), spotrebice (práčka, sušička, umývačka, vysávač), vzduch (vlhkosť, ventilátor, čistička); čo z nich zapne návrh, je v časti Čo navrhne program; vlastný modul domácnosti sa volá `doplnok_<meno>`, pozri [MODULY.md](MODULY.md), časť Doplnky |
 | `miesta` | nepovinné; zoznam `{ id, nazov, kde, opis }`: domov a ďalšie miesta, o ktorých sa hovorí, napríklad chata; `opis` je jedna veta alebo `null` |
 | `citlive` | nepovinné; o čo smie hlas a AI požiadať, kto to potvrdí a v akých hraniciach je teplota, pozri nižšie |
+| `suhlasy` | nepovinné; odpovede na otázky, ktoré prišli s novou verziou ([VYDAVANIE.md](VYDAVANIE.md)): vec → `true`, `false`, alebo `null`, kým človek neodpovie. Zapisuje ich `bin/domov suhlas`. Čo nie je `true`, to je vypnuté |
 
 ### Citlivé zariadenia (`citlive`)
 
 Zlý prepis alebo cudzí hlas za dverami nesmie odomknúť dom, otvoriť garáž ani vypnúť alarm. Hlas a AI preto citlivé
 zariadenia nikdy neovládajú priamo. Hodnota `true` znamená len to, že o ne smú **požiadať**.
 
-- **Potvrdí človek:** odomknúť, otvoriť bránu, garáž či vodu, vypnúť alarm, zapnúť bojler, kotol či saunu. Žiadosť príde
-  do telefónu oprávnenej osoby, platí raz a najviac 60 sekúnd. Vypnúť sa to nedá.
+- **Potvrdí človek:** odomknúť, otvoriť bránu, garáž či vodu, poliať záhradu, vypnúť alarm, zapnúť bojler, kotol či saunu.
+  Žiadosť príde do telefónu oprávnenej osoby, platí raz a najviac 60 sekúnd. Vypnúť sa to nedá.
 - **Stačí povedať:** zamknúť, zapnúť alarm, zatvoriť vodu alebo plyn, vypnúť ohrev. Bránu len vtedy, keď je v
   `brany_s_ochranou`.
 - **Nikdy:** otvoriť plyn. Zariadenie, ktoré si pýta kód, treba obslúžiť na ňom, kód sa nikde neukladá.
@@ -45,10 +46,10 @@ zariadenia nikdy neovládajú priamo. Hodnota `true` znamená len to, že o ne s
 | `brany` | garážové a vjazdové brány, dvere na motor a ich tlačidlá | `false` |
 | `alarm` | alarm a siréna | `false` |
 | `kamery` | kamery; žiadosti pre ne zatiaľ nie sú, preto povolenie nič nemení | `false` |
-| `ventily` | uzávery vody a plynu | `false` |
+| `ventily` | uzávery vody a plynu, polievanie záhrady | `false` |
 | `ohrev` | bojlery, kotly, sauny a každé kúrenie, ktoré nestráži poistka teploty | `false` |
 | `brany_s_ochranou` | zoznam entít `cover.…`: motorové brány, ktoré sa pred prekážkou samy zastavia; len tie smie hlas zatvoriť | `[]`, žiadna |
-| `potvrdzuju` | zoznam `id` osôb, ktoré okrem vlastníkov smú žiadosť potvrdiť v telefóne | `[]`, len vlastníci |
+| `potvrdzuju` | zoznam `id` osôb, ktoré okrem správcov (rola `vlastnik`) smú žiadosť potvrdiť v telefóne | `[]`, len správcovia |
 | `zariadenia` | čo ovláda zariadenie, z ktorého mena to nevidno: `{"switch.kanal_1": "ohrev", "switch.kanal_2": "bezne"}`; druh z tejto tabuľky (`zamky` až `ohrev`) alebo `bezne` | `{}`, platí odhad podľa mena |
 | `teplota` | `najmenej` a `najviac`: celé čísla 5 až 30 °C, `najmenej` je nižšie; `mraz`: `true`/`false`, ochrana pred zamrznutím | `7`, `26` a `true` |
 
@@ -66,6 +67,9 @@ Termostat, ktorý zapína kotol, izbové kúrenie nie je, hoci sa dá nastaviť 
 spúšťa práve vysokou teplotou. Uveďte ho v `roly.json` v role `kurenie.kotol`. Poistky teploty vynechajú túto rolu aj
 každé zariadenie s menom kotla, bojlera alebo sauny (kotolňa je miestnosť, tá sa ráta ako izba). Zároveň patrí medzi `ohrev`,
 takže ho hlas ani AI sami nezapnú.
+
+Vypínač v role `zavlaha.okruhy` alebo `zavlaha.hlavny` púšťa vodu, preto patrí medzi `ventily`, aj keď sa volá inak. Okruh
+závlahy hlas samostatne neotvorí ani na potvrdenie, voda by nemala koniec. Púšťa ho len modul závlaha povelom „polej záhradu“.
 
 ### Ochrana pred zamrznutím
 
@@ -107,33 +111,48 @@ zariadenie, ktoré ju spúšťa, napríklad `input_button.prichod`. Zamknúť, z
 Keď do automatizácie nevidí (príkaz, udalosť, šablóna), zoberie hlasu len pomocníka a tlačidlo, nie svetlo. Vymenuje ich
 `bin/domov over 08-hlas`.
 
-Krok `08-hlas` stiahne citlivé zariadenia z ponuky pre hlas, aj tie povolené. Rovnako scény, skupiny a skripty, ktoré ich
+Krok `08-hlas` stiahne citlivé zariadenia z ponuky pre hlas, aj tie povolené. Ku kamere patria aj vypínače a tlačidlá na tom
+istom prístroji, napríklad detekcia, nahrávanie a súkromný režim. Rovnako scény, skupiny a skripty, ktoré ich
 ovládajú alebo na ne ukazujú názvom. Pri skripte číta, čo naozaj robí, aj cez ďalšie skripty a predlohy, a pri
 každom stiahnutom povie dôvod. Skript, ktorý vyberá zariadenie šablónou, spúšťa príkaz mimo Home Assistanta alebo
 sa nedá prečítať, je neistý a hlas ho nedostane. Výnimkou sú skripty zapnutých modulov, ktoré na to modul určil: tie
 overilo vydanie a strážca ich pustí, len kým sa ich obsah v Home Assistante nezmení. To isté platí pre automatizácie, hlas by vedel vypnúť aj tú, ktorá
 stráži vodu. Čo program nevie určite zaradiť, berie ako citlivé a vypíše to.
-Platí to aj neskôr: keď skriptu pribudne brána alebo zariadenie premenujete na „Brána“, do 10 minút ho hlasu zoberieme
+Platí to aj neskôr: keď skriptu pribudne brána alebo zariadenie premenujete na „Brána“, do 5 minút ho hlasu zoberieme
 a povieme to.
 
-Nové zariadenia kontroluje stroj `mozog` aspoň každých 10 minút. Bezpečné z druhov, ktoré Home Assistant ponúka
-predvolene (svetlá, rolety, izbové kúrenie, snímače teploty), ponúkne hlasu sám. O citlivých a neistých raz povie
-upozornením v Home Assistante a nechá ich vypnuté. Čo človek hlasu vypol, znova sám neponúkne. Zoznam má v
-`/var/lib/kardea/ponuka.json`.
+### Nové zariadenie
+
+Zariadenie, ktoré pribudne v Home Assistante, si všimne integrácia `redimo_domov` sama, zvyčajne do minúty a najneskôr do piatich.
+Bezpečné z druhov, ktoré Home Assistant ponúka predvolene (svetlá, zásuvky, rolety, izbové kúrenie, snímače), hlas hneď pozná
+podľa mena. Správcovi príde do telefónu jedna otázka, v ktorej je miestnosti; tá istá čaká v Home Assistante v časti Opravy a dá
+sa na ňu odpovedať aj hlasom. Po odpovedi:
+- zariadenie patrí do miestnosti a hlas ho ovláda aj podľa nej,
+- stroj `mozog` ho do minúty zapíše do rolí v `roly.json` a nasadí moduly, ktoré ho použijú. Doterajší profil odloží. Do roly len
+  pridáva, nič z nej neodoberie.
+
+Citlivé zariadenie dostane len miestnosť. Hlas ho sám neovláda a do modulu ho dá len správca v profile. Čo človek odmietol alebo
+hlasu vypol, to sa znova neponúka. Miestnosť, ktorú profil ešte nemá, hlas pozná hneď, moduly až po `bin/domov navrh-profilu`.
+
+Keby integrácia udalosť zmeškala, pozrie sa na to stroj `mozog` aspoň každých 5 minút. Čo nemá integrácia na starosti (scény,
+zoznamy úloh, entity bez čísla v registri), ponúkne sám. Zoznam má v `/var/lib/kardea/ponuka.json`.
 
 Vypínač alebo tlačidlo, pri ktorom ani meno, ani svetlo na tom istom zariadení, ani profil nehovoria, čo ovláda, hlasu sám
-neponúkne a raz sa naň opýta. Keď ho v `zariadenia` označíte ako `bezne` alebo mu dáte jasné meno, napríklad „Lampa“, do
-10 minút ho ponúkne. Neznámy vypínač, ktorý už v ponuke je, z nej nesťahuje, ale povie o ňom.
+neponúkne a raz sa naň opýta. Keď mu odpoviete, v `zariadenia` ho označíte ako `bezne` alebo mu dáte jasné meno, napríklad
+„Lampa“, ponúkne ho. Neznámy vypínač, ktorý už v ponuke je, z nej nesťahuje, ale povie o ňom.
 
 Rozhovor s Kardeou má mať na ovládanie vybraný len Assist. Iné rozhranie ponuku pre hlas obchádza, `bin/domov over
 08-hlas` to povie ako chybu a rozhodnutie nechá na človeka.
 
 ### Budiace slovo
 
-`asistentka.budiace_slovo` má zodpovedať tomu, na čo hlasové jednotky naozaj počúvajú, napríklad `Okay Nabu`. Toto
-slovo dom uvádza ľuďom v doklade o odovzdaní. Program budiace slovo na jednotke nemení, lebo vlastné „Hej Kardea“
-zatiaľ nemáme. Kontrola (`bin/domov over 09-moduly`) vypíše, čo má každá jednotka zapnuté a čo ponúka, a nesúlad s
-profilom ukáže ako chybu. Veľké písmená, diakritika ani čiarky nerozhodujú.
+Platí slovo, ktoré má hlasová jednotka zapnuté, napríklad `Okay Nabu`. Program ho na nej nemení, lebo vlastné „Hej Kardea“
+zatiaľ nemáme. Iné z jej ponuky zapne človek v Home Assistante na stránke zariadenia. `asistentka.budiace_slovo` je slovo, ktoré
+domácnosť chce: návrh profilu sa naň opýta s prvou jednotkou v dome a navrhne to, ktoré má jednotka zapnuté.
+
+Kontrola (`bin/domov over 09-moduly`) jednou vetou povie, na čo každá jednotka počúva, čo ponúka a kde sa to mení. Iné slovo v
+profile nie je chyba. Krok 09 si slová jednotiek zapamätá a doklad o odovzdaní uvedie tie. Veľké písmená, diakritika ani čiarky
+nerozhodujú.
 
 ## Ostatné súbory
 
@@ -141,16 +160,52 @@ profilom ukáže ako chybu. Veľké písmená, diakritika ani čiarky nerozhoduj
 - `miestnosti.json`: `{ id, nazov, kde, kam, oblast_ha, satelit, reproduktor, hlasenia }`; `satelit`/`reproduktor` sú entity_id alebo `null`; id a `oblast_ha` bez duplicít.
 - `roly.json`: rola `dom.nehlasit` je zoznam vecí, ktoré smú ostať otvorené alebo zapnuté a domácnosť o nich nechce
   počuť. Staršie `dohlad.nestrazit`, `odchod.nehlasit` a `rano_vecer.nevsimat` sa do nej pri čítaní zlúčia samy.
+- `roly.json`: rola `tv.televizory` je zoznam televízorov pre všetky moduly, prvý je hlavný. Každý televízor je v nej raz, aj
+  keď ho Home Assistant pozná z viacerých integrácií. Staršia `tv.televizor` sa na ňu pri čítaní prevedie sama.
+- `roly.json`: `vzduch.ventilator_<miestnosť>` je ventilátor, ktorý odsáva vlhkosť, `vzduch.cisticky` zoznam čističiek vzduchu a
+  nepovinná `vzduch.vlhkost_<miestnosť>` vlhkomery, podľa ktorých sa tam rozhoduje. Bez nej platia všetky v miestnosti.
 - `roly.json`: kľúč v tvare `oblast.meno` (`^[a-z_]+(\.[a-z0-9_]+)+$`) → entity_id alebo neprázdny zoznam entity_id. Entity_id: `^[a-z][a-z0-9_]*\.[a-z0-9_]+$`.
 
 - `moduly/<id>.json`: nepovinné vlastné údaje modulu, napríklad obľúbené stanice modulu `hudba`. Je to jeden JSON
-  objekt, jeho polia opisuje `NAVOD.md` modulu a kontroluje ich modul. Návrh profilu ani jeho prijatie tieto súbory
-  nemení.
+  objekt, jeho polia opisuje `NAVOD.md` modulu a kontroluje ich modul. Návrh z Home Assistanta ich nemení. Upraviť sa dajú v
+  návrhu, ktorý pripraví `bin/domov navrh-profilu --uprav`: prijatím sa priečinok `moduly` nahradí tým z návrhu.
 
 Chýbajúci súbor, neznáme pole, duplicitné id a neplatná hodnota sú chyba –
 nikdy nie tichá predvolená hodnota. Výnimkou sú nepovinné polia: `citlive`
 má predvolené tie najopatrnejšie hodnoty a chýbajúce `miesta` znamenajú prázdny zoznam. Načítané objekty sú nemenné (frozen
 dataclass, tuple, MappingProxyType).
+
+## Čo navrhne program
+Návrh prečíta Home Assistant a zapíše, čo v ňom spoznal. Človek ho pred prijatím smie zmeniť celý.
+
+- **Nový dom sa ozve od prvého dňa.** Moduly `hlas`, `dohlad`, `rano_vecer`, `odchod`, `pamat`, `samokontrola`, `nakup`,
+  `casovac` a `vzduch` sú zapnuté vždy, `svetla`, `kurenie`, `tv`, `budik` a `hudba` vtedy, keď dom má svetlo, termostat,
+  televízor alebo reproduktor, `spotrebice` vtedy, keď sa našiel spotrebič alebo vysávač. Zapnutá je aj `siet`, spustí sa však až
+  po súhlase.
+- **Na vodu a súkromie sa pýta:** `zavlaha` a `kamery` ostanú vypnuté, kým človek nepovie áno. Zariadenia pre ne už v rolách sú.
+  Spoločný kalendár vyberá tiež človek, lebo jeho udalosti zaznejú nahlas.
+- **Roly, ktoré doplní sám:** svetlá, termostaty, vchod a televízory; telefóny ľudí s aplikáciou Home Assistant; predpoveď
+  počasia a dažďový snímač; teplomer v mrazničke a chladničke podľa mena; svetlo na pohyb na chodbe, schodoch a v komore, kde nikto
+  nesedí; svetlo pri vchode na príchod domov; reproduktor na budenie v každej izbe, kde sa spí, a stmievateľné svetlá v nej;
+  práčka, sušička a umývačka podľa mena, zo stavu spotrebiča alebo z odberu zásuvky; vysávač a snímač jeho plného koša;
+  ventilátor v kúpeľni a na WC a čističky vzduchu. Zásuvku alebo vypínač len vtedy, keď ich meno hovorí, čo je na nich.
+- **Dom, ktorý už beží, sa nezmení.** Čo človek vypol, ostane vypnuté. Nové možnosti a moduly, pre ktoré sa našlo prvé zariadenie,
+  sú v návrhu ako jedna otázka a platia, až keď ho človek prijme.
+
+## Zmena platného profilu
+Platný profil sa neupravuje naživo, každá zmena ide cez návrh v `/etc/kardea/domacnost-navrh` na stroji `mozog`:
+- `bin/domov navrh-profilu` po pridaní izby alebo zariadenia. Keď v Home Assistante nič nepribudlo, návrh nenechá.
+- `bin/domov navrh-profilu --uprav`, keď chce človek zmeniť čokoľvek iné. Návrh je kópia platného profilu.
+
+`bin/domov over 06-domacnost` pri každej otvorenej otázke povie súbor a pole, kam odpoveď patrí. Návrh prijme
+`bin/domov prijmi-profil`: overí ho, doterajší profil odloží do `/etc/kardea/domacnost-zalohy` a nový zapíše. Adresy strojov `ha`
+a `mozog` porovnáva kontrola so skutočnými, po zmene ich krok 06 dá do návrhu sám.
+
+## Osoby a členovia
+Profil hovorí, ako sa kto volá, ako ho osloviť a podľa čoho dom zistí, či je doma. Podľa `rola` sa osoby zapíšu do domácnosti pri jej založení
+(`domov-clenovia zaloz`, bez hostí, tí musia mať koniec). Odvtedy o právach rozhodujú podpísané listiny a mení ich správca vo formulároch
+integrácie Redimo Domov, nie profil ([CLENOVIA.md](CLENOVIA.md)). Účet v Home Assistante si dom nájde podľa `pritomnost`, inak podľa mena osoby.
+`citlive.potvrdzuju` platí ďalej, ale len pre toho, komu to dovoľuje aj členstvo.
 
 ## Použitie v kóde
 
@@ -168,6 +223,7 @@ d.modul("hlas")                    # True; neznámy modul = ChybaProfilu
 d.udaje("hudba")                   # údaje z moduly/hudba.json, len na čítanie; {} keď súbor nie je
 d.miesto("domov").kde              # "doma"; None, keď miesto nie je
 d.citlive_povolene("zamky")        # False; smie hlas požiadať? neznámy druh = ChybaProfilu
+d.suhlas("pocasie")                # False; nový tok údajov alebo citlivá funkcia bez odpovede áno
 d.brany_s_ochranou                 # tuple entít cover.…
 d.zariadenia                       # entita → druh alebo "bezne", len na čítanie
 d.potvrdzovatelia()                # vlastníci a osoby z citlive.potvrdzuju

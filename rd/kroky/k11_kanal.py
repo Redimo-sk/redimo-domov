@@ -11,7 +11,7 @@ import json
 import sys
 from datetime import datetime, timezone
 
-from rd.kroky import Krok, Zistenie
+from rd.kroky import CLOVEK, Krok, Zistenie, pozri_zaznam
 from rd.kroky.k02_mozog import REPO, schema_verzie
 from rd.kroky.k03_trezor import SPUSTAC, nahrad_subor, rozbor_zoznam
 from rd.kroky.k06_domacnost import PROFIL
@@ -25,8 +25,7 @@ KLUCE_REDIMA = "/etc/kardea/kanal_kluce_redima.json"
 NASTAVENIE = "/etc/kardea/kanal.json"
 REGISTRACIA = "/etc/kardea/kanal_registracia.json"     # len verejné časti kľúčov
 STOP = "/etc/kardea/kanal_STOP"
-SCHEMA_KANALA = REPO / "schema" / "002_kanal.sql"
-SCHEMA_VERZIA = 2
+SCHEMY = {2: REPO / "schema" / "002_kanal.sql", 5: REPO / "schema" / "005_balik.sql"}
 JEDNOTKA = "kardea-kanal.service"
 JEDNOTKA_V_REPO = REPO / "instalacia" / "mozog" / "systemd" / JEDNOTKA
 JEDNOTKA_NA_STROJI = f"/etc/systemd/system/{JEDNOTKA}"
@@ -34,6 +33,7 @@ TREZOR_MENA = ("KARDEA_KANAL_PODPIS", "KARDEA_KANAL_PRIHLASENIE")
 MAX_VEK_SPOJENIA = 15 * 60
 OTAZKA_SPOJENIA = "SELECT cas FROM kanal_pokusy WHERE druh='spojenie'"
 OTAZKA_DOVODU = "SELECT text FROM kanal_upozornenia WHERE kluc='dovod'"   # zapisuje program kanála
+SAMO = "vydanie.vysledok"                              # len pevné polia; čo ďalšie smie ísť samo, stráži program kanála
 # meno v registrácii -> (algoritmus kľúča, polia, ktoré smú von)
 VEREJNE = {
     "auth_jwk": ("ES256", ("kty", "crv", "x", "y", "kid", "use", "alg")),
@@ -137,9 +137,9 @@ class Kanal(Krok):
     def _sluzba(self, s, otazka: str) -> str:
         return s.spusti(["systemctl", otazka, JEDNOTKA], over=False, cita=True).text.strip()
 
-    def _schema_je(self, s) -> bool:
+    def _chybajuce_schemy(self, s) -> list:
         out = s.spusti(["mariadb", "kardea", "-N", "-B", "-e", "SELECT verzia FROM rd_schema"], over=False, cita=True)
-        return SCHEMA_VERZIA in schema_verzie(out.text)
+        return [subor for verzia, subor in SCHEMY.items() if verzia not in schema_verzie(out.text)]
 
     def _registracia(self, s) -> dict | None:
         data = _json_zo_stroja(s, REGISTRACIA)
@@ -156,7 +156,7 @@ class Kanal(Krok):
         trezor = rozbor_zoznam(s.spusti([SPUSTAC, "zoznam"], over=False, cita=True).text)
         return (all(trezor.get(m) for m in TREZOR_MENA)
                 and self._registracia(s) is not None
-                and self._schema_je(s)
+                and not self._chybajuce_schemy(s)
                 and s.spusti(["test", "-f", JEDNOTKA_NA_STROJI], over=False, cita=True).kod == 0
                 and _json_zo_stroja(s, KLUCE_REDIMA) == kluce)
 
@@ -184,13 +184,13 @@ class Kanal(Krok):
         if not self._pripraveny(s, kluce):
             return [Zistenie(False, "Kanál na stroji mozog ešte nie je pripravený.", RADA)]
         if not je_kod_domacnosti(self._nastavenie(s).get("domacnost")):
-            return [Zistenie(False, "Kanál čaká na registráciu domácnosti.", REGISTRUJ)]
+            return [Zistenie(False, "Kanál čaká na registráciu domácnosti.", REGISTRUJ, CLOVEK)]
         if s.spusti(["test", "-e", STOP], over=False, cita=True).kod == 0:
             return [Zistenie(False, "Kanál je zastavený vypínačom, nič neodchádza ani neprichádza.",
-                             f"Ak ho chcete znova pustiť, zmažte na stroji mozog súbor {STOP}.")]
+                             f"Ak ho chcete znova pustiť, zmažte na stroji mozog súbor {STOP}.", CLOVEK)]
         if self._sluzba(s, "is-active") != "active":
             return [Zistenie(False, f"Služba {JEDNOTKA} nebeží.",
-                             f"{RADA} Ak nepomôže, pozrite journalctl -u {JEDNOTKA}.")]
+                             f"{RADA} Ak nepomôže, {pozri_zaznam('mozog', JEDNOTKA)}.")]
         return [self._dovod(s) or self._spojenie(s)]
 
     def _dovod(self, s) -> Zistenie | None:
@@ -198,7 +198,7 @@ class Kanal(Krok):
         out = s.spusti(["mariadb", "kardea", "-N", "-B", "-e", OTAZKA_DOVODU], over=False, cita=True)
         slova = out.text.split() if out.kod == 0 else []
         dovod = _protokol().DOVODY.get(slova[0]) if slova else None
-        return Zistenie(False, *dovod) if dovod else None
+        return Zistenie(False, *dovod, CLOVEK) if dovod else None
 
     def _spojenie(self, s) -> Zistenie:
         out = s.spusti(["mariadb", "kardea", "-N", "-B", "-e", OTAZKA_SPOJENIA], over=False, cita=True)
@@ -209,7 +209,8 @@ class Kanal(Krok):
             return Zistenie(True, "Kanál je pripojený, domácnosť sa za posledných 15 minút spojila s Redimom.")
         return Zistenie(
             False, "Kanál čaká na zapnutie v portáli Redimo: domácnosť sa za posledných 15 minút s Redimom nespojila.",
-            f"Zapnite kanál v portáli Redimo. Ak je zapnutý, skontrolujte internet a journalctl -u {JEDNOTKA}.")
+            f"Zapnite kanál v portáli Redimo. Ak je zapnutý, skontrolujte internet a {pozri_zaznam('mozog', JEDNOTKA)}.",
+            CLOVEK if kedy is None else "")
 
     # --- vykonanie (opakovateľné) --------------------------------------------
 
@@ -221,8 +222,8 @@ class Kanal(Krok):
             return
         kluce = kluce_redima()                 # chybné vydanie sa ukáže skôr, než sa niečo zmení
         zmena = self._programy(s, kluce)
-        if not self._schema_je(s):
-            s.spusti(["mariadb", "kardea"], vstup=SCHEMA_KANALA.read_text(encoding="utf-8"), cas=300)
+        for schema in self._chybajuce_schemy(s):
+            s.spusti(["mariadb", "kardea"], vstup=schema.read_text(encoding="utf-8"), cas=300)
         self._kluce_domacnosti(s)
         if nahrad_subor(s, JEDNOTKA_V_REPO, JEDNOTKA_NA_STROJI, 0o644):
             s.spusti(["systemctl", "daemon-reload"])
@@ -325,6 +326,24 @@ class Kanal(Krok):
             return 1
         self._spusti(s, nove != stare)
         k.zapis("Kód domácnosti je uložený a služba kanála beží. Teraz kanál zapnite v portáli Redimo.")
+        return 0
+
+    def samo(self, k, zapnut: bool) -> int:
+        """Smie výsledok aktualizácie odísť bez pozretia? Majiteľ to povie raz pre všetky ďalšie a kedykoľvek to zruší."""
+        s = self._mozog_so_zapnutym(k)
+        if s is None:
+            return 1
+        stare = self._nastavenie(s)
+        if not je_kod_domacnosti(stare.get("domacnost")):
+            k.zapis("Kanál ešte nemá kód domácnosti. " + REGISTRUJ)
+            return 1
+        ine = [a for a in stare.get("auto_schvalenie", []) if a != SAMO]
+        nove = {**stare, "auto_schvalenie": [*ine, SAMO] if zapnut else ine}
+        if nove != stare:
+            s.zapis(NASTAVENIE, json.dumps(nove, indent=2) + "\n", prava=0o600)
+        k.zapis("Po každej aktualizácii odíde podpore sama správa: verzia, či sa podarila, kde zlyhala a koľko trvala. Zrušíte "
+                "to príkazom bin/domov kanal samo vypnut." if zapnut else
+                "Výsledok aktualizácie sám neodíde. Každý počká na vaše schválenie (bin/domov kanal navrhy).")
         return 0
 
     def program(self, k, co: str, id_: str | None = None) -> tuple:

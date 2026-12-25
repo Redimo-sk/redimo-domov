@@ -11,7 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from rd import balik, navrhy
 from rd import kroky as K
+from rd.kroky import k06_domacnost as k06
 from rd.kroky import k09_moduly as k09
 from rd.stroj import ChybaPrikazu, Stroj, Vystup
 
@@ -19,6 +21,8 @@ REPO = Path(__file__).resolve().parents[1]
 DOBRE = json.dumps([{"id": "modul-hlas", "ok": True, "co": "Modul Hlásenia má všetko.", "rada": ""}])
 ZLE = json.dumps([{"id": "modul-hlas", "ok": False, "co": "Niečo chýba.", "rada": "Doplňte to."}])
 JEDNOTKY = json.dumps([{"id": "satelity", "ok": True, "co": "Jednotky sú v poriadku.", "rada": ""}])
+STRANKA = json.dumps([{"id": "stranka", "ok": True, "co": "Stránka Domov je pripravená.", "rada": ""}])
+ZOZNAM = json.dumps([{"id": "nakup", "ok": True, "co": "Zoznam nákupu je v Home Assistante.", "rada": ""}])
 ZLA_JEDNOTKA = json.dumps([{"id": "satelit", "ok": False, "co": "Jednotka je nedostupná.", "rada": "Zapojte ju."}])
 
 
@@ -27,7 +31,7 @@ class Mozog(Stroj):
 
     def __init__(self, koren: Path):
         self.meno, self.koren, self.vystup, self.volania, self.cas = "mozog", koren, DOBRE, [], "20260114-180000\n"
-        self.satelity = JEDNOTKY
+        self.satelity, self.stranka, self.zoznam = JEDNOTKY, STRANKA, ZOZNAM
 
     def _c(self, cesta) -> Path:
         return self.koren / str(cesta).lstrip("/")
@@ -37,8 +41,12 @@ class Mozog(Stroj):
         self.volania.append(p)
         if p[0] == k09.PROGRAM:
             return Vystup(0, self.vystup, "")
+        if p[0] == k09.STRANKA:
+            return Vystup(0, self.stranka, "")
         if p[0] == k09.SATELITY:
             return Vystup(0, self.satelity, "")
+        if p[0] == k09.ZOZNAMY:
+            return Vystup(0, self.zoznam, "")
         if p[0] == "date":
             return Vystup(0, self.cas, "")
         if p[0] == "python3":
@@ -85,9 +93,11 @@ def k(tmp_path, monkeypatch):
     zapis = vydanie / "jadro/kardea/bin/kardea_ha_subory.py"
     if not zapis.exists():
         zapis.write_text("# zápis súborov do Home Assistanta\n", encoding="utf-8")
+    for meno in ("VERZIA", "NOTICE"):
+        shutil.copy(REPO / meno, vydanie / meno)
     monkeypatch.setattr(k09, "REPO", vydanie)
     stroj = Mozog(tmp_path / "stroj")
-    shutil.copytree(REPO / "domacnost-vzor", stroj._c(k09.PROFIL))
+    shutil.copytree(REPO / "domacnost-vzor", stroj._c(k06.PROFIL))
     hlasenia = []
     kontext = K.Kontext({"mozog": stroj}, {}, None, hlasenia.append)
     kontext.hlasenia = hlasenia
@@ -95,7 +105,7 @@ def k(tmp_path, monkeypatch):
 
 
 def moduly(k):
-    return json.loads(k.stroje["mozog"].citaj(f"{k09.PROFIL}/domacnost.json"))["moduly"]
+    return json.loads(k.stroje["mozog"].citaj(f"{k06.PROFIL}/domacnost.json"))["moduly"]
 
 
 # --- krok --------------------------------------------------------------------------------------
@@ -114,15 +124,65 @@ def test_prenesie_programy_moduly_a_makra_a_druhy_raz_nic_nepise(k):
     for cesta in ("bin/kardea_moduly.py", "bin/kardea_ha_subory.py", "moduly/hlas/modul.json", "moduly/svetla/balicek.yaml.tpl",
                   "homeassistant/sablony/redimo_domov.jinja", "homeassistant/balicky/redimo_domov_poistky.yaml.tpl"):
         assert s._c(f"{k09.KARDEA}/{cesta}").is_file(), cesta
-    assert s._c(f"{k09.KARDEA}/bin/triedenie.py").is_file()                # poistky ho potrebujú vedľa seba
     assert not [c for c in k09.subory_vydania() if c.endswith(".pyc")]
-    assert s.volania[-2:] == [[k09.PROGRAM, "nastav"], [k09.SATELITY, "nastav"]]    # jednotky po moduloch
+    assert s.volania[-3:] == [[k09.PROGRAM, "nastav"], [k09.STRANKA, "nastav"], [k09.SATELITY, "nastav"]]    # po moduloch
+    for cesta in ("bin/kardea_ha_stranka.py", "bin/kardea_ha_pomoc.py", "VERZIA", "NOTICE"):
+        assert s._c(f"{k09.KARDEA}/{cesta}").is_file(), cesta
     assert [v for v in s.volania if v[0] == k09.SATELITY] == [[k09.SATELITY, "nastav"]]
     assert ["zapis", k09.PROGRAM, "0o755", "root:root"] in s.volania
     assert ["zapis", k09.SATELITY, "0o755", "root:root"] in s.volania
     s.volania.clear()
     k09.KROK.sprav(k)
     assert not [v for v in s.volania if v[0] in ("zapis", "rm")]
+
+
+NACITAJ = """import importlib, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+for p in sorted(Path(sys.argv[1]).glob("kardea_*.py")):
+    try:
+        importlib.import_module(p.stem)
+    except ImportError as e:
+        print(p.name, e)
+"""
+
+
+def nenacitane(kam) -> str:
+    """Programy v priečinku `kam`, ktorým tam niečo chýba. Repozitár nevidia."""
+    r = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", NACITAJ, str(kam)], capture_output=True, text=True,
+                       encoding="utf-8", cwd=kam, timeout=100)
+    return r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("sada", ("moduly", "balik", "navrhy"))
+def test_programom_staci_co_na_stroj_preniesol_krok(k, tmp_path, sada):
+    """V repozitári má program všetko poruke. Súbor, ktorý krok zabudol preniesť, by chýbal až v dome, tak ako raz sviatky."""
+    if sada == "moduly":
+        k09.KROK.sprav(k)
+        kam = k.stroje["mozog"]._c(f"{k09.KARDEA}/bin")
+    else:
+        kam = tmp_path / "program"
+        for meno, zdroj in {"balik": balik, "navrhy": navrhy}[sada].subory_programu().items():
+            (kam / meno).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(zdroj, kam / meno)
+    assert len(list(kam.glob("kardea_*.py"))) > 10 and nenacitane(kam) == ""
+
+
+def test_nakupny_zoznam_zalozi_skor_nez_vety_a_len_ked_je_modul_zapnuty(k):
+    s = k.stroje["mozog"]
+    def beh():
+        s.volania.clear()
+        k09.KROK.sprav(k)
+        return [v for v in s.volania if v[0] in (k09.ZOZNAMY, k09.PROGRAM)]
+    assert moduly(k)["nakup"] and beh() == [[k09.ZOZNAMY, "nastav", "nakup"], [k09.PROGRAM, "nastav"]]
+    assert s._c(k09.ZOZNAMY).is_file()
+    assert "Zoznam nákupu je v Home Assistante." in [z.co for z in k09.KROK.over(k)]
+    s.zoznam = ZOZNAM.replace("true", "false")
+    with pytest.raises(ChybaPrikazu, match="Zoznam nákupu"):                       # moduly sa aj tak nasadia
+        k09.KROK.sprav(k)
+    assert s.volania[-1] == [k09.SATELITY, "nastav"]
+    k09.KROK.prepni(k, "nakup", False)
+    assert beh() == [[k09.PROGRAM, "nastav"]] and all(z.ok for z in k09.KROK.over(k))
 
 
 def test_zmaze_len_subor_ktory_z_modulu_vypadol(k):
@@ -136,12 +196,14 @@ def test_zmaze_len_subor_ktory_z_modulu_vypadol(k):
 
 def test_neuspech_programu_je_chyba_aj_v_kontrole(k):
     s = k.stroje["mozog"]
+    k09.KROK.prepni(k, "nakup", False)
     assert [z.ok for z in K.over_krok(k09.KROK, k)] == [True, True]
     assert s.volania[-2:] == [[k09.PROGRAM, "over"], [k09.SATELITY, "over"]]
     s.satelity = ZLA_JEDNOTKA
     assert [z.ok for z in K.over_krok(k09.KROK, k)] == [True, False]
-    with pytest.raises(ChybaPrikazu, match="Jednotka je nedostupná. Zapojte ju."):
+    with pytest.raises(ChybaPrikazu, match="Jednotka je nedostupná. Zapojte ju.") as chyba:
         k09.KROK.sprav(k)
+    assert [z.co for z in chyba.value.zistenia] == ["Jednotka je nedostupná."]         # návrh agenta z nich vyberie len nové
     s.satelity, s.vystup = JEDNOTKY, ZLE
     assert [z.ok for z in K.over_krok(k09.KROK, k)] == [False, True]
     with pytest.raises(ChybaPrikazu, match="Niečo chýba. Doplňte to."):
@@ -158,22 +220,47 @@ def test_neuspech_programu_je_chyba_aj_v_kontrole(k):
 
 def test_zapne_modul_a_doterajsi_profil_odlozi(k):
     s = k.stroje["mozog"]
-    pred = s.citaj(f"{k09.PROFIL}/domacnost.json")
+    pred = s.citaj(f"{k06.PROFIL}/domacnost.json")
     assert k09.KROK.prepni(k, "tv", True) == 0
     assert moduly(k)["tv"] is True and moduly(k)["hlas"] is True
-    assert s.citaj(f"{k09.ZALOHY}/20260114-180000/domacnost.json") == pred
-    assert ["zapis", f"{k09.PROFIL}/domacnost.json", "0o640", "root:kardea"] in s.volania
-    assert not s._c(k09.SKUSKA).exists()
+    assert s.citaj(f"{k06.ZALOHY}/20260114-180000/domacnost.json") == pred
+    assert ["zapis", f"{k06.PROFIL}/domacnost.json", "0o640", "root:kardea"] in s.volania
+    assert not s._c(k06.SKUSKA).exists()
     assert "Modul tv je v profile zapnutý." in k.hlasenia[-1] and "sprav 09-moduly" in k.hlasenia[-1]
     s.volania.clear()
     assert k09.KROK.prepni(k, "tv", True) == 0
     assert not [v for v in s.volania if v[0] in ("zapis", "cp")]
 
 
+def test_modul_ktory_caka_na_odpoved_zapne_len_clovek(k):
+    s, cesta = k.stroje["mozog"], f"{k06.PROFIL}/domacnost.json"
+
+    def suhlasy():
+        return json.loads(s.citaj(cesta)).get("suhlasy")
+    s.zapis(cesta, json.dumps({**json.loads(s.citaj(cesta)), "suhlasy": {"tv": None}}))
+    k09.KROK.sprav(k)
+    assert suhlasy() == {"tv": None} and moduly(k)["tv"] is False                  # nasadenie na odpoveď nemá vplyv
+    for zapnut in (False, True, False):
+        assert k09.KROK.prepni(k, "tv", zapnut) == 0 and suhlasy() == {"tv": zapnut} and moduly(k)["tv"] is zapnut
+    assert k09.KROK.prepni(k, "kamery", True) == 0 and suhlasy() == {"tv": False}
+
+
 def test_modul_mimo_home_assistanta_ukaze_svoj_krok(k):
     assert k09.KROK.prepni(k, "kanal", True) == 0
     assert "sprav 11-kanal" in k.hlasenia[-1] and "09-moduly" not in k.hlasenia[-1]
     assert k09.KROK.prepni(k, "kanal", False) == 0 and k.hlasenia[-1] == "Modul kanal je v profile vypnutý."
+
+
+def test_agenti_maju_vety_aj_vlastne_pracovisko(k):
+    assert k09.KROK.prepni(k, "agenti", False) == 0 and k.hlasenia[-1].endswith("zmiznú po príkaze bin/domov sprav 09-moduly.")
+    assert k09.KROK.prepni(k, "agenti", True) == 0
+    assert k.hlasenia[-1].endswith("príkazmi bin/domov sprav 09-moduly a potom bin/domov sprav 10-agenti.")
+
+
+def test_pamat_ma_okrem_viet_aj_sluzbu(k):
+    for zapnut in (False, True):
+        assert k09.KROK.prepni(k, "pamat", zapnut) == 0
+        assert k.hlasenia[-1].endswith("príkazmi bin/domov sprav 07-pamat a potom bin/domov sprav 09-moduly.")
 
 
 def test_povie_co_s_modulom_suvisi(k):
@@ -187,12 +274,12 @@ def test_povie_co_s_modulom_suvisi(k):
 
 def test_neznamy_modul_a_neplatny_profil_nic_nezmenia(k):
     s = k.stroje["mozog"]
-    pred = s.citaj(f"{k09.PROFIL}/domacnost.json")
+    pred = s.citaj(f"{k06.PROFIL}/domacnost.json")
     assert k09.KROK.prepni(k, "neviem", True) == 2 and "neznámy modul 'neviem'" in k.hlasenia[-1]
-    s.zapis(f"{k09.PROFIL}/roly.json", "{")
+    s.zapis(f"{k06.PROFIL}/roly.json", "{")
     assert k09.KROK.prepni(k, "tv", True) == 1 and "roly.json" in k.hlasenia[-1]
-    assert s.citaj(f"{k09.PROFIL}/domacnost.json") == pred
-    assert not s._c(k09.SKUSKA).exists() and not s._c(k09.ZALOHY).exists()
+    assert s.citaj(f"{k06.PROFIL}/domacnost.json") == pred
+    assert not s._c(k06.SKUSKA).exists() and not s._c(k06.ZALOHY).exists()
 
 
 def test_bez_zalohy_sa_profil_nezmeni(k):
@@ -204,10 +291,10 @@ def test_bez_zalohy_sa_profil_nezmeni(k):
 
 def test_cakajuci_navrh_a_chybajuci_profil(k):
     s = k.stroje["mozog"]
-    s.zapis(f"{k09.NAVRH}/domacnost.json", "{}")
+    s.zapis(f"{k06.NAVRH}/domacnost.json", "{}")
     assert k09.KROK.prepni(k, "tv", True) == 1 and "prijmi-profil" in k.hlasenia[-1] and moduly(k)["tv"] is False
-    s._c(f"{k09.NAVRH}/domacnost.json").unlink()
-    s._c(f"{k09.PROFIL}/domacnost.json").unlink()
+    s._c(f"{k06.NAVRH}/domacnost.json").unlink()
+    s._c(f"{k06.PROFIL}/domacnost.json").unlink()
     assert k09.KROK.prepni(k, "tv", True) == 1 and "06-domacnost" in k.hlasenia[-1]
 
 

@@ -1,57 +1,82 @@
 # Redimo Domov
 
-Domácnosť, ktorá rozumie slovenčine. Spája Home Assistant, hlasovú asistentku Kardeu a agentov AI, ktorí ju pomáhajú postaviť
-a udržiavať. Má bežať u vás doma na jednom bežnom počítači.
+Domácnosť, ktorá rozumie slovenčine. Nie je to jeden server, ale viac oddelených serverov, ktoré spolupracujú. Inštalujú sa na jeden bežný
+počítač u vás doma:
+
+| Časť | Čo má robiť |
+|---|---|
+| **Server Home Assistant** | pozná a ovláda vaše zariadenia |
+| **Server mozog** | hlasová asistentka Kardea, pamäť, databáza, trezor na heslá, práva členov a napojenie na AI, ktorú si vyberiete |
+| **Server agentov** | oddelené miesto pre agentov AI, ktorí domácnosť vylepšujú |
+| **Moduly** | svetlá, budík, kúrenie, odchod z domu, dohľad nad vodou a oknami a ďalšie; zapnete si, čo chcete |
+| **Pripojené služby** | ďalšie servery a služby vo vašej sieti, dom ich vidí a stráži, či bežia; aplikáciu BOOBOO TV pre televízor ešte pripravujeme |
+
+Voliteľne pribudnú podpora, aplikácia a sieť domácností. Ako časti spolupracujú, opisuje
+[docs/ARCHITEKTURA.md](docs/ARCHITEKTURA.md).
 
 **Rozhodujete vy.** Zmeny, ktoré agenti pripravia, sa majú nasadiť až po vašom schválení. Samotný hlasový povel neotvorí dvere ani bránu
 a nevypne alarm, takú žiadosť musí potvrdiť človek.
 
-> **Vývojová verzia. Zatiaľ si ju, prosíme, len pozrite, neinštalujte ju.**
-> Jednotlivé časti skúšame zvlášť, celú inštaláciu na čistom počítači sme ešte nevyskúšali. Návod sa začína vymazaním celého disku,
-> preto ho nikdy neskúšajte na počítači, na ktorom máte svoje údaje. Keď bude verzia pripravená na používanie, napíšeme to sem.
+> **Vývojová verzia, zatiaľ sme ju neotestovali plnohodnotne.**
+> Celá inštalácia prešla od prázdneho disku po hotový dom na virtuálnom počítači na našom serveri. Kroky človeka robil program a
+> zariadenia boli vymyslené, v skutočnej domácnosti sme ju ešte neskúšali. Ak ju chcete vyskúšať, použite samostatný počítač, na ktorom
+> nič nepotrebujete: **inštalácia vymaže celý jeho disk.** Zatiaľ sa na ňu nespoliehajte pri ničom dôležitom, napríklad pri zámkoch,
+> kúrení alebo poplachoch.
 
 ## Čo má vedieť
 - **Rozumieť po slovensky.** Jednoduché povely aj bez internetu, hlasom vtedy menej presne. Na voľný rozhovor treba vlastný účet
   AI, zvyčajne platený.
-- **Postarať sa o každodenné veci.** Svetlá, budík, kúrenie, ráno a večer, odchod z domu, upozornenia na vodu, mrazničku či
-  otvorené okno.
+- **Postarať sa o každodenné veci.** Svetlá, budík, kúrenie, ráno a večer, odchod z domu, pripomienky, nákupný zoznam, minútky,
+  upozornenia na vodu, mrazničku, dobehnutú práčku či otvorené okno.
+- **Povedať, čo sa deje.** Čo je v dome v neporiadku, čo dnes urobil sám a prečo, a koľko približne stojí AI.
 - **Fungovať samostatne.** Na bežnú prevádzku nepotrebuje naše servery ani iné domácnosti.
 - **Aktualizovať sa sama.** Aktualizácie si môžete odložiť alebo vypnúť.
-- **Zlepšovať sa s ostatnými.** Domácnosti si budú môcť vymieňať vylepšenia, nie údaje o ľuďoch.
+- **Vydať vám vaše údaje.** Jedným príkazom si do zašifrovaného súboru vyberiete, čo dom o domácnosti vie. Čo v ňom nie je,
+  napríklad záznamy z kamier a história zariadení, vysvetľuje [docs/UDAJE.md](docs/UDAJE.md).
+- **Zlepšovať sa s ostatnými.** Domácnosti si budú môcť vymieňať skúsenosti a vylepšenia. Každý text najprv schváli človek.
 
-## Čo je hotové
+## V akom stave sú časti
 | Časť | Stav |
 |---|---|
-| Inštalátor po krokoch, trezor na heslá, profil domácnosti | napísané, väčšina krokov vyskúšaná jednotlivo |
-| Slovenské povely, hlásenia, svetlá, budík, kúrenie, ráno a večer, odchod, dohľad | vyskúšané v skúšobnom Home Assistante |
-| Potvrdzovanie dverí, brány a alarmu | vyskúšané v skúšobnom Home Assistante, na skutočnom telefóne ešte nie |
-| Zálohy a samočinné aktualizácie | napísané, čakajú na skúšku na čistom počítači |
-| Podpora cez Redimo ID a sieť domácností | napísané, ešte nebežia |
-| Pamäť asistentky, agenti domácnosti, televízor, hudba, závlaha, kamery | dokončujeme, v tomto repozitári ešte nie sú |
-| Portál a aplikácia do telefónu | pripravujeme |
+| Inštalátor po krokoch, trezor na heslá, profil domácnosti | celá inštalácia prešla na virtuálnom počítači s Proxmoxom asi za hodinu, v skutočnej domácnosti ešte nie |
+| Záloha, obnova a návrat domu po výpadku prúdu | vyskúšané na tom istom virtuálnom počítači, aj keď prúd vypadol uprostred zálohy |
+| Slovenské povely, hlásenia, svetlá, budík, kúrenie, ráno a večer, odchod, dohľad, pamäť asistentky, súhrn dňa, nákupný zoznam, minútky, vzduch, televízor, hudba, závlaha, kamery | vyskúšané v Home Assistante s vymyslenými zariadeniami, so skutočnými ešte nie |
+| Spotrebiče, opakované pripomienky, „čo je v neporiadku“ a náklady na AI | napísané, v Home Assistante sa ešte skúšajú |
+| Potvrdzovanie dverí, brány a alarmu | vyskúšané v Home Assistante s vymyslenými zariadeniami, na skutočnom telefóne ešte nie |
+| Agent AI, ktorý v domácnosti ostáva a navrhuje zmeny | napísané, krok inštalácie prešiel, skutočný agent AI v ňom ešte nepracoval |
+| Samočinné aktualizácie a výpis údajov domácnosti | napísané, na hotovej inštalácii ešte neskúšané |
+| Podpora cez Redimo ID | napísané, ešte nebeží |
+| Sieť domácností | dva naše skúšobné domy si v nej 25. 12. 2026 vymenili správy, aj keď bol jej hlavný server vypnutý; pre vás ešte nebeží |
+| Pripojené služby a servery | krok inštalácie prešiel, so skutočnou službou ešte nie |
+| Aplikácia do telefónu a na tablet na stene | obrazovky sú hotové, telefón sa k domu zatiaľ nepripojí, prihlásenie ešte preverujeme |
+| Portál | pripravujeme |
 
 ## Čo si pozrieť
 | Chcem | Dokument |
 |---|---|
 | rozumieť, ako je to postavené | [docs/ARCHITEKTURA.md](docs/ARCHITEKTURA.md) |
 | vedieť, aký počítač a účty bude treba | [docs/POZIADAVKY.md](docs/POZIADAVKY.md) |
-| vidieť, ako domácnosť postaví agent AI | [PROMPT.md](PROMPT.md) a [docs/NAVOD-AGENT.md](docs/NAVOD-AGENT.md) |
+| postaviť domácnosť s agentom AI; **vymaže sa pri tom celý disk počítača** | [PROMPT.md](PROMPT.md) a [docs/NAVOD-AGENT.md](docs/NAVOD-AGENT.md) |
 | vedieť, čo pri tom urobí človek | [docs/NAVOD-CLOVEK.md](docs/NAVOD-CLOVEK.md) |
 | poznať sieť domácností | [docs/SIET.md](docs/SIET.md) |
+| pripojiť vlastnú službu alebo server v domácej sieti | [docs/SLUZBY.md](docs/SLUZBY.md) |
 
 Dokumenty opisujú, ako má Redimo Domov fungovať. Viaceré sú návrhy a do verzie 1.0 sa môžu zmeniť.
 
 ## Súkromie
 - Vaša domácnosť neposiela Redimu rozhovory, zvuk ani obraz.
-- Ak si pripojíte účet AI, hlas a text rozhovoru spracúva jeho poskytovateľ podľa svojich podmienok.
+- Ak si pripojíte účet AI, hlas a text rozhovoru spracúva jeho poskytovateľ podľa svojich podmienok. Keď to na odpoveď treba, dostane
+  aj stav zariadenia alebo zapamätanú vetu. Krátky súhrn dňa, v ktorom je aj to, kto je doma, dostane, len keď to povolíte. Všetko
+  vymenúva [docs/UDAJE.md](docs/UDAJE.md).
 - Agent AI, ktorý dom stavia, má počas práce prístup k počítaču. Čo pritom číta, spracúva jeho poskytovateľ. Po inštalácii mu
   prístup odoberiete.
 - Podpora je na začiatku vypnutá. Keď si ju zapnete, Redimo dostane vašu otázku, číslo verzie, dotknutú časť, čo ste už skúsili, záznam
-  o chybe bez osobných údajov a internetovú adresu, z ktorej sa pripájate. Každú otázku pred odoslaním vidíte a schválite. Technický
-  stav domácnosti odchádza sám, len ak to raz povolíte.
-- Sieť domácností sa zapne, len keď s ňou pri inštalácii súhlasíte, a vypnúť ju môžete kedykoľvek. Ostatným domácnostiam v sieti
-  potom samy odchádzajú technické správy bez voľného textu. Texty najprv 24 hodín čakajú, kde si ich môžete pozrieť a zastaviť. Potom
-  odídu samy, skôr len s vaším súhlasom.
+  o chybe bez osobných údajov a internetovú adresu, z ktorej sa pripájate. Každú otázku pred odoslaním vidíte a schválite. Samo smie odísť
+  len to, či sa podarila aktualizácia, a len ak to raz povolíte.
+- Sieť domácností sa zapne, len keď s ňou súhlasíte, a vypnúť ju môžete kedykoľvek. Text do nej odíde, až keď schválite jeho presné
+  znenie. Potom ho majú všetky domácnosti v sieti aj Redimo a späť sa spoľahlivo vziať nedá. Samy odchádzajú len technické správy bez
+  vášho textu. Vašu internetovú adresu ostatné domácnosti nevidia, kým si sami nezapnete priame spojenie. Vidia ju servery Redima, cez
+  ktoré sa dom pripája.
 
 Podrobne to opisujú [docs/KANAL.md](docs/KANAL.md) a [docs/SIET.md](docs/SIET.md).
 
@@ -70,5 +95,7 @@ Redimo Domov je samostatný projekt. Home Assistant, Proxmox a ďalšie názvy p
 Redimo Domov vyvíja [Redimo.sk](https://redimo.sk), autora uvádza [NOTICE](NOTICE). Pripomienky a otázky nám napíšte cez
 https://redimo.sk/kontakt/. Bezpečnostnú chybu nahláste podľa [SECURITY.md](SECURITY.md).
 
-**English:** Redimo Domov is a smart home that understands Slovak, built on Home Assistant. This is a development version: please have a
-look, but do not install it yet. The installation guide starts by erasing the whole disk.
+**English:** Redimo Domov is a smart home that understands Slovak. It runs on one PC and combines Home Assistant, a household core
+with a voice assistant, memory and a password vault, and a separate workspace for AI agents. This is a development version that we have
+not fully tested yet: the whole installation has run on a virtual PC on our server, never in a real home. If you want to try it, use a
+spare computer: the installation erases its whole disk.

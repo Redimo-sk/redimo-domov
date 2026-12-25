@@ -1,0 +1,22 @@
+# Redimo Domov: vyskúša, či dom rozumie povelom a vie odpovedať, a čo sa zaseklo, reštartuje.
+# Spúšťa ho redimo-domov-strazca.timer.
+[Unit]
+Description=Strážca hlasu domácnosti
+Wants=trezor-kardea.service
+After=network-online.target trezor-kardea.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/kardea/bin/kardea_strazca.py raz
+# Reštartovaná služba má dve minúty na to, aby sa ozvala, a za jeden beh sa môžu opraviť tri.
+TimeoutStartSec=1500
+MemoryMax=192M
+Nice=10
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kardea
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

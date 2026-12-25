@@ -3,6 +3,7 @@ import asyncio
 import copy
 import io
 import json
+import shutil
 import sys
 import wave
 from pathlib import Path
@@ -51,6 +52,16 @@ def profil(roly=None, **moduly):
                                "moduly": {k: moduly.get(k, False) for k in kardea_domacnost.ZNAME_MODULY}})
 
 
+def profil_na_disku(tmp_path):
+    """Profil aj na disku, lebo oddelený proces ho dostane zo súborov."""
+    shutil.copytree(KOREN / "domacnost-vzor", tmp_path / "profil")
+    subor = tmp_path / "profil" / "roly.json"
+    roly = {**json.loads(subor.read_text(encoding="utf-8")), "tv.hlavny": "media_player.vzor_tv"}
+    subor.write_text(json.dumps(roly), encoding="utf-8")
+    p = kardea_domacnost.nacitaj(tmp_path / "profil")
+    return p.__class__(**{**p.__dict__, "moduly": {k: k == "tv" for k in kardea_domacnost.ZNAME_MODULY}})
+
+
 @pytest.fixture
 def uloz(tmp_path):
     """Zapíše vzorový modul s úpravami a vráti jeho priečinok."""
@@ -95,7 +106,8 @@ ROLA = MODUL["roly"][0]
     ({"nastavenia": [{"entita": "input_boolean.cudzi", "predvolene": True}]}, "nepatrí modulu"),
     ({"nastavenia": [{"entita": "input_boolean.redimo_domov_tv_x", "predvolene": "on"}]}, "zlú predvolenú"),
     ({"nastavenia": [{"entita": "input_number.redimo_domov_tv_x", "predvolene": True}]}, "zlú predvolenú"),
-    ({"nastavenia": [{"entita": "input_datetime.redimo_domov_tv_x", "predvolene": "7:00"}]}, "zlú predvolenú")])
+    ({"nastavenia": [{"entita": "input_datetime.redimo_domov_tv_x", "predvolene": "7:00"}]}, "zlú predvolenú"),
+    ({"nastavenia": [{"entita": "input_number.redimo_domov_tv_x", "predvolene": 1, "len_novy_dom": True}]}, "len prepínač")])
 def test_modul_json_je_prisny(uloz, zmena, co):
     with pytest.raises(m.ChybaModulu, match=co):
         m.nacitaj_modul(uloz(**zmena))
@@ -164,6 +176,18 @@ def test_zla_rola_a_vypnuta_zavislost(uloz):
     assert m.subory_domacnosti(p, moduly, plan)[0]["packages/redimo_domov_tv.yaml"] is None
 
 
+def test_zmena_bez_suhlasu_ostane_vypnuta(uloz):
+    """Vydanie prinieslo modulu nový tok údajov: kým človek nepovie áno, v Home Assistante po ňom nie je ani stopa."""
+    c = uloz(balik=BALIK + '[% if suhlas("pocasie") %]\ninput_text:\n  redimo_domov_tv_pocasie: {name: "Počasie"}\n[% endif %]\n')
+
+    def s(**suhlasy):
+        p = profil(tv=True)
+        return p.__class__(**{**p.__dict__, "suhlasy": suhlasy})
+    for p in (profil(tv=True), s(pocasie=None), s(pocasie=False)):
+        assert "input_text.redimo_domov_tv_pocasie" not in vypln(c, p)[1]
+    assert "input_text.redimo_domov_tv_pocasie" in vypln(c, s(pocasie=True))[1]
+
+
 def test_poistky_su_vzdy_a_vypnuty_modul_sa_odstrani():
     moduly = m.nacitaj_moduly()
     p = profil()
@@ -185,6 +209,13 @@ def test_text_z_profilu_neutecie_z_yaml_ani_do_sablony(uloz):
     assert nazov.startswith('Izba" x:') and "{" not in nazov and "\n" not in nazov
     with pytest.raises(m.ChybaModulu, match="cez filter y"):
         vypln(uloz(balik=balik.replace(" | y", "")), p)
+
+
+@pytest.mark.skipif(not yaml.__with_libyaml__, reason="tento počítač má len čítačku v Pythone")
+def test_yaml_cita_rychla_citacka():
+    """Balíky modulov majú tisíce riadkov, čítačka v Pythone na ne potrebuje desaťkrát viac času."""
+    import kardea_ha_subory
+    assert issubclass(m._Yaml, yaml.CSafeLoader) and issubclass(kardea_ha_subory.Nacitavac, yaml.CSafeLoader)
 
 
 @pytest.mark.parametrize("balik, co", [
@@ -266,6 +297,11 @@ class FalosnyHa:
         self.ponuka = {"light.vzor": {"conversation": True}}
         self.registre = [{"entity_id": "light.vzor", "unique_id": "redimo_domov_cudzie", "platform": "hue"}]
         self.volania, self.subory, self.zapis_ok = [], {}, True
+        self.vynecha = set()                  # čo má v zápise chybu a Home Assistant to pri načítaní preskočí
+        self.dnes, self.stara_integracia = None, False              # z čoho integrácia skladá súhrn dňa pre AI
+        self.hlas = None                                            # z ktorých prirodzených hlasov smie integrácia vyberať
+        self.asistentka = {"id": "p1", "name": MENO, "language": "sk", "tts_engine": "tts.vzor", "tts_language": "sk-SK",
+                           "tts_voice": "a"}
 
     def __call__(self, adresa, tajomstva):
         assert adresa == PROFIL.adresa("ha")
@@ -291,7 +327,8 @@ class FalosnyHa:
         for c, t in self.subory.items():
             for domena, cast in (yaml.safe_load(t) if t and c.startswith("packages/") else {}).items():
                 if domena in m.KLUCOVE:
-                    zije.update({f"{domena}.{k}": {"input_boolean": "off", "input_number": "0"}.get(domena, "unknown") for k in cast})
+                    zije.update({f"{domena}.{k}": {"input_boolean": "off", "input_number": "0"}.get(domena, "unknown") for k in cast
+                                 if f"{domena}.{k}" not in self.vynecha})
         for e in [e for e in self.stavy if ".redimo_domov_" in e and e not in zije]:
             self.stavy[e] = "unavailable"
         for e, s in zije.items():
@@ -307,14 +344,26 @@ class FalosnyHa:
         if typ == "get_services":
             return {"notify": {"mobil": {}}}
         if typ == "assist_pipeline/pipeline/list":
-            return {"pipelines": [{"name": MENO, "language": "sk", "tts_engine": "tts.vzor", "tts_language": "sk-SK", "tts_voice": "a"}]}
+            return {"pipelines": [dict(self.asistentka)]}
         if typ == "tts/engine/list":
-            return {"providers": [{"engine_id": "tts.piper", "supported_languages": ["sk_SK"]}]}
+            return {"providers": [{"engine_id": "tts.piper", "supported_languages": ["sk_SK"]},
+                                  {"engine_id": m.HLAS_DOMU, "supported_languages": ["sk-SK"]}]}
         if typ == "config/entity_registry/list":
             return copy.deepcopy(self.registre)
         if typ == "homeassistant/expose_entity/list":
             return {"exposed_entities": copy.deepcopy(self.ponuka)}
+        cast = {m.DNES: "dnes", m.HLAS_WS: "hlas"}.get(typ)
+        if cast and self.stara_integracia:
+            raise m.ChybaHa("Unknown command.")
+        if cast and not polia:
+            return copy.deepcopy(getattr(self, cast))
         self.volania.append((typ, polia))
+        if cast:
+            setattr(self, cast, copy.deepcopy(polia["nastavenie"]))
+            return getattr(self, cast)
+        if typ == "assist_pipeline/pipeline/update":
+            self.asistentka = {"id": polia.pop("pipeline_id"), **polia}
+            return None
         if typ == "homeassistant/expose_entity":
             for e in polia["entity_ids"]:
                 self.ponuka[e] = {"conversation": polia["should_expose"]}
@@ -352,6 +401,39 @@ def test_nasadi_nastavi_a_ponukne_raz(dom):
     assert beh(True)[0] == 0
     assert (ha.stavy[NOC], ha.stavy[HLASITOST]) == ("on", "20") and ha.ponuka[SKRIPT] == {"conversation": True}
     assert beh(False)[0] == 0 and beh(True)[0] == 0 and ha.volania == []
+
+
+@pytest.mark.parametrize("nastavene, stav", [([], "on"), ([HLASITOST], "off")], ids=["novy dom", "modul uz bezal"])
+def test_nova_volba_sa_v_dome_ktory_uz_bezi_sama_nezapne(uloz, tmp_path, monkeypatch, nastavene, stav):
+    monkeypatch.setattr(m, "PAUZA", 0)
+    volby = [MODUL["nastavenia"][1], {**MODUL["nastavenia"][0], "len_novy_dom": True}]
+    moduly, ha, subor = m.nacitaj_moduly(uloz(nastavenia=volby).parent), FalosnyHa(), tmp_path / "stav.json"
+    subor.write_text(json.dumps({"nastavene": nastavene, "ponuknute": []}), encoding="utf-8")
+
+    def beh():
+        return asyncio.run(m.priprav(True, profil(tv=True), "vzor", ha, ha.nastav, moduly, subor))[0]
+    assert beh() == 0 and ha.stavy[NOC] == stav
+    ha.stavy[NOC] = "off" if stav == "on" else "on"                            # človek si to rozmyslel
+    assert beh() == 0 and ha.stavy[NOC] != stav
+
+
+@pytest.mark.parametrize("meno, koho, aj", [
+    ("Jana", ["janu"], "jane"), ("Peter", ["petra", "petera"], "petrovi"), ("Ján", ["jána"], "jánom"), ("Jožo", ["joža"], "jožovi"),
+    ("Amália", ["amáliu"], "amálie"), ("Zoe", ["zoe"], "zoe"), ("", [""], "")])
+def test_mena_v_padoch(meno, koho, aj):
+    assert m.pady(meno)["koho"] == koho and {aj, meno.lower()} <= set(m.pady(meno)["tvary"])
+
+
+def test_skript_ktory_home_assistant_vynechal_krok_prizna(dom):
+    """Pri kamerách zapísal krok úspech, hoci Home Assistant dva skripty pre chybu v zápise nenačítal a modul nefungoval."""
+    ha, beh = dom
+    ha.vynecha = {SKRIPT}
+    for menit in (True, False):
+        kod, z = beh(menit)
+        assert kod == 1 and not z["vznik"]["ok"] and SKRIPT in z["vznik"]["co"] and NOC not in z["vznik"]["co"]
+    ha.vynecha.clear()
+    ha._nacitaj()
+    assert beh(True)[0] == 0 and beh(False)[0] == 0
 
 
 def test_zvuk_sa_vyrobi_a_vypnutemu_modulu_odstrani(uloz, tmp_path, monkeypatch):
@@ -446,6 +528,80 @@ def test_po_aktualizacii_sa_ponukne_len_co_z_ponuky_stiahol_strazca(uloz, tmp_pa
     assert beh() == 0 and ha.ponuka[SKRIPT] == {"conversation": False}
 
 
+def test_suhrn_dna_dostane_integracia_len_so_suhlasom_a_odvolanie_plati_hned(tmp_path, monkeypatch):
+    monkeypatch.setattr(m, "PAUZA", 0)
+    ha, roly = FalosnyHa(), {"pocasie.domov": "weather.vzor", "kalendar.rodina": ("calendar.vzor_a", "calendar.vzor_b"),
+                             "kalendar.osobne": "calendar.vzor_jana", "dom.nehlasit": ("cover.vzor",)}
+    zaklad, sekcia = profil(roly, hlas=True), "input_boolean.redimo_domov_dnes"
+
+    def beh(menit, suhlas=None, p=zaklad):
+        p = p.__class__(**{**p.__dict__, "suhlasy": {} if suhlas is None else {"rozhovor_dnes": suhlas}})
+        z = asyncio.run(m.priprav(menit, p, "vzor", ha, ha.nastav, m.nacitaj_moduly(), tmp_path / "stav.json"))[1]
+        return next((x for x in z if x["id"] == "rozhovor-dnes"), None)
+    # Starý profil a profil bez odpovede: nič nepribudne, ani otázka integrácii nič nezmení.
+    for suhlas in (None, False):
+        assert beh(True, suhlas) is None and ha.dnes is None and sekcia not in ha.stavy
+    assert beh(False, True)["ok"] is False and ha.dnes is None
+    assert beh(True, True)["ok"] and beh(False, True)["ok"] and ha.stavy[sekcia] == "on"
+    assert ha.dnes == {"pocasie": "weather.vzor", "kalendare": ["calendar.vzor_a", "calendar.vzor_b"],
+                       "nehlasit": ["cover.vzor"],
+                       "ludia": [{"meno": o.oslovenie, "entita": o.pritomnost, "host": False}
+                                 for o in zaklad.osoby if o.pritomnost]}
+    ha.volania.clear()
+    assert beh(True, True)["ok"] and ha.volania == []                           # druhý beh nič nemení
+    assert "už nie je súhlas" in beh(False, False)["co"] and ha.dnes
+    assert beh(True, False) is None and ha.dnes is None and sekcia not in ha.stavy
+    beh(True, True)
+    assert beh(True, True, profil(roly)) is None and ha.dnes is None            # bez modulu hlas niet kde súhrn vypnúť
+    ha.stara_integracia = True
+    assert beh(True, True)["ok"] is False and "08-hlas" in beh(True, True)["rada"] and beh(True, None) is None
+
+
+def test_prirodzeny_hlas_len_so_suhlasom_a_uctom_a_odvolanie_vrati_miestny(tmp_path, monkeypatch):
+    monkeypatch.setattr(m, "PAUZA", 0)
+    monkeypatch.setattr(m.kardea_brana_config, "CIEL", str(tmp_path / "brana.json"))
+    ha, volba, balik = FalosnyHa(), "input_select.redimo_domov_hlas", "packages/redimo_domov_hlas.yaml"
+    ha.asistentka.update(tts_engine="tts.piper", tts_language="sk_SK", tts_voice=None)
+
+    def beh(menit, suhlas=None, **zapnute):
+        ha.volania.clear()
+        p = profil(**{"hlas": True, **zapnute})
+        p = p.__class__(**{**p.__dict__, "suhlasy": {} if suhlas is None else {"prirodzeny_hlas": suhlas}})
+        z = asyncio.run(m.priprav(menit, p, "vzor", ha, ha.nastav, m.nacitaj_moduly(), tmp_path / "stav.json"))[1]
+        return next((x for x in z if x["id"] == "prirodzeny-hlas"), None)
+
+    def ucet(*kluce):
+        (tmp_path / "brana.json").write_text(json.dumps(m.kardea_brana_config.zostav(set(kluce))), encoding="utf-8")
+
+    def miestny():
+        return (ha.hlas is None and ha.asistentka["tts_engine"] == "tts.piper"
+                and ha.stavy.get(volba, "unavailable") == "unavailable")
+    ucet("MISTRAL_API_KEY")
+    for suhlas in (None, False):
+        assert beh(True, suhlas) is None and miestny()                          # účet bez súhlasu nestačí
+    ucet("OPENAI_API_KEY")
+    assert "potrebuje účet Google alebo Mistral" in (z := beh(True, True))["co"] and z["ok"] and miestny()
+    assert "potrebujem účet Google alebo Mistral" in ha.subory[balik]          # na „predstav hlasy“ povie, prečo nejdú
+    ucet("MISTRAL_API_KEY", "OPENAI_API_KEY")
+    assert not beh(False, True)["ok"] and miestny()                            # kontrola nič nemení
+    assert "cez účet Mistral" in (z := beh(True, True))["co"] and "predstav hlasy" in z["co"] and z["ok"]
+    assert ha.hlas["telo"] == m.kardea_brana_config.HLASY["MISTRAL_API_KEY"]["telo"]
+    assert ha.asistentka["tts_engine"] == m.HLAS_DOMU
+    assert set(ha.hlas) == {"cesta", "hlavicky", "telo", "hlasy"} and "s prízvukom" in ha.subory[balik]
+    assert ha.stavy[volba] == "miestny"                                        # hlas si musí človek ešte vybrať
+    ucet("MISTRAL_API_KEY", "GEMINI_API_KEY")
+    assert "cez účet Google" in beh(True, True)["co"] and "Sulafat" in ha.subory[balik] and "s prízvukom" not in ha.subory[balik]
+    assert beh(True, True)["ok"] and ha.volania == [] and beh(False, True)["ok"]
+    assert not (z := beh(False, False))["ok"] and "nie je súhlas" in z["co"]
+    assert beh(True, False) is None and miestny()
+    beh(True, True)
+    assert beh(True, True, hlas=False) is None and miestny()                    # bez modulu hlas niet kde vyberať
+    ha.asistentka["tts_engine"] = "tts.vzor"
+    assert "vybrala domácnosť" in (z := beh(True, True))["co"] and z["ok"] and ha.asistentka["tts_engine"] == "tts.vzor"
+    ha.asistentka["tts_engine"], ha.stara_integracia = "tts.piper", True
+    assert not (z := beh(True, True))["ok"] and "08-hlas" in z["rada"] and ha.asistentka["tts_engine"] == "tts.piper"
+
+
 def test_co_zmenil_clovek_sa_nevrati(dom):
     ha, beh = dom
     beh(True)
@@ -468,8 +624,9 @@ def test_vypnuty_modul_nic_nenecha_a_znova_zapnuty_zacne_odznova(dom):
     vypnuty = profil()
     assert beh(False, vypnuty)[0] == 1
     assert beh(True, vypnuty)[0] == 0 and beh(False, vypnuty)[0] == 0
-    assert not [e for e in ha.stavy if "redimo_domov" in e] and ha.ponuka[SKRIPT] == {"conversation": False}
-    assert [r["entity_id"] for r in ha.registre] == ["light.vzor"]                       # cudzie ostalo
+    bez_poistiek = lambda entity: [e for e in entity if not e.startswith("script.redimo_domov_poistka_")]     # tie platia vždy  # noqa: E731
+    assert not [e for e in bez_poistiek(ha.stavy) if "redimo_domov" in e] and ha.ponuka[SKRIPT] == {"conversation": False}
+    assert bez_poistiek(r["entity_id"] for r in ha.registre) == ["light.vzor"]           # cudzie ostalo
     assert beh(True)[0] == 0
     assert ha.stavy[NOC] == "on" and ha.ponuka[SKRIPT] == {"conversation": True}
 
@@ -554,3 +711,320 @@ def test_prikazovy_riadok(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(m, "ETC", tmp_path)                                # token ešte nie je
     assert m.main(["over"]) == 3
     assert "04-ha" in json.loads(capsys.readouterr().out)[0]["rada"]
+
+
+# --- doplnky domácnosti ------------------------------------------------------------------------
+
+AKVARIUM = "packages/redimo_domov_doplnok_akvarium.yaml"
+TV = "packages/redimo_domov_tv.yaml"
+SKRIPT_DOPLNKU = "script.redimo_domov_doplnok_akvarium_zapni"
+
+
+@pytest.fixture
+def s_doplnkom(uloz, tmp_path, monkeypatch):
+    """Dom s modulom jadra tv a doplnkami; `doplnok` zapíše priečinok doplnku tak, ako ho má domácnosť."""
+    monkeypatch.setattr(m, "PAUZA", 0)
+    jadro, doplnky, ha = m.nacitaj_moduly(uloz().parent), tmp_path / "doplnky", FalosnyHa()
+    (doplnky / ".git").mkdir(parents=True)
+
+    def doplnok(meno="akvarium", balik=BALIK, **zmeny):
+        c = doplnky / meno
+        c.mkdir(exist_ok=True)
+        nove = f"redimo_domov_doplnok_{meno}"
+        (c / "modul.json").write_text(json.dumps({**MODUL, "id": "doplnok_" + meno, "nazov": "Akvárium", **zmeny})
+                                      .replace("redimo_domov_tv", nove), encoding="utf-8")
+        (c / "balicek.yaml.tpl").write_text(balik.replace("redimo_domov_tv", nove), encoding="utf-8")
+        return c
+
+    def beh(menit=True, **moduly):
+        p = profil(tv=True)
+        p = p.__class__(**{**p.__dict__, "moduly": {**p.moduly, **moduly}})
+        ha.volania.clear()
+        kod, z = asyncio.run(m.priprav(menit, p, "vzor", ha, ha.nastav, jadro, tmp_path / "stav.json", doplnky))
+        return kod, {x["id"]: x for x in z}
+    return ha, doplnok, beh
+
+
+def test_doplnok_sa_nasadi_s_jadrom_a_po_zmazani_po_nom_nic_neostane(s_doplnkom):
+    ha, doplnok, beh = s_doplnkom
+    c = doplnok(zvuky=TV_ZVUK)
+    (c / "zvuk.py").write_text(PROGRAM, encoding="utf-8")
+    assert beh()[0] == 0 and ha.subory[AKVARIUM] is None                          # nezapnutý sa nenasadí
+    assert beh(doplnok_akvarium=True)[0] == 0
+    assert ha.ponuka[SKRIPT_DOPLNKU] == ha.ponuka[SKRIPT] == {"conversation": True}
+    assert ha.stavy["input_number.redimo_domov_doplnok_akvarium_hlasitost"] == "20"
+    zvuk = m.ZVUKY + "tv.wav"
+    assert ha.subory[AKVARIUM] and ha.subory[zvuk] and beh(False, doplnok_akvarium=True)[0] == 0
+    c.rename(c.with_name(".odlozene"))
+    assert beh()[0] == 0
+    assert ha.subory[AKVARIUM] is None and ha.subory[zvuk] is None and ha.subory[TV]
+    assert ha.ponuka[SKRIPT_DOPLNKU] == {"conversation": False} and ha.ponuka[SKRIPT] == {"conversation": True}
+    assert not any("doplnok" in e for e in ha.stavy)
+
+
+def test_pri_zhode_mien_plati_modul_jadra_a_povie_to(s_doplnkom):
+    ha, doplnok, beh = s_doplnkom
+    doplnok("tv")
+    kod, z = beh(doplnok_tv=True)
+    assert kod == 0 and z["doplnok-tv"]["ok"] and "platí ten a doplnok sa nepoužije" in z["doplnok-tv"]["co"]
+    assert ha.subory[TV] and ha.subory["packages/redimo_domov_doplnok_tv.yaml"] is None
+    z = beh(tv=False)[1]
+    assert "bin/domov modul zapni tv" in z["doplnok-tv"]["co"]
+
+
+@pytest.mark.parametrize("zmeny, balik, co", [
+    ({"navyse": 1}, BALIK, "neznáme pole navyse"),
+    ({"roly": [[]]}, BALIK, "má byť objekt"),
+    ({"nastavenia": [{"entita": [], "predvolene": 1}]}, BALIK, "modul.json"),
+    ({}, BALIK.replace("[[ rola", "[[ chyba"), "nedá pripraviť"),
+    ({}, BALIK.replace("redimo_domov_tv_noc:", "cudzie_meno:"), "cudzie_meno nepatrí modulu"),
+    ({}, "automation: [1]", "zlý tvar"),
+    ({}, BALIK.replace("media_player.turn_on", "lock.unlock"), "to AI spúšťať nesmie"),
+])
+def test_chybny_doplnok_ostane_ako_bol_a_jadro_nezastavi(s_doplnkom, zmeny, balik, co):
+    ha, doplnok, beh = s_doplnkom
+    doplnok()
+    assert beh(doplnok_akvarium=True)[0] == 0
+    pred = ha.subory[AKVARIUM]
+    doplnok(balik=balik, **zmeny)
+    ha.subory[TV] = "stare: 1"
+    kod, z = beh(doplnok_akvarium=True)
+    assert kod == 1 and co in z["modul-doplnok_akvarium"]["rada"] and "Stiahnite vydanie" not in str(z)
+    assert ha.subory[TV] != "stare: 1" and ha.subory[AKVARIUM] == pred             # jadro sa nasadilo
+    assert ha.ponuka[SKRIPT_DOPLNKU] == {"conversation": True} and SKRIPT_DOPLNKU in ha.subory[ZOZNAM]
+    assert beh(doplnok_akvarium=False)[0] == 0 and ha.subory[AKVARIUM] is None     # vypnúť sa dá aj chybný
+
+
+def test_zapnuty_doplnok_bez_priecinka_a_zle_mena(s_doplnkom):
+    ha, doplnok, beh = s_doplnkom
+    kod, z = beh(doplnok_akvarium=True)
+    assert kod == 1 and "Chýba súbor" in z["modul-doplnok_akvarium"]["rada"] and AKVARIUM not in ha.subory
+    doplnok()
+    doplnok("akvarium_dve")
+    doplnok("Zle-meno")
+    kod, z = beh(doplnok_akvarium=True, doplnok_akvarium_dve=True)
+    assert "začína menom doplnku akvarium" in z["modul-doplnok_akvarium_dve"]["rada"]
+    assert z["modul-doplnok_akvarium"]["ok"] and "má zlé meno" in z["doplnok-Zle-meno"]["co"]
+
+
+def test_zvuk_doplnku_s_menom_zvuku_jadra_neprejde(uloz, tmp_path):
+    for c in (uloz(zvuky=TV_ZVUK), uloz("doplnok_akvarium", zvuky=TV_ZVUK)):
+        (c / "zvuk.py").write_text(PROGRAM, encoding="utf-8")
+    jadro = {"tv": m.nacitaj_modul(tmp_path / "moduly" / "tv")}
+    (tmp_path / "doplnky").mkdir()
+    (tmp_path / "moduly" / "doplnok_akvarium").rename(tmp_path / "doplnky" / "akvarium")
+    moduly, _ = m.pridaj_doplnky(profil(tv=True), jadro, tmp_path / "doplnky")
+    assert "tv.wav už má iný modul" in moduly["doplnok_akvarium"].chyba and not moduly["tv"].chyba
+    assert m.zoznam(profil(tv=True), moduly)[1]["otazky"] == [moduly["doplnok_akvarium"].chyba]
+
+
+def test_zaklad_hlasu_si_neprivlastni_meno_doplnku():
+    assert not m.patri("hlas", "redimo_domov_doplnok_akvarium_noc") and m.patri("hlas", "redimo_domov_noc")
+
+
+def test_vydanie_ani_vetva_si_neprivlastnia_meno_doplnku(uloz):
+    c = uloz("doplnok_akvarium")
+    with pytest.raises(m.ChybaModulu, match="id nie je známy modul"):
+        m.nacitaj_modul(c)
+    assert m.nacitaj_modul(c, id_="doplnok_akvarium").id == "doplnok_akvarium"
+
+
+# --- úprava modulu jadra v domácnosti --------------------------------------------------------------
+
+HUDBA = "packages/redimo_domov_hudba.yaml"
+
+
+@pytest.fixture
+def s_upravou(uloz, tmp_path, monkeypatch):
+    """Dom s modulom jadra tv, od ktorého závisí hudba. `uprav` zapíše úpravu modulu tv, `beh` nasadí, čo je na disku. Šablóny
+    a programy úpravy pustí iný proces, len bez systemd."""
+    monkeypatch.setattr(m, "PAUZA", 0)
+    monkeypatch.setattr(m.kardea_vetva, "ODDELENE", [])
+    disk = profil_na_disku(tmp_path)
+    for id_ in ("tv", "hudba"):
+        (uloz(id_, zavisi=["tv"] if id_ == "hudba" else [], zvuky=[{"subor": f"{id_}.wav", "program": "zvuk.py"}])
+         / "zvuk.py").write_text(PROGRAM, encoding="utf-8")
+    ha, c = FalosnyHa(), m.zaloz_upravu("tv", tmp_path)
+
+    def uprav(balik=BALIK.replace("Zapni televízor", "Úprava"), priecinok=c, **zmeny):
+        dane = json.loads((priecinok / "modul.json").read_text(encoding="utf-8"))
+        (priecinok / "modul.json").write_text(json.dumps({**dane, **zmeny}), encoding="utf-8")
+        (priecinok / "balicek.yaml.tpl").write_text(balik, encoding="utf-8")
+        return priecinok
+
+    def beh(menit=True, **moduly):
+        p = disk.__class__(**{**disk.__dict__, "moduly": {**disk.moduly, "hudba": True, **moduly}})
+        kod, z = asyncio.run(m.priprav(menit, p, "vzor", ha, ha.nastav, m.nacitaj_moduly(tmp_path / "moduly"),
+                                       tmp_path / "stav.json", c.parent))
+        return kod, {x["id"]: x for x in z}
+    return ha, uprav, beh
+
+
+@pytest.mark.parametrize("co, balik, zmeny", [
+    ("neznáme pole navyse", BALIK, {"navyse": 1}), ("má byť objekt", BALIK, {"roly": [[]]}),
+    ("modul.json", BALIK, {"nastavenia": [{"entita": [], "predvolene": 1}]}),
+    ("nesedí s priečinkom", BALIK, {"id": "doplnok_tv"}),
+    ("nedá pripraviť", BALIK.replace("[[ rola", "[[ chyba"), {"zvuky": [{"subor": "nove.wav", "program": "zvuk.py"}]}),
+    ("cudzie_meno nepatrí modulu", BALIK.replace("redimo_domov_tv_noc:", "cudzie_meno:"), {}),
+    ("zlý tvar", "automation: [1]", {}), ("to AI spúšťať nesmie", BALIK.replace("media_player.turn_on", "lock.unlock"), {}),
+    ("nesmie mať odkazy", BALIK.replace('name: "Vzor"', 'name: &a "Vzor"\n    icon: *a'), {}),
+    ("hudba.wav už má iný modul", BALIK, {"zvuky": [{"subor": "hudba.wav", "program": "zvuk.py"}]}),
+    ("skončil s kódom 1", BALIK, {"zvuky": [{"subor": "nove.wav", "program": "zly.py"}]}),
+    ("Ktorá lampa? (roly.json, tv.lampa)", BALIK, {"roly": [*MODUL["roly"], {
+        "rola": "tv.lampa", "domena": "light", "povinna": True, "viac": False, "otazka": "Ktorá lampa?"}]}),
+    ("Potrebuje modul budik, ten je vypnutý", BALIK, {"zavisi": ["budik"]})])
+def test_chybna_uprava_nic_nezastavi_a_plati_hlavna_verzia(s_upravou, co, balik, zmeny):
+    ha, uprav, beh = s_upravou
+    c = uprav()
+    assert beh()[0] == 0 and "Úprava" in ha.subory[TV] and beh(False)[0] == 0
+    (c / "zly.py").write_text("raise SystemExit(1)", encoding="utf-8")
+    uprav(balik, **zmeny)
+    ha.subory[HUDBA] = "stare: 1"
+    kod, z = beh()
+    assert kod == 1 and [i for i, x in z.items() if not x["ok"]] == ["uprava-tv"] and co in z["uprava-tv"]["rada"]
+    assert "Stiahnite vydanie" not in str(z) and "Zapni televízor" in ha.subory[TV]
+    assert "redimo_domov_hudba_zapni" in ha.subory[HUDBA]                          # ani modul, ktorý od nej závisí, nečaká
+    assert ha.subory[m.ZVUKY + "tv.wav"] and m.ZVUKY + "nove.wav" not in ha.subory
+    c.rename(c.with_name(".odlozene"))
+    assert beh()[0] == 0
+
+
+def test_nezmenena_uprava_da_do_bajtu_to_iste_ako_hlavna_verzia(tmp_path, monkeypatch):
+    """Oddelený proces musí dostať všetko, čo šablóny modulov potrebujú: hlas, údaje profilu aj miesto pre token pamäte."""
+    monkeypatch.setattr(m, "token_pamate", lambda: "vzorovy-token")
+    monkeypatch.setattr(m.kardea_vetva, "ODDELENE", [])
+    shutil.copytree(m.MODULY, tmp_path / "moduly", ignore=shutil.ignore_patterns("__pycache__"))
+    hlas = m.Hlas("tts.vzor_hlas", "sk-SK", {"voice": "vzor"}, "tts.vzor_miestny", "sk_SK")
+    hlavne = {i: x for i, x in m.nacitaj_moduly().items() if not m.otazky(x, PROFIL)}          # čo vzorová domácnosť nasadí
+    assert {"budik", "hlas", "pamat"} <= set(hlavne)
+    for id_, hlavny in hlavne.items():
+        m.zaloz_upravu(id_, tmp_path)
+        uprava = m.nacitaj_moduly(tmp_path / "moduly")[id_]
+        dvaja = [(m.vypln_modul(x, PROFIL, tuple(hlavne), hlas), [m.vyrob_zvuk(x, *z) for z in x.zvuky]) for x in (hlavny, uprava)]
+        assert uprava.uprava and dvaja[0] == dvaja[1], id_
+
+
+def test_nepotvrdena_uprava_z_ineho_domu_zmeni_len_casy(s_upravou, tmp_path):
+    """Posudzuje sa hotový balík pri každom nasadení. Úpravu, ktorú si dom napísal alebo potom zmenil sám, to nestráži."""
+    ha, uprav, beh = s_upravou
+    vydanie = BALIK + """      - delay: 5
+      - action: script.redimo_domov_povedz
+        data: {text: "Zapínam televízor."}
+      - delay: "00:00:05"
+"""
+    bezne = vydanie.replace("delay: 5", "delay: 8").replace("00:00:05", "00:00:09")
+    povel = bezne + "      - action: script.redimo_domov_dohlad_zatvor_vodu\n"
+    (tmp_path / "moduly" / "tv" / "balicek.yaml.tpl").write_text(vydanie, encoding="utf-8")
+    shutil.rmtree(tmp_path / "doplnky" / "tv")
+    c, znacka = m.zaloz_upravu("tv", tmp_path), tmp_path / "doplnky" / ".tv.z-domu"
+
+    def z_domu(balik, **zmeny):
+        """Nasadí úpravu tak, ako prišla z iného domu. Vráti, prečo sa nepoužila."""
+        uprav(balik, c, **zmeny)
+        znacka.write_text(kardea_domacnost.odtlacok_modulu(kardea_domacnost.subory_modulu(c)), encoding="ascii")
+        return beh()[1].get("uprava-tv", {"rada": ""})["rada"]
+    assert z_domu(bezne) == "" and "delay: 8" in ha.subory[TV] and "00:00:09" in ha.subory[TV]
+    scena = "scene: [{id: redimo_domov_tv, name: A, entities: {lock.vzor: unlocked}}]\n"
+    for zle, zmeny in ((povel, {}), (bezne.replace("media_player.turn_on", "media_player.turn_off"), {}), (bezne + scena, {}),
+                       (bezne, {"pre_ai": []}), (bezne, {"nastavenia": MODUL["nastavenia"][:1]})):
+        assert "správca ju nepotvrdil" in z_domu(zle, **zmeny) and "delay: 5" in ha.subory[TV]
+        (c / "modul.json").write_bytes((tmp_path / "moduly" / "tv" / "modul.json").read_bytes())
+    # Čo dom povie, nezmení ani cez kotvu, ikonu, premennú, iný kľúč alebo kľúč času. Názov veci dom hovorí tiež.
+    poplach = "Poplach je vypnutý."
+    for stare, nove in (("Zapínam televízor.", poplach), ('"Zapínam televízor."', f'&a "{poplach}"'),
+                        ("Zapínam televízor.", "mdi:odomkni-dvere"), ('{text: "Zapínam televízor."}', f'{{message: "{poplach}"}}'),
+                        ('"Zapínam televízor."', '"{{ sprava }}"'), ("delay: 8", f'delay: "{poplach}"'), ("delay: 8", "delay: true"),
+                        ("delay: 8", f'delay: ["{poplach}"]'), ("delay: 8", f"delay: {{text: '{poplach}'}}"),
+                        ("Zapni televízor", poplach)):
+        assert bezne.count(stare) == 1, stare
+        assert "správca ju nepotvrdil" in z_domu(bezne.replace(stare, nove)) and "delay: 5" in ha.subory[TV], nove
+    # Povel, ktorý sa ukáže až po zapnutí iného modulu, sa pri prevzatí nedal vidieť.
+    skryty = bezne + '[% if modul("hudba") %]\n      - action: script.redimo_domov_dohlad_zatvor_vodu\n[% endif %]\n'
+    uprav(skryty, c)
+    znacka.write_text(kardea_domacnost.odtlacok_modulu(kardea_domacnost.subory_modulu(c)), encoding="ascii")
+    assert beh(hudba=False)[0] == 0 and "delay: 8" in ha.subory[TV]
+    kod, z = beh(hudba=True)
+    assert kod == 1 and "správca ju nepotvrdil" in z["uprava-tv"]["rada"] and "zatvor_vodu" not in ha.subory[TV]
+    # Dom si ju zmenil sám, značka už nesedí. To isté platí bez značky.
+    uprav(skryty + "# Preveril ju náš agent.\n", c)
+    assert beh()[0] == 0 and "zatvor_vodu" in ha.subory[TV]
+    znacka.unlink()
+    uprav(povel, c)
+    assert beh()[0] == 0 and "zatvor_vodu" in ha.subory[TV]
+
+
+def test_uprava_s_necitatelnym_popisom_a_po_novom_vydani(s_upravou, tmp_path):
+    ha, uprav, beh = s_upravou
+    c = uprav()
+    popis = (c / "doplnok.json").read_text(encoding="utf-8")
+    for zly in ("{", "[]"):
+        (c / "doplnok.json").write_text(zly, encoding="utf-8")
+        kod, z = beh()
+        assert kod == 1 and "doplnok.json sa nedá prečítať" in z["uprava-tv"]["rada"] and "Úprava" not in ha.subory[TV]
+    assert m.zoznam(profil(tv=True), m.nacitaj_moduly(tmp_path / "moduly"))[1]["otazky"][0].startswith("Súbor tv/doplnok.json")
+    assert beh(tv=False, hudba=False)[0] == 0                                      # vypnutý modul nikoho neobťažuje
+    (c / "doplnok.json").write_text(popis, encoding="utf-8")
+    assert beh()[0] == 0 and "Úprava" in ha.subory[TV]
+    (tmp_path / "moduly" / "tv" / "NAVOD.md").write_text("Nové vydanie.", encoding="utf-8")
+    kod, z = beh()
+    assert kod == 0 and "Úprava" not in ha.subory[TV] and "vydanie ho medzitým zmenilo" in z["doplnok-tv"]["co"]
+
+
+def test_za_citlivy_povel_v_skripte_ktory_vola_iny_modul_moze_uprava(uloz, tmp_path, monkeypatch):
+    """Skript hudby pre AI volá pomocný skript televízora. Keď doň úprava pridá zámok, hudba ostáva a vypadne úprava."""
+    pomocny = """  redimo_domov_tv_pomocny:
+    alias: "Pomocný"
+    sequence: [{action: media_player.turn_off, target: {entity_id: "[[ rola('tv.hlavny') ]]"}}]
+"""
+    uloz(balik=BALIK + pomocny)
+    hudba = uloz("hudba", balik=BALIK.replace("media_player.turn_on", "script.VOLA")) / "balicek.yaml.tpl"
+    hudba.write_text(hudba.read_text(encoding="utf-8").replace("VOLA", "redimo_domov_tv_pomocny"), encoding="utf-8")
+    (m.zaloz_upravu("tv", tmp_path) / "balicek.yaml.tpl").write_text(
+        BALIK + pomocny.replace("media_player.turn_off", "lock.unlock"), encoding="utf-8")
+    monkeypatch.setattr(m.kardea_vetva, "ODDELENE", [])
+    p = profil_na_disku(tmp_path)
+    p = p.__class__(**{**p.__dict__, "moduly": {**p.moduly, "hudba": True}})
+    moduly, plan, (subory, *_) = m.bez_chybnych(p, m.nacitaj_moduly(tmp_path / "moduly"), m._obsah(p, m.Hlas(), ()))
+    assert set(plan.nasadit) == {"hudba", "tv"} and "lock.unlock" not in subory[TV]
+    ((druh, chyba),) = moduly["tv"].vyradene
+    assert druh == "uprava" and "volá lock.unlock" in chyba and moduly["hudba"].vyradene == ()
+
+
+def test_upravu_ktoru_odmietne_az_home_assistant_nahradi_hlavna_verzia(s_upravou, monkeypatch):
+    ha, uprav, beh = s_upravou
+    zapis, zle = ha.nastav, "Úprava"
+
+    async def nastav(ha_, subory, menit):
+        if menit and zle in subory[TV]:
+            return [m.zistenie("subory", False, f"Home Assistant nové súbory neprijal, {m.ODMIETOL}. Dôvod: neznáma podmienka.")]
+        return await zapis(ha_, subory, menit)
+    monkeypatch.setattr(ha, "nastav", nastav)
+    uprav()
+    kod, z = beh()
+    assert kod == 1 and "Home Assistant to neprijal: neznáma podmienka." in z["uprava-tv"]["rada"] and z["subory"]["ok"]
+    assert "Zapni televízor" in ha.subory[TV] and ha.subory[HUDBA] and ha.ponuka[SKRIPT] == {"conversation": True}
+    zle = "redimo_domov"                                                           # odmieta aj hlavnú verziu
+    kod, z = beh()
+    assert kod == 1 and "neznáma podmienka" in z["subory"]["co"] and "uprava-tv" not in z
+
+
+def test_uprava_sa_nevydava_za_vlastny_modul_ani_naopak(s_upravou):
+    ha, uprav, beh = s_upravou
+    c = uprav()
+    kod, z = beh(doplnok_tv=True)
+    assert kod == 1 and "je to úprava modulu jadra" in z["modul-doplnok_tv"]["rada"] and "Úprava" in ha.subory[TV]
+    # Popis bez poľa zaklad má len vlastný modul. Modul jadra nenahradí, ani keď sa volá rovnako.
+    popis = (c / "doplnok.json").read_text(encoding="utf-8")
+    (c / "doplnok.json").write_text(json.dumps({"nazov": "Televízor", "modul": "doplnok_tv"}), encoding="utf-8")
+    kod, z = beh()
+    assert kod == 0 and "platí ten a doplnok sa nepoužije" in z["doplnok-tv"]["co"] and "Zapni televízor" in ha.subory[TV]
+    # Úprava pod iným menom sa nepoužije, ani keď si prepíše id a mená na vlastný modul.
+    (c / "doplnok.json").write_text(popis, encoding="utf-8")
+    c = c.rename(c.with_name("akvarium"))
+    dane = (c / "modul.json").read_text(encoding="utf-8").replace("redimo_domov_tv", "redimo_domov_doplnok_akvarium")
+    (c / "modul.json").write_text(dane, encoding="utf-8")
+    uprav(BALIK.replace("redimo_domov_tv", "redimo_domov_doplnok_akvarium"), c, id="doplnok_akvarium", zvuky=[])
+    kod, z = beh(doplnok_akvarium=True)
+    assert kod == 1 and "je to úprava modulu jadra" in z["modul-doplnok_akvarium"]["rada"] and AKVARIUM not in ha.subory
+    (c / "doplnok.json").unlink()
+    assert beh(doplnok_akvarium=True)[0] == 0 and ha.subory[AKVARIUM]

@@ -258,6 +258,7 @@ def falosny_iroh(volania, chyba=None, pocuva=("127.0.0.1:4242", "[::1]:4243")):
             return bind if meno == "bind" else lambda *a: volania.append((meno, *a))
     return SimpleNamespace(EndpointBuilder=Builder,
                            RelayMode=SimpleNamespace(custom_from_urls=lambda u: ("len tieto", tuple(u))),
+                           RelayProtocolVersion=SimpleNamespace(V3="V3"),
                            EndpointId=SimpleNamespace(from_bytes=bytes), EndpointAddr=lambda *a: a)
 
 
@@ -278,6 +279,8 @@ def test_kniznica_ma_len_nase_rele_slucku_a_ziadnu_priamu_adresu(monkeypatch, ip
     assert [v[1] for v in volania if v[0] == "bind_addr"] == ["127.0.0.1:0", "[::1]:0"][:1 + ipv6] * 2
     assert [v[1] for v in volania if v[0] == "relay_mode"] == [("len tieto", (R1,)), ("len tieto", (R2,))]   # každé relé má bod
     assert [v[1] for v in volania if v[0] == "connect"] == [(b"k" * 32, R1, [])] and volania.count(("close",)) == 2
+    # Podpis pri prihlásení na relé platí len preň, na staršie sa dom neprihlási.
+    assert volania.count(("min_relay_protocol_version", "V3")) == 2
 
 
 def test_ked_kniznica_pocuva_aj_mimo_slucky_uzol_sa_odpoji():
@@ -293,7 +296,7 @@ def test_ked_kniznica_pocuva_aj_mimo_slucky_uzol_sa_odpoji():
     asyncio.run(priame())
 
 
-@pytest.mark.parametrize("chyba", ("apply_minimal", "relay_mode", "bind_addr"))
+@pytest.mark.parametrize("chyba", ("apply_minimal", "relay_mode", "min_relay_protocol_version", "bind_addr"))
 def test_pri_inom_rozhrani_kniznice_sa_uzol_radsej_nespoji(chyba):
     volania = []
     with pytest.raises(ChybaSiete) as e:
@@ -302,8 +305,15 @@ def test_pri_inom_rozhrani_kniznice_sa_uzol_radsej_nespoji(chyba):
 
 
 def test_bez_rele_sa_iroh_nespusti():
-    with pytest.raises(ChybaSiete, match="centrálou"):
-        sp.CestaIroh(b"s" * 32, [], kniznica=object())
+    for rele in ([], ["https://rele2.invalid"]):
+        with pytest.raises(ChybaSiete, match="centrálou"):
+            sp.CestaIroh(b"s" * 32, rele, kniznica=object())
+
+
+def test_zastupne_meno_rele_sa_nikdy_nehlada():
+    """Miesto relé, ktoré nikto neprevádzkuje, drží meno, ktoré neexistuje. Dom sa naň pýtal DNS dva razy za sekundu."""
+    c = sp.CestaIroh(b"s" * 32, [R1, "https://rele2.invalid"], kniznica=object())
+    assert c.rele == [R1] and [m for m, _ in c.moznosti(kluc("b"), sp.OZNACENIE_SIETE)] == [R1]
 
 
 # --- HTTPS centrály ------------------------------------------------------------------------------------------------------

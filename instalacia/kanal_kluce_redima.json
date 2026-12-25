@@ -1,1 +1,2 @@
-[]
+[{"kty": "OKP", "crv": "Ed25519", "x": "eJsEl1dR81ht5zUKiIL77NCMdjbh3pTTzLzJ68COHmA", "kid": "Pjuv-kd6wYdvDBKKrqiLCRDTXs8-_8Dmt_Rxv8t5Q7A"},
+ {"kty": "OKP", "crv": "Ed25519", "x": "iZRwTiRwN70dc0ncee92upkbP8iaTp4bg7k-6BB56Ww", "kid": "Lc-VGOkhZc7GdOF2fb04vKeySH7wg2WPA5v9CoOIAJE"}]

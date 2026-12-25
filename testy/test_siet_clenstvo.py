@@ -1,6 +1,7 @@
 """Testy pre jadro/siet/clenstvo.py (docs/CLENOVIA.md). Ľudia, domácnosti aj adresy sú vymyslení.
 
-Zariadenie napodobňuje prístupový kľúč prehliadača: podpisuje presne to, čo WebAuthn, len bez človeka.
+Zariadenie napodobňuje prístupový kľúč prehliadača: podpisuje presne to, čo WebAuthn, len bez človeka. Kľúč domu drží
+podpisovač uzla.
 """
 
 import hashlib
@@ -15,6 +16,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from siet import clenstvo as cl
+from siet import podpisovac as po
 from siet import zapis
 from siet.zapis import ChybaSiete, proto
 
@@ -60,12 +62,27 @@ class Zariadenie:
         return cl.zloz(zaznam, predosla, {"kluc": self.kid, **{m: proto.b64url(b) for m, b in odpoved.items()}})
 
 
+class KlucDomu:
+    """Človek bez prístupového kľúča: zmenu potvrdí v aplikácii Home Assistant a podpíše ju podpisovač uzla."""
+    adresa = None
+
+    def __init__(self, osoba, dom, poradie):
+        self.osoba, self.poradie, self.kluce = osoba, poradie, po.KluceDomu(hashlib.sha256(dom.encode()).digest())
+        self.kluc = {"verejny": self.kluce.verejny(poradie), "adresa": None}
+        self.kid = cl.id_kluca(self.kluc["verejny"])
+
+    def potvrd(self, zaznam, predosla, **zle):
+        sig = self.kluce.podpis(self.poradie, proto.b64url(cl.vyzva(zaznam, predosla)))
+        return cl.zloz(zaznam, predosla, {"kluc": self.kid, "klient": None, "overovac": None, "sig": sig, **zle})
+
+
 class Dom:
     """Uzol, na ktorom domácnosť beží: drží reťaz a prijíma do nej potvrdené listiny."""
 
-    def __init__(self, meno, zakladatel, kedy=DEN0, na=None, cislo_=None, od_cisla=0):
-        self.meno, self.adresa, self.uzol = meno, f"{meno}.example.com", na or uzol(meno)
-        self.tel = {zakladatel: Zariadenie(cislo("o_", zakladatel), self.adresa)}
+    def __init__(self, meno, zakladatel, kedy=DEN0, na=None, cislo_=None, od_cisla=0, vlastna_adresa=True):
+        self.meno, self.adresa, self.uzol = meno, f"{meno}.example.com" if vlastna_adresa else None, na or uzol(meno)
+        self.tel = {zakladatel: Zariadenie(cislo("o_", zakladatel), self.adresa) if vlastna_adresa else
+                    KlucDomu(cislo("o_", zakladatel), meno, 0)}
         z = self.tel[zakladatel]
         zaznam = {"druh": "zalozenie", "domacnost": cislo_, "cislo": od_cisla, "osoba": z.osoba, "kluc": z.kluc,
                   "obnova": par(meno + " kod").jwk["x"], "uzol": self.uzol, "sol": sol(meno), "kedy": kedy}
@@ -100,6 +117,12 @@ class Dom:
         if uloha == "vlastnik":
             self.prijmi_spravu(koho, kedy)
         return self
+
+    def pridaj_bez_kluca(self, kto, koho, uloha, kedy, **polia):
+        """Člen s kľúčom domu: správca zapíše členstvo aj kľúč, nový člen nerobí nič."""
+        self.d = self.d.prijmi(self.clen(kto, koho, uloha, kedy, **polia), kedy)
+        tel = self.tel[koho] = KlucDomu(cislo("o_", koho), self.meno, len(self.d.stav.pouzite))
+        return self.urob(kto, "kluc", kedy, osoba=tel.osoba, kluc=tel.kluc, kod=None)
 
     def prijmi_spravu(self, kto, kedy):
         osoba = self.tel[kto].osoba
@@ -183,7 +206,7 @@ def test_predvolene_prava_podla_uloh(breza):
     assert ma("Ema", "kuchyna") == ma("Ema", None) == {"budik"}
     assert ma("Filip", None) == {"vidiet"}
     assert ma("Gita", None) == {"vidiet", "zariadenia"} and ma("Gita", cl.OPRAVY) >= {"dom"}
-    assert breza.smie("Cyril", "vidiet", cl.LUDIA) and not breza.smie("Gita", "vidiet", cl.LUDIA)
+    assert [kto for kto in ("Beáta", "Cyril", "Ema", "Filip", "Gita") if breza.smie(kto, "vidiet", cl.LUDIA)] == ["Beáta", "Cyril"]
     assert cl.POTVRDIT == {"citlive"}
     odmietne("pravo", breza.smie, "Adam", "odomknut")
 
@@ -437,6 +460,130 @@ def test_obnovovaci_kod_vrati_pristup_a_vymeni_sa(breza):
     assert breza.d.kto_je(stary, t(4)) is None and breza.d.kto_je(tel.kid, t(4)) == adam
     bez_zmeny(breza, "podpis", obnov("breza kod", nova="ešte raz"))         # kód platí raz
     breza.urob("Adam", "pozvanka", t(4), osoba=cislo("o_", "Cyril"), kod=cl.odtlacok_kodu(sol("k")), do=t(60))
+
+
+# --- kľúč domu a pozastavenie -------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def lipa():
+    """Dom bez vlastnej internetovej adresy, nikto v ňom nemá prístupový kľúč."""
+    dom = Dom("lipa", "Adam", vlastna_adresa=False).pridaj_bez_kluca("Adam", "Beáta", "vlastnik", t(1))
+    return dom.prijmi_spravu("Beáta", t(1)).pridaj_bez_kluca("Adam", "Cyril", "dospely", t(2))
+
+
+def test_dom_bez_adresy_ma_ludi_s_klucom_domu(lipa):
+    assert lipa.d.stav.adresa is None and {k.adresa for k in lipa.d.stav.kluce.values()} == {None}
+    assert lipa.smie("Beáta", "clenovia") and lipa.smie("Cyril", "ovladat", "izba") and not lipa.smie("Cyril", "clenovia")
+    assert cl.Domacnost(json.loads(json.dumps(lipa.d.listiny)), lipa.uzol, zaklad=lipa.d.zaklad).stav == lipa.d.stav
+    zaznam, hlava = lipa.d.novy("skupina", t(3), skupina="nova"), lipa.d.hlava
+    adam, cyril = lipa.tel["Adam"], lipa.tel["Cyril"]
+    bez_zmeny(lipa, "pravo", cyril.potvrd(zaznam, hlava))
+    bez_zmeny(lipa, "podpis", {**adam.potvrd(zaznam, hlava), "skupina": None})
+    bez_zmeny(lipa, "podpis", adam.potvrd(zaznam, hlava, sig=cyril.potvrd(zaznam, hlava)["podpis"]["sig"]))
+    bez_zmeny(lipa, "podpis", adam.potvrd(zaznam, hlava, klient="AAAA"))
+    bez_zmeny(lipa, "kluc", KlucDomu(adam.osoba, "cudzí počítač", 0).potvrd(zaznam, hlava))
+    kod = cl.podpis_kodom(zaznam, hlava, par("lipa kod"))                       # papierový kód nie je kľúč na zmeny
+    bez_zmeny(lipa, "kluc", kod)
+    lipa.d = lipa.d.prijmi(adam.potvrd(zaznam, hlava), t(3))
+    assert lipa.d.stav.skupina
+
+
+def test_kluc_domu_nema_adresu_a_pristupovy_ju_mat_musi(lipa, breza):
+    domovy, pristupovy = lipa.tel["Adam"].kluc, breza.tel["Adam"].kluc
+    assert cl.KLUC_ZARIADENIA(domovy) and cl.KLUC_ZARIADENIA(pristupovy)
+    assert not cl.KLUC_ZARIADENIA({**domovy, "adresa": "lipa.example.com"})
+    assert not cl.KLUC_ZARIADENIA({**pristupovy, "adresa": None})
+
+
+def test_kluc_domu_zapise_len_spravca_a_len_raz(lipa):
+    lipa.d = lipa.d.prijmi(lipa.clen("Adam", "Ema", "dieta", t(3), miestnosti=["izba"]), t(3))
+    ema, novy = cislo("o_", "Ema"), KlucDomu(cislo("o_", "Ema"), "lipa", 7)
+    bez_zmeny(lipa, "pravo", lipa.listina("Cyril", "kluc", t(3), osoba=ema, kluc=novy.kluc, kod=None))
+    bez_zmeny(lipa, "clen", lipa.listina("Adam", "kluc", t(3), osoba=cislo("o_", "Hana"), kluc=novy.kluc, kod=None))
+    lipa.urob("Adam", "kluc", t(3), osoba=ema, kluc=novy.kluc, kod=None)
+    dalsi = KlucDomu(ema, "lipa", 8)
+    bez_zmeny(lipa, "kluc", lipa.listina("Adam", "kluc", t(4), osoba=ema, kluc=dalsi.kluc, kod=None))
+    bez_zmeny(lipa, "zakladatel", lipa.listina("Beáta", "kluc", t(4), osoba=cislo("o_", "Adam"), kluc=dalsi.kluc, kod=None))
+    lipa.d = lipa.d.prijmi(lipa.clen("Adam", "Ema", "dieta", t(5), stav="zrusene"), t(5))
+    assert lipa.d.kto_je(novy.kid, t(5)) is None
+    lipa.d = lipa.d.prijmi(lipa.clen("Adam", "Ema", "dieta", t(6)), t(6))
+    bez_zmeny(lipa, "kluc", lipa.listina("Adam", "kluc", t(6), osoba=ema, kluc=novy.kluc, kod=None))     # starý kľúč sa nevráti
+
+
+def test_pristupovy_kluc_skonci_kluc_domu_a_vrati_ho_len_kod(lipa):
+    """Dom dostal vlastnú adresu. Kto si pridá odtlačok prsta, za toho už počítač domu nekoná."""
+    adam, stary, uzol_ = cislo("o_", "Adam"), lipa.tel["Adam"], lipa.uzol
+    lipa.urob("Adam", "umiestnenie", t(3), uzol=uzol_, adresa="lipa.example.com")
+    prst = Zariadenie(adam, "lipa.example.com")
+    lipa.urob("Adam", "kluc", t(4), osoba=adam, kluc=prst.kluc, kod=None)
+    assert [k.adresa for k in lipa.d.stav.kluce.values() if k.osoba == adam] == ["lipa.example.com"]
+    bez_zmeny(lipa, "kluc", lipa.listina("Adam", "novy_kod", t(5), obnova=par("x").jwk["x"]))        # kľúčom domu už nič
+    lipa.tel["Adam"] = prst
+    novy = KlucDomu(adam, "lipa", 9)
+    for kto in ("Adam", "Beáta"):
+        bez_zmeny(lipa, "kluc" if kto == "Adam" else "zakladatel",
+                  lipa.listina(kto, "kluc", t(5), osoba=adam, kluc=novy.kluc, kod=None))
+    assert lipa.smie("Beáta", "clenovia") and lipa.d.kto_je(lipa.tel["Beáta"].kid, t(5))             # jej kľúč domu platí ďalej
+    z = lipa.d.novy("obnova", t(6), osoba=adam, kluc=novy.kluc, obnova=par("lipa nový").jwk["x"])
+    lipa.d = lipa.d.prijmi(cl.podpis_kodom(z, lipa.d.hlava, par("lipa kod")), t(6))
+    lipa.tel["Adam"] = novy
+    lipa.urob("Adam", "umiestnenie", t(7), uzol=uzol("nový počítač"), adresa=None)
+    bez_zmeny(lipa, "kluc", stary.potvrd(lipa.d.novy("skupina", t(8), skupina="nova"), lipa.d.hlava))
+    znova = {**z, "obnova": lipa.d.stav.obnova, "kedy": t(8)}
+    odmietne("kod", lipa.d.prijmi, cl.podpis_kodom(znova, lipa.d.hlava, par("lipa nový")))
+
+
+def test_cudzi_dom_overi_kluc_domu_rovnako(lipa, breza):
+    """Skupina: najstarší dom má len kľúče domu, druhý prístupové. Listiny si overia navzájom."""
+    sk = Domy(lipa, breza)
+    assert sk.s.zlozenie() == [lipa.cislo, breza.cislo]
+    kopia = cl.Domacnost(lipa.d.listiny)
+    assert cl.Skupina(sk.cislo, [kopia, breza.d], sk.listiny).smie_vymenit(lipa.cislo, breza.cislo, "stav", None, t(200))
+    odmietne("pravo", sk.s.prijmi, lipa.tel["Cyril"].potvrd(sk.s.novy(breza.cislo, t(110), "zrusene"), sk.s.hlava), t(110))
+
+
+def test_pozastaveny_clen_nema_nijake_pravo_a_vrati_ho_len_spravca(breza):
+    cyril, kid = cislo("o_", "Cyril"), breza.tel["Cyril"].kid
+    bez_zmeny(breza, "pravo", breza.clen("Cyril", "Cyril", "dospely", t(3), stav="pozastavene"))
+    breza.d = breza.d.prijmi(breza.clen("Beáta", "Cyril", "dospely", t(3), stav="pozastavene", prava={"plan": True}), t(3))
+    assert not any(breza.smie("Cyril", p, kde) for p in cl.PRAVA for kde in (None, "izba", cl.LUDIA, cl.OPRAVY))
+    assert breza.d.kto_je(kid, t(4)) is None and not breza.d.vidi_osobne(kid, cyril, t(4))
+    assert breza.d.stav.clenovia[cyril].zaznam["prava"] == {"plan": True}       # záznam ostáva
+    bez_zmeny(breza, "kluc", breza.clen("Cyril", "Cyril", "dospely", t(5)))      # sám sa nevráti
+    bez_zmeny(breza, "kluc", breza.listina("Cyril", "polozka", t(5), polozka="pritomnost", zapnute=False, osoba=cyril))
+    breza.d = breza.d.prijmi(breza.clen("Adam", "Cyril", "dospely", t(6)), t(6))
+    assert breza.smie("Cyril", "ovladat", "izba") and breza.d.kto_je(kid, t(7)) == cyril       # kľúč mu ostal
+
+
+def test_pozastaveny_spravca_nic_nepodpise_a_posledneho_pozastavit_nejde(breza):
+    bez_zmeny(breza, "zakladatel", breza.clen("Beáta", "Adam", "vlastnik", t(3), stav="pozastavene"))
+    breza.d = breza.d.prijmi(breza.clen("Adam", "Beáta", "vlastnik", t(3), stav="pozastavene"), t(3))
+    assert breza.d.stav.spravcovia() == {cislo("o_", "Adam")} and breza.d.stav.treba_novy_kod
+    for listina in (breza.clen("Beáta", "Cyril", "dospely", t(4), stav="zrusene"), breza.clen("Beáta", "Beáta", "vlastnik", t(4)),
+                    breza.listina("Beáta", "skupina", t(4), skupina="nova")):
+        bez_zmeny(breza, "kluc", listina)
+    bez_zmeny(breza, "posledny", breza.clen("Adam", "Adam", "vlastnik", t(4), stav="pozastavene"))
+    beata, tel = cislo("o_", "Beáta"), Zariadenie(cislo("o_", "Beáta"), breza.adresa)
+    z = breza.d.novy("obnova", t(4), osoba=beata, kluc=tel.kluc, obnova=par("n").jwk["x"])
+    bez_zmeny(breza, "clen", cl.podpis_kodom(z, breza.d.hlava, par("breza kod")))              # ani papierovým kódom
+    breza.d = breza.d.prijmi(breza.clen("Adam", "Beáta", "vlastnik", t(5)), t(5))
+    assert breza.smie("Beáta", "clenovia")                                       # správu už raz prijala
+
+
+def test_listiny_jednej_zmeny_sa_posudia_pred_podpisom(lipa):
+    adam, ema = cislo("o_", "Adam"), cislo("o_", "Ema")
+    clen = ("clenstvo", {"osoba": ema, "uloha": "dieta", "kto": adam})
+    kluc = ("kluc", {"osoba": ema, "kluc": KlucDomu(ema, "lipa", 5).kluc, "kod": None})
+    rad = lipa.d.rad(adam, t(3), clen, kluc)
+    assert [cl._druh(z) for z, _ in rad] == ["clenstvo", "kluc"] and rad[1][1] == cl.vyzva(*rad[0]).hex()
+    for z, predosla in rad:
+        lipa.d = lipa.d.prijmi(lipa.tel["Adam"].potvrd(z, predosla), t(4))
+    assert ema in lipa.d.stav.clenovia
+    odmietne("posledny", Dom("sama", "Adam", vlastna_adresa=False).d.rad, adam, t(3),
+             ("clenstvo", {"osoba": adam, "uloha": "dospely", "kto": adam}))
+    odmietne("pravo", lipa.d.rad, cislo("o_", "Hana"), t(5), clen)
+    odmietne("cas", lipa.d.rad, adam, t(1), clen)
 
 
 # --- sťahovanie --------------------------------------------------------------------------------------------------------------

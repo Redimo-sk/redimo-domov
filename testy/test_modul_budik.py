@@ -3,6 +3,7 @@ import importlib.util
 import io
 import wave
 from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -109,8 +110,9 @@ def dom(teraz=VECER, prof=None, zvuk=None, satelit=False, stavy=None, **pomocnic
 
 
 def entita(meno):
-    druh = {"opakovanie": "input_select", "zvoni": "input_boolean", "radio": "input_boolean",
-            "stanica": "input_text", "cas": "input_datetime", "najblizsie": "input_datetime", "vynechat": "input_datetime"}
+    druh = {"opakovanie": "input_select", "sviatky": "input_select", "zvoni": "input_boolean", "radio": "input_boolean",
+            "otazka": "input_boolean", "stanica": "input_text", "pre": "input_text",
+            "cas": "input_datetime", "najblizsie": "input_datetime", "vynechat": "input_datetime"}
     return f"{druh.get(meno.split('_')[0], 'input_number')}.{B}{meno}"
 
 
@@ -290,6 +292,15 @@ def test_dnes_ma_nebud_ukonci_aj_zvonenie(opak, veta, potom):
     assert len(pustene(d)) == pocet and udalosti(d) == [{"miestnost": "obyvacka", "kto": "clovek"}]
 
 
+def test_slovo_ticho_vypne_budik_ktory_prave_zvoni():
+    """Kto pri zvonení povie jednotke „ticho“ alebo „stačí“, myslí budík. Inokedy sa tým len skončí rozhovor."""
+    d = rano()
+    assert d.povedz("RedimoDomovHlasKoniec") == "" and stav(d, "opakovanie") == "každý deň"
+    d.cakaj(90)
+    assert stav(d, "zvoni") == "on"
+    assert d.povedz("RedimoDomovHlasKoniec") and stav(d, "zvoni") == "off"
+
+
 def test_dnes_ma_nebud_po_polnoci_vynecha_aj_dnesny_vecer():
     d = dom(STREDA.replace(hour=23, minute=49), trvanie=30, opakovanie_obyvacka="každý deň", cas_obyvacka="23:50:00",
             najblizsie_obyvacka="2026-01-14 23:50:00")
@@ -387,11 +398,21 @@ def test_odlozeny_budik_zazvoni_znova():
 
 
 def test_novy_cas_pocas_zvonenia_zvonenie_ukonci():
-    d = rano()
+    d = rano("raz")
     d.cakaj(70)
     povel(d, "Nastav", minuty=30)
     d.cakaj(60)
     assert d.states(OBYVACKA) == "idle" and stav(d, "najblizsie") == "2026-01-14 07:00:00" and stav(d, "opakovanie") == "raz"
+
+
+def test_opakovany_budik_nezmizne_pre_jedno_ine_rano():
+    d = rano()
+    d.cakaj(70)
+    assert povel(d, "Nastav", minuty=30) == "Dobre, zobudím vás dnes o siedmej ráno."
+    d.cakaj(60)
+    assert d.states(OBYVACKA) == "idle" and not udalosti(d)
+    assert (stav(d, "opakovanie"), stav(d, "najblizsie")) == ("každý deň", "2026-01-15 06:30:00")
+    assert (stav(d, "opakovanie", "obyvacka_druhy"), stav(d, "najblizsie", "obyvacka_druhy")) == ("raz", "2026-01-14 07:00:00")
 
 
 def test_kto_vstane_skor_toho_uz_nebudi():
@@ -613,6 +634,228 @@ def test_nahradny_reproduktor_s_vlastnym_budikom_sa_neberie():
     assert hlasitost(d, DETSKA) == 0.3 and KUCHYNA in {e for _, e, _ in pustene(d)}
 
 
+@pytest.mark.parametrize("dom_", ["cely", "bez_hlavneho", "jediny_reproduktor"])
+def test_zobudi_a_da_sa_vypnut_aj_ked_hociktory_povel_skonci_chybou(dom_):
+    """Svetlo aj zvuk prídu načas a po vypnutí nikde nič nehrá, nech nečakanou chybou skončí ktorýkoľvek z povelov."""
+    prof = profil(svetla=(LAMPA,))
+    if dom_ == "jediny_reproduktor":
+        prof = uprav(prof, miestnosti=tuple(uprav(m, satelit=None, reproduktor=OBYVACKA if m.id == "obyvacka" else None)
+                                            for m in prof.miestnosti))
+    stisena = {"stav": "idle", "atributy": {"volume_level": 0.3, "is_volume_muted": True}}
+
+    def dej():
+        d = rano(teraz=RANO.replace(minute=24), svitanie=5, prof=prof, stavy={
+            LAMPA: "off", OBYVACKA: "unavailable" if dom_ == "bez_hlavneho" else stisena})
+        d.cakaj(6 * 60 + 50)
+        d.hralo = [e for _, e, _ in pustene(d)] + [*hovorili(d)] + d.sluzby_volane("tts.speak")
+        d.cakaj(200)                                        # nikto nevypol, pridali sa ďalšie
+        d.odpoved = povel(d, "Vypni", co="vypni")
+        d.cakaj(15)
+        return d
+
+    def slub(d, povel_):
+        komu = (povel_ or ("", None))[1]
+        assert d.hralo, "nikto nezobudil"
+        assert jas(d) == 255 or komu == LAMPA, "svetlo nesvieti"
+        assert d.odpoved.startswith("Budík je vypnutý."), d.odpoved
+        assert len(udalosti(d)) == 1 and not predtym(d), "ostalo napoly"
+        repro = [e for e in (OBYVACKA, KUCHYNA, DETSKA) if e in d.stavy and d.states(e) != "unavailable" and e != komu]
+        assert not [(e, d.states(e), hlasitost(d, e)) for e in repro if d.states(e) == "playing" or hlasitost(d, e) != 0.3]
+        assert OBYVACKA not in repro or d.stavy[OBYVACKA]["atributy"]["is_volume_muted"], "stíšenie sa nevrátilo"
+    p.kazdy_povel(dej, slub)
+
+
+# --- vypnutie, kým sa niečo ešte len pripravuje ------------------------------------------------
+
+class Pomaly(Zvuk):
+    """Hlas aj melódia sa pripravujú tri sekundy a služba na to čaká. Povel, ktorý medzitým prišiel, reproduktor už neplatí."""
+    priprava = 3
+
+    def _o_chvilu(self, dom, e, dlho, **atributy):
+        def zacni():
+            self.beh[e] = beh = self.beh.get(e, 0) + 1
+            dom._zmen(e, "playing", atributy)
+            dom.naplanuj(dlho, lambda: self.beh[e] == beh and dom._zmen(e, "idle"))
+        dom.naplanuj(self.priprava, zacni)
+        return p.Trva(self.priprava)
+
+    def hraj(self, dom, e, data):
+        return self._o_chvilu(dom, e, 9)
+
+    def vyslov(self, dom, e, data):
+        return self._o_chvilu(dom, data["media_player_entity_id"], 4)
+
+
+def bez_jednotky(*reproduktory):
+    """Obývačka nemá hlasovú jednotku, hovorí v nej reproduktor."""
+    d = profil(*reproduktory)
+    return uprav(d, miestnosti=tuple(uprav(m, satelit=None) if m.id == "obyvacka" else m for m in d.miestnosti))
+
+
+def pockaj_na(d, *sluzby, najviac=400):
+    """Posúva čas po sekunde, kým neodíde niektorá z týchto služieb."""
+    n = len(d.volania)
+    for _ in range(najviac):
+        if any(s in sluzby for _, s, _ in d.volania[n:]):
+            return
+        d.cakaj(1)
+    raise AssertionError(f"{sluzby} neprišli")
+
+
+def ticho_a_povodna_hlasitost(d, kolko, *reproduktory):
+    """Od tejto chvíle sa po dvoch sekundách už nič neozve a hlasitosť je tá spred budíka."""
+    d.cakaj(5)
+    for _ in range(kolko):
+        d.cakaj(1)
+        assert [(e, d.states(e), hlasitost(d, e)) for e in reproduktory] == [(e, "idle", 0.3) for e in reproduktory]
+
+
+VYPNUTIA = [("Vynechaj", {"den": "dnes"}, "Budík je vypnutý."), ("Vypni", {"co": "vypni"}, "Budík je vypnutý."),
+            ("Odloz", {"minuty": 2}, "Dobre, zazvoním znova o dve minúty.")]
+
+
+@pytest.mark.parametrize("zamer, sloty, veta", VYPNUTIA, ids=["dnes_nebud", "vypni", "odloz"])
+@pytest.mark.parametrize("co", ["tts.speak", "media_player.play_media"], ids=["hlas", "druhy_reproduktor"])
+def test_co_sa_pri_vypnuti_este_len_pripravuje_uz_nezaznie(co, zamer, sloty, veta):
+    """Po minúte bez vypnutia sa pridal hlas a druhý reproduktor. Budík sa vypne presne medzi prípravou a prehratím."""
+    d = rano("raz", prof=bez_jednotky(), zvuk=Pomaly(), trvanie=2, stavy={"assist_satellite.vzor_kuchyna": "unavailable"})
+    d.cakaj(60 + 59)
+    assert d.states(OBYVACKA) == "playing" and not povedane(d) and not d.sluzby_volane("tts.speak")
+    pockaj_na(d, "tts.speak")
+    if co == "media_player.play_media" and KUCHYNA not in {e for _, e, _ in pustene(d)}:
+        pockaj_na(d, co)
+    odpoved = povel(d, zamer, **sloty)
+    assert odpoved.startswith(veta), odpoved
+    ticho_a_povodna_hlasitost(d, 60, OBYVACKA, KUCHYNA)
+    assert not predtym(d) and not napisane(d)[1:], "vetu, ktorú nikto nepočul, po vypnutí už nepíše"
+    d.cakaj(120)
+    assert (d.states(entita("zvoni_obyvacka")) == "on") is (zamer == "Odloz")
+
+
+def test_hlas_ktory_caka_na_koniec_rozhovoru_po_vypnuti_uz_nezaznie():
+    """Človek budík vypína práve cez jednotku, na ktorú čaká aj veta „čas vstávať“."""
+    jednotka = "assist_satellite.vzor_obyvacka"
+    d = rano(trvanie=2)
+    d.cakaj(60 + 58)
+    d.zmen(jednotka, "listening")
+    d.cakaj(6)
+    assert d.states("script.redimo_domov_povedz") == "on" and not povedane(d)
+    d.zmen(jednotka, "processing")
+    povel(d, "Vypni", co="vypni")
+    d.zmen(jednotka, "responding")
+    d.cakaj(3)
+    d.zmen(jednotka, "idle")
+    d.cakaj(120)
+    vety = [unquote(str(u)) for _, u in d.sluzby_volane("assist_satellite.announce")]
+    assert not [v for v in vety if "vstávať" in v] and d.states("script.redimo_domov_povedz") == "off"
+
+
+def test_ranny_prehlad_po_vypnuti_budika_dopovie():
+    """Zastavenie oneskoreného hlasu nesmie zobrať hlásenie, ktoré po budíku prišlo na ten istý reproduktor."""
+    d = rano("raz", prof=bez_jednotky(), zvuk=Pomaly(), trvanie=2)
+    d.cakaj(60 + 59)
+    pockaj_na(d, "tts.speak")
+    povel(d, "Vypni", co="vypni")
+    d._skript("script.redimo_domov_povedz", {"text": "Dobré ráno, vonku je jasno.", "miestnost": "obyvacka"})
+    hralo = 0
+    for _ in range(40):
+        d.cakaj(1)
+        hralo += d.states(OBYVACKA) == "playing"
+    assert [u["message"] for _, u in d.sluzby_volane("tts.speak")][-1].startswith("Dobré ráno") and hralo == 4
+
+
+class Dlhy(Zvuk):
+    """Veta trvá pol minúty a melódia chýba. Jednotku preruší len iný zvuk, povel stop by jej zastavil hudbu pod hlásením."""
+
+    def __init__(self):
+        super().__init__(subor=False)
+        self.znie = {}
+
+    def _rec(self, dom, e, ako, text, dlho=30):
+        self.beh[e] = beh = self.beh.get(e, 0) + 1
+        self.znie[e] = text
+        dom._zmen(e, ako)
+
+        def koniec():
+            if self.beh[e] == beh:
+                self.znie.pop(e)
+                dom._zmen(e, "idle")
+        dom.naplanuj(dlho, koniec)
+
+    def povedz(self, dom, e, data):
+        if dom.states(e) == "responding":
+            raise p.ChybaSluzby("jednotka ešte hovorí")
+        self._rec(dom, e, "responding", unquote(data.get("message") or data["media_id"]))
+
+    def vyslov(self, dom, e, data):
+        self._rec(dom, data["media_player_entity_id"], "playing", data["message"])
+
+    def hraj(self, dom, e, data):
+        if data.get("announce"):
+            self._rec(dom, "assist_satellite.vzor_obyvacka", "responding", "tón", 1)
+
+    def ticho(self, dom, e, data):
+        super().ticho(dom, e, data)
+        self.znie.pop(e, None)
+
+
+@pytest.mark.parametrize("hned", [True, False], ids=["prehlad_hned", "prehlad_neskor"])
+@pytest.mark.parametrize("kde", ["assist_satellite.vzor_obyvacka", OBYVACKA], ids=["jednotka", "reproduktor"])
+def test_veta_ktora_uz_znie_po_vypnuti_budika_nedohovori(kde, hned):
+    """Zvonenie niekto vypne uprostred vety. Do troch sekúnd stíchne a ranný prehľad potom zaznie celý."""
+    zvuk, izba = Dlhy(), "obyvacka"
+    if kde == OBYVACKA:                                     # budík hrá na rádiu, vetu povie druhý reproduktor izby
+        izba, prof = "r_vzor_radio", bez_jednotky(RADIO)
+        stavy = {RADIO: {"stav": "idle", "oblast": "vzor_obyvacka", "atributy": {"volume_level": 0.3}}}
+    else:
+        prof, stavy = None, {SATELIT: {"stav": "idle", "zariadenie": "z_obyvacka",
+                                       "atributy": {"volume_level": 0.6, "supported_features": 1048576 | 4096}}}
+    d = rano("raz", izba=izba, prof=prof, zvuk=zvuk, stavy=stavy)
+    pockaj_na(d, "tts.speak", "assist_satellite.announce")
+    d.cakaj(4)
+    assert "vstávať" in zvuk.znie[kde]
+    d.zmen(entita(f"zvoni_{izba}"), "off")
+    znelo = []
+    for s in range(70):
+        if s == (0 if hned else 5):
+            d._skript("script.redimo_domov_povedz", {"text": "Dobré ráno, vonku je jasno.", "miestnost": "obyvacka"})
+        d.cakaj(1)
+        znelo.append(zvuk.znie.get(kde, ""))
+    assert not [s for s, z in enumerate(znelo) if "vstávať" in z and s >= 3], "veta hovorí ďalej"
+    assert sum("Dobré ráno" in z for z in znelo) >= 29 and not zvuk.znie and not napisane(d)[1:], (znelo, napisane(d))
+
+
+def test_oneskorena_hlasitost_neostane_po_budiku():
+    """Prehrávač nastaví hlasitosť až o dve sekundy. Povel budíka tak dobehne po tom, ktorý vracia pôvodnú."""
+    class Hlasitost(Zvuk):
+        def hlasitost(self, dom, e, data):
+            if data["volume_level"] == 0.3:                 # pôvodnú vracia hneď
+                return super().hlasitost(dom, e, data)
+            dom.naplanuj(2, lambda: Zvuk.hlasitost(self, dom, e, data))
+            return p.Trva(2)
+    d = rano("raz", zvuk=Hlasitost())
+    pockaj_na(d, "media_player.volume_set")
+    povel(d, "Vypni", co="vypni")
+    d.cakaj(15)
+    assert hlasitost(d) == 0.3 and not predtym(d) and d.states(OBYVACKA) == "idle"
+
+
+def test_budik_pocka_na_hlasenie_ale_najviac_minutu():
+    """Práve môže znieť poplach. Melódia ho nepretne, budenie sa tým však nestratí."""
+    d = rano("raz")
+
+    def dlho(dom, e, data):
+        dom._zmen(e, "responding")
+        dom.naplanuj(35, lambda: dom._zmen(e, "idle"))
+    d.sluzby["assist_satellite.announce"] = dlho
+    d.cakaj(50)
+    d._skript("script.redimo_domov_povedz", {"text": "Pozor, dym v kuchyni.", "miestnost": "dom", "naliehave": True})
+    d.cakaj(30)
+    assert d.states("script.redimo_domov_povedz") == "on" and not pustene(d)
+    d.cakaj(45)
+    assert pustene(d) and stav(d, "zvoni") == "on"
+
+
 # --- reštart, výpadok a zmena času -------------------------------------------------------------
 
 @pytest.mark.parametrize("minut, zvoni", [(29, True), (32, False)])
@@ -689,6 +932,345 @@ def test_v_druhej_z_dvoch_rovnakych_hodin_plati_druhy_cas(udaje):
     assert len(pustene(d)) == pocet and stav(d, "opakovanie") == "raz"
     d.cakaj(120)
     assert len(pustene(d)) > pocet
+
+
+# --- viac ľudí v jednej izbe -------------------------------------------------------------------
+
+DRUHY, TRETI = "obyvacka_druhy", "obyvacka_treti"
+
+
+def dvaja(prvy="06:30:00", druhy="06:30:00", teraz=RANO, opak="každý deň", druhy_opak="raz", **k):
+    """Janin budík je prvý, Petrov druhý, oba v obývačke."""
+    den = teraz.strftime("%Y-%m-%d")
+    return dom(teraz, **{"opakovanie_obyvacka": opak, "cas_obyvacka": prvy, "najblizsie_obyvacka": f"{den} {prvy}",
+                         "pre_obyvacka": "Jana", f"opakovanie_{DRUHY}": druhy_opak, f"cas_{DRUHY}": druhy,
+                         f"najblizsie_{DRUHY}": f"{den} {druhy}", f"pre_{DRUHY}": "Peter", **k})
+
+
+def test_kazdy_ma_svoj_budik_a_cudzi_sa_neprepise():
+    d = dom()
+    veta = povel(d, "Nastav", cas="06:00", opakovanie="pracovné dni", kto="Janu")
+    assert veta.startswith("Dobre, budík (Jana) je na pracovné dni o šiestej")
+    assert povel(d, "Nastav", cas="06:30", kto="Petra") == "Dobre, zobudím Petra zajtra o pol siedmej ráno."
+    assert [(stav(d, "pre", i), stav(d, "cas", i), stav(d, "opakovanie", i)) for i in ("obyvacka", DRUHY)] == [
+        ("Jana", "06:00:00", "pracovné dni"), ("Peter", "06:30:00", "raz")]
+    assert povel(d, "Nastav", cas="07:00", kto="Petra").endswith("Petra zajtra o siedmej ráno.")
+    assert stav(d, "cas", DRUHY) == "07:00:00"
+    veta = povel(d, "Nastav", cas="05:00")                                     # hlasová jednotka nevie, kto hovorí
+    assert veta == ("Dobre, zobudím vás zajtra o piatej ráno. Budík na pracovné dni o šiestej ráno (Jana) zazvoní tiež. Ak nemá, "
+                    "povedzte: vynechaj zajtra budík o šiestej.") and stav(d, "pre", TRETI) == ""
+    veta = povel(d, "Nastav", cas="08:00", kto="Emu")
+    assert veta.startswith("Viac budíkov už v tejto izbe mať neviem. Zapnuté sú: na pracovné dni o šiestej ráno (Jana); ")
+    assert povel(d, "Kedy") == ("Budík (Jana) zazvoní zajtra o šiestej ráno. Je na pracovné dni. "
+                                "Budík (Peter) zazvoní zajtra o siedmej ráno. Budík zazvoní zajtra o piatej ráno.")
+
+
+def test_povel_z_vlastneho_uctu_plati_pre_vlastny_budik():
+    ucty = {f"person.vzor_{meno}": {"stav": "home", "atributy": {"user_id": ucet, "device_trackers": [f"device_tracker.vzor_telefon_{meno}"]}}
+            for meno, ucet in (("jana", "u1"), ("peter", "u2"))}
+    d = dom(stavy=ucty)
+    for d.ucet, cas in (("u1", "06:00"), ("u2", "07:00")):
+        povel(d, "Nastav", cas=cas)
+    assert [(stav(d, "pre", i), stav(d, "cas", i)) for i in ("obyvacka", DRUHY)] == [("Jana", "06:00:00"), ("Peter", "07:00:00")]
+    assert povel(d, "Zrus") == "Dobre, budík zajtra o siedmej ráno (Peter) je zrušený." and stav(d, "opakovanie") == "raz"
+    assert povel(d, "Zrus").startswith("Pre meno Peter tu budík nemám. Zapnuté sú: o šiestej ráno (Jana).")
+    assert stav(d, "opakovanie") == "raz"
+
+
+def test_cudzi_budik_sa_nezrusi_potichu():
+    """„Zajtra ma nebuď“ z hlasovej jednotky pri dvoch budíkoch: nezruší nič a povie, ako vybrať jeden."""
+    d = dvaja(teraz=VECER, prvy="06:00:00", najblizsie_obyvacka="2026-01-15 06:00:00",
+              **{f"najblizsie_{DRUHY}": "2026-01-15 06:30:00"})
+    zoznam = ("Budíkov je tu viac, nič som nezrušila. Zapnuté sú: na každý deň o šiestej ráno (Jana); o pol siedmej ráno (Peter). "
+              "Povedzte napríklad: ")
+    assert povel(d, "Vynechaj", den="zajtra") == zoznam + "vynechaj zajtra budík o šiestej."
+    assert povel(d, "Zrus") == zoznam + "zruš budík o šiestej."
+    assert povel(d, "Zrus", cas="08:00").startswith("Budík o tomto čase tu nemám. Zapnuté sú")
+    assert [stav(d, "opakovanie", i) for i in ("obyvacka", DRUHY)] == ["každý deň", "raz"]
+    assert povel(d, "Vynechaj", den="zajtra", cas="06:00") == (
+        "Dobre, zajtra vás budiť nebudem. Najbližšie zazvoní v piatok o šiestej ráno.")
+    assert povel(d, "Zrus", cas="06:00", minuta=30) == "Dobre, budík zajtra o pol siedmej ráno (Peter) je zrušený."
+    assert (stav(d, "opakovanie"), stav(d, "opakovanie", DRUHY)) == ("každý deň", "vypnutý")
+
+
+def test_aplikacia_meni_presne_ten_budik_ktory_ma_clovek_pred_ocami():
+    d = dvaja(teraz=VECER, najblizsie_obyvacka="2026-01-15 06:30:00", **{f"najblizsie_{DRUHY}": "2026-01-15 06:30:00"})
+    assert nastav(d, cas="07:10", opakovanie="raz", miestnost="obyvacka", budik=DRUHY)["ok"]
+    assert (stav(d, "cas"), stav(d, "cas", DRUHY), stav(d, "pre", DRUHY)) == ("06:30:00", "07:10:00", "Peter")
+    zrus = d._skript(f"script.{B}zrus", {"miestnost": "obyvacka", "budik": DRUHY})
+    d.cakaj(5)
+    assert zrus["odpoved"]["ok"] and [stav(d, "opakovanie", i) for i in ("obyvacka", DRUHY)] == ["každý deň", "vypnutý"]
+    for skript, udaje in (("nastav", {"cas": "05:00"}), ("zrus", {})):           # budík inej izby cez túto izbu nejde
+        beh = d._skript(f"script.{B}{skript}", {**udaje, "miestnost": "obyvacka", "budik": "detska"})
+        d.cakaj(5)
+        assert not beh["odpoved"]["ok"] and beh["odpoved"]["veta"].startswith("Taký budík tu nemám.")
+    assert stav(d, "opakovanie") == "každý deň" and stav(d, "cas") == "06:30:00"
+
+
+def test_kto_vstal_skor_nevypne_budik_druhemu():
+    d = dvaja(druhy="07:00:00", teraz=RANO.replace(minute=0))
+    assert povel(d, "Vypni", co="hore").startswith(
+        "Dobre. Budíky ostávajú, neviem, ktorý je váš. Zapnuté sú: na každý deň o pol siedmej")
+    d.cakaj(31 * 60)
+    assert pustene(d) and stav(d, "zvoni") == "on"
+
+
+def test_dva_budiky_v_tej_istej_minute_zvonia_raz_a_naraz_sa_vypnu():
+    d = dvaja()
+    d.cakaj(5 * 60)
+    zaciatky = [t for t, e, _ in pustene(d) if e == OBYVACKA]
+    assert zaciatky[0] == 60 and all(b - a > 5 for a, b in zip(zaciatky, zaciatky[1:])), "melódia sa púšťa dvakrát"
+    zaznelo = unquote(str(d.sluzby_volane("assist_satellite.announce")).replace("+", " "))
+    assert "Jana a Peter, je pol siedmej, čas vstávať." in zaznelo
+    assert povel(d, "Vypni", co="vypni") == "Budík je vypnutý. Dobré ráno. Zvonil aj pre meno Peter."
+    d.cakaj(300)
+    assert len(udalosti(d)) == 1 and d.states(OBYVACKA) == "idle" and hlasitost(d) == 0.3
+    assert [(stav(d, "opakovanie", i), stav(d, "najblizsie", i)) for i in ("obyvacka", DRUHY)] == [
+        ("každý deň", "2026-01-15 06:30:00"), ("vypnutý", "2026-01-15 06:30:00")]
+
+
+def test_spolocne_odlozeny_budik_zazvoni_znova_obom():
+    d = dvaja()
+    d.cakaj(70)
+    povel(d, "Odloz")
+    d.cakaj(5)
+    assert [stav(d, "najblizsie", i)[11:16] for i in ("obyvacka", DRUHY)] == ["06:40", "06:40"] and d.states(OBYVACKA) == "idle"
+    d.cakaj(10 * 60)
+    assert stav(d, "zvoni") == "on"
+
+
+def test_druhy_budik_zazvoni_aj_ked_prvy_nikto_nevypol():
+    d = dvaja(druhy="06:35:00")
+    d.cakaj(8 * 60)
+    assert stav(d, "zvoni") == "on" and stav(d, "opakovanie", DRUHY) == "raz"
+    assert povel(d, "Vypni", co="vypni") == "Budík je vypnutý. Dobré ráno."
+    d.cakaj(60)
+    assert stav(d, "zvoni", DRUHY) == "on" and stav(d, "zvoni") == "off"
+
+
+def test_jednorazovy_budik_zvoni_namiesto_opakovaneho_a_po_zruseni_sa_opakovany_vrati():
+    d = dom(opakovanie_obyvacka="každý deň", cas_obyvacka="06:30:00", najblizsie_obyvacka="2026-01-15 06:30:00")
+    zobud = "Dobre, zobudím vás zajtra o ôsmej ráno. Budík na každý deň o pol siedmej ráno zajtra nezazvoní."
+    assert povel(d, "Nastav", cas="08:00", den="zajtra", cast="rano") == zobud
+    assert (stav(d, "najblizsie"), stav(d, "najblizsie", DRUHY)) == ("2026-01-16 06:30:00", "2026-01-15 08:00:00")
+    assert povel(d, "Nastav", cas="09:00", den="zajtra", cast="rano").endswith(
+        "Budík na každý deň o pol siedmej ráno zajtra nezazvoní.")
+    assert povel(d, "Zrus", cas="09:00") == ("Dobre, budík zajtra o deviatej dopoludnia je zrušený. "
+                                             "Budík na každý deň o pol siedmej ráno zazvoní ako zvyčajne.")
+    assert stav(d, "najblizsie") == "2026-01-15 06:30:00" and stav(d, "opakovanie", DRUHY) == "vypnutý"
+    povel(d, "Nastav", cas="08:00", den="zajtra")                              # a to isté, keď ho niekto vypne prepínačom
+    d.zmen(entita(f"opakovanie_{DRUHY}"), "vypnutý")
+    d.cakaj(3)
+    assert stav(d, "najblizsie") == "2026-01-15 06:30:00"
+    povel(d, "Nastav", cas="08:00", den="zajtra")
+    assert "budík zajtra o ôsmej ráno je zrušený." in povel(d, "Vynechaj", den="zajtra")
+    d.cakaj(5)
+    assert stav(d, "najblizsie") == "2026-01-16 06:30:00", "kto nechce, aby ho dom zajtra budil, nechce ani ten opakovaný"
+
+
+def test_po_jednorazovom_budiku_opakovany_v_ten_den_nezazvoni():
+    d = rano(teraz=RANO.replace(hour=4))
+    povel(d, "Nastav", cas="05:00")
+    d.teraz = RANO.replace(hour=4, minute=59)
+    d.cakaj(70)
+    assert pustene(d) and povel(d, "Vypni", co="vypni") == "Budík je vypnutý. Dobré ráno."
+    d.cakaj(10)
+    pocet = len(pustene(d))
+    d.teraz = RANO
+    d.cakaj(300)
+    assert len(pustene(d)) == pocet and stav(d, "najblizsie") == "2026-01-15 06:30:00"
+
+
+# --- sviatky a voľno ---------------------------------------------------------------------------
+
+KALENDAR, VOLNO = "calendar.vzor_rodina", f"sensor.{B}volno"
+
+
+def ohlasene(d):
+    """Vety, ktoré zazneli v dome. Každú povie viac izieb naraz, preto sa rátajú podľa chvíle."""
+    zazneli = [(t, u["message"]) for t, s, u in d.volania if s == "assist_satellite.announce" and "message" in u]
+    return [veta for _, veta in dict.fromkeys(zazneli)]
+
+
+def pracovny(teraz, cas="06:30:00", najblizsie=None, udalosti=(), **k):
+    """Budík na pracovné dni v dome so spoločným kalendárom. Udalosti sú trojice názov, prvý deň a deň po poslednom."""
+    prof = profil()
+    d = dom(teraz, uprav(prof, roly={**prof.roly, "kalendar.rodina": (KALENDAR,)}), stavy={VOLNO: "unknown"},
+            opakovanie_obyvacka="pracovné dni", cas_obyvacka=cas,
+            najblizsie_obyvacka=najblizsie or f"{teraz + timedelta(days=1):%Y-%m-%d} {cas}", **k)
+    d.udalosti = list(udalosti)
+
+    def kalendar(dom_, e, data):
+        if d.udalosti is None:
+            raise p.ChybaSluzby("kalendár neodpovedá")
+        return {"events": [{"summary": n, "start": od, "end": do} for n, od, do in d.udalosti]}
+    d.odpovede["calendar.get_events"] = kalendar
+    return d
+
+
+@pytest.mark.parametrize("rok, stvrtok, utorok", [(2026, "2026-04-02", "2026-04-07"), (2027, "2027-03-25", "2027-03-30"),
+                                                  (2028, "2028-04-13", "2028-04-18")])
+def test_pracovne_dni_vynechaju_velky_piatok_aj_pondelok(rok, stvrtok, utorok):
+    vecer = datetime.fromisoformat(stvrtok + "T22:00").replace(tzinfo=DOMA)
+    d = dom(vecer)
+    veta = povel(d, "Nastav", cas="06:30", opakovanie="pracovné dni")
+    assert veta == "Dobre, budík je na pracovné dni o pol siedmej ráno. Prvý raz zazvoní v utorok. Zajtra je sviatok, Veľký piatok."
+    assert stav(d, "najblizsie") == utorok + " 06:30:00"
+    assert povel(d, "Kedy") == ("Budík zazvoní v utorok o pol siedmej ráno. Je na pracovné dni. Zajtra je sviatok, Veľký piatok.")
+
+
+@pytest.mark.parametrize("teraz, potom", [
+    (datetime(2027, 1, 5, 22, tzinfo=DOMA), "2027-01-07"), (datetime(2026, 12, 23, 22, tzinfo=DOMA), "2026-12-28"),
+    (datetime(2026, 11, 16, 22, tzinfo=DOMA), "2026-11-17"), (datetime(2027, 8, 31, 22, tzinfo=DOMA), "2027-09-01")])
+def test_sviatok_uprostred_tyzdna_a_statny_sviatok_v_ktory_sa_pracuje(teraz, potom):
+    d = dom(teraz)
+    povel(d, "Nastav", cas="06:30", opakovanie="pracovné dni")
+    assert stav(d, "najblizsie") == potom + " 06:30:00"
+
+
+def test_cez_sviatok_mlci_a_na_druhy_den_zazvoni():
+    """Budík nastavený skôr, než dom sviatky poznal: rozhodne sa ešte aj v tej minúte."""
+    d = pracovny(datetime(2027, 1, 6, 6, 29, tzinfo=DOMA), najblizsie="2027-01-06 06:30:00")
+    d.cakaj(60 * 60)
+    assert not pustene(d) and not udalosti(d) and stav(d, "opakovanie") == "pracovné dni"
+    assert stav(d, "najblizsie") == "2027-01-07 06:30:00"
+    d.teraz = datetime(2027, 1, 7, 6, 29, tzinfo=DOMA)
+    d.cakaj(70)
+    assert pustene(d)
+
+
+@pytest.mark.parametrize("opak", ["raz", "každý deň"])
+def test_budik_nastaveny_rucne_na_sviatok_zazvoni(opak):
+    d = dom(datetime(2027, 1, 5, 22, tzinfo=DOMA))
+    povel(d, "Nastav", cas="06:30", den="zajtra", opakovanie=opak)
+    assert stav(d, "najblizsie") == "2027-01-06 06:30:00"
+    d.teraz = datetime(2027, 1, 6, 6, 29, tzinfo=DOMA)
+    d.cakaj(70)
+    assert pustene(d)
+
+
+def test_stary_budik_po_aktualizacii_zvoni_aj_cez_sviatok_a_dom_to_povie_vopred():
+    """Dom, v ktorom budík bežal pred touto voľbou, má prvú hodnotu a zvoní ako doteraz, kým človek nepovie inak."""
+    assert f"input_select.{B}sviatky" in p.nacitane()["budik"].len_novy
+    prve = p.vypln(profil(), "budik")[0]["input_select"][B + "sviatky"]["options"][0]
+    d = pracovny(datetime(2027, 1, 5, 18, 58, tzinfo=DOMA), sviatky=prve)
+    d.cakaj(180)
+    assert ohlasene(d)[0].startswith("Zajtra je sviatok, Traja králi, a budík na pracovné dni o pol siedmej ráno aj tak zazvoní. "
+                                     "Ak nemá, povedzte: zajtra ma nebuď.")
+    assert stav(d, "najblizsie") == "2027-01-06 06:30:00"
+    assert povel(d, "Volby", sviatky="nezvoní").startswith("Dobre, budík na pracovné dni cez sviatky a voľno v kalendári nezazvoní.")
+    d.cakaj(2)
+    assert stav(d, "najblizsie") == "2027-01-07 06:30:00"
+    povel(d, "Volby", sviatky="zvoní")
+    d.cakaj(2)
+    assert stav(d, "najblizsie") == "2027-01-06 06:30:00"
+
+
+def test_vecer_vopred_povie_ze_pre_sviatok_nezazvoni_a_len_raz():
+    d = pracovny(datetime(2027, 1, 5, 18, 58, tzinfo=DOMA), najblizsie="2027-01-07 06:30:00")
+    d.cakaj(180)
+    d.start()
+    d.cakaj(60)
+    assert ohlasene(d) == ["Zajtra je sviatok, Traja králi, preto budík na pracovné dni nezazvoní. Ak vás mám zobudiť, povedzte: "
+                    "zobuď ma zajtra o pol siedmej."]
+    assert povel(d, "Nastav", cas="06:30", den="zajtra") == "Dobre, zobudím vás zajtra o pol siedmej ráno."
+    assert stav(d, "opakovanie") == "pracovné dni" and stav(d, "najblizsie", DRUHY) == "2027-01-06 06:30:00"
+
+
+def test_volno_z_kalendara_vynecha_a_ked_odpadne_zazvoni():
+    d = pracovny(STREDA.replace(hour=20), udalosti=[
+        ("Dovolenka", "2026-01-15", "2026-01-17"), ("Schváliť dovolenku", "2026-01-19", "2026-01-20"),
+        ("Voľno od deviatej", "2026-01-19T09:00:00+00:00", "2026-01-19T12:00:00+00:00")])
+    d.start()
+    d.cakaj(5)
+    assert stav(d, "najblizsie") == "2026-01-19 06:30:00"
+    d.udalosti = []
+    d.cakaj(3600)
+    assert stav(d, "najblizsie") == "2026-01-15 06:30:00"
+
+
+def test_dlhe_volno_budik_nevypne():
+    d = pracovny(STREDA.replace(hour=20), udalosti=[("Voľno", "2026-01-01", "2026-04-01")])
+    d.start()
+    d.cakaj(5)
+    assert stav(d, "opakovanie") == "pracovné dni" and stav(d, "najblizsie") == "2026-02-20 06:30:00"      # ďalej kalendár nečíta
+
+
+def test_volno_s_menom_plati_len_pre_budik_toho_cloveka():
+    d = pracovny(STREDA.replace(hour=20), udalosti=[("Jana voľno", "2026-01-15", "2026-01-16")], pre_obyvacka="Jana",
+                 **{f"opakovanie_{DRUHY}": "pracovné dni", f"cas_{DRUHY}": "07:00:00", f"najblizsie_{DRUHY}": "2026-01-15 07:00:00",
+                    f"pre_{DRUHY}": "Peter"})
+    d.start()
+    d.cakaj(5)
+    assert (stav(d, "najblizsie"), stav(d, "najblizsie", DRUHY)) == ("2026-01-16 06:30:00", "2026-01-15 07:00:00")
+
+
+def test_kalendar_ktory_viac_nez_den_neodpoveda_budik_neumlci():
+    d = pracovny(STREDA.replace(hour=3), udalosti=[("Voľno", "2026-01-16", "2026-01-17")], najblizsie="2026-01-14 06:30:00")
+    d.start()
+    d.cakaj(5)
+    d.udalosti = None
+    d.zmen(entita("najblizsie_obyvacka"), "2026-01-19 06:30:00")                # piatok je voľno
+    d.teraz = STREDA.replace(day=15, hour=4)
+    d.cakaj(3600)
+    assert stav(d, "najblizsie") == "2026-01-15 06:30:00"                        # štvrtok voľno nie je
+    d.zmen(entita("najblizsie_obyvacka"), "2026-01-19 06:30:00")
+    d.zmen(entita("vynechat_obyvacka"), "2026-01-15")
+    d.cakaj(3600)
+    assert stav(d, "najblizsie") == "2026-01-16 06:30:00", "dva dni stará odpoveď už neplatí a budík radšej zazvoní"
+
+
+def test_prepocet_sa_nedotkne_zvoniaceho_odlozeneho_ani_hned_zvoniaceho():
+    d = pracovny(datetime(2027, 1, 6, 6, 59, tzinfo=DOMA), cas="07:07:00", najblizsie="2027-01-06 07:07:00", sviatky="zvoní")
+    d.cakaj(8 * 60 + 10)                                                       # prepočet ide v tej istej minúte
+    assert stav(d, "zvoni") == "on"
+    povel(d, "Odloz", minuty=30)
+    povel(d, "Volby", sviatky="nezvoní")
+    d.cakaj(5)
+    assert stav(d, "najblizsie") == "2027-01-06 07:37:00"
+
+
+# --- večerná otázka ----------------------------------------------------------------------------
+
+def spytal_sa(d):
+    return [veta for veta in ohlasene(d) if "Na koľkú?" in veta]
+
+
+def pred_otazkou(teraz=STREDA.replace(hour=18, minute=58), **k):
+    return dom(teraz, **{"otazka": "on", **k})
+
+
+def test_vecerna_otazka_je_vypnuta_kym_clovek_nepovie_ano():
+    assert dict(p.nacitane()["budik"].nastavenia)[f"input_boolean.{B}otazka"] is False
+    d = pred_otazkou(otazka="off")
+    d.cakaj(300)
+    assert not spytal_sa(d)
+    assert povel(d, "Volby", otazka="áno") == (
+        "Dobre, večer sa opýtam, na koľkú nastaviť budík, keď na ďalší pracovný deň žiadny nebude.")
+    assert d.states(f"input_boolean.{B}otazka") == "on"
+
+
+def test_na_otazku_nikto_neodpovie_a_nic_sa_nestane():
+    d = pred_otazkou()
+    d.cakaj(300)
+    d.start()
+    d.cakaj(2 * 3600)
+    assert spytal_sa(d) == ["Zajtra je pracovný deň a budík nie je nastavený. Na koľkú? Povedzte napríklad: "
+                            "zobuď ma zajtra o pol siedmej."]
+    assert stav(d, "opakovanie") == "vypnutý"
+
+
+@pytest.mark.parametrize("teraz, k", [
+    (STREDA.replace(day=16, hour=18, minute=58), {}),                                                     # zajtra je sobota
+    (datetime(2027, 1, 5, 18, 58, tzinfo=DOMA), {}),                                                     # a tu sviatok
+    (STREDA.replace(hour=18, minute=58), {"opakovanie_obyvacka": "raz", "cas_obyvacka": "06:30:00",
+                                          "najblizsie_obyvacka": "2026-01-15 06:30:00"}),
+    (STREDA.replace(hour=18, minute=58), {"opakovanie_obyvacka": "každý deň", "cas_obyvacka": "06:30:00",
+                                          "najblizsie_obyvacka": "2026-01-16 06:30:00", "vynechat_obyvacka": "2026-01-15"})])
+def test_neopyta_sa_ked_netreba(teraz, k):
+    d = pred_otazkou(teraz, **k)
+    d.cakaj(300)
+    assert not spytal_sa(d)
 
 
 # --- zmena v aplikácii -------------------------------------------------------------------------

@@ -1,15 +1,16 @@
 """Správanie modulov hlas a svetla vo virtuálnom čase a slovenčina spoločných makier."""
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
 from testy import pomoc_moduly as p
 from testy.pomoc_moduly import TERAZ, ChybaSluzby, Dom, km, uprav, vyhodnot, vzor
+import sviatky  # noqa: E402 - z integrácie, cestu k nej pripravil pomocník
 
 MAKRA = ("{% from 'redimo_domov.jinja' import cas_slovom, teplota_slovom, pocet_slovom, zoznam_slovom, kde, miesto, "
-         "svetla_domu, cislo_slovom, niekto_doma, je_noc, je_ticho %}")
+         "svetla_domu, cislo_slovom, niekto_doma, je_noc, je_ticho, sviatok, termin_od, clen, clen_uctu, volno_komu %}")
 POSCHODIA = {"prizemie": ("Prízemie", ["vzor_kuchyna", "vzor_obyvacka"]), "poschodie": ("Poschodie", ["vzor_spalna"])}
 NOC = TERAZ.replace(hour=23)
 
@@ -36,9 +37,43 @@ def makro(volanie, stavy=None, teraz=TERAZ, **k):
     ("zoznam_slovom(['kuchyňa'])", "kuchyňa"), ("zoznam_slovom([])", ""), ("cislo_slovom(1999)", "tisícdeväťstodeväťdesiatdeväť"),
     ("kde('kuchyna')", "v kuchyni"), ("kde('vzor_spalna')", "v spálni"), ("kde('prizemie')", "na prízemí"), ("kde('x')", ""),
     ("miesto('na prízemí')", "prizemie"), ("miesto('hore')", "poschodie"), ("miesto('v kuchyni')", "kuchyna"),
-    ("miesto('na chate')", ""), ("miesto('')", "")])
+    ("miesto('na chate')", ""), ("miesto('')", ""),
+    ("sviatok('2026-04-03')", "Veľký piatok"), ("sviatok('2027-03-29')", "Veľkonočný pondelok"),
+    ("sviatok('2028-04-17')", "Veľkonočný pondelok"), ("sviatok('2027-01-06')", "Traja králi"), ("sviatok('2027-09-01')", ""),
+    ("sviatok('2027-04-02')", ""), ("sviatok('2150-04-10')", ""),
+    ("sviatok('unknown')", ""), ("termin_od('2026-12-20', 'p', '2026-12-24')", "2026-12-28"),
+    ("termin_od('2027-01-01', 'p', '2027-01-06')", "2027-01-07"), ("clen('Petrovi')", "Peter"), ("clen('Janu', 'koho')", "Jana"), ("clen('Karola', 'koho')", ""),
+    ("volno_komu('Voľno')", "vsetci"), ("volno_komu('Dovolenka Petra a Jany')", "Peter,Jana"), ("volno_komu('voľný deň')", "vsetci"),
+    ("volno_komu('Voľný vstup')", ""), ("volno_komu('jana volno')", "Jana"), ("volno_komu('Máme dovolenku')", "vsetci"),
+    ("volno_komu('Schváliť dovolenku')", ""),
+    ("volno_komu('Voľno v škole')", ""), ("volno_komu('Dovolenka?')", ""), ("volno_komu(none)", "")])
 def test_slovencina(volanie, text):
     assert makro(volanie, poschodia=POSCHODIA) == text
+
+
+def test_sviatky_v_sablone_su_tie_iste_ako_v_rozhovore():
+    """Zoznam a Veľká noc sú na jednom mieste. Tabuľka pre Home Assistant z neho musí dať každý deň to isté, päť rokov dopredu."""
+    v_sablone = vyhodnot(
+        MAKRA + "{% set ns = namespace(z=[]) %}{% for i in range(1826) %}"
+        "{% set d = (strptime('2026-01-01', '%Y-%m-%d') + timedelta(days=i)).strftime('%Y-%m-%d') %}"
+        "{% if sviatok(d) %}{% set ns.z = ns.z + [[d, sviatok(d)]] %}{% endif %}{% endfor %}{{ ns.z }}")
+    dni = [date(2026, 1, 1) + timedelta(days=i) for i in range(1826)]
+    assert [x for x in v_sablone if x[1] != "Veľkonočná nedeľa"] == [[str(d), sviatky.sviatok(d)] for d in dni if sviatky.sviatok(d)]
+    assert ["2026-04-06", "Veľkonočný pondelok"] in v_sablone and len(v_sablone) == 5 * 14
+
+
+def test_jana_a_jan_v_stvrtom_pade():
+    """„Zobuď Jána“ je Ján, „zobuď Janu“ Jana. AI posiela meno v prvom páde, preto „Jana“ je Jana. Bez dĺžňov v kalendári tiež."""
+    dvaja = uprav(vzor(), osoby=(vzor().osoby[0], uprav(vzor().osoby[1], oslovenie="Ján")))
+    assert [makro(f"clen('{m}', 'koho')", profil=dvaja) for m in ("Jána", "Janu", "Jana", "Jánovi", "jan")] == [
+        "Ján", "Jana", "Jana", "Ján", "Ján"]
+    nazvy = ("Jana voľno", "Dovolenka Jána", "volno janovi", "jana volno")       # posledné môže byť aj Jánovo, budík radšej zazvoní
+    assert [makro(f"volno_komu('{n}')", profil=dvaja) for n in nazvy] == ["Jana", "Ján", "Ján", ""]
+
+
+def test_clen_podla_uctu():
+    ucet = {"person.vzor": {"stav": "home", "atributy": {"user_id": "u1", "device_trackers": [vzor().osoby[1].pritomnost]}}}
+    assert (makro("clen_uctu('u1')", ucet), makro("clen_uctu('u2')", ucet), makro("clen_uctu(none)", ucet)) == ("Peter", "", "")
 
 
 def test_niekto_doma_len_ked_to_vieme():
@@ -188,6 +223,62 @@ def test_dve_hlasenia_sa_neprekrikuju_a_stare_sa_napise():
     assert napisane(dom) == ["Tretia."]                                  # čakala by viac než minútu
 
 
+@pytest.mark.parametrize("satelit, znie", [("idle", "responding"), ("unavailable", "playing")])
+def test_povedz_trva_kym_hlasenie_naozaj_znie(satelit, znie):
+    """Podľa toho ostatné moduly vedia, že hlásenie nesmú pretnúť. Hlas je tu skoro dvakrát pomalší, než dom odhadol."""
+    dom = hlasny(assist_satellite__vzor_kuchyna=satelit, sluzby={"assist_satellite.announce": hovori(100), "tts.speak": hovori(100)})
+    kde = "assist_satellite.vzor_kuchyna" if satelit == "idle" else "media_player.vzor_reproduktor_kuchyna"
+    dom._skript("script.redimo_domov_povedz", {"text": "Pozor, vodu hlási kúpeľňa. " * 27, "miestnost": "kuchyna"})
+    dom._bez()
+    for s in range(100):
+        assert (dom.states(kde), dom.states("script.redimo_domov_povedz")) == (znie, "on"), f"po {s} s"
+        dom.cakaj(1)
+    dom.cakaj(2)
+    assert dom.states("script.redimo_domov_povedz") == "off" and napisane(dom) == []
+
+
+BEZNA, DYM, VODA = "Zajtra bude polooblačno. " * 36, "Pozor, dym v kuchyni.", "Pozor, voda na zemi v kúpeľni."
+
+
+def s_recou(jednotky=True, nevie=""):
+    reci = p.Reci(jednotky, nevie)
+    return hlasny(sluzby=reci.sluzby(), **{e.replace(".", "__"): s for e, s in reci.stavy.items()}), reci
+
+
+@pytest.mark.parametrize("po", [0.5, 5, 60])
+@pytest.mark.parametrize("ako", ["jednotky", "reproduktory", "jedna_sa_prerusit_neda"])
+def test_poplach_prerusi_bezne_hlasenie_a_zaznie_do_par_sekund(ako, po):
+    """Bežná správa trvá minútu a pol. Poplachy zaznejú hneď a v poradí, správa sa neopakuje, len príde písomne."""
+    dom, reci = s_recou(ako != "reproduktory", "kuchyna" if ako == "jedna_sa_prerusit_neda" else "")
+    dom._skript("script.redimo_domov_povedz", {"text": BEZNA, "miestnost": "dom"})
+    dom.cakaj(po)
+    for text in (DYM, VODA):
+        dom._skript("script.redimo_domov_povedz", {"text": text, "miestnost": "dom", "naliehave": True, "vsade": True})
+    dom.cakaj(240)
+    kedy = {(v["izba"], v["text"]): v for v in reci.vety if v["text"] in (DYM, VODA)}
+    for izba in ("obyvacka", "kuchyna", "detska"):
+        dym, voda = kedy[izba, DYM], kedy[izba, VODA]
+        neskoro = izba == reci.nevie                        # táto najprv dohovorí, čo začala
+        assert neskoro or dym["od"] - po <= 6, (izba, dym)
+        assert neskoro or voda["od"] >= dym["od"] + 2 and dym["cela"] and voda["cela"], (izba, dym, voda)
+    assert napisane(dom) == [BEZNA.strip()] and sum(v["text"] == BEZNA.strip() for v in reci.vety) == 3
+    assert dom.states("script.redimo_domov_povedz") == "off"
+
+
+def test_naliehave_v_jednej_izbe_a_odvolatelne_pocka_na_rad():
+    """Minútka, otázka pri tlačidle ani budík nie sú poplach. Bežné hlásenie sa pre ne nepreruší."""
+    dom, reci = s_recou()
+    dom.zmen("input_boolean.redimo_domov_dovolenka", "on")
+    dom._skript("script.redimo_domov_povedz", {"text": BEZNA, "miestnost": "dom"})
+    dom.cakaj(5)
+    od = dom.teraz.timestamp()
+    for polia in ({"miestnost": "kuchyna"}, {"plati_kym": "input_boolean.redimo_domov_dovolenka", "plati_od": od}):
+        dom._skript("script.redimo_domov_povedz", {"text": "Minútka na cestoviny skončila.", "naliehave": True, **polia})
+    dom.cakaj(200)
+    assert [v["cela"] for v in reci.vety] == [True] * 7 and napisane(dom) == [], reci.vety
+    assert min(v["od"] for v in reci.vety if v["text"].startswith("Minútka")) >= 89
+
+
 def test_prazdna_sprava_nic_nerobi():
     dom = hlasny()
     dom.spusti("redimo_domov_povedz", text="  ")
@@ -216,6 +307,49 @@ def test_pise_do_telefonov_a_chybny_nezastavi_dalsi():
     assert napisane(nedostupny) == ["Ahoj."]
 
 
+def test_ticha_sprava_telefon_nezobudi():
+    """Android berie dôležitosť kanála, iPhone úroveň prerušenia. Entita notify vie poslať len text, ten by zazvonil."""
+    profil = uprav(vzor(), roly={**vzor().roly, "oznamenia.telefony": ("notify.sluzba_jana", "notify.telefon_peter")})
+    dom = hlasny(profil, notify__telefon_peter="unknown")
+    dom.stavy["notify.telefon_peter"]["zariadenie"] = "telefon-peter"
+    dom.spusti("redimo_domov_napis", text="Ahoj.", potichu=True)
+    dom.cakaj(1)
+    volane = dict(dom.sluzby_volane(*(v for _, v, _ in dom.volania if v.startswith("notify."))))
+    assert "notify.send_message" not in volane and len(volane) == 2
+    assert all(d["data"] == {"push": {"interruption-level": "passive"}, "importance": "low", "channel": "Potichu"}
+               for d in volane.values())
+
+
+@pytest.mark.parametrize("satelity", ["idle", "unavailable"])
+def test_ziadna_chyba_hlasu_ani_telefonu_nezoberie_spravu_ostatnym(satelity):
+    """Povel, ktorý skončí nečakanou chybou: izba sa ozve inak, ostatné izby a telefóny o ničom nevedia a odpoveď je pravda."""
+    telefony = ("notify.sluzba_jana", "notify.sluzba_peter")
+    profil = uprav(vzor(), roly={**vzor().roly, "oznamenia.telefony": telefony})
+
+    def dej():
+        dom = hlasny(profil, **{m.satelit.replace(".", "__"): satelity for m in profil.miestnosti if m.satelit})
+        dom.odpoved = dom.spusti("redimo_domov_povedz", text="Ahoj.", naliehave=True)
+        dom._skript("script.redimo_domov_napis", {"text": "Ahoj."})
+        dom.cakaj(30)
+        return dom
+
+    def slub(dom, povel):
+        assert dom.odpoved == {"povedane": True, "napisane": False} and len(set(zaznelo(dom))) == 3, zaznelo(dom)
+        assert {s for s, _ in dom.sluzby_volane(*telefony)} == {t for t in telefony if (t, None) != povel}
+    p.kazdy_povel(dej, slub, okrem=[("script.redimo_domov_napis", None)])
+
+
+@pytest.mark.parametrize("telefony, pokazeny, ukaze", [
+    (["notify.sluzba_jana"], "notify.sluzba_jana", ["Ahoj."]), (["notify.sluzba_jana"], None, []),
+    (["notify.sluzba_jana", "notify.sluzba_peter"], "notify.sluzba_jana", [])], ids=["jediny", "ziadny", "jeden_z_dvoch"])
+def test_sprava_ktora_neodisla_do_ziadneho_telefonu_je_aspon_v_aplikacii(telefony, pokazeny, ukaze):
+    dom = hlasny(uprav(vzor(), roly={**vzor().roly, "oznamenia.telefony": tuple(telefony)}))
+    dom.spadne = {(pokazeny, None)}
+    dom.spusti("redimo_domov_napis", text="Ahoj.")
+    dom.cakaj(60)
+    assert napisane(dom) == ukaze and {s for s, _ in dom.sluzby_volane(*telefony)} == set(telefony) - {pokazeny}
+
+
 def test_tichy_rezim_a_dovolenka_hlasom():
     dom = hlasny()
     dom.povedz("RedimoDomovHlasTichoZapni")
@@ -226,6 +360,102 @@ def test_tichy_rezim_a_dovolenka_hlasom():
     assert dom.states("input_boolean.redimo_domov_dovolenka") == "on"
     assert dom.povedz("RedimoDomovHlasDovolenkaVypni") == "Dovolenka je vypnutá. Vitajte doma."
     assert dom.states("input_boolean.redimo_domov_dovolenka") == "off"
+
+
+def test_suhrn_dna_do_rozhovoru_sa_vypne_vetou_a_bez_suhlasu_sa_zapnut_neda():
+    prepinac = "input_boolean.redimo_domov_dnes"
+    dom = hlasny(uprav(vzor(), suhlasy={"rozhovor_dnes": True}), **{prepinac.replace(".", "__"): "on"})
+    assert "nepôjde" in dom.povedz("RedimoDomovHlasDnesVypni") and dom.states(prepinac) == "off"
+    assert "budem" in dom.povedz("RedimoDomovHlasDnesZapni") and dom.states(prepinac) == "on"
+    for odpoved in ({}, {"rozhovor_dnes": None}, {"rozhovor_dnes": False}):
+        dom = hlasny(uprav(vzor(), suhlasy=odpoved))
+        assert "správca" in dom.povedz("RedimoDomovHlasDnesZapni") and prepinac not in dom.stavy
+
+
+@pytest.mark.parametrize("pocuva, sluzba, pole", [(True, "assist_satellite.start_conversation", "start_message"),
+                                                  (False, "assist_satellite.announce", "message")])
+def test_prazdny_prepis_prizna_a_ked_to_ide_pocuva_dalej(pocuva, sluzba, pole):
+    udaje = {"jednotka": "assist_satellite.vzor_kuchyna", "pocuva": pocuva}
+    povely = ("assist_satellite.start_conversation", "assist_satellite.announce")
+    dom = hlasny(sluzby={"assist_satellite.start_conversation": hovori()})
+    dom._udalost("redimo_domov_nerozumela", udaje)
+    dom.cakaj(1)
+    ((povel, d),) = dom.sluzby_volane(*povely)
+    assert povel == sluzba and d[pole] == "Nerozumela som, skúste to ešte raz." and d["entity_id"] == [udaje["jednotka"]]
+    assert d["preannounce"] is False and ("Prepis reči bol prázdny" in d.get("extra_system_prompt", "")) is pocuva
+    for ticho in (hlasny(teraz=NOC), hlasny(input_boolean__redimo_domov_ticho="on")):
+        ticho._udalost("redimo_domov_nerozumela", udaje)                         # v noci a v tichom režime nikoho nebudí
+        ticho.cakaj(1)
+        assert ticho.sluzby_volane(*povely) == []
+    tyka = uprav(vzor(), asistentka=uprav(vzor().asistentka, oslovovanie="tykanie"))
+    dom = hlasny(tyka, sluzby={"assist_satellite.start_conversation": hovori()})
+    dom._udalost("redimo_domov_nerozumela", udaje)
+    dom.cakaj(1)
+    assert dom.sluzby_volane(sluzba)[0][1][pole] == "Nerozumela som, skús to ešte raz."
+
+
+def test_ako_dlho_pocuvat_si_clovek_vyberie_vetou():
+    volba = "input_select.redimo_domov_pocuva_dalej"
+    dom = hlasny(**{volba.replace(".", "__"): "po otázke"})
+    for rezim, cast in (("vždy", "po každej odpovedi"), ("nikdy", "len po oslovení"), ("po otázke", "keď sa opýtam")):
+        assert cast in dom.povedz("RedimoDomovHlasPocuvanie", rezim=rezim) and dom.states(volba) == rezim
+    dom.povedz("RedimoDomovHlasPocuvanie", rezim="stále")                        # čo AI nepozná, to mikrofón neotvorí
+    assert dom.states(volba) == "po otázke"
+    bez = hlasny(bez_jednotky())
+    assert "Hlasovú jednotku" in bez.povedz("RedimoDomovHlasPocuvanie", rezim="vždy") and volba not in bez.stavy
+
+
+PRIRODZENY = p.km.Hlas(p.km.HLAS_DOMU, "sk-SK", {}, "tts.piper", "sk_SK", ("Sulafat", "Aoede", "Kore"))
+
+
+def s_prirodzenym(**k):
+    """Domácnosť, ktorá prirodzený hlas povolila a má naň účet."""
+    return hlasny(uprav(vzor(), suhlasy={"prirodzeny_hlas": True}), hlas=PRIRODZENY, tts__redimo_domov_hlas="unknown",
+                  input_select__redimo_domov_hlas="miestny", **k)
+
+
+@pytest.mark.parametrize("satelit", ["idle", "unavailable"])
+def test_vodu_a_dym_hlasi_miestny_hlas_aj_ked_je_vybrany_prirodzeny(satelit):
+    """Nebezpečenstvo nesmie čakať na internet. Obyčajné hlásenie hovorí hlasom, ktorý si domácnosť vybrala."""
+    for naliehave in (True, False):
+        dom = s_prirodzenym(assist_satellite__vzor_kuchyna=satelit)
+        assert dom.spusti("redimo_domov_povedz", text="Tečie voda.", miestnost="kuchyna", naliehave=naliehave)["povedane"]
+        ((sluzba, d),) = dom.sluzby_volane("assist_satellite.announce", "tts.speak")
+        miestne = "tts.piper" in (d.get("media_id") or "") or d["entity_id"] == ["tts.piper"]
+        assert miestne is naliehave and sluzba == ("tts.speak" if satelit == "unavailable" else "assist_satellite.announce")
+
+
+def test_pri_nebezpecenstve_sa_prirodzeny_hlas_skusi_az_celkom_posledny():
+    """Kým sa miestny hlas dá povedať na čomkoľvek v izbe, na internet sa nečaká."""
+    dom = s_prirodzenym(sluzby={"assist_satellite.announce": pokazene, "tts.speak": pokazene})
+    dom.spusti("redimo_domov_povedz", text="Tečie voda.", miestnost="kuchyna", naliehave=True)
+    skusene = [str(d.get("media_id") or d["entity_id"]) for _, d in dom.sluzby_volane("assist_satellite.announce", "tts.speak")]
+    assert ["tts.piper" in x for x in skusene] == [True, True, False, False]
+
+
+def test_hlas_si_vyberie_clovek_a_bez_suhlasu_povie_preco_nejde():
+    volba, dom = "input_select.redimo_domov_hlas", s_prirodzenym()
+    ukazka = dom.povedz("RedimoDomovHlasUkazky")
+    assert [ukazka.count(f"{x} hlas: ") for x in ("Prvý", "Druhý", "Tretí")] == [1, 1, 1] and ukazka.endswith("?")
+    for ktory, slovom, meno in ((2, "Druhý", "Aoede"), (0, "Miestny", "miestny"), (3, "Tretí", "Kore")):
+        assert dom.povedz("RedimoDomovHlasVyber", ktory=ktory).startswith(slovom + " hlas: ") and dom.states(volba) == meno
+    povolene, miestny = uprav(vzor(), suhlasy={"prirodzeny_hlas": True}), p.km.Hlas("tts.piper", "sk_SK", {})
+    for bez, preco in ((hlasny(hlas=miestny), "povoliť správca"), (hlasny(povolene, hlas=miestny), "účet Google alebo Mistral"),
+                       (hlasny(), "vybraný v Home Assistante")):
+        assert preco in bez.povedz("RedimoDomovHlasUkazky") and volba not in bez.stavy
+        assert bez.povedz("RedimoDomovHlasVyber", ktory=2) == bez.povedz("RedimoDomovHlasUkazky")
+
+
+def test_mikrofon_a_udaje_pre_ai_meni_len_veta_cloveka():
+    """Každý zámer z balíka dostane AI ako nástroj, okrem toho, čo patrí druhu zariadení, ktorý v ponuke hlasu nie je."""
+    zamery = p.vypln(uprav(vzor(), suhlasy={"rozhovor_dnes": True}), "hlas")[0]["intent_script"]
+    for co in ("Pocuvanie", "Koniec", "DnesZapni", "DnesVypni", "Ukazky", "Vyber"):
+        assert zamery["RedimoDomovHlas" + co]["platforms"] == ["redimo_domov"]
+
+
+def test_ticho_skonci_rozhovor_bez_slov():
+    dom = hlasny()
+    assert dom.povedz("RedimoDomovHlasKoniec") == "" and dom.volania == []
 
 
 # --- predstavenie asistentky -------------------------------------------------------------------
@@ -417,6 +647,18 @@ def test_nedorucene_predstavenie_nie_je_vybavene():
     assert napisane(dom) == [VETA] and dom.states(IZBY) == "kuchyna"
 
 
+def test_predstavenie_ktore_sa_nezacalo_posielat_nie_je_vybavene():
+    """Skript s vyčerpaným počtom behov skončí hneď a bez chyby. Zákonné predstavenie sa tým nesmie stratiť."""
+    dom = hlasny(bez_jednotky())
+    strop = dom.skripty["redimo_domov_napis"].get("max")
+    dom.skripty["redimo_domov_napis"]["max"] = 0
+    dom.cakaj(600)
+    assert napisane(dom) == [] and "@pisane" not in dom.states(IZBY)
+    dom.skripty["redimo_domov_napis"]["max"] = strop
+    dom.cakaj(1200)
+    assert napisane(dom) == [VETA] and dom.states(IZBY) == "@pisane"
+
+
 def test_velka_domacnost_sa_predstavi_v_kazdej_miestnosti():
     profil = vzor()
     osoby = tuple(uprav(profil.osoby[0], id=f"osoba_{i:02d}".ljust(24, "x")) for i in range(14))
@@ -460,7 +702,8 @@ def test_dlhe_zoznamy_sa_zmestia_do_pomocnikov():
 def test_predstavenie_sa_neda_vypnut_ani_nastavit():
     balik = p.vypln(vzor(), "hlas")[0]
     automatizacie = {a["id"]: a for a in balik["automation"]}
-    assert len(balik["input_text"]) == 2 and set(automatizacie) == {"redimo_domov_predstavenie", "redimo_domov_jednotka_strazca"}
+    assert len(balik["input_text"]) == 2 and set(automatizacie) == {
+        "redimo_domov_predstavenie", "redimo_domov_jednotka_strazca", "redimo_domov_nerozumela"}
     assert automatizacie["redimo_domov_predstavenie"]["initial_state"] is True
     assert not [e for e, _ in p.nacitane()["hlas"].nastavenia if "predstav" in e]
 
@@ -689,6 +932,29 @@ def odidu(dom, osoby):
         dom.zmen(o, "not_home")
 
 
+def test_jedno_pokazene_svetlo_nezastavi_ostatne():
+    """Pohyb rozsvieti aj zhasne druhé svetlo v izbe a povel zhasne zvyšok domu a prizná, čo nie."""
+    druhe = "light.spalna_2"
+
+    def dej():
+        dom = chodba({"svetla.spalna": (LAMPA, druhe)}, light__spalna_2="off")
+        pohni(dom)
+        dom.rozsvietene = svietia(dom) & {LAMPA, druhe}
+        dom.cakaj(300)
+        dom.potom = svietia(dom) & {LAMPA, druhe}
+        dom.odpoved = dom.povedz("RedimoDomovSvetlaZhasniVsetky")
+        return dom
+
+    def slub(dom, povel):
+        sluzba, komu = povel or ("", None)
+        assert dom.rozsvietene == {LAMPA, druhe} - ({komu} if sluzba.endswith("on") else set())
+        assert dom.potom == ({komu} if sluzba.endswith("off") and komu in (LAMPA, druhe) else set())
+        ostalo = svietia(dom) & {LAMPA, druhe, "light.kuchyna", "light.chodba"}
+        assert ostalo == ({komu} if sluzba.endswith("off") else set())
+        assert ("Nepodarilo sa mi zhasnúť jedno svetlo." in dom.odpoved) is bool(ostalo), dom.odpoved
+    p.kazdy_povel(dej, slub)
+
+
 def test_prazdny_dom_zhasne_po_desiatich_minutach_a_potom_uz_nie():
     dom, osoby = opusteny({"light.akvarium": "on"}, {"svetla.nezhasinat": "light.akvarium"})
     odidu(dom, osoby[:-1])
@@ -724,6 +990,46 @@ def test_prazdny_dom_nezhasne_ked_sa_vratia_vypnu_to_alebo_sa_niekto_hybe():
     assert "light.kuchyna" not in svietia(dom)                           # pohyb ustal
 
 
+def zhasina_pomaly(dom, caka, s=5):
+    """Svetlo zhasne až o pár sekúnd. Služba na to buď čaká, alebo skončí hneď a stav príde neskôr."""
+    def zhasni(d, e, _):
+        d.naplanuj(s, lambda: d._zmen(e, "off"))
+        return p.Trva(s) if caka else None
+    dom.sluzby["homeassistant.turn_off"] = zhasni
+
+
+@pytest.mark.parametrize("caka", [True, False], ids=["sluzba_caka", "stav_pride_neskor"])
+def test_kto_vojde_prave_ked_svetlo_zhasina_neostane_potme(caka):
+    """Snímač sa pri tej istej osobe druhýkrát neozve, preto by tma trvala, kým by sa neprestala hýbať."""
+    dom = chodba()
+    zhasina_pomaly(dom, caka)
+    pohni(dom)
+    assert LAMPA in svietia(dom)
+    while not dom.sluzby_volane("homeassistant.turn_off"):
+        dom.cakaj(1)
+    dom.cakaj(2)
+    dom.zmen(POHYB, "on")
+    dom.cakaj(20)
+    assert LAMPA in svietia(dom) and dom.states(STAV) == "rozsvietila automatika"
+    dom.zmen(POHYB, "off")
+    dom.cakaj(600)
+    assert LAMPA not in svietia(dom)
+
+
+@pytest.mark.parametrize("caka", [True, False], ids=["sluzba_caka", "stav_pride_neskor"])
+def test_kto_sa_vrati_prave_ked_dom_zhasina_neostane_potme(caka):
+    dom, osoby = opusteny()
+    zhasina_pomaly(dom, caka)
+    svietilo = svietia(dom)
+    odidu(dom, osoby)
+    while not dom.sluzby_volane("homeassistant.turn_off"):
+        dom.cakaj(1)
+    dom.cakaj(2)
+    dom.zmen(osoby[0], "home")
+    dom.cakaj(20)
+    assert svietia(dom) == svietilo
+
+
 def test_prazdny_dom_po_restarte_dobehne():
     dom, osoby = opusteny()
     for o in osoby:
@@ -747,8 +1053,9 @@ PRED_JEDNOU = datetime(2026, 1, 15, 0, 58, tzinfo=timezone.utc)
 
 def test_v_noci_zhasne_zabudnute_raz():
     dom = nocny(PRED_JEDNOU)
+    dom.cakaj(600)
     dom.zmen("light.spalna", "on")                                       # zasvietené pred chvíľou
-    dom.cakaj(180)
+    dom.cakaj(480)
     assert svietia(dom) & {"light.kuchyna", "light.spalna", "light.chodba"} == {"light.spalna"}
     dom.zmen("light.kuchyna", "on")
     dom.cakaj(3600)
@@ -762,9 +1069,10 @@ def test_v_noci_zhasne_zabudnute_raz():
 
 
 def test_v_noci_necha_izbu_kde_je_pohyb():
-    dom = nocny(PRED_JEDNOU, {"svetla.pohyb_kuchyna": POHYB}, binary_sensor__pohyb="on",
+    dom = nocny(PRED_JEDNOU, {"svetla.pohyb_kuchyna": POHYB}, binary_sensor__pohyb="off",
                 input_boolean__redimo_domov_svetla_pohyb="off")
-    dom.cakaj(180)
+    pohni(dom)
+    dom.cakaj(1080)
     assert "light.kuchyna" in svietia(dom) and "light.chodba" not in svietia(dom)
 
 

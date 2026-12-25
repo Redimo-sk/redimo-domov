@@ -6,14 +6,16 @@ Zo siete sa k bráne dostane len Home Assistant. Kým profil domácnosti nie je,
 """
 from __future__ import annotations
 
-from rd.kroky import Krok, Zistenie
+from rd.kroky import Krok, Zistenie, pozri_zaznam
 from rd.kroky.k02_mozog import LOOPBACK, REPO, rozbor_ss_ltnh
 from rd.kroky.k03_trezor import SPUSTAC, nahrad_subor
 from rd.kroky.k04_ha import rozbor_zisteni
 from rd.stroj import ChybaPrikazu
 
 PROGRAMY = ("kardea_brana_config.py", "kardea_brana_siet.py", "kardea_domacnost.py")
-PRAVDA = ("kardea_brana_pravda.py", "pravda_slova.json")          # Kardea netvrdí, čo neurobila
+DOPLNKY = ("kardea_brana_pravda.py", "pravda_slova.json",          # Kardea netvrdí, čo neurobila
+           "kardea_brana_strop.py",                                # koľko AI stojí a mesačný strop
+           "kardea_brana_google.py")                               # prepis reči cez účet Google
 BRANA = "/opt/kardea/bin/kardea_brana_config.py"
 SIET = "/opt/kardea/bin/kardea_brana_siet.py"
 JEDNOTKA = "kardea-litellm.service"
@@ -23,8 +25,24 @@ PORT = 4000
 ZDRAVIE = f"http://127.0.0.1:{PORT}/health/liveliness"
 CLOVEK_TEXT = (
     "Ak chcete rozhovor s Kardeou, otvorte v Proxmoxe stroj redimo-domov-mozog, záložku Console, a zadajte "
-    "domov-trezor vloz MISTRAL_API_KEY (alebo ANTHROPIC_API_KEY, OPENAI_API_KEY). Potom spustite tento krok znova."
+    "domov-trezor vloz MISTRAL_API_KEY (alebo GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY). Potom spustite tento krok "
+    "znova."
 )
+
+
+def novsie_tajomstvo(s, jednotka: str, subor: str) -> bool:
+    """Služba číta tajomstvá len pri štarte. Súbor novší než jej štart znamená, že beží so starým.
+
+    Čas je na mikrosekundy: po reštarte stroja trezor súbory naplní a služba naštartuje v tej istej sekunde."""
+    return novsi_subor(s, jednotka, "/run/kardea/trezor", "-name", subor)
+
+
+def novsi_subor(s, jednotka: str, *kde) -> bool:
+    """Je niečo z `kde` (cesty a podmienky pre find) novšie než štart služby? Krok prerušený až po výmene programu pri opakovaní
+    už nič nevymení a bez tejto otázky by službu nechal bežať so starým."""
+    od = s.spusti(["systemctl", "show", "--timestamp=us+utc", "-p", "ActiveEnterTimestamp", "--value", jednotka],
+                  over=False, cita=True).text.strip()
+    return bool(od) and bool(s.spusti(["find", *kde, "-newermt", od], over=False, cita=True).text.strip())
 
 
 class Ucty(Krok):
@@ -51,26 +69,19 @@ class Ucty(Krok):
         aktivna = s.spusti(["systemctl", "is-active", JEDNOTKA], over=False, cita=True).text.strip() == "active"
         z.append(Zistenie(
             aktivna, f"Služba {JEDNOTKA} beží." if aktivna else f"Služba {JEDNOTKA} nebeží.",
-            f"Spustite krok 05-ucty; ak nepomôže, pozrite journalctl -u {JEDNOTKA}.",
+            f"Spustite krok 05-ucty; ak nepomôže, {pozri_zaznam('mozog', JEDNOTKA)}.", strazi=True,
         ))
-        if aktivna and self._stare_kluce(s):
+        if aktivna and novsie_tajomstvo(s, JEDNOTKA, "*.env"):
             z.append(Zistenie(False, "Kľúče v trezore sú novšie než bežiaca brána modelov.", "Spustite krok 05-ucty."))
         out = s.spusti(["curl", "-sS", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", ZDRAVIE], over=False, cita=True)
         kod, odpoveda = out.text.strip(), out.kod == 0 and out.text.strip() == "200"
         z.append(Zistenie(
             odpoveda, "Brána modelov odpovedá." if odpoveda else f"Brána modelov neodpovedá (kód {kod or 'žiadny'}).",
-            f"Prvý štart trvá asi pol minúty. Potom pozrite journalctl -u {JEDNOTKA}.",
+            f"Prvý štart trvá asi pol minúty. Potom {pozri_zaznam('mozog', JEDNOTKA)}.", strazi=True,
         ))
         adresy = rozbor_ss_ltnh(s.spusti(["ss", "-ltnH"], cita=True).text).get(PORT, set())
         z.append(self._dostupnost(s, adresy))
         return z
-
-    def _stare_kluce(self, s) -> bool:
-        """Brána číta kľúče len pri štarte. Súbor novší než jej štart znamená, že beží so starým kľúčom."""
-        od = s.spusti(["systemctl", "show", "--timestamp=unix", "-p", "ActiveEnterTimestamp", "--value", JEDNOTKA],
-                      over=False, cita=True).text.strip()
-        return bool(od) and bool(s.spusti(["find", "/run/kardea/trezor", "-name", "*.env", "-newermt", od],
-                                          over=False, cita=True).text.strip())
 
     def _dostupnost(self, s, adresy: set) -> Zistenie:
         """Na sieťovej adrese smie brána počúvať, len keď ochrana portu naozaj platí."""
@@ -82,7 +93,7 @@ class Ucty(Krok):
             False,
             f"Brána modelov počúva na adresách: {', '.join(sorted(adresy))} a ochrana portu neplatí." if adresy
             else "Brána modelov nepočúva na žiadnej adrese.",
-            f"Spustite krok 05-ucty; ak nepomôže, pozrite journalctl -u {JEDNOTKY[0]}.",
+            f"Spustite krok 05-ucty; ak nepomôže, {pozri_zaznam('mozog', JEDNOTKY[0])}.",
         )
 
     def sprav(self, k) -> None:
@@ -100,15 +111,16 @@ class Ucty(Krok):
         if zmena:
             s.spusti(["systemctl", "daemon-reload"])
         # Skôr než nastavenie: brána by bez súboru, na ktorý ukazuje, nenabehla.
-        for meno in PRAVDA:
+        for meno in DOPLNKY:
             zmena |= nahrad_subor(s, REPO / "jadro" / "kardea" / "litellm" / meno, f"/opt/kardea/litellm/{meno}", 0o644)
         # Účty pridané po poslednom behu sa dostanú do súborov, z ktorých číta služba.
         s.spusti([SPUSTAC, "napln"])
-        zmena = s.spusti([BRANA, "zapis"]).text.strip() == "zmenené" or zmena
+        # Pri skúške nasucho program mlčí. Vtedy sa ráta s reštartom, lebo zmenu vylúčiť nevie.
+        zmena = s.spusti([BRANA, "zapis"]).text.strip() != "nezmenené" or zmena
         if s.spusti(["systemctl", "is-enabled", JEDNOTKA], over=False, cita=True).text.strip() != "enabled":
             s.spusti(["systemctl", "enable", JEDNOTKA])
         aktivna = s.spusti(["systemctl", "is-active", JEDNOTKA], over=False, cita=True).text.strip() == "active"
-        if zmena or not aktivna or self._stare_kluce(s):
+        if zmena or not aktivna or novsie_tajomstvo(s, JEDNOTKA, "*.env"):
             s.spusti(["systemctl", "restart", JEDNOTKA])
             # Počká, kým brána odpovie, aby ďalší krok nenarazil na štartujúcu službu.
             s.spusti(["curl", "-sS", "-o", "/dev/null", "--retry", "60", "--retry-delay", "2",

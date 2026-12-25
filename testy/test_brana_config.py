@@ -1,5 +1,6 @@
 """Nastavenie brány modelov podľa účtov v trezore."""
 import json
+from pathlib import Path
 import os
 import sys
 
@@ -8,7 +9,9 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "jadro", "kardea", "bin"))
 import kardea_brana_config as b  # noqa: E402
 
-MISTRAL, ANTHROPIC, OPENAI = b.POSKYTOVATELIA
+from rd.kroky import k05_ucty as k05  # noqa: E402
+
+MISTRAL, ANTHROPIC, OPENAI, GOOGLE = b.POSKYTOVATELIA
 
 
 def modely(nastavenie):
@@ -46,11 +49,50 @@ def test_pamat_nema_zalohu_a_drzi_svoj_model():
     assert b.PAMAT not in modely(b.zostav({ANTHROPIC}))
 
 
-def test_kontrola_pravdy_je_zapnuta_a_subor_existuje():
-    modul, _, objekt = b.zostav({MISTRAL})["litellm_settings"]["callbacks"][0].partition(".")
-    zdroj = os.path.join(os.path.dirname(os.path.dirname(b.__file__)), "litellm", modul + ".py")
-    with open(zdroj, encoding="utf-8") as f:
-        assert f"\n{objekt} = " in f.read()
+def test_ucet_google_ma_rozhovor_aj_prepis_a_doterajsi_hlavny_ucet_nezmeni():
+    sam, spolu = b.zostav({GOOGLE}), b.zostav({GOOGLE, MISTRAL, OPENAI})
+    assert modely(sam)["kardea-auto"].startswith("gemini/") and "mock_response" not in json.dumps(sam)
+    for uloha in ("kardea-auto", "kardea-hlbka", "kardea-stt"):
+        assert modely(spolu)[uloha].startswith("mistral/")                     # nový účet je na konci poradia
+    # Prepis ide späť na bránu, kde ho pre Google preloží vlastná cesta. Kľúč Googlu tam pozná len ona.
+    prepis = next(z["litellm_params"] for z in sam["model_list"] if z["model_name"] == "kardea-stt")
+    zdroj = Path(b.__file__).parents[1] / "litellm" / "kardea_brana_google.py"
+    assert prepis["api_key"] == "os.environ/LITELLM_MASTER_KEY" and prepis["model"].startswith("openai/")
+    assert f'"{prepis["api_base"].partition(":4000")[2]}/audio/transcriptions"' in zdroj.read_text(encoding="utf-8")
+    assert b.GOOGLE in sam["litellm_settings"]["callbacks"]
+    assert b.GOOGLE not in b.zostav({MISTRAL, OPENAI})["litellm_settings"]["callbacks"]          # iný dom ho nemusí načítať
+
+
+def test_prirodzeny_hlas_len_cez_ucet_ktory_ho_vie():
+    """Hlas je v ponuke, len keď jeho účet naozaj používa brána. Z troch mien si potom vyberá človek."""
+    for kluce in (set(), {ANTHROPIC}, {OPENAI}):
+        assert b.hlas(b.zostav(kluce)) is None
+    h, g = b.hlas(b.zostav({OPENAI, MISTRAL})), b.hlas(b.zostav({MISTRAL, GOOGLE}))
+    assert (h["ucet"], h["prizvuk"], g["ucet"], g["prizvuk"]) == ("Mistral", True, "Google", False) and b.hlas({}) is None
+    for x in (h, g):
+        assert len(x["hlasy"]) == len(set(x["hlasy"].values())) == 3 and "miestny" not in x["hlasy"]
+        assert x["telo"]["stream"] is True and '"{veta}"' in json.dumps(x["telo"]) and '"{hlas}"' in json.dumps(x["telo"])
+    assert g["telo"]["store"] is False                                         # inak si Google každú vetu uloží
+
+
+def test_strop_nakladov_aj_kontrola_pravdy_su_zapnute_a_subory_existuju():
+    doplnky = b.zostav({MISTRAL})["litellm_settings"]["callbacks"]
+    assert doplnky == [b.STROP, b.PRAVDA] == b.zostav(set())["litellm_settings"]["callbacks"]
+    for doplnok in doplnky:
+        modul, _, objekt = doplnok.partition(".")
+        zdroj = os.path.join(os.path.dirname(os.path.dirname(b.__file__)), "litellm", modul + ".py")
+        with open(zdroj, encoding="utf-8") as f:
+            assert f"\n{objekt} = " in f.read()
+        assert modul + ".py" in k05.DOPLNKY                    # bez súboru vedľa nastavenia by brána nenabehla
+
+
+def test_kazdy_plateny_model_ma_hornu_cenu_a_bez_uctu_nic_nestoji():
+    """Mesačný strop si ju odkladá pred otázkou. Model bez nej by sa rátal hrubým odhadom."""
+    for z in b.zostav(set(b.POSKYTOVATELIA))["model_list"]:
+        i, uloha = z["model_info"], z["model_name"].partition("-zaloha")[0]
+        assert (i["strop_dolarov"], i["strop_za"], i["strop_vystup"]) == b.HORNA_CENA[uloha] and i["strop_dolarov"] > 0
+        assert i.get("mode") == b.ULOHY[uloha][1]
+    assert not any("model_info" in z for z in b.zostav(set())["model_list"])
 
 
 def test_prikazy_zapis_over(tmp_path, monkeypatch, capsys):

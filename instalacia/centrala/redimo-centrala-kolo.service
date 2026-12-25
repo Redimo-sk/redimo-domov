@@ -1,0 +1,40 @@
+# Centrála siete domácností: uzávierka, tep a kontrola úsekov (docs/CENTRALA.md). V domácnosti sa nikdy nenasadí.
+# Spúšťa ju časovač. Skončí hneď, ako má hotovo, pamäť na výpočet drží len vtedy. Kód 3 znamená, že čaká na uzly.
+[Unit]
+Description=Uzávierka a tep centrály Redimo Domov
+Wants=redimo-centrala-podpis.service
+After=mariadb.service redimo-centrala-podpis.service
+
+[Service]
+Type=oneshot
+User=redimo-centrala
+Group=redimo-centrala
+ExecStart=/usr/bin/python3 -I /opt/redimo-centrala/jadro/siet/sluzba_centrala.py kolo
+SuccessExitStatus=3
+TimeoutStartSec=2h
+StateDirectory=redimo-centrala
+StateDirectoryMode=0700
+MemoryMax=1G
+TasksMax=64
+Nice=5
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+IPAddressDeny=any
+InaccessiblePaths=-/run/redimo-centrala-kluce
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+PrivateTmp=yes
+PrivateDevices=yes

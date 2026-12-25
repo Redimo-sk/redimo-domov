@@ -3,19 +3,26 @@
 import json
 import random
 import subprocess
+import sys
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
+from test_siet_sklad import Svet
 from test_siet_useky import uzly
-from test_siet_zapis import hexa, kod
+from test_siet_zapis import CAS, hexa, kod
 
 from siet import lievik as li
+from siet import vydanie as vy
 from siet.zapis import ChybaSiete
 
-M = hexa("maják")
 STROM = Path(__file__).resolve().parents[1]
+sys.path.append(str(STROM / "jadro/kardea/bin"))
+import kardea_skusobna as ks  # noqa: E402
+
+M = hexa("maják")
 OBLASTI = json.loads((STROM / "jadro/siet/oblasti.json").read_text(encoding="utf-8"))["oblasti"]
 
 
@@ -36,22 +43,37 @@ def test_overovatelov_neurcuje_autor():
     assert li.overovatelia(hexa("balík"), M, c, vynechaj=c[:2], mlcia=[v[1]])[:2] == [v[0], v[2]]
 
 
+SLOVO = {"a": "presla", "n": "nepresla", "c": "na_cloveka", "x": "nebezalo"}
+
+
 @pytest.mark.parametrize("vysledky, vyjde", (
-    ("", "caka"), ("aa", "caka"), ("aaa", "presla"), ("nnn", "nepresla"), ("an", "spor"), ("ana", "spor"),
-    ("aanaaa ", "presla"), ("aannn  ", "nepresla"), ("aannaa ", "caka"), ("aannaaa", "presla")))
+    ("", "caka"), ("a", "caka"), ("aa", "caka"), ("aaa", "presla"), ("nnn", "nepresla"), ("an", "spor"), ("ana", "spor"),
+    ("aanaaa ", "presla"), ("aannn  ", "nepresla"), ("aannaa ", "caka"), ("aannaaa", "presla"),
+    ("aax", "caka"), ("xxx", "caka"), ("aac", "na_cloveka"), ("aaaaaac", "na_cloveka")))
 def test_vysledok_overenia(vysledky, vyjde):
     kto = uzly(7 if len(vysledky) > 3 else 3)
-    v = {u: x == "a" for u, x in zip(kto, vysledky) if x != " "}
-    assert li.overenie(list(kto), v) == vyjde
+    v = {u: SLOVO[x] for u, x in zip(kto, vysledky) if x != " "}
+    assert li.overenie(list(kto), v) == vyjde and set(SLOVO.values()) == set(ks.VYZNAM)
 
 
 def test_dvaja_z_troch_klamu():
     kto = list(uzly(7))
-    klamu = {kto[0]: True, kto[2]: True, kto[1]: False}
-    assert li.overenie(kto[:3], klamu) == "spor"
-    vsetci = {**klamu, **{u: False for u in kto[3:]}}
+    klamu = {kto[0]: "presla", kto[2]: "presla", kto[1]: "nepresla"}
+    assert li.overenie(kto[:3], klamu) == "spor" and li.mylili_sa(kto[:3], klamu) == []
+    vsetci = {**klamu, **{u: "nepresla" for u in kto[3:]}}
     assert li.overenie(kto, vsetci) == "nepresla" and li.mylili_sa(kto, vsetci) == [kto[0], kto[2]]
-    assert li.overenie(kto[:2], {u: True for u in kto[:2]}) == "caka"            # v malej sieti neprejde nič samo
+    assert li.overenie(kto[:2], {u: "presla" for u in kto[:2]}) == "caka"            # v malej sieti neprejde nič samo
+
+
+@pytest.mark.parametrize("posudky, smie", (
+    ("", False), ("a claude prijat", False), ("a claude prijat, a gpt prijat", False),
+    ("a claude prijat, b claude prijat", False), ("a claude prijat, b gpt prijat", True), ("a claude prijat, autor gpt prijat", False),
+    ("a claude prijat, b gpt prijat, c mistral vratit", False), ("a claude prijat, b gpt prijat, autor gpt vratit", True)))
+def test_presla_bez_posudkov_nestaci(posudky, smie):
+    """Skúšobňa zlý úmysel nenájde. Rozhodujú aj posudky od dvoch domov z dvoch modelových rodín, autor sa neráta."""
+    p = [tuple(x.split()) for x in posudky.split(",") if x]
+    assert li.smie_dalej("presla", p, ["autor"]) == smie
+    assert not any(li.smie_dalej(x, p, ["autor"]) for x in ("nepresla", "na_cloveka", "spor", "caka"))
 
 
 # --- skupiny a prax ------------------------------------------------------------------------------------------------
@@ -103,6 +125,8 @@ def test_autor_sam_seba_nehodnoti_a_plati_posledny_ohlas():
     jedine = {hexa("1"): M}
     assert li.skore(r, [li.Ohlas(kod("a"), 5000, True, 30)], jedine) == 0
     assert li.skore(r, [li.Ohlas(kod("b"), 1000, True, 14), li.Ohlas(kod("b"), 1000, False, 90)], jedine) == 0
+    naraz = [li.Ohlas(kod("b"), 1000, x, 30) for x in (True, False)]
+    assert li.skore(r, naraz, jedine) == li.skore(r, naraz[::-1], jedine) == 0
 
 
 def test_rebricek_zacne_tym_co_pomoze_najviac_domom():
@@ -118,7 +142,13 @@ def test_kazdy_subor_patri_do_jednej_oblasti_a_bezpecnost_je_zaklad():
     o = li.Oblasti(OBLASTI)
     assert o.zmeny(["jadro/moduly/kurenie/modul.json", "testy/test_modul_kurenie.py"]) == ("kurenie",)
     assert o.zmeny(["jadro/moduly/kurenie/x", "jadro/moduly/budik/y"]) == ("budik", "kurenie")
-    assert not o.zaklad(["jadro/moduly/kurenie/modul.json", "docs/MODULY.md"])
+    assert not o.zaklad(["jadro/moduly/svetla/modul.json", "jadro/moduly/budik/vety.yaml.tpl", "testy/test_modul_svetla.py"])
+    # Program modulu beží s právami správcu, šablóny trezora určujú, kam ide tajomstvo, kúrenie a hlásenia strážia dom
+    # a podľa návodov koná agent, ktorý má v počítači všetky práva.
+    for cesta in ("jadro/moduly/budik/vytvor_melodiu.py", "jadro/kardea/data/trezor/sablony/litellm.env.tpl", "docs/ZALOHY.md",
+                  "jadro/moduly/kurenie/modul.json", "jadro/moduly/dohlad/balicek.yaml.tpl", "jadro/moduly/hlas/balicek.yaml.tpl",
+                  "jadro/moduly/kamery/modul.json", "jadro/moduly/zavlaha/modul.json"):
+        assert o.zaklad([cesta]), cesta
     for cesta in ("jadro/siet/oblasti.json", "PROMPT.md", "AGENTS.md", "rd/aktualizacia.py", "bin/domov", "nastroje/kontrola_udajov.py",
                   "docs/NAVOD-AGENT.md", "jadro/kardea/bin/kardea_brana_siet.py", "uplne/novy.py", "testy/conftest.py", "testy/test_kanal.py"):
         assert o.zaklad([cesta]), cesta
@@ -169,3 +199,48 @@ def test_vydanie_s_tromi_percentami_chyb_zastavi_druhy_stupen():
     assert li.otvorene(10_000, 200, vysledky(2000, 10)) == 10_000
     zlomyselni = [(100, False)] * 40 + [(3000, True)] * 400
     assert li.otvorene(10_000, 200, zlomyselni) == 10_000                    # nové uzly vydanie nezastavia
+
+
+def test_dom_rozhodne_o_vydani_zo_zapisov_ostatnych(monkeypatch, capsys):
+    svet, supis, domy = Svet("abcdefgh", dni=10), hexa("súpis"), "abcdefgh"
+
+    def smie(hodin=0, kto="a", **volby):
+        return vy.smie(svet.s, kod(kto), supis, volby.get("bezpecnostna", False),
+                       datetime.fromisoformat(CAS) + timedelta(hours=hodin))
+
+    def nasadenie(domy, podarilo, odtlacok=supis):
+        for m in domy:
+            svet.zapis(m, "nasadenie", odtlacok=odtlacok, podarilo=podarilo, kod=None if podarilo else "krok.04-ha")
+    svet.zapis("b", "vydanie", odtlacok=supis)                                     # hlavnú verziu nevydáva iný dom
+    with pytest.raises(ChybaSiete, match="sieť ešte nevie"):
+        smie()
+    svet.zapis("centrala", "vydanie", odtlacok=supis, verzia="2027.1.3")
+    prvi = [m for m in domy if smie(kto=m)["smie"]]
+    assert smie()["otvorene"] == 6250 and 0 < len(prvi) < 8                         # najprv päť z ôsmich
+    nasadenie("bcd", True)
+    nasadenie("g", False, hexa("iné vydanie"))
+    assert smie(24)["otvorene"] == 6250 and smie(200)["otvorene"] == 10_000
+    nasadenie("e", False)
+    assert smie(200) == {"smie": False, "otvorene": 0}                              # vracia sa, u ostatných sa nenasadí
+    nasadenie("e", True)                                                            # platí posledný zápis domu
+    assert smie(200)["smie"]
+    nasadenie("e", False)
+    svet.zapis("b", "rozhodnutie", vec=supis, vysledok="prijate")
+    assert smie(200)["otvorene"] == 0                                               # povoliť to smie len centrála
+    svet.zapis("centrala", "rozhodnutie", vec=supis, vysledok="prijate")
+    assert smie(200)["otvorene"] == 10_000
+    svet.zapis("centrala", "rozhodnutie", vec=supis, vysledok="pozastavene", dovod="chyba")
+    assert smie(200, bezpecnostna=True)["otvorene"] == 0
+
+    # Program na stroji mozog: kto sme, povie stav služby siete.
+    from siet import sklad as sk
+    from siet import sluzba_siet as sl
+    stav = {"kto_som": kod("a")}
+    monkeypatch.setattr(sl, "_json_subor", lambda cesta: stav if cesta == sl.STAV else {})
+    monkeypatch.setattr(sl, "over_vydanie", lambda v: {"hlavny": "x"})
+    monkeypatch.setattr(sl, "databaza", lambda: None)
+    monkeypatch.setattr(sk, "Sklad", lambda db, hlavny, uzol: svet.s)
+    assert vy.main([supis]) == 0 and json.loads(capsys.readouterr().out) == {"smie": False, "otvorene": 0}
+    stav.clear()
+    assert vy.main([supis]) == 1 and "preukaz" in capsys.readouterr().err
+    assert vy.main([]) == vy.main([supis, "ina"]) == vy.main(["x"]) == 2

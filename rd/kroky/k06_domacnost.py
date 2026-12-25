@@ -1,11 +1,15 @@
-"""Krok 06-domacnost: profil domácnosti podľa docs/PROFIL.md na stroji mozog.
+"""Krok 06-domacnost: profil domácnosti podľa docs/PROFIL.md na stroji mozog a jej členovia (docs/CLENOVIA.md).
 
 Krok pripraví návrh profilu z Home Assistanta do /etc/kardea/domacnost-navrh.
 Do hotového profilu /etc/kardea/domacnost nič nezapisuje – návrh najprv
 skontroluje a potvrdí človek príkazom `bin/domov prijmi-profil` (metóda
 prijmi). Kým návrh nie je prijatý, sprav() ho len dopĺňa a úpravy človeka v ňom ostanú.
 Po prijatí návrh zanikne a ďalšie behy kroku platný profil nechajú tak. Nový návrh, napríklad
-po pridaní izby, pripraví `bin/domov navrh-profilu`. Adresy sa čítajú zo skutočných strojov.
+po pridaní izby, pripraví `bin/domov navrh-profilu`, návrh na úpravu platného profilu
+`bin/domov navrh-profilu --uprav`. Adresy sa čítajú zo skutočných strojov.
+
+Keď profil platí, krok nasadí programy členov (`rd/clenovia.py`). Zakladaciu listinu potom vytvorí človek v konzole stroja
+mozog, lebo len jemu sa ukáže obnovovací kód domácnosti.
 """
 from __future__ import annotations
 
@@ -13,10 +17,12 @@ import json
 import re
 from pathlib import Path
 
+from rd import clenovia as C
+from rd import suhlasy
 from rd.kontext import HA_PORT
-from rd.kroky import Krok, Zistenie
+from rd.kroky import CLOVEK, Krok, Zistenie
 from rd.kroky.k03_trezor import nahrad_subor
-from rd.stroj import ChybaPrikazu
+from rd.stroj import ChybaPrikazu, Nasucho
 
 REPO = Path(__file__).resolve().parents[2]
 DOMACNOST_V_REPO = REPO / "jadro" / "kardea" / "bin" / "kardea_domacnost.py"
@@ -26,19 +32,24 @@ TVARY_V_REPO = REPO / "jadro" / "kardea" / "data" / "miestnosti_tvary.json"
 KARDEA_BIN = "/opt/kardea/bin/kardea_domacnost.py"
 NAVRH_BIN = "/opt/kardea/bin/kardea_navrh_profilu.py"
 TVARY_NA_STROJI = "/opt/kardea/data/miestnosti_tvary.json"
+MODULY = "/opt/kardea/moduly"
 
 PROFIL = "/etc/kardea/domacnost"
 NAVRH = "/etc/kardea/domacnost-navrh"
 ZALOHY = "/etc/kardea/domacnost-zalohy"
+SKUSKA = "/etc/kardea/domacnost-skuska"       # kópia profilu, na ktorej sa zmena najprv skontroluje
 SUBORY_PROFILU = ("domacnost.json", "stroje.json", "miestnosti.json", "roly.json")
 PORTY = {"ha": HA_PORT, "mozog": 8080, "agenti": 8000}
 MAX_OTAZOK = 12
 IP_PRICA = ["ip", "-4", "-o", "addr", "show", "scope", "global"]
+STROJE = {"ha": "Home Assistant", "mozog": "stroj mozog"}      # koho adresu z profilu domácnosť používa
+UPRAVA = [{"id": "uprava", "otazka": "Čo chcete v profile domácnosti zmeniť?", "navrh": "", "kam": ""}]
 
 CLOVEK_TEXT = (
-    "Skontrolujte s agentom návrh v /etc/kardea/domacnost-navrh: kto je vlastník, "
+    "Skontrolujte s agentom návrh v /etc/kardea/domacnost-navrh: kto je správca, "
     "ako sa volajú miestnosti a ktorý reproduktor kde hovorí. "
-    "Keď súhlasíte, povedzte to agentovi, ten spustí bin/domov prijmi-profil."
+    "Keď súhlasíte, povedzte to agentovi, ten spustí bin/domov prijmi-profil. "
+    f"{C.ZALOZTE}"
 )
 
 
@@ -68,17 +79,17 @@ def doplnene_stroje(text: str, adresy: dict) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
-def rozbor_stroje_ha(text: str) -> str | None:
-    """Adresa a port stroja ha zo stroje.json ako adresa:port, alebo None pri chybe."""
+def rozbor_adresy(text: str) -> dict:
+    """Adresy strojov, ktoré domácnosť používa, zo stroje.json. Home Assistant aj s portom; pri chybe prázdny slovník."""
     try:
-        ha = json.loads(text)["ha"]
-        return f"{ha['adresa']}:{ha['port']}"
+        data = json.loads(text)
+        return {"ha": f"{data['ha']['adresa']}:{data['ha']['port']}", "mozog": data["mozog"]["adresa"]}
     except (ValueError, KeyError, TypeError):
-        return None
+        return {}
 
 
 def rozbor_otazky(text: str) -> list[str]:
-    """Z otazky.json návrhu zoznam otázok pre človeka (otázka + navrhovaná hodnota)."""
+    """Z otazky.json návrhu zoznam otázok pre človeka: otázka, navrhovaná hodnota a kam v návrhu odpoveď patrí."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -88,8 +99,9 @@ def rozbor_otazky(text: str) -> list[str]:
     vysledok = []
     for o in data:
         if isinstance(o, dict) and o.get("otazka"):
-            navrh = o.get("navrh")
-            vysledok.append(f"{o['otazka']} Návrh: {navrh}." if navrh else str(o["otazka"]))
+            navrh, (subor, _, pole) = o.get("navrh"), str(o.get("kam") or "").partition(" ")
+            vysledok.append(f"{o['otazka']}" + (f" Návrh: {navrh}." if navrh else "")
+                            + (f" Odpoveď patrí do súboru {subor}" + (f", pole {pole}." if pole else ".") if subor else ""))
     return vysledok
 
 
@@ -98,6 +110,39 @@ def _citaj_alebo(s, cesta: str) -> str:
         return s.citaj(cesta).decode("utf-8", "surrogateescape")
     except (OSError, ChybaPrikazu):      # v kontajneri zlyhá `cat`, lokálne open()
         return ""
+
+
+def nacitaj_profil(s) -> dict:
+    try:
+        dane = json.loads(s.citaj(f"{PROFIL}/domacnost.json"))
+        if isinstance(dane["moduly"], dict) and isinstance(dane.setdefault("suhlasy", {}), dict):
+            return dane
+    except (OSError, ChybaPrikazu, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    raise ChybaPrikazu("Profil domácnosti chýba alebo sa nedá prečítať. Spustite krok 06-domacnost.")
+
+
+def zapis_profil(k, s, profil: dict) -> int:
+    """Zmena domacnost.json sa skontroluje na kópii, doterajší profil sa odloží a až potom sa zapíše. Vráti 0, 1, alebo 2 pri
+    neznámom module."""
+    obsah = json.dumps(profil, ensure_ascii=False, indent=2) + "\n"
+    s.spusti(["rm", "-rf", SKUSKA])
+    try:
+        s.spusti(["cp", "-a", PROFIL, SKUSKA])
+        s.zapis(f"{SKUSKA}/domacnost.json", obsah, prava=0o640, vlastnik="root:kardea")
+        out = s.spusti(["python3", "-I", KARDEA_BIN, "over", SKUSKA], over=False, cita=True)
+    finally:
+        s.spusti(["rm", "-rf", SKUSKA], over=False)
+    if out.kod and not isinstance(s, Nasucho):          # nasucho kópia nevznikla, nie je čo skontrolovať
+        k.zapis(f"Profil by po zmene nebol platný, ostáva, ako bol:\n{out.text.strip()}")
+        return 2 if "neznámy modul" in out.text else 1
+    cas = s.spusti(["date", "+%Y%m%d-%H%M%S"], cita=True).text.strip()
+    if not cas:
+        raise ChybaPrikazu(f"Stroj {s.meno} nepovedal čas, záloha profilu nevznikla a profil sa nezmenil. Zopakujte to.")
+    s.spusti(["mkdir", "-p", ZALOHY])
+    s.spusti(["cp", "-a", PROFIL, f"{ZALOHY}/{cas}"])
+    s.zapis(f"{PROFIL}/domacnost.json", obsah, prava=0o640, vlastnik="root:kardea")
+    return 0
 
 
 class Domacnost(Krok):
@@ -128,6 +173,17 @@ class Domacnost(Krok):
             adresy[meno] = adresa
         return adresy
 
+    @staticmethod
+    def _adresy_teraz(k) -> dict:
+        """Aké adresy majú byť v profile. Čo sa práve nedá zistiť, je None."""
+        ha = k.stroje.get("ha")
+        try:
+            adresa = ha.adresa() if ha is not None else None
+        except ChybaPrikazu:
+            adresa = None
+        return {"ha": f"{adresa}:{HA_PORT}" if adresa else None,
+                "mozog": rozbor_ip_adres(k.stroje["mozog"].spusti(IP_PRICA, over=False, cita=True).text)}
+
     # --- kontrola (len číta) -------------------------------------------------
 
     def over(self, k) -> list[Zistenie]:
@@ -135,6 +191,7 @@ class Domacnost(Krok):
         if s is None:
             return [Zistenie(False, "Stroj mozog nie je zapojený.", "Najprv dokončite krok 01-stroje.")]
         z: list[Zistenie] = []
+        rozrobeny = self._rozrobeny(s)
 
         out = s.spusti(["python3", "-I", KARDEA_BIN, "over", PROFIL], over=False, cita=True)
         platny = out.kod == 0
@@ -143,40 +200,38 @@ class Domacnost(Krok):
             platny,
             f"Profil domácnosti v {PROFIL} je platný. {prvy}" if platny
             else f"Profil domácnosti v {PROFIL} chýba alebo nie je platný.",
-            "Spustite krok 06-domacnost a potvrďte návrh príkazom bin/domov prijmi-profil.",
+            "Platiť začne, keď človek potvrdí návrh." if rozrobeny
+            else "Spustite krok 06-domacnost a potvrďte návrh príkazom bin/domov prijmi-profil.",
+            CLOVEK if rozrobeny else "",
         ))
 
-        ha = k.stroje.get("ha")
-        try:
-            skutocna = f"{ha.adresa()}:{HA_PORT}" if ha is not None and ha.adresa() else None
-        except ChybaPrikazu:
-            skutocna = None
-        v_profile = rozbor_stroje_ha(_citaj_alebo(s, f"{PROFIL}/stroje.json"))
-        adresa_ok = bool(skutocna) and v_profile == skutocna
+        # Kým návrh čaká, rozhodujú jeho adresy: prijatím sa dostanú do profilu.
+        kde, cesta = ("návrhu profilu", NAVRH) if rozrobeny else ("profile", PROFIL)
+        su, maju_byt = rozbor_adresy(_citaj_alebo(s, f"{cesta}/stroje.json")), self._adresy_teraz(k)
+        ine = [f"{meno} má v {kde} adresu {su.get(stroj) or 'žiadnu'}, skutočná je {maju_byt[stroj] or 'neznáma'}"
+               for stroj, meno in STROJE.items() if not maju_byt[stroj] or su.get(stroj) != maju_byt[stroj]]
         z.append(Zistenie(
-            adresa_ok,
-            f"Adresa Home Assistanta v profile ({v_profile}) sedí so skutočnou ({skutocna})."
-            if adresa_ok else
-            f"Adresa Home Assistanta v profile je {v_profile or 'žiadna'}, "
-            f"skutočná je {skutocna or 'žiadna'}.",
+            not ine,
+            f"Adresy strojov v {kde} sedia so skutočnými." if not ine else f"{'; '.join(ine)}.",
             "Spustite krok 06-domacnost znova; adresu zapíše do návrhu zo skutočného stroja.",
         ))
 
-        if self._rozrobeny(s):
+        if rozrobeny:
             otazky = rozbor_otazky(_citaj_alebo(s, f"{NAVRH}/otazky.json"))
             rada = "\n".join(f"{i}. {t}" for i, t in enumerate(otazky[:MAX_OTAZOK], 1))
             if len(otazky) > MAX_OTAZOK:
                 rada += f"\n… a ďalších {len(otazky) - MAX_OTAZOK}."
-            rada += f"\nSkontrolujte návrh v {NAVRH} a potvrďte ho: bin/domov prijmi-profil"
+            rada += f"\nSúbory sú na stroji mozog v {NAVRH}. Keď návrh sedí, potvrďte ho: bin/domov prijmi-profil"
             z.append(Zistenie(
                 False,
-                f"Návrh profilu v {NAVRH} má {len(otazky)} otázok pre človeka." if otazky
+                f"Návrh profilu v {NAVRH} čaká na odpovede človeka, otázok je {len(otazky)}." if otazky
                 else f"Návrh profilu v {NAVRH} čaká na potvrdenie človekom.",
                 rada.strip(),
+                CLOVEK,
             ))
         else:
             z.append(Zistenie(True, "Žiadny návrh profilu nečaká na potvrdenie."))
-        return z
+        return z + (C.zistenia(s) if platny else [])
 
     def _rozrobeny(self, s) -> bool:
         return s.spusti(["test", "-f", f"{NAVRH}/domacnost.json"], over=False, cita=True).kod == 0
@@ -188,17 +243,53 @@ class Domacnost(Krok):
         self._programy(s)
         adresy = self._skutocne_adresy(k)
         plati = s.spusti(["python3", "-I", KARDEA_BIN, "over", PROFIL], over=False, cita=True).kod == 0
-        if plati and not self._rozrobeny(s) and (
-                rozbor_stroje_ha(_citaj_alebo(s, f"{PROFIL}/stroje.json")) == f"{adresy['ha']}:{HA_PORT}"):
-            k.zapis("Profil domácnosti platí, nechávam ho. Keď pribudne izba alebo zariadenie: bin/domov navrh-profilu.")
+        if plati:
+            self._podrz_nove(k, s)
+            C.nasad(s)
+        if plati and not self._rozrobeny(s) and (rozbor_adresy(_citaj_alebo(s, f"{PROFIL}/stroje.json"))
+                                                 == {"ha": f"{adresy['ha']}:{HA_PORT}", "mozog": adresy["mozog"]}):
+            k.zapis("Profil domácnosti platí, nechávam ho. Keď pribudne izba alebo zariadenie: bin/domov navrh-profilu. "
+                    "Keď v ňom chcete niečo zmeniť: bin/domov navrh-profilu --uprav.")
             return
         self._pripravit_navrh(k, s, adresy)
+
+    def _podrz_nove(self, k, s) -> None:
+        """Nový modul, na ktorý sa vydanie pýta, je vypnutý, kým človek neodpovie, aj keď ho mal profil zapnutý vopred. Pri prvej
+        inštalácii na stroji ešte žiadny modul nie je a v profile je to, čo si človek práve vybral."""
+        su = s.spusti(["find", MODULY, "-type", "f"], over=False, cita=True).text.splitlines()
+        nove = [m for m in suhlasy.otazky() if su and suhlasy.je_modul(m) and f"{MODULY}/{m}/modul.json" not in su]
+        profil = nacitaj_profil(s) if nove else {}
+        nove = [m for m in nove if profil["moduly"].get(m) is True and m not in profil["suhlasy"]]
+        if nove:
+            profil["moduly"].update(dict.fromkeys(nove, False))
+            profil["suhlasy"].update(dict.fromkeys(nove))
+            if zapis_profil(k, s, profil):
+                raise ChybaPrikazu(f"Nový modul {', '.join(nove)} sa nepodarilo podržať vypnutý, nič sa nenasadilo.")
 
     def navrhni(self, k) -> None:
         """Nový návrh z dnešného Home Assistanta na požiadanie človeka."""
         s = k.stroje["mozog"]
         self._programy(s)
         self._pripravit_navrh(k, s, self._skutocne_adresy(k))
+
+    def uprav(self, k) -> int:
+        """Návrh z platného profilu, v ktorom si človek zmení, čo chce. Vráti 0, alebo 1, keď nie je čo upravovať."""
+        s = k.stroje["mozog"]
+        if self._rozrobeny(s):
+            k.zapis(f"Návrh profilu už čaká v {NAVRH} na stroji mozog. Zmeny zapíšte priamo doň a potvrďte ich: "
+                    "bin/domov prijmi-profil.")
+            return 0
+        if s.spusti(["python3", "-I", KARDEA_BIN, "over", PROFIL], over=False, cita=True).kod:
+            k.zapis("Profil domácnosti ešte neplatí, nie je čo upravovať. Spustite krok 06-domacnost.")
+            return 1
+        adresy = self._skutocne_adresy(k)
+        s.spusti(["rm", "-rf", NAVRH])
+        s.spusti(["cp", "-a", PROFIL, NAVRH])
+        s.zapis(f"{NAVRH}/stroje.json", doplnene_stroje(_citaj_alebo(s, f"{NAVRH}/stroje.json"), adresy), prava=0o644)
+        s.zapis(f"{NAVRH}/otazky.json", json.dumps(UPRAVA, ensure_ascii=False, indent=2) + "\n", prava=0o644)
+        k.zapis(f"Návrh na úpravu je v {NAVRH} na stroji mozog, doterajší profil zatiaľ platí ďalej. Zmeny zapíšte doň, "
+                "človeku ich ukážte a potvrďte: bin/domov prijmi-profil. Potom zopakujte krok 08-hlas a krok 09-moduly.")
+        return 0
 
     def _programy(self, s) -> None:
         s.spusti(["install", "-d", "-m", "755", "/opt/kardea/bin", "/opt/kardea/data"])
@@ -257,9 +348,17 @@ class Domacnost(Krok):
         for nazov in SUBORY_PROFILU:
             obsah = s.citaj(f"{NAVRH}/{nazov}")
             s.zapis(f"{PROFIL}/{nazov}", obsah, prava=0o640, vlastnik="root:kardea")
+        if s.spusti(["test", "-d", f"{NAVRH}/moduly"], over=False, cita=True).kod == 0:       # údaje modulov má len --uprav
+            s.spusti(["rm", "-rf", f"{PROFIL}/moduly"])
+            s.spusti(["cp", "-a", f"{NAVRH}/moduly", f"{PROFIL}/moduly"])
+            s.spusti(["chown", "-R", "root:kardea", f"{PROFIL}/moduly"])
+            s.spusti(["chmod", "-R", "u=rwX,g=rX,o=", f"{PROFIL}/moduly"])
         # Prijatý návrh zaniká, inak by nabudúce prekryl neskoršie úpravy profilu.
         s.spusti(["rm", "-rf", NAVRH])
         k.zapis(f"Profil domácnosti prijatý z {NAVRH} do {PROFIL}.")
+        C.nasad(s)
+        if not C.zalozena(s):
+            k.zapis(C.ZALOZTE)
         return 0
 
 

@@ -247,6 +247,18 @@ def test_ucet_bez_prepisu_necha_miestny_a_strateny_prepis_sa_vrati():
     assert ha.asistentka["conversation_engine"] == ha.polozky("conversation")[0]["entita"]
 
 
+def test_kym_strazca_drzi_miestny_prepis_krok_ho_nevrati(tmp_path, monkeypatch):
+    """Pri výpadku internetu dá strážca hlasu asistentke miestny prepis. Kontrola to nesmie brať ako chybu ani to vrátiť skôr."""
+    monkeypatch.setattr(r, "NAHRADA", tmp_path / "prepis_miestny")
+    ha = hotovy()
+    ha.asistentka.update(stt_engine=WHISPER, stt_language="sk")
+    assert beh(ha, False)[0] == 1
+    r.NAHRADA.touch()
+    assert beh(ha, False)[0] == 0 and beh(ha, True)[0] == 0 and ha.asistentka["stt_engine"] == WHISPER
+    r.NAHRADA.unlink()
+    assert beh(ha, True)[0] == 0 and ha.asistentka["stt_engine"] == ha.polozky("stt")[0]["entita"]
+
+
 def test_vypnuty_modul_hlas_nepridava_prepis():
     profil = PROFIL.__class__(**{**PROFIL.__dict__, "moduly": {**PROFIL.moduly, "hlas": False}})
     ha = hotovy(profil=profil)
@@ -296,6 +308,7 @@ def test_ine_rozhranie_nez_assist_je_chyba_a_program_ho_nemeni(rozhrania):
         kod, z = beh(ha, menit)
         assert kod == 1 and [i for i, x in z.items() if not x["ok"]] == ["rozhranie"]
         assert "zámok" in z["rozhranie"]["co"] and "len Assist" in z["rozhranie"]["rada"]
+        assert z["rozhranie"]["caka"] == "clovek"                 # program ho nemení, rozhodnúť môže len človek
     assert ha.zmeny == [] and volby["llm_hass_api"] == rozhrania
     assert beh(ha, True, text=r.zadanie(PROFIL, SABLONA + "Nový riadok.\n"))[0] == 1       # ani pri zmene zadania
     assert ha.polozky("conversation")[0]["volby"]["llm_hass_api"] == rozhrania

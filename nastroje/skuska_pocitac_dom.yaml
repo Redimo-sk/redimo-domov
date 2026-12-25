@@ -1,0 +1,103 @@
+# Vymyslený dom pre nastroje/skuska_pocitac.py, do vydania nepatrí. Skúška ho raz pridá na koniec nastavenia Home Assistanta.
+# Ukážkové reproduktory, televízor, zámok ani kamera nemajú záznam v registri, preto sa nedajú pomenovať ani dať do izby a
+# návrh profilu ich nevidí. Tieto zariadenia ho majú. Kameru pridá skúška sama, v tomto súbore sa zapísať nedá.
+demo:
+
+# Čo reproduktor práve hrá, prázdne je ticho. Zvuk nevydá, ale ako skutočný melódiu a hlásenie dohrá a stíchne, rádio hrá ďalej.
+input_text:
+  skuska_obyvacka: {name: Skúška obývačka hrá, max: 255, initial: ""}
+  skuska_spalna: {name: Skúška spálňa hrá, max: 255, initial: ""}
+input_number:
+  skuska_obyvacka: {name: Skúška obývačka hlasitosť, min: 0, max: 1, step: 0.01, initial: 0.3}
+  skuska_spalna: {name: Skúška spálňa hlasitosť, min: 0, max: 1, step: 0.01, initial: 0.3}
+# Pomocník typu prepínač by bol pre dom neznámy vypínač, na ktorý by sa pýtal.
+input_select:
+  skuska_televizor: {name: Skúška televízor stav, options: ["off", "on"], initial: "off"}
+  skuska_zamok: {name: Skúška zámok stav, options: [locked, unlocked], initial: locked}
+
+script skuska:
+  skuska_obyvacka:
+    alias: Skúška obývačka, prehrávanie
+    mode: restart
+    sequence:
+      - {action: input_text.set_value, target: {entity_id: input_text.skuska_obyvacka}, data: {value: "{{ co[:255] }}"}}
+      - {condition: template, value_template: "{{ co.startswith('media-source://') }}"}
+      - {delay: "{{ 5 if co.startswith('media-source://tts/') else 9 }}"}
+      - {action: input_text.set_value, target: {entity_id: input_text.skuska_obyvacka}, data: {value: ""}}
+  skuska_spalna:
+    alias: Skúška spálňa, prehrávanie
+    mode: restart
+    sequence:
+      - {action: input_text.set_value, target: {entity_id: input_text.skuska_spalna}, data: {value: "{{ co[:255] }}"}}
+      - {condition: template, value_template: "{{ co.startswith('media-source://') }}"}
+      - {delay: "{{ 5 if co.startswith('media-source://tts/') else 9 }}"}
+      - {action: input_text.set_value, target: {entity_id: input_text.skuska_spalna}, data: {value: ""}}
+
+media_player:
+  - platform: universal
+    name: Skúška obývačka
+    unique_id: skuska_obyvacka
+    device_class: speaker
+    state_template: "{{ 'idle' if states('input_text.skuska_obyvacka') in ['', 'unknown', 'unavailable'] else 'playing' }}"
+    attributes: {source: input_text.skuska_obyvacka, volume_level: input_number.skuska_obyvacka}
+    commands:
+      play_media:
+        action: script.turn_on
+        target: {entity_id: script.skuska_obyvacka}
+        data: {variables: {co: "{{ media_content_id }}"}}
+      media_stop: {action: script.turn_on, target: {entity_id: script.skuska_obyvacka}, data: {variables: {co: ""}}}
+      volume_set:
+        action: input_number.set_value
+        target: {entity_id: input_number.skuska_obyvacka}
+        data: {value: "{{ volume_level }}"}
+  - platform: universal
+    name: Skúška spálňa
+    unique_id: skuska_spalna
+    device_class: speaker
+    state_template: "{{ 'idle' if states('input_text.skuska_spalna') in ['', 'unknown', 'unavailable'] else 'playing' }}"
+    attributes: {source: input_text.skuska_spalna, volume_level: input_number.skuska_spalna}
+    commands:
+      play_media:
+        action: script.turn_on
+        target: {entity_id: script.skuska_spalna}
+        data: {variables: {co: "{{ media_content_id }}"}}
+      media_stop: {action: script.turn_on, target: {entity_id: script.skuska_spalna}, data: {variables: {co: ""}}}
+      volume_set:
+        action: input_number.set_value
+        target: {entity_id: input_number.skuska_spalna}
+        data: {value: "{{ volume_level }}"}
+  - platform: universal
+    name: Skúška televízor
+    unique_id: skuska_televizor
+    device_class: tv
+    state_template: "{{ states('input_select.skuska_televizor') }}"
+    commands:
+      turn_on: {action: input_select.select_option, target: {entity_id: input_select.skuska_televizor}, data: {option: "on"}}
+      turn_off: {action: input_select.select_option, target: {entity_id: input_select.skuska_televizor}, data: {option: "off"}}
+
+template:
+  - lock:
+      - name: Skúška zámok
+        unique_id: skuska_zamok
+        state: "{{ states('input_select.skuska_zamok') }}"
+        lock: [{action: input_select.select_option, target: {entity_id: input_select.skuska_zamok}, data: {option: locked}}]
+        unlock: [{action: input_select.select_option, target: {entity_id: input_select.skuska_zamok}, data: {option: unlocked}}]
+  - binary_sensor:
+      - {name: Skúška vchod, unique_id: skuska_vchod, device_class: door, state: "{{ false }}"}
+      - {name: Skúška okno, unique_id: skuska_okno, device_class: window, state: "{{ false }}"}
+      - {name: Skúška voda, unique_id: skuska_voda, device_class: moisture, state: "{{ false }}"}
+      - {name: Skúška dym, unique_id: skuska_dym, device_class: smoke, state: "{{ false }}"}
+      - {name: Skúška pohyb, unique_id: skuska_pohyb, device_class: motion, state: "{{ false }}"}
+  - sensor:
+      - {name: Skúška mraznička, unique_id: skuska_mraznicka, device_class: temperature, unit_of_measurement: "°C", state: "-18"}
+      - {name: Skúška vlhkosť, unique_id: skuska_vlhkost, device_class: humidity, unit_of_measurement: "%", state: "48"}
+      - {name: Skúška práčka, unique_id: skuska_pracka, device_class: power, unit_of_measurement: W, state: "1"}
+
+# Žiadosť o zámok sa bez telefónu potvrdzuje tlačidlom a to musí patriť prístroju. Nikto ho nestlačí, žiadosť preto len čaká.
+mqtt:
+  - binary_sensor:
+      name: null
+      default_entity_id: binary_sensor.skuska_tlacidlo
+      unique_id: skuska_tlacidlo
+      state_topic: skuska/tlacidlo
+      device: {identifiers: skuska_tlacidlo, name: Skúška tlačidlo}

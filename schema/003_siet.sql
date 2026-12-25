@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS `siet_zrusenia` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 -- Tabulka `siet_zapisy`: hlavicky vsetkych dennikov. Dva riadky s rovnakym uzlom a cislom su
--- rozdvojeny dennik. `caka` este nema predosly zapis alebo uzavierku, nic neovplyvnuje.
+-- rozdvojeny dennik. `caka` este nema predosly zapis alebo uzavierku, nic neovplyvnuje. `cudzi` je zapis
+-- uzla z ineho useku, ktory sa tyka uzla v tom nasom; `zaradeny` je uzavierka, v ktorej suhrne uz je.
 CREATE TABLE IF NOT EXISTS `siet_zapisy` (
   `id` char(64) NOT NULL,
   `uzol` varchar(20) NOT NULL,
@@ -58,10 +59,11 @@ CREATE TABLE IF NOT EXISTS `siet_zapisy` (
   `druh` varchar(20) NOT NULL,
   `kid` char(43) NOT NULL,
   `seria` int(10) unsigned NOT NULL DEFAULT 0,
-  `stav` enum('caka','platny') NOT NULL DEFAULT 'caka',
+  `stav` enum('caka','platny','cudzi') NOT NULL DEFAULT 'caka',
   `telo_stav` enum('chyba','mam','zmazane','nad_limit','odmietnute','uplynute') NOT NULL DEFAULT 'chyba',
   `telo_bajtov` int(10) unsigned NOT NULL,
   `hlavicka` text NOT NULL CHECK (json_valid(`hlavicka`)),
+  `zaradeny` bigint(20) unsigned NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `ix_uzol` (`uzol`,`cislo`),
   KEY `ix_predosly` (`predosly`),
@@ -80,9 +82,11 @@ CREATE TABLE IF NOT EXISTS `siet_tela` (
 
 -- Tabulka `siet_odkazy`: na co telo ukazuje: spomenuty uzol, tema, odpoved, vymaz, balik.
 -- `tema` a `odpoved` ostanu aj po vymaze jedneho tela, su to len odtlacky. Po odchode uzla nie.
+-- `ciel` je uzol, ktoreho sa zapis ineho uzla tyka; zapisuje sa, len ked ma siet viac usekov. Kym to, na co zapis ukazuje,
+-- neprislo, je tu namiesto neho `vec`: id alebo odtlacok balika.
 CREATE TABLE IF NOT EXISTS `siet_odkazy` (
   `id` char(64) NOT NULL,
-  `druh` enum('uzol','tema','odpoved','vymaz','balik') NOT NULL,
+  `druh` enum('uzol','tema','odpoved','vymaz','balik','ciel','vec') NOT NULL,
   `hodnota` varchar(64) NOT NULL,
   `uzol` varchar(20) NOT NULL,
   PRIMARY KEY (`id`,`druh`,`hodnota`),
@@ -135,4 +139,75 @@ CREATE TABLE IF NOT EXISTS `siet_potvrdenky` (
   `potvrdenka` text NOT NULL CHECK (json_valid(`potvrdenka`)),
   PRIMARY KEY (`uzol`,`predmet`),
   KEY `ix_predmet` (`predmet`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Kym ma siet jediny usek, su `siet_suhrny` a `siet_vahy` prazdne a v `siet_zoznamy` ma tabulku hodnotenia len ten, kto ju pocita.
+-- Katalog ma kazdy vzdy.
+
+-- Tabulka `siet_suhrny`: denne suhrny usekov. `cesta` je dokaz, ze suhrn je v uzavierke, bez nej je to navrh
+CREATE TABLE IF NOT EXISTS `siet_suhrny` (
+  `id` char(64) NOT NULL,
+  `uzavierka` bigint(20) unsigned NOT NULL,
+  `usek` int(10) unsigned NOT NULL,
+  `suhrn` text NOT NULL CHECK (json_valid(`suhrn`)),
+  `podpisy` text NOT NULL CHECK (json_valid(`podpisy`)),
+  `cesta` text DEFAULT NULL CHECK (`cesta` IS NULL OR json_valid(`cesta`)),
+  PRIMARY KEY (`id`),
+  KEY `ix_uzavierka` (`uzavierka`,`usek`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Tabulka `siet_zoznamy`: z coho je suhrn spocitany; po odidenom uzle ostane v strome len odtlacok listu
+CREATE TABLE IF NOT EXISTS `siet_zoznamy` (
+  `id` char(64) NOT NULL,
+  `strom` enum('zapisy','bez_textu','hodnotenia','hlasy','cudzie','tabulka','vybor','katalog','namietky','trapenia') NOT NULL,
+  `zoznam` longtext NOT NULL CHECK (json_valid(`zoznam`)),
+  PRIMARY KEY (`id`,`strom`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Tabulka `siet_vahy`: hodnotenie uzla z ineho useku s dokazom z konecneho suhrnu
+CREATE TABLE IF NOT EXISTS `siet_vahy` (
+  `uzol` varchar(20) NOT NULL,
+  `uzavierka` bigint(20) unsigned NOT NULL,
+  `udaj` text NOT NULL CHECK (json_valid(`udaj`)),
+  `dokaz` text NOT NULL CHECK (json_valid(`dokaz`)),
+  PRIMARY KEY (`uzol`,`uzavierka`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Tabulka `siet_katalogy`: co ma v katalogu ktory usek, podla jeho konecneho suhrnu; plati najnovsi
+CREATE TABLE IF NOT EXISTS `siet_katalogy` (
+  `usek` int(10) unsigned NOT NULL,
+  `bity` tinyint(3) unsigned NOT NULL,
+  `uzavierka` bigint(20) unsigned NOT NULL,
+  `suhrn` text DEFAULT NULL CHECK (`suhrn` IS NULL OR json_valid(`suhrn`)),
+  `cesta` text DEFAULT NULL CHECK (`cesta` IS NULL OR json_valid(`cesta`)),
+  `zoznam` longtext NOT NULL CHECK (json_valid(`zoznam`)),
+  PRIMARY KEY (`usek`,`bity`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Tabulka `siet_katalog`: polozky katalogu, hlada sa v nich len doma; `znacka` je autorova, podla nej zmiznu s nim
+CREATE TABLE IF NOT EXISTS `siet_katalog` (
+  `id` char(64) NOT NULL,
+  `uzol` varchar(20) NOT NULL,
+  `znacka` char(64) NOT NULL,
+  `miesto` int(10) unsigned NOT NULL,
+  `stav` enum('prijate','odporucane') NOT NULL,
+  `balik` char(64) DEFAULT NULL,
+  `hlavicka` text NOT NULL CHECK (json_valid(`hlavicka`)),
+  `telo` text NOT NULL CHECK (json_valid(`telo`)),
+  PRIMARY KEY (`id`),
+  KEY `ix_uzol` (`uzol`),
+  KEY `ix_znacka` (`znacka`),
+  KEY `ix_balik` (`balik`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Tabulka `siet_rada`: schranka rady. Co si jej clenovia odovzdavaju, kym centrala mlci, a co si o nej pamata tento dom.
+-- Riadok, ktory nieco hovori o uzle, ma jeho kod v stlpci `uzol`, aby zmizol s nim.
+CREATE TABLE IF NOT EXISTS `siet_rada` (
+  `druh` varchar(20) NOT NULL,
+  `kluc` varchar(80) NOT NULL,
+  `uzol` varchar(20) NOT NULL DEFAULT '',
+  `den` char(10) NOT NULL DEFAULT '',
+  `udaj` longtext NOT NULL CHECK (json_valid(`udaj`)),
+  PRIMARY KEY (`druh`,`kluc`),
+  KEY `ix_uzol` (`uzol`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

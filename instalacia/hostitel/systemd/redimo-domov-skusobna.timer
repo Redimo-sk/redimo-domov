@@ -1,0 +1,10 @@
+# Redimo Domov: každú polhodinu sa pozrie, či v skúšobni niečo čaká. Zapína a vypína ho bin/domov skusobna.
+[Unit]
+Description=Redimo Domov: skúšobňa cudzích riešení každú polhodinu
+
+[Timer]
+OnCalendar=*:0/30
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

@@ -44,7 +44,7 @@ KONFIGURACIA = "configuration.yaml"
 RIADOK = "packages: !include_dir_named packages"
 POVOLENE = re.compile(r"(?:packages/redimo_domov_[A-Za-z0-9_-]+\.yaml|custom_sentences/sk/redimo_domov_[A-Za-z0-9_-]+\.yaml"
                       r"|custom_templates/redimo_domov[A-Za-z0-9_-]*\.jinja"
-                      r"|custom_components/redimo_domov/(?:[a-z_]+\.py|manifest\.json|translations/[a-z]{2}\.json))")
+                      r"|custom_components/redimo_domov/(?:[a-z_]+\.py|manifest\.json|services\.yaml|translations/[a-z]{2}\.json))")
 ZVUKY, ZVUK_NAJVIAC = "/media/redimo_domov/", 1_000_000           # bajty; jediné súbory mimo priečinka s nastavením
 MENO_ZVUKU = re.compile(r"[a-z0-9_-]+\.wav")
 PREHRAJ = "media-source://media_source/local/redimo_domov/"      # tak zvuk číta Home Assistant
@@ -55,7 +55,11 @@ NAKONIEC = ("script", "automation")                             # používajú p
 # Zoznam skriptov pre AI načíta strážca na povel redimo_domov/skripty, reštart kvôli nemu netreba.
 SKRIPTY_AI = "packages/redimo_domov_straz_skripty.yaml"
 PAUZA, ZACIATOK, NABEH = 5, 120, 900                            # sekundy: medzi otázkami, kým starý skončí, spolu
+# Home Assistant už po reštarte beží, no Supervisor ten reštart ešte uzatvára a ďalší odmietne. Po zapnutí počítača odmieta všetko,
+# na pomalom aj deväť minút.
+ESTE_PRACUJE, NA_PRACU = re.compile(r"another job|not ready|not running", re.I), 600
 RADA = "Zopakujte krok. Rozrobenú zmenu dokončí alebo vráti."
+ODMIETOL = "vrátil sa doterajší stav"                          # podľa tejto vety spozná odmietnutie aj kardea_moduly.py
 
 
 class Chyba(Exception):
@@ -201,6 +205,23 @@ ls -1 "$Z" | grep "^[0-9]\{8\}-[0-9]\{6\}-[0-9]\{6\}$" | sort -r | tail -n +11 |
 done
 """
 
+# Pri návrate z vetvy, keď jej šablóna Home Assistant zahltila. Súbory sa odložia bez neho a naštartuje sa bez nich.
+ODSTAV = r"""
+umask 077
+n=
+for p in "$@"; do
+  [ -f "$p" ] || continue
+  bezpecne "$p" || exit 42
+  rodic "$p"
+  mkdir -p "$Z/odstavene/$r" && mv -f "$p" "$Z/odstavene/$p" || exit 44
+  n=1
+done
+[ -n "$n" ] || exit 0
+sync
+nohup ha core restart < /dev/null > /dev/null 2>&1 &
+echo odstavene
+"""
+
 KODY = {
     41: ("Na Home Assistante chýba priečinok s nastavením.", "Spustite kontrolu kroku 04-ha."),
     42: ("Na ceste k súborom Redimo Domov je v nastavení Home Assistanta odkaz alebo niečo iné než súbor.",
@@ -305,6 +326,10 @@ class Miesto:
     async def uzavri(self, cas: str | None) -> None:
         await self._posli(UZAVRI, cas or "-")
 
+    async def odstav(self, cesty) -> bool:
+        """Presunie súbory medzi zálohy a Home Assistant reštartuje, aj keď sám neodpovedá. False: žiadny z nich tam nie je."""
+        return bool((await self._posli(ODSTAV, *cesty)).strip())
+
 
 # --- YAML so značkami Home Assistanta ---------------------------------------------------------
 
@@ -315,8 +340,8 @@ class Znacka:
     hodnota: object
 
 
-class Nacitavac(yaml.SafeLoader):
-    pass
+class Nacitavac(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):
+    """Rovnaká čítačka, akú má Home Assistant."""
 
 
 def _znacka(nacitavac, pripona, uzol):
@@ -385,7 +410,7 @@ def _vstup(subory: dict) -> dict:
                 jinja2.Environment(extensions=["jinja2.ext.loopcontrols", "jinja2.ext.do"]).parse(text)
             except jinja2.TemplateSyntaxError as e:
                 chyba = f"riadok {e.lineno}"
-        elif text is not None and cesta.startswith("custom_components/"):
+        elif text is not None and cesta.startswith("custom_components/") and not cesta.endswith(".yaml"):
             try:                                # pokazená integrácia by zastavila strážcu
                 ast.parse(text) if cesta.endswith(".py") else json.loads(text)
             except (json.JSONDecodeError, SyntaxError) as e:
@@ -602,15 +627,27 @@ def zaneprazdneny(stavy: list) -> str:
 
 async def _restartuj(ha, pred: str) -> None:
     """Jeden reštart. Skončí, až keď beží nový Home Assistant, nie ten starý."""
-    co = zaneprazdneny(await ha.zavolaj("get_states"))
-    if co:
-        raise Neskor(f"Potrebuje na to reštart, ale práve {co}")
-    try:
-        await ha.zavolaj("call_service", cas=60, domain="homeassistant", service="restart", service_data={})
-    except ChybaHa as e:
-        raise Neskor(f"Reštart odmietol: {_veta(ha, e)}") from None
-    except Exception:                           # vypína sa, spojenie padlo skôr než prišla odpoveď
-        pass
+    odkedy, caka = time.monotonic(), False
+    while True:
+        try:
+            co = zaneprazdneny(await ha.zavolaj("get_states"))
+        except Exception:
+            if not caka:
+                raise
+            break                               # kým sme čakali, reštartoval sa sám, stačí počkať, kým nabehne
+        if co:
+            raise Neskor(f"Potrebuje na to reštart, ale práve {co}")
+        try:
+            await ha.zavolaj("call_service", cas=60, domain="homeassistant", service="restart", service_data={})
+        except ChybaHa as e:
+            if ESTE_PRACUJE.search(str(e)) and time.monotonic() - odkedy < NA_PRACU:
+                caka = True
+                await asyncio.sleep(PAUZA)
+                continue
+            raise Neskor(f"Reštart odmietol: {_veta(ha, e)}") from None
+        except Exception:                       # vypína sa, spojenie padlo skôr než prišla odpoveď
+            pass
+        break
     zaciatok = time.monotonic()
     while time.monotonic() - zaciatok < NABEH:
         await asyncio.sleep(PAUZA)
@@ -726,7 +763,7 @@ async def _spat(ha, m: Miesto, dennik: dict, dovod: str) -> dict:
     except Exception:
         return zistenie("nacitanie", False, f"Doterajšie súbory sú späť, lebo Home Assistant nové nenačítal: {dovod}. "
                         "Ešte musí načítať tie doterajšie.", RADA)
-    return zistenie("nacitanie", False, f"Home Assistant nové súbory nenačítal, vrátil sa doterajší stav: {dovod}.",
+    return zistenie("nacitanie", False, f"Home Assistant nové súbory nenačítal, {ODMIETOL}: {dovod}.",
                     "Platí doterajšie nastavenie. Stiahnite opravené vydanie Redimo Domov a zopakujte krok.")
 
 
@@ -842,7 +879,7 @@ async def _beh(ha, chcene: dict, menit: bool) -> list:
             dennik, z = await _zapis(ha, m, stav, zmeny, dennik or None)
         except Zlyhalo as e:
             nasa = NASE.search(str(e)) or ".yaml" not in str(e)
-            return [zistenie("subory", False, f"Home Assistant nové súbory neprijal, vrátil sa doterajší stav. Dôvod: {e}.",
+            return [zistenie("subory", False, f"Home Assistant nové súbory neprijal, {ODMIETOL}. Dôvod: {e}.",
                              "Stiahnite opravené vydanie Redimo Domov a zopakujte krok." if nasa
                              else "Opravte uvedené miesto v nastavení Home Assistanta a zopakujte krok.")]
     try:

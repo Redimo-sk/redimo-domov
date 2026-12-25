@@ -131,13 +131,13 @@ def test_velky_subor_a_priveľa_suborov(dom):
 # --- cudzí balík --------------------------------------------------------------------------------------------------------
 
 
-def zly_balik(dom, *ukazky, zapis=None, rodic=None, sprava="Opis\n", uzol=kod("a"), datum="1803906000 +0000", ref="refs/x/y"):
+def zly_balik(dom, *ukazky, zapis=None, strom=None, rodic=None, sprava="Opis\n", uzol=kod("a"), datum="1803906000 +0000", ref="refs/x/y"):
     """Balík zložený ručne mimo programu: `ukazky` sú (režim, objekt, cesta) pridané do stromu hlavnej verzie."""
     index = {"GIT_INDEX_FILE": str(dom.sklad / ".git" / "zly-index")}
     git(dom.sklad, "read-tree", dom.zaklad, **index)
     for rezim, objekt, cesta in ukazky:
         git(dom.sklad, "update-index", "--index-info", vstup=f"{rezim} {objekt}\t{cesta}\n".encode(), **index)
-    strom = git(dom.sklad, "write-tree", **index)
+    strom = strom or git(dom.sklad, "write-tree", **index)
     kto = {f"GIT_{k}_{p}": h for k in ("AUTHOR", "COMMITTER") for p, h in (("NAME", uzol), ("EMAIL", f"{uzol}@uzol.invalid"), ("DATE", datum))}
     z = zapis or git(dom.sklad, "commit-tree", strom, "-p", rodic or dom.zaklad, vstup=sprava.encode(), **kto)
     git(dom.sklad, "update-ref", ref, z)
@@ -201,6 +201,32 @@ def test_bomba_sa_nerozbali(dom):
     assert e.value.dovod in ("velkost", "objekty")
 
 
+def vnoreny(dom, urovni, krat):
+    """Strom hlavnej verzie s priečinkom, v ktorom je ten istý priečinok `krat`-krát, a tak `urovni`-krát po sebe."""
+    druh, o = "100644 blob", objekt(dom)
+    for _ in range(urovni):
+        o = git(dom.sklad, "mktree", vstup="".join(f"{druh} {o}\tp{i:03}\n" for i in range(krat)).encode())
+        druh = "040000 tree"
+    return git(dom.sklad, "mktree", vstup=f"{git(dom.sklad, 'ls-tree', dom.zaklad)}\n{druh} {o}\tbomba\n".encode())
+
+
+@pytest.mark.parametrize("urovni, krat", [(3, 30), (45, 1)], ids=["opakovany", "hlboky"])
+def test_vnorene_priecinky_sa_nerozvinu(dom, monkeypatch, urovni, krat):
+    """Pár kilobajtov by Git vypísal ako milióny súborov a zahltil počítač. Tu je zámerne len tesne nad stropom, aby skúška
+    neublížila, ani keby poistka chýbala. Rekurzívny výpis sa nesmie ani začať."""
+    b = zly_balik(dom, strom=vnoreny(dom, urovni, krat))
+    assert len(b) < 10_000
+    skutocny = po.git
+    monkeypatch.setattr(po, "git", lambda s, *a, **kw: pytest.fail("výpis celého stromu") if "-r" in a else skutocny(s, *a, **kw))
+    with pytest.raises(ChybaSiete) as e:
+        dom.prijmi(b)
+    assert e.value.dovod == "velkost"
+
+
+def test_dlhy_opis_sa_necita(dom):
+    odmietne("sprava", dom.prijmi, zly_balik(dom, ("100644", objekt(dom), "a.txt"), sprava="Opis\n\n" + "a" * 70_000))
+
+
 def test_cudzi_balik_nevyskusa_co_ma_dom_vo_svojej_vetve(dom):
     """Balík odkazuje na objekt, ktorý v ňom nie je. Dom ho má len vo svojej vetve, a preto sa správa, akoby ho nemal."""
     sukromny = git(dom.sklad, "rev-parse", "dom:jadro/nove.py")
@@ -226,6 +252,23 @@ def test_ponuka_nad_neznamou_verziou(dom):
     odmietne("zaklad", po.prijmi, dom.hlavna, dom.karantena, p.balik, p.sha256, novsia, kod("a"), kontrola)
     po.obnov_hlavnu(dom.sklad, novsia, dom.hlavna)
     assert po.prijmi(dom.hlavna, dom.karantena, p.balik, p.sha256, novsia, kod("a"), kontrola).zapis == p.zapis
+
+
+def test_hlavna_verzia_z_balika_je_vo_vsetkych_domoch_rovnaka(dom, tmp_path):
+    """Dva domy, ktoré majú len svoje vydanie: spoločný základ im dá `hlavna.bundle`, ktorý prišiel s ním."""
+    git(dom.sklad, "checkout", "-q", "main")
+    balik, zapis = tmp_path / "hlavna.bundle", dom.zaklad
+    git(dom.sklad, "bundle", "create", "--version=2", "-q", str(balik), "main")
+    druhy, prvy = tmp_path / "druhy.git", tmp_path / "prvy.git"
+    for hlavna in (prvy, druhy):
+        po.obnov_hlavnu(balik, zapis, hlavna)
+        po.obnov_hlavnu(balik, zapis, hlavna)                                      # dá sa zopakovať
+        assert git(hlavna, "for-each-ref", "--format=%(objectname) %(refname)") == f"{zapis} refs/heads/main"
+    po.zaloz_karantenu(druhy, tmp_path / "karantena.git")
+    p = dom.ponuka()
+    assert po.prijmi(druhy, tmp_path / "karantena.git", p.balik, p.sha256, zapis, kod("a"), kontrola).zapis == p.zapis
+    odmietne("hlavna", po.obnov_hlavnu, balik, "a" * 40, prvy)
+    assert git(prvy, "rev-parse", "main") == zapis
 
 
 def test_nastavenie_cloveka_ani_haky_sa_nepouziju(dom, tmp_path):

@@ -11,18 +11,53 @@ ostatné moduly, preto tento modul nechajte zapnutý.
   dvakrát za hodinu. Keď to nepomôže, napíše vám to.
 - Keď nejde internet, hovorí miestny hlas. Znie trochu inak.
 - Dve správy naraz sa neprekrikujú, druhá počká. Keby čakala viac než minútu, len sa napíše.
-- Pri nebezpečenstve, napríklad pri úniku vody, sa dom ozve aj v noci.
+- Pri nebezpečenstve, napríklad pri úniku vody, sa dom ozve hneď a aj v noci. Správu, ktorú práve hovorí, preruší a napíše
+  vám ju.
 - Keď sa správa nikde neozve, dom ju napíše. Či ju niekto naozaj počul, vedieť nemôže.
+- Sleduje, či je ešte niekto hore: podľa pohybu, vypínačov, televízora, hudby, hlasu a dverí. Kým je, dom nič nezhasne,
+  nestíši ani neuberie z tepla len preto, že je veľa hodín. Tento údaj z domu neodchádza a nikde sa nezbiera.
+
+**Rozhovor bez oslovovania.** Keď sa vás Kardea opýta, hlasová jednotka počúva ďalej a stačí odpovedať. Ak chcete, počúva ešte
+chvíľu po každej odpovedi. Keď nerozumie, raz to povie, a keď máte účet AI, hneď znova počúva.
+- Takéto počúvanie trvá najviac 15 sekúnd. Po otázke ich po sebe ide najviac osem, inak tri, potom ju treba znova osloviť.
+- Po obyčajnej odpovedi nepočúva v noci, v tichom režime ani vtedy, keď v izbe hrá televízor alebo hudba.
+- Čo jednotka začuje, ide na prepis tam, kam aj povely. Ak ho robí váš účet AI, odíde to k nemu a platíte za to.
+- Rozhovor skončíte slovom „ticho“, „nič“ alebo „to je všetko“. Kým zvoní budík, vypnete ním budík.
+- Staršia jednotka, ktorá pokračovať nevie, funguje ako doteraz.
+
+**Prirodzený hlas.** Keď máte účet Google alebo Mistral a dovolíte to, Kardea môže hovoriť prirodzenejšie. Povedzte „predstav
+hlasy“ a z troch si jeden vyberte. Kým nevyberiete, hovorí miestny. Google má prednosť, hlasy Mistralu majú po slovensky prízvuk.
+- Dovolíte to príkazom `bin/domov suhlas prirodzeny_hlas ano`, slovom `nie` to odvoláte. K účtu potom ide text každej odpovede
+  a každého hlásenia. Tisíc viet stojí dolár až dva. Ráta sa to do mesačnej sumy na AI, a keď sa minie, hovorí miestny. Za
+  deň odíde najviac 30 000 znakov.
+- Keď sa hlas do dvoch sekúnd neozve alebo nejde internet, tú istú vetu povie miestny.
+- Nebezpečenstvo hlási miestny hlas. Prirodzený sa skúsi, len keby sa miestny neozval na žiadnom zariadení v izbe.
+
+**Rozhovor, ktorý vie o dnešku.** Keď máte účet AI a dovolíte to, na „mám si vziať dáždnik?“ alebo „čo ma dnes čaká?“ dostanete
+odpoveď hneď. Dom k otázke pridá krátky súhrn: deň a sviatok, počasie, spoločný kalendár na dnes a zajtra a čo je otvorené. Čo dom
+nevie, to Kardea prizná.
+- Bez vášho súhlasu nič z toho k AI nejde. Dáte ho príkazom `bin/domov suhlas rozhovor_dnes ano`, slovom `nie` ho odvoláte.
+- Kto je doma a najviac päť zapamätaných viet k otázke pridá, len keď sa pýtate zo svojho telefónu. Hlasová jednotka nevie, kto
+  hovorí, preto ich nepridá, a hosťovi nikdy. Osobné kalendáre ani opis a miesto udalosti k AI nejdú nikdy.
 
 ## Čo povedať
+„Ešte som hore.“ „Nechaj svietiť.“ Dom tri hodiny nič sám nezhasne ani nestíši. „Dobrú noc.“ Dom odvtedy vie, že sa spí.
+
+„Nové svetlo je v kuchyni.“ „Zaraď novú zásuvku do spálne.“ „Nové zariadenie nepoužívaj.“
+
 „Zapni tichý režim.“ „Už hovor zase nahlas.“ „Ideme na dovolenku.“ „Vrátili sme sa z dovolenky.“
+
+„Počúvaj aj po odpovedi.“ „Počúvaj, len keď sa opýtaš.“ „Nepočúvaj bez oslovenia.“ „Ticho.“ „To je všetko.“
+„Predstav hlasy.“ „Druhý hlas.“ „Hovor miestnym hlasom.“
+
+„Vypni súhrn dňa.“ „Zapni súhrn dňa.“ Platí to pre rozhovor s AI, keď ste ho povolili.
 
 „Odomkni predné dvere.“ „Otvor garáž.“ „Vypni alarm.“ „Zapni bojler.“ Toto dom nikdy neurobí sám. Pošle žiadosť do
 telefónu, a až keď ju do minúty potvrdíte, vykoná ju. Hlasom sa potvrdiť nedá.
 
 „Zamkni.“ „Zapni alarm.“ „Zatvor vodu.“ „Vypni bojler.“ Na toto potvrdenie netreba.
 
-Oboje funguje, len keď to vlastník povolil v profile domácnosti (`citlive` v `domacnost.json`).
+Oboje funguje, len keď to správca povolil v profile domácnosti (`citlive` v `domacnost.json`).
 
 ## Čo nastaviť
 | Kde | Čo |
@@ -30,9 +65,13 @@ Oboje funguje, len keď to vlastník povolil v profile domácnosti (`citlive` v 
 | Tichý režim | nič sa nepovie nahlas, len napíše |
 | Noc od, Noc do | v noci platí to isté; na začiatku je to od desiatej večer do šiestej ráno |
 | Dovolenka | dom vie, že ste dlhšie preč; využívajú to ďalšie moduly |
+| Po odpovedi počúvať ďalej | nikdy, po otázke alebo vždy; na začiatku je to po otázke |
+| Hlas asistentky | miestny alebo jeden z troch prirodzených; vidíte to, až keď ste ich povolili |
+| Rozhovor vie o dnešku | súhrn dňa pre AI; vidíte ho, až keď ste ho povolili |
 
 Tieto veci povedzte svojmu agentovi, zapíše ich do profilu domácnosti:
-- do ktorých telefónov má dom písať (`oznamenia.telefony` v `roly.json`); bez toho sa správa ukáže v aplikácii Home Assistant,
+- do ktorých telefónov má dom písať (`oznamenia.telefony` v `roly.json`); bez toho, alebo keď sa nedá poslať ani do jedného, sa
+  správa ukáže v aplikácii Home Assistant,
 - v ktorých izbách má znieť správa pre celý dom (`hlasenia` v `miestnosti.json`); poplach pri vode, dyme a plyne zaznie všade,
 - ktorým tlačidlom vnútri sa dá žiadosť potvrdiť bez telefónu (`potvrdenie.tlacidlo` v `roly.json`). Tlačidlo musí byť
   skutočné, také, čo sa stláča prstom, a v izbe s hlasovou jednotkou alebo reproduktorom: dom pri ňom najprv povie, čo sa otvorí a odkiaľ žiadosť prišla.

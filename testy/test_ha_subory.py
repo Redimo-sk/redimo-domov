@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import wave
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -127,8 +128,8 @@ class FalosnyHa:
             raise ConnectionResetError
         self.volania.append(meno)
         self.cas += timedelta(seconds=1)
-        if meno in self.odmieta:
-            raise s.ChybaHa(self.odmieta[meno])
+        if dovod := self.odmieta.get(meno):
+            raise s.ChybaHa(dovod.pop(0) if isinstance(dovod, list) else dovod)
         vysledok = sprav()
         if self.poruchy.teraz("po"):
             raise self.poruchy.chyba()
@@ -305,6 +306,26 @@ def test_od_nuly_jeden_restart_a_druhy_beh_nic_nerobi(dom):
     dom.ha.volania.clear()
     assert ok(dom.nastav(VSETKO)) and ok(dom.nastav(VSETKO, menit=False))
     assert dom.ha.volania == [] and len(dom.prikazy) == 2 and dom.odtlacok() == po and len(dom.zalohy()) == 1
+
+
+def test_zahltenemu_home_assistantu_sa_subory_odstavia_aj_bez_neho(hotovy):
+    ha = hotovy.bin / "ha"
+    ha.write_text(f'#!/bin/sh\necho "$@" >> {hotovy.koren.parent}/ha\n')
+    ha.chmod(0o755)
+    miesto, pred = s.Miesto(hotovy.ha.adresa), hotovy.citaj(BUDIK)
+    assert asyncio.run(miesto.odstav([BUDIK, VETY, "packages/redimo_domov_iny.yaml"])) is True
+    assert hotovy.nase() == {BUDIK: None, VETY: None, MAKRA: VSETKO[MAKRA]} and hotovy.ha.volania == []
+    assert hotovy.citaj(f"{s.ZALOHY}/odstavene/{BUDIK}") == pred
+    assert asyncio.run(miesto.odstav([BUDIK, VETY])) is False         # druhý raz už nie je čo a nereštartuje sa
+    for _ in range(50):
+        if (hotovy.koren.parent / "ha").exists():
+            break
+        time.sleep(0.1)
+    assert (hotovy.koren.parent / "ha").read_text() == "core restart\n"
+    hotovy.ha.cas += timedelta(minutes=1)
+    hotovy.ha._nabehni()                                              # to spravil ha core restart
+    assert ok(hotovy.nastav(NOVE))
+    hotovy.vsetko_plati(NOVE)
 
 
 def test_obsah_nejde_ako_argument(dom):
@@ -660,6 +681,35 @@ def test_odmietnuty_restart_a_nenabehnutie(dom, monkeypatch):
     assert ok(dom.nastav(VSETKO)) and dom.ha.restarty == 1               # nabehol medzičasom, druhý reštart netreba
 
 
+def test_restart_pocka_kym_supervisor_dokonci_predosly(dom, monkeypatch):
+    """Pri samočinnej aktualizácii by odmietnutý reštart znamenal návrat na starú verziu."""
+    praca = "Another job is running for job group home_assistant_core"
+    dom.ha.odmieta["homeassistant.restart"] = praca                      # čaká, no nie donekonečna
+    monkeypatch.setattr(s, "NA_PRACU", 0)
+    assert "Another job" in dom.nastav(VSETKO)["nacitanie"]["co"] and dom.ha.restarty == 0
+    monkeypatch.setattr(s, "NA_PRACU", 600)
+    dom.ha.volania.clear()
+    dom.ha.odmieta["homeassistant.restart"] = [praca, praca]
+    assert ok(dom.nastav(VSETKO)) and dom.ha.restarty == 1 and dom.ha.volania.count("homeassistant.restart") == 3
+    dom.vsetko_plati(VSETKO)
+
+
+def test_restart_ktory_zacal_niekto_iny_kym_sa_cakalo(dom):
+    """Prácou, na ktorú sa čaká, môže byť aj reštart od človeka. Spojenie vtedy spadne a nové súbory sa načítajú samy."""
+    povodne = dom.ha.zavolaj
+
+    async def zavolaj(typ, cas=30, **polia):
+        if typ == "call_service" and polia["service"] == "restart":
+            dom.ha.volania.append("homeassistant.restart")
+            dom.ha.pripojeny, dom.ha.nabieha = False, 2
+            dom.ha._nabehni()
+            raise s.ChybaHa("Another job is running for job group home_assistant_core")
+        return await povodne(typ, cas, **polia)
+    dom.ha.zavolaj = zavolaj
+    assert ok(dom.nastav(VSETKO)) and dom.ha.volania.count("homeassistant.restart") == 1
+    dom.vsetko_plati(VSETKO)
+
+
 def test_strateny_prikaz_na_restart_necaka_patnast_minut(dom):
     povodne = dom.ha._sprav
 
@@ -901,4 +951,4 @@ def test_kontrola_nastavenia_a_potvrdenie_integracie_cez_http(monkeypatch):
     ha = priprava.Ha("192.0.2.10", {"token": "vzor"})
     assert asyncio.run(ha.kontrola_nastavenia())["warnings"] == "w" and asyncio.run(ha.potvrd_integraciu("tok")) is True
     assert videne == [("http://192.0.2.10/api/config/core/check_config", "POST", "Bearer vzor", 300),
-                      ("http://192.0.2.10/api/config/config_entries/flow/tok", "POST", "Bearer vzor", 60)]
+                      ("http://192.0.2.10/api/config/config_entries/flow/tok", "POST", "Bearer vzor", 900)]

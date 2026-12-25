@@ -84,7 +84,7 @@ Po vydaní s novým kľúčom sa rozbehne sám.
 
 ## Prečo kanál stojí
 `GET /me` funguje aj pri pozastavenom súhlase. Klient ho číta, keď `GET /peers` vráti oba zoznamy prázdne alebo keď
-ktorékoľvek volanie vráti 403 `channel_paused` či `gateway_inactive`. Pozerá položku zoznamu `projects`, ktorá nesie
+ktorékoľvek volanie vráti 403 `channel_paused`, `role_forbidden`, `gateway_inactive` alebo `agent_inactive`. Pozerá položku zoznamu `projects`, ktorá nesie
 kód domácnosti, a z nej `grants[].status` a `channel_open`. Platí prvý riadok, ktorý sedí:
 
 | Odpoveď `GET /me` | Čo sa povie človeku |
@@ -98,7 +98,7 @@ kód domácnosti, a z nej `grants[].status` a `channel_open`. Platí prvý riado
 
 - Iný stav súhlasu, chýbajúce pole, chýbajúca alebo dvojitá položka domácnosti: odpovedi nerozumieme. Klient vtedy
   dôvod netvrdí a správa sa ako doteraz (nečitateľná odpoveď `/peers`, pri 403 všeobecná veta).
-- `/me` sa pre ten istý príznak (prázdne `/peers`, `channel_paused`, `gateway_inactive`) číta najviac raz za hodinu.
+- `/me` sa pre ten istý príznak (prázdne `/peers` alebo jeden z kódov 403 vyššie) číta najviac raz za hodinu.
   Po obnovení sa počítadlo vynuluje.
 - Dôvod si klient zapíše, povie ho raz (znova až pri zmene) a ukazuje ho v `stav` a v kontrole kroku `11-kanal`,
   z ktorej ho berie aj nočný dohľad.
@@ -272,6 +272,8 @@ ktoré už raz potvrdila, sa preskočia podľa kapitoly Medzery v číslovaní.
 6. Limity platia aj tu, pri 429 klient počká podľa `retry_after`. Výnimka je hodinový limit `stav.technicky`, ten Redimo
    ID 72 hodín po obnove nepoužije.
 7. Na konci dostane človek jednu vetu, že sa kanál zosúladil. Robiť nemusí nič.
+8. Stratu zistí aj strana, ktorá mlčí: keď 24 hodín nič neposlala, pošle raz poslednú odoslanú obálku bez zmeny. 200 znamená, že ju Redimo
+   ID má. `ts_out_of_window`, `seq_conflict`, `thread_unknown`, `thread_closed` alebo `reply_invalid` znamená, že nie, a pokračuje sa bodom 1.
 
 Po znova prijatej `balik.ponuka` beží nových 24 hodín na nahratie balíka.
 
@@ -282,7 +284,7 @@ Tvar chyby je `{"error", "message", "field"?, "rules"?, "retry_after"?, "expecte
 |---|---|
 | 401 `invalid_token` | raz si vyžiada nový token |
 | 403, 404 | podrží rad, skúša s odstupom do 15 minút, človeku to povie raz |
-| 403 `channel_paused`, `gateway_inactive` | to isté, ale človeku povie dôvod z `GET /me` |
+| 403 `channel_paused`, `role_forbidden`, `gateway_inactive`, `agent_inactive` | to isté, ale človeku povie dôvod z `GET /me` |
 | 409 `seq_conflict`, `expected_seq` je vyššie než naše | domácnosť bola obnovená zo zálohy: prevezme číslo, podpíše nanovo s tým istým `id`, povie to človeku |
 | 409 `seq_conflict`, `expected_seq` je nižšie | obnovené bolo Redimo ID: pošle znova uložené správy od tohto čísla, nové počkajú; po skončení to povie človeku |
 | 409 `seq_conflict`, `expected_seq` je nižšie než najstaršia uložená správa | zastaví rad a upozorní človeka |
@@ -316,7 +318,7 @@ Prekročenie vráti 429 a `retry_after` v sekundách. Limity platia aj pri opät
    Balík je jeden `.tar.gz` do 2 MiB, najviac 200 súborov, bez odkazov.
 3. Odpoveď je 201 alebo 200 so stavom, inak 404 (chýba prijatá ponuka), 413, 422 `package_invalid` alebo 429.
 
-Redimo ID balík nerozbalí a nespustí. Obsah sa kontroluje v izolovanom stroji bez siete, výsledok príde ako `balik.stav`.
+Redimo ID balík nerozbalí a nespustí. Obsah sa kontroluje v izolovanom stroji bez siete, výsledok má prísť ako `balik.stav`, program podpory ho zatiaľ neposiela.
 
 ## Výmaz
 Výmaz spúšťa majiteľ v portáli. Zmaže sa text správ v oboch smeroch, ostane čas, číslo, druh, odtlačok a podpis.

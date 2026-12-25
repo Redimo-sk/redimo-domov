@@ -26,11 +26,11 @@
       "otazka": "Ktorý snímač pohybu je v miestnosti?"
     },
     {
-      "rola": "tv.televizor",
+      "rola": "tv.televizory",
       "domena": "media_player",
       "povinna": false,
       "viac": true,
-      "otazka": "Ktoré prehrávače sú televízory?"
+      "otazka": "Ktoré prehrávače sú televízory? Prvý je hlavný."
     },
     {
       "rola": "dvere.vchod",
@@ -44,7 +44,8 @@
       "domena": ["binary_sensor", "cover"],
       "povinna": false,
       "viac": true,
-      "otazka": "Podľa čoho sa pozná, že je garáž otvorená?"
+      "otazka": "Podľa čoho sa pozná, že je garáž otvorená?",
+      "nove": {"binary_sensor": ["garage_door"]}
     },
     {
       "rola": "odchod.kontrola",

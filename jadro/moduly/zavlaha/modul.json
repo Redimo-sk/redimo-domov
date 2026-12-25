@@ -1,0 +1,98 @@
+{
+  "id": "zavlaha",
+  "nazov": "Závlaha",
+  "popis": "Polieva záhradu po okruhoch, vynechá deň po daždi a stráži, aby voda netiekla dlhšie než hodinu.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "zavlaha.okruhy",
+      "domena": ["valve", "switch"],
+      "povinna": true,
+      "viac": true,
+      "otazka": "Ktoré ventily alebo vypínače púšťajú vodu do okruhov závlahy? Polievajú sa v tomto poradí."
+    },
+    {
+      "rola": "zavlaha.hlavny",
+      "domena": ["valve", "switch"],
+      "povinna": false,
+      "viac": false,
+      "otazka": "Ktorý hlavný ventil mám zatvoriť, keď sa okruh závlahy nezatvorí?"
+    },
+    {
+      "rola": "zavlaha.dazd",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktorý dažďový snímač hlási, že prší?"
+    },
+    {
+      "rola": "zavlaha.pocasie",
+      "domena": "weather",
+      "povinna": false,
+      "viac": false,
+      "otazka": "Podľa ktorého počasia mám zistiť dážď, predpoveď a teplotu vonku?"
+    },
+    {
+      "rola": "zavlaha.vlhkost_pody",
+      "domena": "sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré snímače merajú vlhkosť pôdy v percentách?"
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_datetime.redimo_domov_zavlaha_cas", "predvolene": "05:00:00"},
+    {"entita": "input_boolean.redimo_domov_zavlaha_pondelok", "predvolene": true},
+    {"entita": "input_boolean.redimo_domov_zavlaha_utorok", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_zavlaha_streda", "predvolene": true},
+    {"entita": "input_boolean.redimo_domov_zavlaha_stvrtok", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_zavlaha_piatok", "predvolene": true},
+    {"entita": "input_boolean.redimo_domov_zavlaha_sobota", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_zavlaha_nedela", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_zavlaha_zima", "predvolene": false},
+    {"entita": "input_number.redimo_domov_zavlaha_zima_den", "predvolene": 1},
+    {"entita": "input_number.redimo_domov_zavlaha_zima_mesiac", "predvolene": 11},
+    {"entita": "input_number.redimo_domov_zavlaha_vlhkost", "predvolene": 50},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_1_nazov", "predvolene": "Okruh 1"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_1_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_1_zapnuty", "predvolene": false},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_2_nazov", "predvolene": "Okruh 2"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_2_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_2_zapnuty", "predvolene": false},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_3_nazov", "predvolene": "Okruh 3"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_3_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_3_zapnuty", "predvolene": false},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_4_nazov", "predvolene": "Okruh 4"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_4_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_4_zapnuty", "predvolene": false},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_5_nazov", "predvolene": "Okruh 5"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_5_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_5_zapnuty", "predvolene": false},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_6_nazov", "predvolene": "Okruh 6"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_6_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_6_zapnuty", "predvolene": false},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_7_nazov", "predvolene": "Okruh 7"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_7_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_7_zapnuty", "predvolene": false},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_8_nazov", "predvolene": "Okruh 8"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_8_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_8_zapnuty", "predvolene": false},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_9_nazov", "predvolene": "Okruh 9"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_9_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_9_zapnuty", "predvolene": false},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_10_nazov", "predvolene": "Okruh 10"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_10_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_10_zapnuty", "predvolene": false},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_11_nazov", "predvolene": "Okruh 11"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_11_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_11_zapnuty", "predvolene": false},
+    {"entita": "input_text.redimo_domov_zavlaha_okruh_12_nazov", "predvolene": "Okruh 12"},
+    {"entita": "input_number.redimo_domov_zavlaha_okruh_12_minuty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_zavlaha_okruh_12_zapnuty", "predvolene": false}
+  ],
+  "pre_ai": [
+    "script.redimo_domov_zavlaha_zastav",
+    "script.redimo_domov_zavlaha_kedy",
+    "script.redimo_domov_zavlaha_preco"
+  ]
+}

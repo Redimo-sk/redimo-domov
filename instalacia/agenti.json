@@ -1,0 +1,52 @@
+{
+  "overene": "2026-12-24",
+  "pravidlo": "Nástroj sa sťahuje priamo od výrobcu a použije sa, len keď sedí odtlačok. Položku s \"overit\": true krok nenainštaluje, kým jej verziu a odtlačok niekto neoverí u výrobcu. Prihlasuje sa človek vlastným účtom, inštalácia prihlásenie nečíta.",
+  "nastroje": {
+    "claude": {
+      "nazov": "Claude Code",
+      "vyrobca": "Anthropic",
+      "licencia": "podmienky Anthropic",
+      "verzia": "2.1.352",
+      "url": "https://downloads.claude.ai/claude-code-releases/2.1.352/linux-x64/claude",
+      "velkost": 319918768,
+      "sha256": "8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa",
+      "program": "claude",
+      "subor": ".local/share/claude/versions/2.1.352",
+      "prihlasenie": [
+        "claude"
+      ],
+      "prihlaseny": ".claude/.credentials.json"
+    },
+    "codex": {
+      "nazov": "Codex",
+      "vyrobca": "OpenAI",
+      "licencia": "Apache-2.0",
+      "verzia": "0.180.0",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-x86_64-unknown-linux-musl.tar.gz",
+      "velkost": 127284127,
+      "sha256": "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008",
+      "v_archive": "codex-x86_64-unknown-linux-musl",
+      "program": "codex",
+      "subor": ".local/share/codex/0.180.0",
+      "prihlasenie": [
+        "codex",
+        "login",
+        "--device-auth"
+      ],
+      "prihlaseny": ".codex/auth.json"
+    },
+    "mistral": {
+      "nazov": "Mistral Vibe",
+      "vyrobca": "Mistral AI",
+      "licencia": "Apache-2.0",
+      "overit": true,
+      "preco": "výrobca ho vydáva ako balík Pythonu s ďalšími knižnicami a ich odtlačky ešte nie sú vo vydaní",
+      "url": "https://github.com/mistralai/mistral-vibe",
+      "program": "vibe",
+      "prihlasenie": [
+        "vibe"
+      ],
+      "prihlaseny": ".vibe/.env"
+    }
+  }
+}

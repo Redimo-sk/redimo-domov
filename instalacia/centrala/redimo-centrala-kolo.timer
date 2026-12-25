@@ -1,0 +1,12 @@
+# Uzávierka má deň podľa UTC, vyjde preto hneď po polnoci. Ostatné behy len pozrú, či niečo netreba.
+[Unit]
+Description=Každých desať minút uzávierka a tep centrály Redimo Domov
+
+[Timer]
+# Po štarte hneď, aby sa centrála začala so sieťou dohadovať, kde skončila. Dovtedy nevydá ani preukaz.
+OnActiveSec=1min
+OnCalendar=*-*-* *:00/10:15 UTC
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,34 @@
+{
+  "id": "tv",
+  "nazov": "Televízor",
+  "popis": "Ovláda televízor hlasom, pri rozhovore ho stíši a večer pripomenie, že beží v prázdnej izbe.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "tv.televizory",
+      "domena": "media_player",
+      "povinna": true,
+      "viac": true,
+      "otazka": "Ktoré prehrávače sú televízory? Prvý je hlavný.",
+      "nove": {"media_player": ["tv"]}
+    },
+    {
+      "rola": "tv.zapnutie",
+      "domena": ["switch", "remote", "script"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Čím sa zapne televízor, ktorý sa po vypnutí odpojí od siete? Vypínač, diaľkový ovládač alebo skript."
+    },
+    {
+      "rola": "svetla.pohyb_{miestnost}",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktorý snímač pohybu je v miestnosti?"
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_tv_vypni_prazdnu", "predvolene": false}
+  ],
+  "pre_ai": ["script.redimo_domov_tv_povel"]
+}

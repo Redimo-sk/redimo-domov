@@ -52,6 +52,10 @@ class Sqlite:
             self.c.execute(prikaz)
         self.begin, self.commit, self.rollback = (
             lambda p=p: self.c.execute(p) for p in ("BEGIN", "COMMIT", "ROLLBACK"))
+        self.ozivene = 0
+
+    def ping(self, reconnect):
+        self.ozivene += reconnect
 
     @contextmanager
     def cursor(self):
@@ -435,7 +439,9 @@ def test_po_odchode_neostane_nikde_nic():
     stopy = odchadzajuci(svet)
     assert najdene(svet.s, stopy) == list(range(len(stopy)))
     pred = {m for m, r in tabulky(svet.s).items() if kod("x") in str(r)}
-    assert pred >= set(sk.TABULKY_UZLA) | {"siet_listy"}        # stopa bola naozaj v každej tabuľke
+    # Stopa bola naozaj v každej tabuľke. Váhy, katalóg a schránka rady majú vlastné skúšky (test_siet_useky.py,
+    # test_siet_katalog.py, test_siet_rada_domu.py).
+    assert pred >= (set(sk.TABULKY_UZLA) - {"siet_vahy", "siet_katalog", "siet_rada"}) | {"siet_listy"}
     for zly in (odchod("x", "x-podpisovy"), odchod("x", "x-sietovy"), odchod("x", "b-obnovovaci"),
                 odchod("x", "x-podpisovy", podpisal="centrala")):
         assert svet.s.prijmi_odchod(zly).dovod == "podpis"

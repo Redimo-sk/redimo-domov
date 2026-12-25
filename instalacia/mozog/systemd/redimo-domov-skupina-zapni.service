@@ -1,0 +1,10 @@
+# Redimo Domov: zapne alebo uprace službu domácej skupiny tým istým programom ako krok 14-siet (rd/skupina.py).
+[Unit]
+Description=Domáca skupina: zapnutie alebo upratanie služby
+After=mariadb.service trezor-kardea.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -c "import sys; sys.path.insert(0, '/opt/redimo-clenovia'); from rd import skupina, stroj; skupina.vybav_ziadost(stroj.Lokalny('mozog'))"
+TimeoutStartSec=10min
+LimitCORE=0

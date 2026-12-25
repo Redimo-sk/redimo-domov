@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import subprocess
 import sys
 import time
@@ -28,6 +29,10 @@ NAVOD_TOKEN = (
 
 class ChybaHa(Exception):
     """Home Assistant príkaz odmietol alebo neodpovedal; text neobsahuje tajomstvo."""
+
+
+class ChybaTokenu(ChybaHa):
+    """Prihlásiť sa nedá, nový token vie vytvoriť len človek."""
 
 
 class Ha:
@@ -51,7 +56,7 @@ class Ha:
         await self._prijmi(30)
         await self._ws.send(json.dumps({"type": "auth", "access_token": self._tajomstva["token"]}))
         if (await self._prijmi(30)).get("type") != "auth_ok":
-            raise ChybaHa("Home Assistant odmietol prihlásenie, token neplatí")
+            raise ChybaTokenu("Home Assistant odmietol prihlásenie, token neplatí")
         return self
 
     async def __aexit__(self, *chyba):
@@ -75,15 +80,15 @@ class Ha:
         polia = {"data": data} if data is not None else {}
         return await self.zavolaj("supervisor/api", cas=cas + 30, endpoint=cesta, method=metoda, timeout=cas, **polia)
 
-    def _posli(self, cesta: str, cas: int) -> dict:
+    def _posli(self, cesta: str, cas: int, data: dict | None = None) -> dict:
         ziadost = urllib.request.Request(
-            f"http://{self.adresa}/api/config/{cesta}", b"{}",
+            f"http://{self.adresa}/api/config/{cesta}", json.dumps(data or {}).encode(),
             {"Authorization": "Bearer " + self._tajomstva["token"], "Content-Type": "application/json"})
         with urllib.request.urlopen(ziadost, timeout=cas) as odpoved:
             return json.load(odpoved)
 
     async def potvrd_integraciu(self, tok: str) -> bool:
-        return (await asyncio.to_thread(self._posli, f"config_entries/flow/{tok}", 60)).get("type") == "create_entry"
+        return (await asyncio.to_thread(self._posli, f"config_entries/flow/{tok}", 900)).get("type") == "create_entry"
 
     async def kontrola_nastavenia(self) -> dict:
         """{"result": "valid"|"invalid", "errors", "warnings"}. Chybu v balíku hlási Home Assistant len ako upozornenie
@@ -91,8 +96,13 @@ class Ha:
         return await asyncio.to_thread(self._posli, "core/check_config", 300)
 
 
-def zistenie(id_, ok, co, rada="") -> dict:
-    return {"id": id_, "ok": bool(ok), "co": co, "rada": "" if ok else rada}
+CLOVEK = "clovek"
+
+
+def zistenie(id_, ok, co, rada="", caka="") -> dict:
+    """`caka=CLOVEK`: ďalej sa dá, až keď niečo urobí alebo povie človek. Krok inštalácie vtedy vráti kód 3, inak 1."""
+    z = {"id": id_, "ok": bool(ok), "co": co, "rada": "" if ok else rada}
+    return {**z, "caka": caka} if caka and not ok else z
 
 
 # --- čo má doplnok mať nastavené; cudzie účty, kľúče a voľby ostávajú -----------------------
@@ -134,11 +144,35 @@ async def _doplnok_info(ha: Ha, slug: str) -> dict | None:
     return info if info and info.get("version") else None      # bez verzie je len v ponuke
 
 
+PAUZY, STARTUJE = (15, 45), 600
+ZATIAL_NIE = re.compile(r"another job|not ready", re.I)       # Supervisor má prácu alebo sa ešte len spúšťa
+
+
+async def _viackrat(praca):
+    """Sťahovanie a prvý štart doplnku občas skončia chybou, ktorá o chvíľu pominie. Človeka ani agenta s ňou netrápime.
+    Po zapnutí počítača Supervisor ešte niekoľko minút odmieta všetko („is not ready“), naň sa počká dlhšie."""
+    pauzy, odkedy = list(PAUZY), time.monotonic()
+    while True:
+        try:
+            return await praca()
+        except ChybaHa as e:
+            if ZATIAL_NIE.search(str(e)) and time.monotonic() - odkedy < STARTUJE:
+                await asyncio.sleep(PAUZY[0])
+            elif pauzy:
+                await asyncio.sleep(pauzy.pop(0))
+            else:
+                raise
+
+
 async def doplnok(ha: Ha, menit: bool, slug: str, meno: str, volby, porty: dict) -> dict:
+    async def nainstaluj():
+        if (info := await _doplnok_info(ha, slug)) is None:     # po chybe už môže byť na mieste
+            await ha.supervisor(f"/store/addons/{slug}/install", "post", cas=1800)
+            info = await _doplnok_info(ha, slug)
+        return info
     info = await _doplnok_info(ha, slug)
     if info is None and menit:
-        await ha.supervisor(f"/store/addons/{slug}/install", "post", cas=1800)
-        info = await _doplnok_info(ha, slug)
+        info = await _viackrat(nainstaluj)
     if info is None:
         return zistenie(slug, False, f"Doplnok {meno} nie je nainštalovaný.",
                         "Zopakujte krok; keď to nepomôže, pozrite Nastavenia, Doplnky v Home Assistante.")
@@ -149,9 +183,10 @@ async def doplnok(ha: Ha, menit: bool, slug: str, meno: str, volby, porty: dict)
         return {k: v for k, v in ma.items() if (info.get(k) or {}) != v}
     zmena = rozdiel(info)
     if menit and zmena:
-        await ha.supervisor(f"/addons/{slug}/options", "post", zmena)
+        await _viackrat(lambda: ha.supervisor(f"/addons/{slug}/options", "post", zmena))
     if menit and (zmena or info.get("state") != "started"):
-        await ha.supervisor(f"/addons/{slug}/{'restart' if info.get('state') == 'started' else 'start'}", "post", cas=300)
+        ako = "restart" if info.get("state") == "started" else "start"
+        await _viackrat(lambda: ha.supervisor(f"/addons/{slug}/{ako}", "post", cas=300))
         for _ in range(30):
             info = await _doplnok_info(ha, slug) or info
             if info.get("state") == "started":
@@ -233,20 +268,23 @@ async def priprava(adresa: str, menit: bool, chcem: dict, spojenie=Ha) -> tuple[
         except OSError:
             tajomstva[meno] = ""
         if not tajomstva[meno]:
-            return 3, [zistenie(meno, False, f"V trezore chýba {'HA_TOKEN' if meno == 'token' else 'heslo pre MQTT'}.",
-                                NAVOD_TOKEN if meno == "token" else "Spustite krok 03-trezor.")]
+            token = meno == "token"
+            return 3, [zistenie(meno, False, f"V trezore chýba {'HA_TOKEN' if token else 'heslo pre MQTT'}.",
+                                NAVOD_TOKEN if token else "Spustite krok 03-trezor.", CLOVEK if token else "")]
     kluc = verejny_kluc()
     if not kluc:
         return 1, [zistenie("ssh", False, "Mozog nemá SSH kľúč pre Home Assistant.", "Spustite krok 04-ha.")]
     try:
         async with spojenie(adresa, tajomstva) as ha:
             if not (await ha.zavolaj("auth/current_user") or {}).get("is_admin"):
-                return 3, [zistenie("ucet", False, "Token nepatrí správcovi Home Assistanta.", NAVOD_TOKEN)]
+                return 3, [zistenie("ucet", False, "Token nepatrí správcovi Home Assistanta.", NAVOD_TOKEN, CLOVEK)]
             z = [await nastavenie(ha, menit, chcem),
                  *await mqtt(ha, menit, tajomstva["mqtt"]),
                  await doplnok(ha, menit, "core_ssh", "Terminal & SSH", lambda v: volby_ssh(v, kluc), {"22/tcp": 22})]
+    except ChybaTokenu as e:
+        return 3, [zistenie("spojenie", False, f"{e}.", NAVOD_TOKEN, CLOVEK)]
     except ChybaHa as e:
-        return 3, [zistenie("spojenie", False, f"Home Assistant príkaz neprijal: {e}.", NAVOD_TOKEN)]
+        return 3, [zistenie("spojenie", False, f"Home Assistant príkaz neprijal: {e}.", "Zopakujte krok 04-ha.")]
     except Exception as e:                    # sieť alebo výpadok; do výpisu ide len druh chyby
         return 3, [zistenie("spojenie", False, f"Home Assistant na {adresa} neodpovedá ({type(e).__name__}).",
                             "Skontrolujte, či stroj ha beží. Prvý štart trvá aj desať minút.")]

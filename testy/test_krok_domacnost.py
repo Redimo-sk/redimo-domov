@@ -1,12 +1,18 @@
 """Krok 06-domacnost cez falošné stroje ha, mozog a agenti."""
+import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 
 import pytest
 
+from rd import clenovia as C
 from rd import kroky as K
+from rd import suhlasy
 from rd.kroky import k06_domacnost as k06
 from rd.stroj import ChybaPrikazu, Stroj, Vystup
 
@@ -52,6 +58,9 @@ class FalsenyMozog(Stroj):
         self.subory: dict = {}
         self.prava: dict = {}
         self.volania: list = []
+        self.zalozena = True                  # domov-clenovia zaloz už v konzole prebehol
+        self.moduly = ""                      # súbory modulov, ktoré nechala doterajšia verzia
+        self.schemy = {1}
 
     def _dir_platny(self, cesta: str) -> bool:
         nazvy = [f"{cesta}/{n}" for n in k06.SUBORY_PROFILU]
@@ -109,6 +118,14 @@ class FalsenyMozog(Stroj):
             return self._over_vystup(p[4] if len(p) > 4 else k06.PROFIL)
         if p[0] == "python3" and p[2] == k06.NAVRH_BIN and p[3] == "navrh":
             return self._spusti_navrh(p[4:])
+        if p[0] == "systemctl" and p[1] in ("is-active", "is-enabled"):       # beží, čo krok preniesol
+            je = f"/etc/systemd/system/{p[2]}" in self.subory and ["systemctl", "restart", p[2]] in self.volania
+            return Vystup(0, {"is-active": "active", "is-enabled": "enabled"}[p[1]] if je else "", "")
+        if p[0] == "mariadb":
+            self.schemy |= {v for v, subor in C.SCHEMY.items() if vstup and f"VALUES ({v}," in vstup}
+            return Vystup(0, "\n".join(map(str, self.schemy)) if "rd_schema" in p[-1] else str(int(self.zalozena)), "")
+        if p[0] == C.TREZOR and p[1] == "napln":
+            self.subory[C.TREZOR_SUBOR] = b"..."
         if p[:2] == ["rm", "-rf"]:
             self.subory = {c: o for c, o in self.subory.items() if not c.startswith(p[2] + "/")}
             return Vystup(0, "", "")
@@ -117,14 +134,14 @@ class FalsenyMozog(Stroj):
         if p[:2] == ["test", "-d"]:
             kod = 0 if any(c.startswith(p[2] + "/") for c in self.subory) else 1
             return Vystup(kod, "", "")
+        if p[0] == "find":
+            return Vystup(0, self.moduly, "")
         if p[0] == "date":
             return Vystup(0, CAS_ZALOHY + "\n", "")
         if p[0] == "mkdir":
             return Vystup(0, "", "")
         if p[:2] == ["cp", "-a"]:
-            for n in k06.SUBORY_PROFILU:
-                if f"{p[2]}/{n}" in self.subory:
-                    self.subory[f"{p[3]}/{n}"] = self.subory[f"{p[2]}/{n}"]
+            self.subory.update({p[3] + c[len(p[2]):]: o for c, o in self.subory.items() if c.startswith(p[2] + "/")})
             return Vystup(0, "", "")
         return Vystup(0, "", "")
 
@@ -180,16 +197,21 @@ def test_doplnene_stroje_zmenia_len_adresu():
     assert znova["mozog"]["port"] == 9123 and znova["nas"] == nove["nas"]
 
 
-def test_rozbor_stroje_ha():
-    assert k06.rozbor_stroje_ha('{"ha": {"adresa": "192.0.2.10", "port": 80}}') == "192.0.2.10:80"
-    assert k06.rozbor_stroje_ha('{"ha": {"port": 80}}') is None
-    assert k06.rozbor_stroje_ha("nie je json") is None
+def test_rozbor_adresy():
+    stroje = {"ha": {"adresa": "192.0.2.10", "port": 80}, "mozog": {"adresa": "192.0.2.20", "port": 8080}}
+    assert k06.rozbor_adresy(json.dumps(stroje)) == {"ha": "192.0.2.10:80", "mozog": "192.0.2.20"}
+    assert k06.rozbor_adresy('{"ha": {"port": 80}}') == k06.rozbor_adresy("nie je json") == {}
 
 
 def test_rozbor_otazky():
     text = json.dumps([{"id": "vlastnik", "otazka": "Kto je vlastník?", "navrh": "Jana",
-                        "kam": "domacnost.json"}, {"id": "x"}, "zle"])
-    assert k06.rozbor_otazky(text) == ["Kto je vlastník? Návrh: Jana."]
+                        "kam": "domacnost.json"}, {"id": "x"}, "zle", {"otazka": "Kde?"},
+                       {"otazka": "Ktorá jednotka?", "navrh": "a.b", "kam": "miestnosti.json [obyvacka].satelit"},
+                       {"otazka": "Ako sa volá?", "navrh": "Dom", "kam": "domacnost.json nazov, id"}])
+    assert k06.rozbor_otazky(text) == [
+        "Kto je vlastník? Návrh: Jana. Odpoveď patrí do súboru domacnost.json.", "Kde?",
+        "Ktorá jednotka? Návrh: a.b. Odpoveď patrí do súboru miestnosti.json, pole [obyvacka].satelit.",
+        "Ako sa volá? Návrh: Dom. Odpoveď patrí do súboru domacnost.json, pole nazov, id."]
     assert k06.rozbor_otazky("[]") == []
     assert k06.rozbor_otazky("nie je json") == []
     assert k06.rozbor_otazky('{"a": 1}') == []
@@ -245,7 +267,7 @@ def test_platny_profil_krok_necha_a_novy_navrh_len_na_poziadanie():
     assert navrhy(s)[0][5] == k06.PROFIL and not any(c.startswith(k06.NAVRH + "/") for c in s.subory)
     s.navrh_otazky = [{"id": "o", "otazka": "Čo je nové?", "navrh": "nič"}]
     k06.KROK.navrhni(kontext(mozog=s))
-    assert [z.ok for z in K.over_krok(k06.KROK, kontext(mozog=s))] == [True, True, False]
+    assert [z.ok for z in K.over_krok(k06.KROK, kontext(mozog=s))] == [True, True, False, True]     # posledné sú členovia
 
 
 def test_navrh_bez_otazok_tiez_caka_na_cloveka():
@@ -288,6 +310,70 @@ def test_zmenena_adresa_ha_sa_dostane_do_noveho_navrhu():
     assert all(z.ok for z in K.over_krok(k06.KROK, kontext(mozog=s, ha=nova)))
 
 
+def test_zmenenu_adresu_stroja_mozog_kontrola_spozna_a_krok_opravi():
+    s = s_profilom()
+    s.ip_adresa = "192.0.2.77"
+    zle = K.over_krok(k06.KROK, kontext(mozog=s))[1]
+    assert not zle.ok and "stroj mozog má v profile adresu 192.0.2.20, skutočná je 192.0.2.77" in zle.co
+    assert "Home Assistant" not in zle.co and "06-domacnost" in zle.rada and not zle.caka
+    k06.KROK.sprav(kontext(mozog=s))
+    z = K.over_krok(k06.KROK, kontext(mozog=s))                 # nová adresa je v návrhu, chýba už len súhlas
+    assert z[1].ok and "v návrhu" in z[1].co and K.kod(z) == 3
+    assert k06.KROK.prijmi(kontext(mozog=s)) == 0
+    assert K.kod(K.over_krok(k06.KROK, kontext(mozog=s))) == 0
+    assert json.loads(s.subory[f"{k06.PROFIL}/stroje.json"])["mozog"] == {"adresa": "192.0.2.77", "port": 8080}
+
+
+def test_uprava_prijateho_profilu_ide_cez_navrh():
+    s, hlasenia = s_profilom(), []
+    k06.KROK.sprav(kontext(mozog=s))
+    s.subory[f"{k06.PROFIL}/moduly/hudba.json"], s.subory[f"{k06.PROFIL}/moduly/tv.json"] = b'{"a": 1}', b"{}"
+    pred = {c: o for c, o in s.subory.items() if not c.startswith(k06.NAVRH + "/")}
+    k = K.Kontext(kontext(mozog=s).stroje, {}, None, hlasenia.append)
+    assert k06.KROK.uprav(k) == 0 and "prijmi-profil" in hlasenia[0]
+    assert {c: o for c, o in s.subory.items() if not c.startswith(k06.NAVRH + "/")} == pred    # platný profil sa nezmenil
+    assert all(f"{k06.NAVRH}/{n}" in s.subory for n in (*k06.SUBORY_PROFILU, "moduly/hudba.json", "otazky.json"))
+    z = K.over_krok(k06.KROK, kontext(mozog=s))
+    assert K.kod(z) == 3 and "Čo chcete v profile domácnosti zmeniť?" in z[2].rada
+    dom = {**profil(s), "nazov": "Náš dom"}
+    s.subory[f"{k06.NAVRH}/domacnost.json"] = json.dumps(dom).encode()
+    s.subory[f"{k06.NAVRH}/moduly/hudba.json"] = b'{"a": 2}'
+    del s.subory[f"{k06.NAVRH}/moduly/tv.json"]
+    assert k06.KROK.uprav(k) == 0 and "už čaká" in hlasenia[1]                                 # rozrobené úpravy ostanú
+    assert k06.KROK.prijmi(kontext(mozog=s)) == 0
+    assert profil(s)["nazov"] == "Náš dom" and s.subory[f"{k06.PROFIL}/moduly/hudba.json"] == b'{"a": 2}'
+    assert f"{k06.PROFIL}/moduly/tv.json" not in s.subory and f"{k06.ZALOHY}/{CAS_ZALOHY}/moduly/tv.json" in s.subory
+    assert ["chown", "-R", "root:kardea", f"{k06.PROFIL}/moduly"] in s.volania
+    assert not any(c.startswith(k06.NAVRH + "/") for c in s.subory)
+    assert K.kod(K.over_krok(k06.KROK, kontext(mozog=s))) == 0
+
+
+def test_navrh_z_home_assistanta_nezmaze_udaje_modulov():
+    s = s_profilom([{"id": "o", "otazka": "Čo je nové?"}])
+    s.subory[f"{k06.PROFIL}/moduly/hudba.json"] = b"{}"
+    k06.KROK.navrhni(kontext(mozog=s))
+    assert k06.KROK.prijmi(kontext(mozog=s)) == 0 and f"{k06.PROFIL}/moduly/hudba.json" in s.subory
+
+
+def test_bez_platneho_profilu_nie_je_co_upravovat():
+    s, hlasenia = FalsenyMozog(), []
+    assert k06.KROK.uprav(K.Kontext(kontext(mozog=s).stroje, {}, None, hlasenia.append)) == 1
+    assert "nie je čo upravovať" in hlasenia[0] and not s.subory
+
+
+def test_kym_navrh_caka_caka_sa_len_na_cloveka():
+    s = FalsenyMozog(navrh_otazky=[{"id": "vlastnik", "otazka": "Kto je správca?", "navrh": "Jana"}])
+    assert K.kod(K.over_krok(k06.KROK, kontext(mozog=s))) == 1                    # krok ešte nebežal, človek nemá čo robiť
+    k06.KROK.sprav(kontext(mozog=s))
+    assert K.kod(K.over_krok(k06.KROK, kontext(mozog=s))) == 3
+    s.ip_adresa = "192.0.2.77"                                                    # návrh má starú adresu, najprv krok
+    assert K.kod(K.over_krok(k06.KROK, kontext(mozog=s))) == 1
+    s.ip_adresa = MOZOG_ADRESA
+    s.zalozena = False
+    assert k06.KROK.prijmi(kontext(mozog=s)) == 0
+    assert K.kod(K.over_krok(k06.KROK, kontext(mozog=s))) == 3                    # chýba už len zakladacia listina
+
+
 def test_sprav_bez_adresy_ha_je_chyba():
     with pytest.raises(ChybaPrikazu, match="ha nemá"):
         k06.KROK.sprav(kontext(ha=FalsenyHa(None)))
@@ -308,7 +394,7 @@ def test_over_vypise_najviac_12_otazok_do_rady():
     s = FalsenyMozog(navrh_otazky=otazky)
     k06.KROK.sprav(kontext(mozog=s))
     z = K.over_krok(k06.KROK, kontext(mozog=s))
-    assert not z[2].ok and "15 otázok" in z[2].co
+    assert not z[2].ok and "otázok je 15" in z[2].co
     assert "12. Otázka číslo 11?" in z[2].rada
     assert "13." not in z[2].rada
     assert "ďalších 3" in z[2].rada
@@ -360,12 +446,146 @@ def test_prijmi_platny_navrh_prevezme_s_pravami_a_zalohou():
         assert s.prava[f"{k06.PROFIL}/{n}"] == (0o640, "root:kardea")
 
 
+# --- na čo sa pýta nová verzia ----------------------------------------------------
+
+ZMENY = ("## 2027.3.0\nSúhlas: pocasie: Smie si dom pýtať počasie z internetu?\n\n## 2027.2.0\n"
+         "Súhlas: kamery: Chcete zapnúť kamery?; hlas: Smie dom hovoriť?\n\n## 2027.1.0\nSúhlas: žiadny\n")
+
+
+@pytest.fixture
+def nova_verzia(tmp_path, monkeypatch):
+    """Doterajšia verzia mala modul hlas, nová prináša kamery a tv. V profile boli zapnuté vopred všetky tri."""
+    for modul in ("hlas", "kamery", "tv"):
+        cesta = tmp_path / "jadro" / "moduly" / modul / "modul.json"
+        cesta.parent.mkdir(parents=True)
+        cesta.write_text("{}", encoding="utf-8")
+    (tmp_path / "ZMENY.md").write_text(ZMENY, encoding="utf-8")
+    monkeypatch.setattr(suhlasy, "REPO", tmp_path)
+    s = s_profilom()
+    s.subory[f"{k06.PROFIL}/domacnost.json"] = json.dumps(
+        {**profil(s), "moduly": {"hlas": True, "kamery": True, "tv": True}}).encode()
+    s.moduly = f"{k06.MODULY}/hlas/modul.json\n{k06.MODULY}/hlas/balicek.yaml.tpl\n"
+    return s
+
+
+def profil(s):
+    return json.loads(s.subory[f"{k06.PROFIL}/domacnost.json"])
+
+
+def test_novy_modul_s_otazkou_sa_sam_nezapne(nova_verzia):
+    s, vsetky = nova_verzia, {"hlas": True, "kamery": True, "tv": True}
+    doteraz, s.moduly = s.moduly, ""
+    k06.KROK.sprav(kontext(mozog=s))
+    assert "suhlasy" not in profil(s) and profil(s)["moduly"] == vsetky       # prvá inštalácia: človek si práve vybral
+    s.moduly, pred = doteraz, dict(s.subory)
+    assert K.nasucho(kontext(mozog=s)).stroje["mozog"] and not k06.KROK.sprav(K.nasucho(kontext(mozog=s))) and s.subory == pred
+    k06.KROK.sprav(kontext(mozog=s))
+    assert profil(s)["moduly"] == {**vsetky, "kamery": False} and profil(s)["suhlasy"] == {"kamery": None}
+    assert s.subory[f"{k06.ZALOHY}/{CAS_ZALOHY}/domacnost.json"] == pred[f"{k06.PROFIL}/domacnost.json"]
+    assert not any(c.startswith(k06.SKUSKA) for c in s.subory)
+    # Čo človek rozhodol, na to sa už nikto nepýta, aj keď sa modul ešte len bude nasadzovať.
+    s.subory[f"{k06.PROFIL}/domacnost.json"] = json.dumps({**profil(s), "moduly": vsetky, "suhlasy": {"kamery": True}}).encode()
+    k06.KROK.sprav(kontext(mozog=s))
+    assert profil(s)["moduly"] == vsetky and list(suhlasy.cakaju(kontext(mozog=s))) == ["pocasie"]
+
+
+def test_odpoved_cloveka_na_otazky_novej_verzie(nova_verzia, monkeypatch, capsys):
+    s, k = nova_verzia, kontext(mozog=nova_verzia)
+    k06.KROK.sprav(k)
+    zdroj = SourceFileLoader("domov_suhlas", os.path.join(REPO, "bin", "domov"))
+    domov = module_from_spec(spec_from_loader("domov_suhlas", zdroj))
+    zdroj.exec_module(domov)
+    spustene, vysledok = [], [K.Zistenie(True, "Dobre.")]
+    monkeypatch.setattr(domov, "vytvor_kontext", lambda: k)
+    monkeypatch.setattr(domov.A, "jediny_beh", contextlib.nullcontext)
+    monkeypatch.setattr(domov.K, "sprav", lambda krok, *a: spustene.append(krok) or vysledok)
+
+    def suhlas(*volby):
+        kod = domov.main(["suhlas", *volby, "--json"])
+        von = capsys.readouterr().out
+        return kod, json.loads(von) if von else {}
+    kod, von = suhlas()
+    assert kod == 0 and list(von["cakaju"]) == ["kamery", "pocasie"]                                 # hlas už beží
+    assert "Otázka pre človeka: Chcete zapnúť kamery? Kým neodpovie, ostáva to vypnuté." in von["hlasenia"][0]
+    kod, von = suhlas("kamery", "nie")
+    assert kod == 0 and list(von["cakaju"]) == ["pocasie"] and "počasie z internetu?" in von["hlasenia"][-1]
+    assert profil(s)["suhlasy"] == {"kamery": False} and profil(s)["moduly"]["kamery"] is False and spustene == ["09-moduly"]
+    assert suhlas("pocasie", "ano")[0] == 0 and suhlas()[1]["hlasenia"][0].startswith("Na nič sa nepýtam")
+    assert profil(s)["suhlasy"] == {"kamery": False, "pocasie": True} and "pocasie" not in profil(s)["moduly"]
+    assert suhlas("kamery", "ano")[0] == 0 and profil(s)["moduly"]["kamery"] is True                 # rozmyslieť sa dá vždy
+    assert suhlas("neviem", "ano")[0] == suhlas("kamery")[0] == 2
+    vysledok[:] = [K.Zistenie(False, "Kamera neodpovedá.", "Zapnite ju.")]
+    kod, von = suhlas("pocasie", "nie")
+    assert kod == 1 and "ešte neprejavilo: Kamera neodpovedá. Zapnite ju." in von["hlasenia"][-1]
+    assert profil(s)["suhlasy"]["pocasie"] is False
+
+
+# --- členovia domácnosti ----------------------------------------------------------
+
+def test_clenov_nasadi_az_s_platnym_profilom_a_druhy_beh_nic_nemeni():
+    s = FalsenyMozog(navrh_otazky=[])
+    k06.KROK.sprav(kontext(mozog=s))
+    assert not any(c.startswith(C.ZAKLAD) for c in s.subory)            # kým profil neplatí, nie je koho zapísať
+    s.zalozena, hlasenia = False, []
+    k = kontext(mozog=s)
+    k.zapis = hlasenia.append
+    assert k06.KROK.prijmi(k) == 0
+    assert "domov-clenovia zaloz" in hlasenia[-1] and "domov-clenovia zaloz" in k06.KROK.clovek
+    cakane = {f"{C.ZAKLAD}/{p}" for p in C.programy()} | {f"/etc/systemd/system/{j}" for j in C.JEDNOTKY} | {C.KONZOLA}
+    assert cakane <= set(s.subory)
+    assert s.schemy == {1, 3, 4, 6}
+    poradie = [s.volania.index(v) for v in (["mariadb", "kardea"], [C.TREZOR, "generuj", C.TREZOR_KLUC], [C.TREZOR, "napln"],
+                                            ["systemctl", "restart", C.PODPISOVAC], ["systemctl", "restart", C.SLUZBA])]
+    assert poradie == sorted(poradie)
+    z = K.over_krok(k06.KROK, k)
+    assert [x.ok for x in z] == [True, True, True, False] and "domov-clenovia zaloz" in z[-1].rada
+    s.subory[C.PONUKA] = b"{}"                                          # dom z času pred členmi: aktualizáciu to nevráti
+    z = K.over_krok(k06.KROK, k)[-1]
+    assert z.ok and z.co.startswith("Pozor") and "domov-clenovia zaloz" in z.co
+    s.zalozena, s.volania = True, [v for v in s.volania if v[:2] == ["systemctl", "restart"]]
+    restartov = len(s.volania)
+    k06.KROK.sprav(k)
+    assert sum(v[:2] == ["systemctl", "restart"] for v in s.volania) == restartov      # bežiace služby nevyruší
+    assert all(x.ok for x in K.over_krok(k06.KROK, k))
+    s.subory[C.STAV] = b'{"kluce": false}'                              # obnovený počítač má nový trezor
+    z = K.over_krok(k06.KROK, k)[-1]
+    assert not z.ok and "domov-clenovia obnov" in z.rada
+
+
+def test_kazda_schema_ma_vlastne_cislo():
+    """Rovnaké číslo v dvoch súboroch: dom, ktorý má prvý, by tabuľky z druhého nikdy nedostal a nikto by to nepovedal."""
+    subory = sorted((C.REPO / "schema").glob("*.sql"))
+    cisla = [int(c.read_text(encoding="utf-8").split("(`verzia`,`popis`) VALUES (")[1].split(",")[0]) for c in subory]
+    assert cisla == [int(c.name[:3]) for c in subory] == list(range(1, len(subory) + 1))
+
+
+def test_programy_clenov_su_na_stroji_cele(tmp_path):
+    """Skutočné súbory v samostatnom strome: program sa načíta a pomocník domácej skupiny tiež."""
+    for p in C.programy():
+        (tmp_path / p).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(os.path.join(REPO, p), tmp_path / p)
+
+    def spusti(*prikaz):
+        return subprocess.run([sys.executable, "-I", "-X", "utf8", *prikaz], capture_output=True, text=True, encoding="utf-8",
+                              cwd=tmp_path)
+    r = spusti(str(tmp_path / "jadro/siet/clenovia.py"))
+    assert r.returncode == 2 and "Použitie" in r.stderr, r.stderr
+    assert spusti(str(tmp_path / "jadro/siet/podpisovac.py"), "--help").returncode == 0
+    unit = (C.JEDNOTKY_V_REPO / C.ZAPNI).read_text(encoding="utf-8")
+    program = unit.split('-c "')[1].split('"')[0].replace(C.ZAKLAD, str(tmp_path).replace("\\", "/")).split("; skupina.vybav")[0]
+    subory = "(skupina.SCHEMA, skupina.JEDNOTKA_V_REPO, k03.MAPA_V_REPO, k03.SABLONY_V_REPO / 'qdrant.env.tpl')"
+    r = spusti("-c", f"{program}; from rd.kroky import k03_trezor as k03; print(all(c.is_file() for c in {subory}))")
+    assert r.stdout.strip() == "True", r.stderr
+
+
 # --- CLI bin/domov prijmi-profil -------------------------------------------------
 
 def stroje():
     """Vstup pre bin/domov cez REDIMO_DOMOV_STROJE (vyberie sa cez TEST_K06_SCENAR)."""
     scenar = os.environ.get("TEST_K06_SCENAR", "prijmi_ok")
     mozog = FalsenyMozog()
+    if scenar == "s_profilom":
+        mozog = s_profilom()
     if scenar == "prijmi_ok":
         mozog.navrh_otazky = []
         k06.KROK.sprav(kontext(mozog=mozog))
@@ -391,6 +611,13 @@ def test_domov_prijmi_profil_bez_navrho_kod_1():
     r = spusti_domov(["prijmi-profil"], "prazdny")
     assert r.returncode == 1
     assert "nezmenený" in r.stdout
+
+
+def test_domov_navrh_profilu_uprav():
+    r = spusti_domov(["navrh-profilu", "--uprav"], "s_profilom")
+    assert r.returncode == 0 and "Návrh na úpravu" in r.stdout, r.stderr
+    r = spusti_domov(["navrh-profilu", "--uprav", "--json"], "prazdny")
+    assert r.returncode == 1 and json.loads(r.stdout)["navrh_profilu"] == 1, r.stderr
 
 
 def test_domov_prijmi_profil_json():

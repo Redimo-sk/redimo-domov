@@ -1,29 +1,51 @@
 {
   "ucet": {"meno": "Jana Vzorová", "prihlasenie": "jana"},
   "izby": [
-    {"nazov": "Obývačka", "zariadenia": {"light.ceiling_lights": "Stropné svetlo"}},
-    {"nazov": "Kuchyňa", "zariadenia": {"light.kitchen_lights": "Kuchynské svetlo"}},
-    {"nazov": "Spálňa", "zariadenia": {"light.bed_light": "Nočná lampa"}},
-    {"nazov": "Predsieň", "zariadenia": {"lock.front_door": "Vchodové dvere"}},
-    {"nazov": "Garáž", "zariadenia": {"cover.garage_door": "Garážová brána"}}
+    {"nazov": "Obývačka", "zariadenia": {"light.ceiling_lights": "Stropné svetlo", "media_player.skuska_obyvacka": "Reproduktor",
+     "media_player.skuska_televizor": "Televízor", "binary_sensor.skuska_tlacidlo": "Tlačidlo na potvrdenie"}},
+    {"nazov": "Kuchyňa", "zariadenia": {"light.kitchen_lights": "Kuchynské svetlo", "sensor.skuska_mraznicka": "Mraznička",
+     "sensor.skuska_pracka": "Práčka", "binary_sensor.skuska_voda": "Voda pod drezom",
+     "binary_sensor.skuska_dym": "Dym v kuchyni"}},
+    {"nazov": "Spálňa", "zariadenia": {"light.bed_light": "Nočná lampa", "media_player.skuska_spalna": "Reproduktor v spálni",
+     "binary_sensor.skuska_okno": "Okno v spálni", "sensor.skuska_vlhkost": "Vlhkosť v spálni"}},
+    {"nazov": "Predsieň", "zariadenia": {"lock.skuska_zamok": "Vchodové dvere",
+     "light.entrance_color_white_lights": "Svetlo v predsieni", "binary_sensor.skuska_vchod": "Snímač vchodových dverí",
+     "binary_sensor.skuska_pohyb": "Pohyb v predsieni"}},
+    {"nazov": "Garáž", "zariadenia": {"cover.garage_door": "Garážová brána"}},
+    {"nazov": "Záhrada", "zariadenia": {"valve.front_garden": "Predný záhon", "valve.orchard": "Sad",
+     "camera.skuska_kamera": "Kamera pri bráne"}}
   ],
   "profil": {
     "domacnost": {
       "id": "skusobna-domacnost",
       "nazov": "Skúšobná domácnosť",
+      "asistentka": {"budiace_slovo": "Okay Nabu"},
       "osoby": [
         {"meno": "Jana Vzorová", "oslovenie": "Jana", "rola": "vlastnik"},
         {"id": "peter", "meno": "Peter", "oslovenie": "Peter", "rola": "dospely", "pritomnost": null}
       ],
-      "moduly": {"hlas": true, "svetla": true},
-      "citlive": {"zamky": false, "brany": false}
+      "moduly": {"hlas": true, "svetla": true, "budik": true, "rano_vecer": true, "odchod": true, "dohlad": true, "pamat": true,
+        "tv": true, "hudba": true, "zavlaha": true, "kamery": true, "agenti": true},
+      "citlive": {"zamky": true, "brany": false}
     },
     "miestnosti": {},
-    "roly": {}
+    "roly": {
+      "pocasie.domov": "weather.demo_weather_south",
+      "kalendar.rodina": ["calendar.calendar_1"],
+      "potvrdenie.tlacidlo": ["binary_sensor.skuska_tlacidlo"]
+    }
   },
   "zalohy": null,
   "vety": [
     {"text": "Zapni svetlo v obývačke.", "zariadenie": "light.ceiling_lights", "stav": "on", "bez_internetu": true},
-    {"text": "Zhasni svetlo v kuchyni.", "zariadenie": "light.kitchen_lights", "stav": "off"}
-  ]
+    {"text": "Zhasni svetlo v kuchyni.", "zariadenie": "light.kitchen_lights", "stav": "off"},
+    {"text": "Vypni televízor.", "zariadenie": "media_player.skuska_televizor", "stav": "off"}
+  ],
+  "kontroly": {
+    "budik": {"text": "Zobuď ma o tri minúty.", "zariadenie": "media_player.skuska_spalna", "potom": "Vypni budík."},
+    "hudba": {"text": "Pusti rádio v obývačke.", "zariadenie": "media_player.skuska_obyvacka",
+      "potom": "Vypni rádio v obývačke."},
+    "zamok": {"text": "Odomkni vchodové dvere.", "zariadenie": "lock.skuska_zamok",
+      "reproduktor": "media_player.skuska_obyvacka"}
+  }
 }

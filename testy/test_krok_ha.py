@@ -51,9 +51,21 @@ def kontext(mozog, ha=None):
 
 def test_bez_tokenu_krok_nic_nezmeni_a_povie_co_ma_urobit_clovek():
     s = Mozog()
-    with pytest.raises(ChybaPrikazu, match="domov-trezor vloz HA_TOKEN"):
+    k04.KROK.sprav(kontext(s))
+    z = K.over_krok(k04.KROK, kontext(s))
+    assert K.kod(z) == 3 and "domov-trezor vloz HA_TOKEN" in z[0].rada
+    assert s.subory == {} and s.volania == [[k04.SPUSTAC, "zoznam"]] * 2
+
+
+def test_neplatny_token_caka_na_cloveka_ina_chyba_nie():
+    s = Mozog("HA_TOKEN")
+    s.vystup = [{**ZLE[0], "caka": "clovek"}]
+    k04.KROK.sprav(kontext(s))                          # nie je to chyba kroku, povie to jeho kontrola
+    assert K.kod(K.over_krok(k04.KROK, kontext(s))) == 3
+    s.vystup += ZLE
+    with pytest.raises(ChybaPrikazu, match="Doplnok nebeží."):
         k04.KROK.sprav(kontext(s))
-    assert s.subory == {} and s.volania == [[k04.SPUSTAC, "zoznam"]]
+    assert K.kod(K.over_krok(k04.KROK, kontext(s))) == 1
 
 
 def test_kluc_vznikne_raz_a_jeho_hodnota_neopusti_stroj():
@@ -78,7 +90,7 @@ def test_neuspech_programu_je_chyba_s_radou():
 def test_kontrola_len_cita_a_nezrozumitelny_vystup_nie_je_uspech():
     s = Mozog("HA_TOKEN")
     assert all(z.ok for z in K.over_krok(k04.KROK, kontext(s)))
-    assert s.volania == [[k04.PROGRAM, "over", "--ha", "192.0.2.10"]]
+    assert s.volania == [[k04.SPUSTAC, "zoznam"], [k04.PROGRAM, "over", "--ha", "192.0.2.10"]]
     for text in ("", "{}", "null", '[{"ok": 1}]'):
         assert [z.ok for z in k04.rozbor_zisteni(text)] == [False], text
     assert not K.over_krok(k04.KROK, kontext(s, Ha(None)))[0].ok

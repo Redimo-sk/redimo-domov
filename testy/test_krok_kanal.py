@@ -2,6 +2,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,7 +31,7 @@ def vystup_klucov(x="a"):
 class Mozog(Stroj):
     def __init__(self):
         self.meno, self.subory, self.volania, self.zapisy, self.terminaly = "mozog", {}, [], [], []
-        self.bezi, self.zapnuta, self.trezor, self.schema, self.spojenie = False, False, False, 1, ""
+        self.bezi, self.zapnuta, self.trezor, self.schemy, self.spojenie = False, False, False, [1], ""
         self.kluce = vystup_klucov()
         self.dovod = Vystup(0, "", "")
         self.modul(True)
@@ -48,13 +49,13 @@ class Mozog(Stroj):
         elif prikaz == [k11.SPUSTAC, "zoznam"]:
             text = "".join(f"{m}  2027-01-10 08:00:00  aktívny\n" for m in k11.TREZOR_MENA) if self.trezor else ""
         elif prikaz[0] == "mariadb" and vstup is not None:
-            self.schema = 2
+            self.schemy.append(int(re.search(r"`rd_schema` .*VALUES \((\d+),", vstup).group(1)))
         elif prikaz[0] == "mariadb" and prikaz[-1] == k11.OTAZKA_SPOJENIA:
             text = self.spojenie
         elif prikaz[0] == "mariadb" and prikaz[-1] == k11.OTAZKA_DOVODU:
             return self.dovod
         elif prikaz[0] == "mariadb":
-            text = f"1\n{self.schema}\n"
+            text = "".join(f"{v}\n" for v in self.schemy)
         elif prikaz[:2] == ["systemctl", "is-active"]:
             kod, text = (0, "active\n") if self.bezi else (3, "inactive\n")
         elif prikaz[:2] == ["systemctl", "is-enabled"]:
@@ -121,8 +122,10 @@ def test_krok_je_v_zozname_a_zavisi_od_trezora_a_profilu():
     assert K.nacitaj_kroky()["11-kanal"].zavisi == ("03-trezor", "06-domacnost")
 
 
-def test_vydanie_v_repozitari_zatial_nema_kluc():
-    assert json.loads((REPO / "instalacia" / "kanal_kluce_redima.json").read_text(encoding="utf-8")) == []
+def test_vydanie_ma_hlavny_a_nahradny_kluc_podpory():
+    v_subore = json.loads((REPO / "instalacia" / "kanal_kluce_redima.json").read_text(encoding="utf-8"))
+    assert [j["kid"] for j in v_subore] == list(k11.kluce_redima())
+    assert list(k11.kluce_redima()) == ["Pjuv-kd6wYdvDBKKrqiLCRDTXs8-_8Dmt_Rxv8t5Q7A", "Lc-VGOkhZc7GdOF2fb04vKeySH7wg2WPA5v9CoOIAJE"]      # hlavný a náhradný
 
 
 def test_vypnuty_kanal_je_hotovy_a_nic_nenahra(k):
@@ -161,13 +164,23 @@ def test_bez_kodu_pripravi_vsetko_ale_sluzbu_nespusti(k):
     s = k.stroje["mozog"]
     assert stav(k) == [(False, "Kanál na stroji mozog ešte nie je pripravený.")]
     k11.KROK.sprav(k)
-    assert s.schema == 2 and s.trezor and not s.bezi and not s.zapnuta
+    assert s.schemy == [1, 2, 5] and s.trezor and not s.bezi and not s.zapnuta
     for cesta in (k11.PROGRAM, k11.KONTROLA, k11.JEDNOTKA_NA_STROJI, k11.KLUCE_REDIMA, k11.REGISTRACIA,
                   "/opt/kardea/bin/kardea_kanal_protokol.py"):
         assert cesta in s.subory, cesta
     assert stav(k) == [(False, "Kanál čaká na registráciu domácnosti.")]
     assert "kanal-registracia" in k.hlasenia[-1] and k11.NASTAVENIE not in s.subory
     assert k11.KROK.program(k, "stav") == (0, "výpis stav\n")
+
+
+def test_pripojenemu_kanalu_doplni_len_chybajucu_schemu(k):
+    """Domácnosť, ktorá mala kanál pred ponukou doplnkov, dostane po aktualizácii len novú tabuľku."""
+    pripoj(k)
+    s = k.stroje["mozog"]
+    s.schemy = [1, 2]
+    assert stav(k) == [(False, "Kanál na stroji mozog ešte nie je pripravený.")]
+    k11.KROK.sprav(k)
+    assert s.schemy == [1, 2, 5] and s.bezi and all(ok for ok, _ in stav(k))
 
 
 def test_kluce_redima_idu_na_stroj_pod_svojim_odtlackom(k):
@@ -366,6 +379,24 @@ def test_schvalit_smie_len_clovek_v_terminali(k, domov, capsys, monkeypatch):
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     assert domov(["kanal", "schval", ID]) == 0
     assert s.terminaly == [[k11.PROGRAM, "schval", ID]]
+
+
+def test_vysledok_aktualizacie_odide_sam_len_s_povolenim_cloveka(k, domov, capsys, monkeypatch):
+    s = k.stroje["mozog"]
+    monkeypatch.setattr(sys, "stdin", type("Terminal", (), {"isatty": staticmethod(lambda: True)}))
+    k11.KROK.sprav(k)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    assert domov(["kanal", "samo", "zapnut"]) == 1 and k11.NASTAVENIE not in s.subory        # bez kódu nie je komu
+    pripoj(k)
+    nastavenie = json.loads(s.subory[k11.NASTAVENIE])
+    s.subory[k11.NASTAVENIE] = json.dumps({**nastavenie, "auto_schvalenie": ["stav.technicky"]}).encode()
+    assert domov(["kanal", "samo", "zapnut"]) == domov(["kanal", "samo", "zapnut"]) == 0
+    assert json.loads(s.subory[k11.NASTAVENIE])["auto_schvalenie"] == ["stav.technicky", "vydanie.vysledok"]
+    assert domov(["kanal", "samo"]) == domov(["kanal", "samo", ID]) == domov(["kanal", "stav", "zapnut"]) == 2
+    monkeypatch.setattr(sys, "stdin", type("Rura", (), {"isatty": staticmethod(lambda: False)}))
+    assert domov(["kanal", "samo", "zapnut"]) == 3 and "kanal samo zapnut" in capsys.readouterr().err
+    assert domov(["kanal", "samo", "vypnut"]) == 0                                             # vypnúť sa dá vždy
+    assert json.loads(s.subory[k11.NASTAVENIE])["auto_schvalenie"] == ["stav.technicky"]
 
 
 def upraveny_stroj(monkeypatch, s, plati, vystup):

@@ -1,0 +1,77 @@
+{
+  "id": "spotrebice",
+  "nazov": "Spotrebiče a vysávač",
+  "popis": "Povie, keď práčka, sušička alebo umývačka skončí, a pošle vysávač upratovať.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "spotrebice.pracka",
+      "domena": ["sensor", "binary_sensor"],
+      "povinna": false,
+      "viac": false,
+      "otazka": "Podľa čoho spoznám, že práčka pracuje? Stačí odber zásuvky vo wattoch alebo jej vlastný stav."
+    },
+    {
+      "rola": "spotrebice.susicka",
+      "domena": ["sensor", "binary_sensor"],
+      "povinna": false,
+      "viac": false,
+      "otazka": "Podľa čoho spoznám, že sušička pracuje? Stačí odber zásuvky vo wattoch alebo jej vlastný stav."
+    },
+    {
+      "rola": "spotrebice.umyvacka",
+      "domena": ["sensor", "binary_sensor"],
+      "povinna": false,
+      "viac": false,
+      "otazka": "Podľa čoho spoznám, že umývačka pracuje? Stačí odber zásuvky vo wattoch alebo jej vlastný stav."
+    },
+    {
+      "rola": "spotrebice.pracka_dvere",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": false,
+      "otazka": "Ktorý snímač vie, že niekto otvoril práčku?"
+    },
+    {
+      "rola": "spotrebice.susicka_dvere",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": false,
+      "otazka": "Ktorý snímač vie, že niekto otvoril sušičku?"
+    },
+    {
+      "rola": "spotrebice.umyvacka_dvere",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": false,
+      "otazka": "Ktorý snímač vie, že niekto otvoril umývačku?"
+    },
+    {
+      "rola": "spotrebice.vysavac",
+      "domena": "vacuum",
+      "povinna": false,
+      "viac": false,
+      "otazka": "Ktorý vysávač mám posielať upratovať?",
+      "nove": {"vacuum": []}
+    },
+    {
+      "rola": "spotrebice.vysavac_kos",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": false,
+      "otazka": "Ktorý snímač vie, že má vysávač plný kôš?"
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_spotrebice_hlasit", "predvolene": true},
+    {"entita": "input_number.redimo_domov_spotrebice_pokoj_pracka", "predvolene": 8},
+    {"entita": "input_number.redimo_domov_spotrebice_pokoj_susicka", "predvolene": 5},
+    {"entita": "input_number.redimo_domov_spotrebice_pokoj_umyvacka", "predvolene": 30},
+    {"entita": "input_number.redimo_domov_spotrebice_watty", "predvolene": 10},
+    {"entita": "input_boolean.redimo_domov_spotrebice_vysavac_hlasit", "predvolene": true},
+    {"entita": "input_boolean.redimo_domov_spotrebice_vysavac_sam", "predvolene": false},
+    {"entita": "input_datetime.redimo_domov_spotrebice_vysavac_od", "predvolene": "09:00:00"},
+    {"entita": "input_datetime.redimo_domov_spotrebice_vysavac_do", "predvolene": "19:00:00"}
+  ],
+  "pre_ai": ["script.redimo_domov_spotrebice_stav", "script.redimo_domov_spotrebice_vysavac"]
+}

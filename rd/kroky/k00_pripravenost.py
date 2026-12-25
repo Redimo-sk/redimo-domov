@@ -3,7 +3,7 @@
 Len číta stav hostiteľa; rozbory výstupov sú čisté funkcie, aby sa dali
 testovať bez Proxmoxu.
 """
-from rd.kroky import Krok, Zistenie
+from rd.kroky import CLOVEK, INTERNET, Krok, Zistenie
 from rd.stroj import ChybaPrikazu
 
 MIN_VLAKIEN = 4
@@ -11,6 +11,8 @@ MIN_PAMAT_KB = 15_000_000          # 15 GB v kB
 VAROVANIE_PAMAT_KB = 30_000_000    # pod 30 GB upozorniť
 MIN_PVE_MAZOR = 8
 MIN_VOLNE_KB = 150 * 1024 * 1024    # tri stroje najmenšej zostavy a sťahované obrazy
+INTERNET_ADRESY = ("https://www.home-assistant.io", "https://deb.debian.org")     # jedna stránka mimo prevádzky nie je výpadok
+REZERVA_KB = 10 * 1024 * 1024       # keď stroje už stoja, inštaláciu ani opravy nesmie zastaviť miesto, ktoré samy zabrali
 
 
 def rozbor_cpuinfo(text: str):
@@ -96,6 +98,7 @@ class Pripravenost(Krok):
             f"Procesor x86_64 s virtualizáciou a {vlakna} vláknami.",
             "Použite počítač s procesorom x86_64, zapnutou virtualizáciou (vmx/svm) "
             f"a aspoň {MIN_VLAKIEN} vláknami.",
+            CLOVEK,
         ))
 
         try:
@@ -111,6 +114,7 @@ class Pripravenost(Krok):
             ok,
             co,
             "Doplňte pamäť aspoň na 16 GB.",
+            CLOVEK,
         ))
 
         try:
@@ -124,15 +128,18 @@ class Pripravenost(Krok):
             ok,
             co,
             f"Nainštalujte Proxmox VE {MIN_PVE_MAZOR} alebo novší.",
+            CLOVEK,
         ))
 
         try:
             volne = rozbor_pvesm(s.spusti(["pvesm", "status"], cita=True).text)
-            ok = volne >= MIN_VOLNE_KB
+            treba = REZERVA_KB if all(k.stroje.get(m) for m in ("ha", "mozog", "agenti")) else MIN_VOLNE_KB
+            ok = volne >= treba
             z.append(Zistenie(
                 ok,
                 f"Voľné miesto na aktívnych úložiskách: {volne / 1024 / 1024:.0f} GB.",
-                "Uvoľnite aspoň 150 GB na úložisku pre stroje domácnosti.",
+                f"Uvoľnite aspoň {treba // 1024 // 1024} GB na úložisku pre stroje domácnosti.",
+                CLOVEK,
             ))
         except ChybaPrikazu:
             z.append(Zistenie(
@@ -148,25 +155,16 @@ class Pripravenost(Krok):
             "Sieťový most vmbr0 existuje a má adresu." if ok
             else "Sieťový most vmbr0 chýba alebo nemá adresu.",
             "Vytvorte most vmbr0 s adresou v sieti domácnosti.",
+            CLOVEK,
         ))
 
-        try:
-            kod = s.spusti([
-                "curl", "-sS", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}",
-                "https://www.home-assistant.io",
-            ], cita=True).text
-            ok = http_je_ok(kod)
-            z.append(Zistenie(
-                ok,
-                f"Internet odpovedal HTTP kódom {kod.strip() or 'žiadnym'}.",
-                "Skontrolujte pripojenie hostiteľa na internet.",
-            ))
-        except ChybaPrikazu:
-            z.append(Zistenie(
-                False,
-                "Internet neodpovedal.",
-                "Skontrolujte pripojenie hostiteľa na internet.",
-            ))
+        internet = any(self._odpoveda(s, adresa) for adresa in INTERNET_ADRESY)
+        z.append(Zistenie(
+            internet,
+            "Počítač má internet." if internet else "Internet práve nejde.",
+            "Skontrolujte router a kábel k počítaču. Keď sa internet vráti, kontrolu zopakujte.",
+            INTERNET,
+        ))
 
         try:
             ntp = s.spusti(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], cita=True).text
@@ -174,7 +172,9 @@ class Pripravenost(Krok):
             z.append(Zistenie(
                 ok,
                 "Hodiny sú synchronizované." if ok else "Hodiny nie sú synchronizované.",
-                "Zapnite synchronizáciu času cez NTP (timedatectl set-ntp true).",
+                "Zapnite synchronizáciu času cez NTP (timedatectl set-ntp true)." if internet
+                else "Čas sa zosúladí sám, keď sa vráti internet.",
+                "" if internet else INTERNET,
             ))
         except ChybaPrikazu:
             z.append(Zistenie(
@@ -184,6 +184,11 @@ class Pripravenost(Krok):
             ))
 
         return z
+
+    @staticmethod
+    def _odpoveda(s, adresa: str) -> bool:
+        out = s.spusti(["curl", "-sS", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", adresa], over=False, cita=True)
+        return out.kod == 0 and http_je_ok(out.text)
 
     def sprav(self, k) -> None:
         pass

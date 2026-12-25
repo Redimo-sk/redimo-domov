@@ -1,10 +1,12 @@
 """Testy pre rd/stroj.py: Lokalny, Kontajner, Vzdialeny, Nasucho."""
 import os
 import shlex
+import subprocess
 
 import pytest
 
 from rd import stroj as modul_stroj
+from rd.stroj import ZAPIS_SUBORU  # noqa: E402
 from rd.stroj import ChybaPrikazu, Kontajner, Lokalny, Nasucho, Stroj, Vystup, Vzdialeny, zapni
 
 
@@ -74,17 +76,77 @@ def test_kontajner_spusti_cez_pct_exec():
     assert prijaty[4:] == ["ls", "/"]
 
 
+def _beh(monkeypatch, *vysledky):
+    """Namiesto procesov pripravené (kód, výstup, chyba) alebo výnimka. Vráti zoznam toho, čo sa spustilo."""
+    vysledky, spustene = list(vysledky), []
+
+    def run(prikaz, **k):
+        spustene.append((prikaz, k.get("input")))
+        v = vysledky.pop(0)
+        if isinstance(v, Exception):
+            raise v
+        return subprocess.CompletedProcess(prikaz, v[0], v[1].encode(), v[2].encode())
+    monkeypatch.setattr(modul_stroj.subprocess, "run", run)
+    return spustene
+
+
+PRIAMO = ["lxc-attach", "-n", "102", "--keep-env", "--", "tee", "/x"]
+
+
+def test_do_kontajnera_ide_prikaz_bez_pomaleho_obalu(monkeypatch):
+    spustene = _beh(monkeypatch, (0, "obsah", ""))
+    assert Kontajner(Lokalny("hostitel"), 102).spusti(["tee", "/x"], vstup="obsah").text == "obsah"
+    assert spustene == [(PRIAMO, b"obsah")]
+    spustene = _beh(monkeypatch, (1, "", "tee: /x: Read-only file system\n"))          # chyba príkazu sa neskúša druhý raz
+    with pytest.raises(ChybaPrikazu, match="Read-only file system"):
+        Kontajner(Lokalny("hostitel"), 102).spusti(["tee", "/x"])
+    assert len(spustene) == 1
+
+
+@pytest.mark.parametrize("prvy", [(1, "", "lxc-attach: 102: attach.c: Failed to get init pid\n"), FileNotFoundError(2, "nie je")])
+def test_ked_priama_cesta_nejde_ide_prikaz_cez_pct(monkeypatch, prvy):
+    spustene = _beh(monkeypatch, prvy, (255, "", "container '102' not running!\n"))
+    with pytest.raises(ChybaPrikazu, match="container '102' not running"):
+        Kontajner(Lokalny("hostitel"), 102).spusti(["tee", "/x"], vstup="obsah")
+    assert spustene == [(PRIAMO, b"obsah"), (["pct", "exec", "102", "--", "tee", "/x"], b"obsah")]
+
+
+def test_ostatne_prikazy_pct_idu_bez_zmeny(monkeypatch):
+    spustene = _beh(monkeypatch, (0, "", ""))
+    Lokalny().spusti(["pct", "config", "102"], cita=True)
+    assert spustene == [(["pct", "config", "102"], None)]
+
+
 def test_kontajner_zapis_posiela_obsah_cez_stdin_a_premenuje():
     host = Zaznamovy()
     k = Kontajner(host, 101)
     k.zapis("/etc/kardea/x.conf", "tajny obsah 123", prava=0o600, vlastnik="root:kardea")
     vytvor, premenuj = [p["prikaz"][4:] for p in host.prijate]
-    docasny = vytvor[-1]
-    assert vytvor == ["install", "-m", "0600", "-o", "root", "-g", "kardea", "/dev/stdin", docasny]
+    docasny = vytvor[4]
+    assert vytvor == ["sh", "-c", ZAPIS_SUBORU, "zapis", docasny, "root:kardea", "0600"]
+    assert "/dev/stdin" not in ZAPIS_SUBORU         # v kontajneri Proxmoxu sa nedá otvoriť, rúru vlastní správca počítača
     assert docasny.startswith("/etc/kardea/")      # dočasný súbor v tom istom priečinku
     assert premenuj == ["mv", "-fT", docasny, "/etc/kardea/x.conf"]
     assert host.prijate[0]["vstup"] == b"tajny obsah 123"
     assert all("tajny obsah 123" not in slovo for p in host.prijate for slovo in p["prikaz"])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="priečinok sa na Windows otvoriť nedá")
+def test_zapis_na_pocitaci_prezije_vypadok_prudu(tmp_path, monkeypatch):
+    poradie, fsync, replace = [], os.fsync, os.replace
+    monkeypatch.setattr(os, "fsync", lambda fd: (poradie.append("priečinok" if os.path.isdir(f"/proc/self/fd/{fd}") else "súbor"), fsync(fd))[1])
+    monkeypatch.setattr(os, "replace", lambda a, b: (poradie.append("výmena"), replace(a, b))[1])
+    Lokalny().zapis(str(tmp_path / "stav.json"), "{}", vlastnik=f"{os.getuid()}:{os.getgid()}")
+    assert poradie == ["súbor", "výmena", "priečinok"] and (tmp_path / "stav.json").read_text() == "{}"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="potrebuje sh")
+def test_zapis_suboru_hned_od_zaciatku_len_pre_vlastnika_a_cudzi_neprepise(tmp_path):
+    ciel, ja = tmp_path / "x", f"{os.getuid()}:{os.getgid()}"
+    prikaz = ["sh", "-c", ZAPIS_SUBORU, "zapis", str(ciel), ja, "0640"]
+    assert subprocess.run(prikaz, input=b"obsah\0\xff").returncode == 0
+    assert ciel.read_bytes() == b"obsah\0\xff" and ciel.stat().st_mode & 0o777 == 0o640
+    assert subprocess.run(prikaz, input=b"iny", stderr=subprocess.DEVNULL).returncode != 0 and ciel.read_bytes() == b"obsah\0\xff"
 
 
 def test_kontajner_citaj_cez_cat():
@@ -128,6 +190,19 @@ def test_nasucho_citanie_prepusta_na_skutocny_stroj():
     assert n.citaj("/proc/cpuinfo") == b"cpuinfo"
 
 
+def test_nasucho_vidi_vlastne_zapisy_a_inak_len_cita():
+    skutocny = Zaznamovy({("citaj", "/etc/a"): b"stare"})
+    skutocny.adresa, skutocny.heslo = lambda: "192.0.2.10", "x"
+    n = Nasucho(skutocny)
+    n.zapis("/etc/a", "nové")
+    n.zapis("/etc/b", "druhé")
+    assert (n.citaj("/etc/a"), n.citaj("/etc/b")) == ("nové".encode(), "druhé".encode())     # ďalší krok má na čom stáť
+    assert skutocny.prijate == [] and skutocny.citaj("/etc/a") == b"stare"
+    assert n.adresa() == "192.0.2.10"                                                          # adresa stroja nič nemení
+    with pytest.raises(AttributeError, match="nemá prístup"):
+        n.heslo
+
+
 def test_nasucho_prikaz_na_citanie_naozaj_spusti():
     skutocny = Zaznamovy({"pvesh": (0, "105", "")})
     n = Nasucho(skutocny)
@@ -159,7 +234,8 @@ KOD = ["curl", "-sS", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", "http:
 
 def test_len_cita_neznamy_prikaz_je_zmena():
     from rd.stroj import len_cita
-    for ano in (["cat", "/x"], ["pct", "exec", "101", "--", "cat", "/x"], KOD, ["ss", "-ltnH"],
+    for ano in (["cat", "/x"], ["pct", "exec", "101", "--", "cat", "/x"], KOD, ["ss", "-ltnH"], ["sshd", "-T", "-C", "user=root"],
+                ["sudo", "-n", "-l", "-U", "jana.v"], ["ssh-keygen", "-y", "-P", "", "-f", "/root/.ssh/id_rsa"],
                 ["mariadb", "kardea", "-N", "-B", "-e", "SELECT verzia FROM rd_schema"],
                 ["qm", "guest", "cmd", "1", "network-get-interfaces"], ["ip", "-4", "-o", "addr", "show", "scope", "global"],
                 ["/opt/litellm-kardea/bin/pip", "show", "y"], ["/opt/kardea/bin/kardea_ha_poistky.py", "over"],
@@ -169,6 +245,10 @@ def test_len_cita_neznamy_prikaz_je_zmena():
                 ["mariadb", "-e", "DROP TABLE x"], ["mariadb", "-e", "SELECT a FROM b; DROP TABLE x"], ["qm", "start", "1"],
                 ["mariadb", "-e", "SELECT 1 INTO OUTFILE '/tmp/x'"], ["mariadb", "--tee=/tmp/x", "-e", "SELECT a FROM b"],
                 ["mariadb", "-e", "SELECT a INTO b FROM c"], ["mariadb", "-e"], ["ss", "-K"],
+                ["sshd"], ["sshd", "-D"], ["sshd", "-T", "-E", "/tmp/x"], ["sshd", "-T", "-C", "user=root", "-E", "/tmp/x"],
+                ["sshd", "-T", "-C", "user=x,addr=y"], ["sudo", "-n", "-l", "-U", "-s"], ["sudo", "-n", "id"], ["sudo", "-l"],
+                ["ssh-keygen", "-f", "/root/.ssh/id_rsa"], ["ssh-keygen", "-p", "-P", "", "-f", "/root/.ssh/id_rsa"],
+                ["ssh-keygen", "-y", "-P", "", "-f", "/etc/shadow"],
                 ["ip", "addr", "add", "x"], ["ip", "a", "a", "x", "dev", "eth0"], ["ip", "-batch", "x", "show"],
                 [*KOD, "-o", "/etc/x"], ["curl", "-o", "/dev/null", "http://127.0.0.1"], ["sh", "-c", "cat /x"],
                 ["find", "/x", "-delete"], ["find", "/x", "-exec", "rm", "{}", ";"], ["/tmp/x", "--version"], ["/tmp/x", "zoznam"],
@@ -189,6 +269,19 @@ def test_len_cita_pozna_kontrolu_brany_a_rozhovoru(program):
     cesta = f"/opt/kardea/bin/{program}"
     assert len_cita([cesta, "over"])
     for nie in ([cesta], [cesta, "nastav"], [cesta, "over", "nastav"], [f"/tmp/{program}", "over"]):
+        assert not len_cita(nie), nie
+
+
+def test_len_cita_pozna_otazku_na_navrhy_agenta():
+    from rd.stroj import len_cita
+    ssh = ["runuser", "-u", "agent", "--", "ssh", "-F", "/etc/redimo-domov/odovzdavka_ssh", "mozog"]
+    zoznamy = "/opt/kardea/bin/kardea_ha_pripomienky.py"
+    for ano in ([*ssh, "stav"], ["pct", "exec", "103", "--", *ssh, "stav"], [zoznamy, "over", "zelania"],
+                [zoznamy, "over", "nakup"]):
+        assert len_cita(ano), ano
+    for nie in (ssh, [*ssh, "navrh"], [*ssh, "stav", "x"], ["runuser", "-u", "root", "--", "sh"],
+                ["runuser", "-u", "agent", "--", "id"], [zoznamy, "nastav", "zelania"], [zoznamy, "nastav", "nakup"],
+                [zoznamy, "over", "ine"]):
         assert not len_cita(nie), nie
 
 

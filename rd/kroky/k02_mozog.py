@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
-from rd.kroky import Krok, Zistenie
+from rd.kroky import Krok, Zistenie, pozri_zaznam
 from rd.kroky.k00_pripravenost import rozbor_meminfo
 from rd.stroj import ChybaPrikazu
 
@@ -197,7 +198,7 @@ class Mozog(Krok):
         z.append(Zistenie(
             mariadb_aktivna,
             "MariaDB je aktívna." if mariadb_aktivna else "MariaDB nie je aktívna.",
-            "Spustite krok 02-mozog, službu zapne; skontrolujte aj journalctl -u mariadb.",
+            f"Spustite krok 02-mozog, službu zapne; ak nepomôže, {pozri_zaznam('mozog', 'mariadb')}.",
         ))
 
         out = s.spusti(["mariadb", "kardea", "-N", "-B", "-e",
@@ -237,20 +238,19 @@ class Mozog(Krok):
             "Skontrolujte výstup ss -ltnH a bind-address v nastaveniach služieb.",
         ))
 
-        out = s.spusti([LITELLM_BIN, "--version"], over=False, cita=True)
-        litellm_ok = out.kod == 0
+        # `litellm --version` by načítal celý program, to sú sekundy a stovky MB pri každej kontrole domácnosti. Či brána naozaj
+        # odpovedá, zistí krok 05-ucty.
+        out = s.spusti([LITELLM_PIP, "show", "litellm", "litellm-enterprise"], over=False, cita=True)
+        baliky = dict(re.findall(r"^Name: (\S+)\nVersion: (\S+)$", out.text, re.M))
         z.append(Zistenie(
-            litellm_ok,
-            f"Brána modelov odpovedá: {out.text.strip() or 'verzia neuvedená'}." if litellm_ok
-            else "Brána modelov /opt/litellm-kardea/bin/litellm --version neprešla.",
+            "litellm" in baliky,
+            f"Brána modelov je nainštalovaná, LiteLLM {baliky['litellm']}." if "litellm" in baliky
+            else "Brána modelov nie je nainštalovaná.",
             "Spustite krok 02-mozog, virtuálne prostredie vytvorí.",
         ))
-
-        out = s.spusti([LITELLM_PIP, "show", "litellm-enterprise"], over=False, cita=True)
-        enterprise_chyba = out.kod != 0
         z.append(Zistenie(
-            enterprise_chyba,
-            "Balík litellm-enterprise nie je nainštalovaný." if enterprise_chyba
+            "litellm-enterprise" not in baliky,
+            "Balík litellm-enterprise nie je nainštalovaný." if "litellm-enterprise" not in baliky
             else "Balík litellm-enterprise je nainštalovaný, čo nesmie byť.",
             "Odstráňte litellm-enterprise z /opt/litellm-kardea a spustite krok 02-mozog.",
         ))
@@ -430,6 +430,8 @@ class Mozog(Krok):
         if _citaj_alebo(s, LITELLM_ZAMOK).strip() != odtlacok:
             s.spusti([LITELLM_PIP, "install", "--no-deps", "--require-hashes",
                       "-r", LITELLM_LOCK_NA_STROJI], cas=900)
+            s.spusti([LITELLM_BIN, "--version"], cas=300)       # čo sa nainštalovalo, sa musí dať spustiť
+            s.spusti(["sync"])                                  # značka nesmie prežiť výpadok prúdu, ktorý knižnice neprežili
             s.zapis(LITELLM_ZAMOK, odtlacok, prava=0o644, vlastnik="root:root")
         # Službu brány modelov v tomto kroku nespúšťame.
 

@@ -5,11 +5,14 @@
 
 Upozornenie s rovnakým označením nahradí predošlé, aby sa človeku nehromadili. Kód 0 = Home Assistant
 ho prijal, 2 = chybné použitie, 3 = Home Assistant neodpovedá alebo príkaz neprijal.
+
+Programy, ktoré už spojenie majú, volajú `do_telefonu`: správa ide do telefónov domácnosti ako každá iná správa domu.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import sys
 from pathlib import Path
 
@@ -17,13 +20,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kardea_ha_priprava import ETC, ChybaHa, Ha
 
 PREDVOLENE_ID = "redimo_domov"
+NAPIS = "script.redimo_domov_napis"                      # modul hlas
+
+
+async def trvale(ha, nadpis: str, text: str, id_: str) -> None:
+    await ha.zavolaj("call_service", domain="persistent_notification", service="create",
+                     service_data={"notification_id": id_, "title": nadpis, "message": text})
+
+
+async def do_telefonu(ha, nadpis: str, text: str, id_: str = PREDVOLENE_ID) -> None:
+    """Skript, ktorý niekto premenoval alebo má priveľa behov, sa nezačne a nepovie to. Vtedy správu ukáže aspoň aplikácia."""
+    async def naposledy():
+        stavy = await ha.zavolaj("get_states")
+        return next((s["attributes"].get("last_triggered") for s in stavy if s["entity_id"] == NAPIS), None)
+    pred = await naposledy()
+    with contextlib.suppress(ChybaHa):
+        await ha.zavolaj("call_service", domain="script", service=NAPIS.partition(".")[2], service_data={"text": text})
+        if await naposledy() != pred:
+            return
+    await trvale(ha, nadpis, text, id_)
 
 
 async def upozorni(adresa: str, token: str, nadpis: str, text: str, id_: str = PREDVOLENE_ID, spojenie=Ha) -> int:
     try:
         async with spojenie(adresa, {"token": token}) as ha:
-            await ha.zavolaj("call_service", domain="persistent_notification", service="create",
-                             service_data={"notification_id": id_, "title": nadpis, "message": text})
+            await trvale(ha, nadpis, text, id_)
     except ChybaHa as e:
         print(f"Home Assistant upozornenie neprijal: {e}.", file=sys.stderr)
         return 3

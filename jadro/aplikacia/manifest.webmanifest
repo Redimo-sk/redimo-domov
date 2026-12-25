@@ -1,0 +1,43 @@
+{
+ "name": "Redimo Domov",
+ "short_name": "Redimo Domov",
+ "description": "Celá domácnosť na jednej obrazovke",
+ "lang": "sk",
+ "dir": "ltr",
+ "id": "/app/",
+ "start_url": "/app/?z=plocha",
+ "scope": "/app/",
+ "display": "standalone",
+ "background_color": "#050b12",
+ "theme_color": "#050b12",
+ "icons": [
+  {
+   "src": "/app/static/domov-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "/app/static/domov-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "/app/static/domov-maskable-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ],
+ "related_applications": [
+  {
+   "platform": "webapp",
+   "url": "/app/manifest.webmanifest"
+  },
+  {
+   "platform": "webapp",
+   "url": "/manifest.webmanifest"
+  }
+ ]
+}

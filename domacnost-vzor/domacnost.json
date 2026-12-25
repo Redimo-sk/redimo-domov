@@ -48,7 +48,12 @@
     "kanal": false,
     "odchod": true,
     "dohlad": true,
-    "siet": true
+    "siet": true,
+    "samokontrola": true,
+    "nakup": true,
+    "casovac": true,
+    "spotrebice": true,
+    "vzduch": true
   },
   "miesta": [
     {

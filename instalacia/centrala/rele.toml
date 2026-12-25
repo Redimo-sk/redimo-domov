@@ -1,0 +1,28 @@
+# Nastavenie iroh-relay 1.7.0 pre sieť domácností (docs/CENTRALA.md). Patrí do /etc/redimo-rele/rele.toml.
+# Zmeňte len adresu, hostname a contact. Neznáme pole program ticho preskočí, preto sa názvy polí bez overenia nemenia.
+enable_relay = true
+# Verejná adresa, na ktorú sa domy hlásia. Podpis pri prihlásení platí len pre ňu, inde sa ním za dom vydávať nedá. Dom sa na relé, ktoré
+# svoju adresu nepozná, nepripojí. Bez vlastného TLS ju relé inak nezistí.
+relay_urls = ["https://rele1.example.com"]
+# S TLS je na porte 80 len /generate_204, podľa ktorej uzol spozná, že je na internete. Žiadne spojenie cez ňu nejde.
+http_bind_addr = "[::]:80"
+# Zisťovanie verejných adries uzlov ani merania sa nezapínajú.
+enable_quic_addr_discovery = false
+enable_metrics = false
+
+[tls]
+https_bind_addr = "[::]:443"
+hostname = "rele1.example.com"
+cert_mode = "LetsEncrypt"
+prod_tls = true
+contact = "rele@example.com"
+cert_dir = "/var/lib/redimo-rele"
+
+# Bežný dom si denne vymení najviac 200 MB. Kto by relé zneužíval, dostane 512 KiB za sekundu.
+[limits]
+accept_conn_limit = 50.0
+accept_conn_burst = 200
+
+[limits.client.rx]
+bytes_per_second = 524288
+max_burst_bytes = 2097152

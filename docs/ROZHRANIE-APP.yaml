@@ -1,0 +1,363 @@
+# Zmluva medzi aplikáciou Redimo Domov (tablet na stene, telefón) a serverom domácnosti. Podľa nej sa dá napísať server aj pre inú domácnosť.
+# Skúška testy/test_app.py stráži, že skutočná odpoveď nemá pole, ktoré tu nie je opísané.
+# Server v tomto repozitári nemá vlastné upozornenia ani PIN: odpovie na ne slušnou vetou, rovnako na nákup, keď je modul nakup vypnutý. Čo potvrdiť treba, potvrdzuje sa v telefóne.
+openapi: 3.1.0
+info:
+  title: Redimo Domov – rozhranie aplikácie
+  version: 1.2.0
+  description: |
+    Pravidlá, na ktoré sa smú obe strany spoľahnúť:
+    - O tom, kto čo vidí a smie, rozhoduje vždy server. Čo človek nesmie vidieť, v odpovedi nie je. Čo vidí, ale nesmie ovládať, má `smie: false`.
+    - `id` je nepriehľadné. Aplikácia z neho nič neodvodzuje a meno entity zdrojového systému v ňom nesmie byť.
+    - Neznáme pole, druh prvku alebo udalosť aplikácia pokojne preskočí. Nové pole preto zmluvu nemení, `v` sa zvýši len pri zmene významu.
+    - Izby aj prvky idú v poradí, v akom sa majú ukázať. Texty sú hotové slovenské vety, aplikácia ich neskladá.
+    - Časy sú ISO 8601 s posunom, `cas` a `do` sú milisekundy od roku 1970 podľa hodín servera.
+    - Každá zmena je POST vo formáte application/x-www-form-urlencoded s poľom `csrf` z popisu. Po 403 s hlavičkou `X-Portal-Chyba: csrf` si aplikácia vypýta nový cez /relacia.json.
+    - Okrem polí v `required` je všetko nepovinné. Čo server nepošle, to aplikácia neukáže. Zoznam bez položiek je `[]`, neznámy údaj `null`.
+    - Bez prihlásenia odpovie server 401, vypnutá aplikácia 503 s telom `{"vypnuta": true}`.
+paths:
+  /app/:
+    get: {summary: Obal aplikácie bez jediného údaja domácnosti, prístupný bez prihlásenia, responses: {"200": {description: HTML}}}
+  /app/obal:
+    get:
+      summary: Vydanie obalu pre Android, prístupné bez prihlásenia
+      description: |
+        Jeden riadok „číslo veľkosť sha256 najstarší-Android“. Zariadenie sa predstaví hlavičkou `X-Obal` (náhodných 32 znakov, ktoré si samo vytvorilo).
+        V `User-Agent` má `sk.redimo.domov/<číslo vydania>`, prehliadač to tam nemá. Cookie obal neposiela, aby pýtaním nepredlžoval prihlásenie. Ktoré zariadenie to je,
+        sa server dozvie z POST /app/zariadenie, kde prihlásená aplikácia pošle to isté `id`.
+        404 znamená, že pre toto zariadenie teraz nové vydanie nie je. Server nové vydanie najprv ponúkne jednému zariadeniu a ostatným až potom, čo sa osvedčí.
+      responses: {"200": {description: Riadok}, "404": {description: Teraz nič nové}}
+  /app/zariadenie:
+    post: {summary: "Obal pre Android hlási, čo na ňom beží: id, cislo, samy, android, vysledok, percent, nabija, teplota", responses: {"200": {description: "{ok, obal} – číslo vydania, ktoré si zariadenie práve teraz smie nainštalovať, 0 = nič"}}}
+  /app/redimo-domov.apk:
+    get: {summary: "Podpísaný obal pre Android, prístupný bez prihlásenia", responses: {"200": {description: Balík}, "404": {description: Server obal neponúka}}}
+  /app/instalacia:
+    get: {summary: "Stránka portálu: ako dostať aplikáciu do telefónu, správcovi aj ako pripraviť tablet na stenu a prehľad zariadení", responses: {"200": {description: HTML}}}
+    post: {summary: "Správca odoberie zariadenie s daným id zo zoznamu", responses: {"303": {description: Späť na stránku}}}
+  /app/dom.json:
+    get:
+      summary: Celý popis domu a jeho stav podľa práv prihláseného
+      responses: {"200": {description: Popis, content: {application/json: {schema: {$ref: "#/components/schemas/Dom"}}}}, "401": {description: Neprihlásený}}
+  /app/prud:
+    get:
+      summary: Trvalé spojenie (text/event-stream), posiela len zmeny
+      description: |
+        Udalosti: `zmena` {stavy, stena, prec, cas} – zmenené kľúče nahradia pôvodné, `prec` vymenuje zaniknuté; `popis` – zmenili sa práva alebo zariadenia,
+        aplikácia si vypýta /app/dom.json; `ozvena` – čas servera najneskôr každých 15 sekúnd; `koniec` – prihlásenie sa skončilo.
+      responses: {"200": {description: Prúd udalostí}, "401": {description: Neprihlásený}, "503": {description: Priveľa spojení}}
+  /dom/povel:
+    post:
+      summary: Povel pre jeden prvok
+      description: Polia `prvok`, `akcia` (zapni, vypni, jas, odtien, teplota, hlasitost, vyber, spusti, klaves, aplikacia, pust, dalsia, tichsie, hlasnejsie, zastav, poloha), `hodnota`, prípadne `potvrdenie` a pri rutine `znova=1`, keď sa aplikácia na opakovanie už opýtala.
+      responses: {"200": {description: "{ok, sprava, stavy, potvrdenie}. Keď príde `potvrdenie`, treba sa človeka opýtať a povel zopakovať aj s ním."}}
+  /app/nakup:
+    post: {summary: "Nepovinné. Nákupný zoznam: akcia=pridaj s text (viac vecí oddelí čiarka), akcia=kupene alebo spat s id", responses: {"200": {$ref: "#/components/responses/Vysledok"}}}
+  /app/rozhovor:
+    get: {summary: Doterajší rozhovor tejto relácie, responses: {"200": {description: "{ok, rozhovor: [[otázka, odpoveď], …]}"}}}
+    post: {summary: "Otázka v poli otazka, na spoločnej obrazovke nove=1 začne odznova", responses: {"200": {description: "{ok, odpoved}"}, "429": {$ref: "#/components/responses/Vysledok"}}}
+  /app/budik:
+    get: {summary: Budíky a ich stav, responses: {"200": {description: Budíky, content: {application/json: {schema: {$ref: "#/components/schemas/Budiky"}}}}}}
+    post:
+      summary: Zmena budíka
+      description: |
+        Polia `verzia` a `budik_stav` z posledného čítania a `akcia`: `<id riadku>_zapni`, `<id riadku>_vypni`, `tichsie`, `hlasnejsie` alebo `ulozit`.
+        Pri `ulozit` ide čas HH:MM v poli, ktorého meno poslal server v `pole` toho riadku.
+      responses:
+        "200": {description: Nový stav, content: {application/json: {schema: {$ref: "#/components/schemas/Budiky"}}}}
+        "409": {description: "Medzitým to zmenil niekto iný, v tele je platný stav", content: {application/json: {schema: {$ref: "#/components/schemas/Budiky"}}}}
+  /app/kamery:
+    get:
+      summary: Kamery zvolenej domácnosti, v hlavnej aj tie z iných, na ktoré má človek právo
+      responses:
+        "200":
+          description: Kamery
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, kamery]
+                properties: {ok: {type: boolean}, sprava: {type: string}, kamery: {type: array, items: {$ref: "#/components/schemas/Kamera"}}}
+        "503": {$ref: "#/components/responses/Vysledok"}
+  /app/upozornenia:
+    post: {summary: "Nepovinné. Odber tohto zariadenia: akcia=zapni, vypni, skus alebo stav, endpoint z prehliadača", responses: {"200": {description: "{ok, zapnute, sprava}"}}}
+  /tablet:
+    get: {summary: "Návod na pridanie spoločného tabletu. Tablet sa pridáva v aplikácii pozvánkou ako telefón, prehliadač to nevie", responses: {"200": {description: "Stránka s návodom"}}}
+  /app/pin:
+    post: {summary: "Nepovinné. Krátke odomknutie tabletu: osoba zo spolocny.s_pin a pin", responses: {"200": {description: "{ok, povysenie}"}, "401": {description: "{chyba} – zlý PIN, prihlásenie tabletu platí ďalej"}, "423": {description: "{chyba} – priveľa pokusov"}}}
+  /app/dotyk:
+    post: {summary: Dotyk predĺži bežiace odomknutie, responses: {"200": {description: "{ok, povysenie}, null znamená koniec"}}}
+  /app/zamkni:
+    post: {summary: Koniec odomknutia, responses: {"200": {description: "{ok, povysenie: null}"}}}
+  /relacia.json:
+    get: {summary: Prihlásenie a nový token pre zmeny, responses: {"200": {description: Relácia, content: {application/json: {schema: {$ref: "#/components/schemas/Relacia"}}}}, "401": {description: Neprihlásený}}}
+  /zariadenie/nove:
+    post:
+      summary: Nepovinné. Pridanie zariadenia pozvánkou, keď server nemá vlastné prihlasovacie stránky.
+      description: |
+        Pozvánka je QR kód `redimo-domov://pozvanka?v=1&dom=…&meno=…&ip=…&odtlacok=…&kod=…`, platí raz a 15 minút. `odtlacok` je SHA-256 verejného kľúča servera (SPKI)
+        v base64url bez výplne. Zariadenie prijme spojenie, len keď s ním kľúč servera sedí, inak nič nepošle.
+        Polia `kod`, `kluc` (verejný kľúč P-256 zariadenia, SPKI v base64url), `podpis`, `nazov`. Podpis je ECDSA so SHA-256 v tvare DER, v base64url, nad piatimi riadkami spojenými znakom nového riadku:
+        `redimo-domov-aplikacia/v1`, účel (`nove` alebo `prihlasenie`), `dom`, `odtlacok`, a nakoniec `kod` alebo výzva.
+      responses: {"200": {description: "{ok, id, meno}, ďalej stačí id"}, "401": {$ref: "#/components/responses/Vysledok"}}
+  /zariadenie/vyzva:
+    post: {summary: "Nepovinné. Pole id. Výzva platí minútu a raz", responses: {"200": {description: "{ok, vyzva}"}, "401": {description: "Zariadenie je odhlásené, treba novú pozvánku s novým kľúčom"}}}
+  /zariadenie/prihlas:
+    post: {summary: "Nepovinné. Polia id, vyzva a podpis s účelom prihlasenie", responses: {"200": {description: "{ok}, prihlásenie je v cookie"}, "401": {$ref: "#/components/responses/Vysledok"}}}
+components:
+  responses:
+    Vysledok: {description: "{ok, sprava} – vetu ukáže aplikácia tak, ako príde"}
+  schemas:
+    Dom:
+      type: object
+      required: [v, verzia, relacia, domacnost, izby, prvky, stavy, stena, cas]
+      properties:
+        v: {const: 1, description: Verzia zmluvy}
+        verzia: {type: string, description: Vydanie súborov aplikácie. Keď sa líši od bežiaceho, obrazovka sa v pokoji sama obnoví.}
+        relacia: {$ref: "#/components/schemas/Relacia"}
+        domacnost: {type: object, description: Zvolená domácnosť, properties: {id: {type: [integer, string, "null"]}, nazov: {type: string}, hlavna: {type: boolean, description: "Domácnosť, v ktorej tento server býva"}}}
+        spolocny: {$ref: "#/components/schemas/Spolocny"}
+        domacnosti:
+          type: array
+          description: Všetky domácnosti človeka. Server, ktorý má len jednu, pošle len ju.
+          items: {type: object, properties: {id: {type: [integer, string]}, nazov: {type: string}, uzol: {type: [string, "null"], description: "Adresa domácnosti s vlastným serverom, inak prázdne"}, zvolena: {type: boolean}}}
+        izby: {type: array, items: {$ref: "#/components/schemas/Izba"}}
+        zhasnut: {type: [string, "null"], description: "Id, ktoré akciou vypni zhasne celý byt. Bez neho aplikácia tlačidlo neukáže."}
+        prvky: {type: object, additionalProperties: {$ref: "#/components/schemas/Prvok"}}
+        akcie: {type: array, description: Id scén a rutín, items: {type: string}}
+        rezimy: {type: array, description: Id režimov domu, items: {type: string}}
+        kurenie: {$ref: "#/components/schemas/PonukaKurenia"}
+        hudba: {oneOf: [{$ref: "#/components/schemas/PonukaHudby"}, {type: "null"}]}
+        televizor: {oneOf: [{$ref: "#/components/schemas/PonukaTelevizora"}, {type: "null"}]}
+        odtiene: {$ref: "#/components/schemas/Odtiene"}
+        kamery: {type: boolean}
+        rozhovor: {type: boolean}
+        budik: {type: boolean}
+        upozornenia: {type: [string, "null"], description: Verejný kľúč VAPID}
+        stranky: {type: array, description: Stránky servera mimo aplikácie, ktoré človek smie otvoriť, items: {$ref: "#/components/schemas/Stranky"}}
+        cas: {type: integer}
+        stavy: {type: object, additionalProperties: {$ref: "#/components/schemas/Stav"}}
+        stena: {$ref: "#/components/schemas/Stena"}
+    Relacia:
+      type: object
+      properties:
+        csrf: {type: string}
+        meno: {type: string}
+        uloha: {type: [string, "null"]}
+        spravca: {type: boolean}
+        prava: {type: array, items: {type: string}, description: "Čo smie: ovladat, budik, kamery, rutiny, clenovia a ďalšie. Aplikácia podľa nich len skrýva, rozhoduje server."}
+    Prvok:
+      type: object
+      required: [druh, nazov, izba, smie]
+      properties:
+        druh:
+          type: string
+          description: |
+            svetlo, spotrebic, zvuk: zapni, vypni (svetlo aj jas, odtien; zvuk aj hlasitost). kurenie, ciel: teplota. televizor: zapni, vypni, klaves, aplikacia.
+            akcia: spusti. rezim: zapni, vypni. vyber: vyber s hodnotou z `moznosti`, zvolená je v `volba`.
+            roleta: `zapnuty` = otvorená, `hodnota` = poloha 0 až 100 alebo null, akcie zapni (otvor), vypni (zavri), zastav, poloha.
+            zamok: `zapnuty` = zamknuté, akcie zapni (zamkni) a vypni (odomkni). Odomknutie vždy potvrdí človek: server vráti otázku s `potvrdenie`, alebo si súhlas vypýta v telefóne.
+        nazov: {type: string}
+        kratko: {type: string}
+        popis: {type: string}
+        ikona: {type: string}
+        izba: {type: [string, "null"]}
+        smie: {type: boolean}
+        potvrdit: {type: boolean, description: "Server povel nikdy nevykoná hneď. Buď vráti otázku s `potvrdenie`, alebo si súhlas vypýta inde (napríklad v telefóne) a povie to vo vete `sprava`. Aplikácia sama nič nepotvrdzuje."}
+        jas: {type: boolean}
+        farby: {type: boolean}
+        mnozne: {type: boolean, description: "Názov je v množnom čísle, veta znie „svietia“"}
+        moznosti: {type: array, items: {type: string}}
+        krok: {type: number, description: "Povinné pri kurenie a ciel, pri zvuk a televizor vtedy, keď sa dá meniť hlasitosť"}
+        min: {type: number}
+        max: {type: number, description: "Hlasitosť s max do 1 je podiel (0.6 = 60 %), s väčším max sú to percentá. V tých istých jednotkách je aj `hodnota`."}
+    Stav:
+      type: object
+      description: Stav prvku alebo izby. Pri izbe sú len teplota, popis, svieti a prípadne kedy.
+      properties:
+        dostupny: {type: boolean}
+        zapnuty: {type: boolean}
+        hodnota: {type: [number, "null"]}
+        volba: {type: [string, "null"]}
+        odtien: {type: [string, "null"]}
+        odtien_ide: {type: boolean}
+        funkcie: {type: object, additionalProperties: true, description: "Vnútorné pre stránky servera, aplikácia ho nečíta"}
+        skusa_sa: {type: boolean}
+        teplota: {type: [number, "null"], description: "Pri izbe: null = teraz nevieme, bez poľa = izba teplomer nemá"}
+        popis: {type: string, description: "Stav slovom, keď je to viac než zapnuté a vypnuté, napríklad „zatvára sa“"}
+        svieti: {type: integer}
+        nedavno: {type: boolean, description: "Rutina prebehla pred menej než minútou, aj keď ju spustil hlas alebo iné zariadenie. Aplikácia sa pred ďalším spustením opýta a pošle povel so znova=1."}
+        kedy: {type: integer, description: "Čas posledného skutočného merania v ms. Server ho pošle, keď sa snímač tri hodiny neozval, aplikácia potom údaj stlmí a čas ukáže. Bez poľa je údaj čerstvý alebo server čas merania nepozná."}
+    Stena:
+      type: object
+      description: Čo je stále na očiach. Doma, plan, budik, alarm, osoba a nakup dostane len ten, komu patria.
+      properties:
+        den: {type: string}
+        meniny: {type: string}
+        dom_ide: {type: boolean}
+        pripaja: {type: boolean}
+        slnko: {type: object, description: "Najbližší východ a západ", properties: {vychod: {type: [string, "null"]}, zapad: {type: [string, "null"]}}}
+        pocasie: {$ref: "#/components/schemas/Pocasie"}
+        doma: {type: array, items: {type: object, properties: {meno: {type: string}, doma: {type: [boolean, "null"], description: "null = nevie sa"}}}}
+        plan: {type: array, description: Najviac 12 udalostí dneška a zajtrajška podľa času, items: {$ref: "#/components/schemas/Udalost"}}
+        budik: {type: [object, "null"], description: "`veta` pre človeka, `kedy` čas zvonenia, null keď nezazvoní alebo ho dom nepozná", properties: {veta: {type: string}, kedy: {type: [string, "null"]}}}
+        hudba: {oneOf: [{$ref: "#/components/schemas/StavHudby"}, {type: "null"}]}
+        kurenie: {oneOf: [{$ref: "#/components/schemas/StavKurenia"}, {type: "null"}]}
+        otvorene: {type: array, items: {type: object, properties: {id: {type: string}, nazov: {type: string}, druh: {enum: [dvere, okno]}, od: {type: [string, "null"], description: "Odkedy, null keď to dom naozaj nevie"}}}}
+        alarm: {type: [string, "null"], description: "zapnuty, vypnuty, poplach alebo null, keď to dom nevie"}
+        osoba:
+          type: [object, "null"]
+          description: Cudzí človek pri vchode, najviac 90 sekúnd. Dostane ho len ten, kto smie vidieť kameru.
+          properties: {kedy: {type: string}, kde: {type: string}, obraz: {type: string, description: Adresa snímky}, stranka: {type: [string, "null"]}}
+        nakup: {type: [array, "null"], description: "null znamená, že zoznam teraz nepoznáme", items: {type: object, properties: {id: {type: string}, text: {type: string}}}}
+        pozor: {type: array, description: Čo si žiada pozornosť, dôležitejšie prvé, items: {$ref: "#/components/schemas/Upozornenie"}}
+    Izba:
+      type: object
+      required: [id, nazov, prvky]
+      properties:
+        id: {type: string}
+        nazov: {type: string}
+        kde: {type: string, description: "Tvar do vety, napríklad „v kuchyni“"}
+        ikona: {type: string}
+        poznamka: {type: string}
+        prvky: {type: array, items: {type: string}, description: "Id prvkov, prvok s neznámym druhom aplikácia preskočí"}
+        zhasnut: {type: string, description: Id, ktoré akciou vypni zhasne miestnosť}
+    Spolocny:
+      type: object
+      description: Spoločný tablet nie je človek. Na zariadení človeka je tu len `tablet` false.
+      properties:
+        tablet: {type: boolean}
+        povysenie: {type: [object, "null"], description: Kto tablet odomkol PIN-om a o koľko sekúnd sa zamkne, properties: {meno: {type: string}, sekund: {type: integer}}}
+        s_pin: {type: array, description: Kto má nastavený PIN, items: {type: object, properties: {osoba: {type: string}, meno: {type: string}}}}
+        ludia_skryti: {type: boolean, description: Zamknutý tablet neukáže ľudí ani kalendár a nedostane rozhovor}
+    PonukaHudby:
+      type: object
+      required: [kde, co]
+      description: Z čoho si človek vyberá. Povel je `prvok=hudba`, `akcia=pust` s poľami kde a co, `hodnota` je hlasitosť.
+      properties:
+        kde: {type: array, items: {$ref: "#/components/schemas/Volba"}}
+        co: {type: array, items: {$ref: "#/components/schemas/Volba"}}
+        stanice: {type: array, items: {$ref: "#/components/schemas/Volba"}}
+        hlasitost: {type: array, items: {type: integer}, description: "[najmenej, najviac] v percentách"}
+    PonukaTelevizora:
+      type: object
+      required: [klavesy]
+      description: Povel je `prvok=televizor` s akciou klaves alebo aplikacia, `hodnota` je id.
+      properties:
+        klavesy: {type: object, description: "id → tlačidlo, čo tu nie je, to ovládač neukáže. Známe id: hore, dolu, vlavo, vpravo, ok, tichsie, stlmit, hlasnejsie, program_dalej, program_spat, domov, spat, vpred, prehrat, vzad", additionalProperties: {type: object, properties: {nazov: {type: string}, znak: {type: string}}}}
+        aplikacie: {type: array, items: {$ref: "#/components/schemas/Volba"}}
+    PonukaKurenia:
+      type: object
+      description: Id prvkov pre celý byt, samotné prvky sú v `prvky`.
+      properties:
+        akcie: {type: array, items: {type: string}}
+        strazit: {type: [string, "null"]}
+        uteraky: {type: [string, "null"]}
+    Odtiene:
+      type: object
+      description: Povel je akcia odtien, `hodnota` je id. Uhol je odtieň farebného kruhu v stupňoch.
+      properties:
+        biele: {type: array, items: {type: object, properties: {id: {type: string}, nazov: {type: string}, kelvin: {type: integer}}}}
+        farby: {type: array, items: {type: object, properties: {id: {type: string}, nazov: {type: string}, uhol: {type: integer}}}}
+    Volba:
+      type: object
+      required: [id, nazov]
+      properties: {id: {type: string}, nazov: {type: string}}
+    Stranky:
+      type: object
+      properties:
+        nadpis: {type: string}
+        stranky: {type: array, items: {type: object, properties: {cesta: {type: string}, nazov: {type: string}, ikona: {type: string}, popis: {type: string}}}}
+    Pocasie:
+      type: object
+      description: "Ikony: slnko, polojasno, oblak, hmla, dazd, sneh, burka, vietor, mesiac"
+      properties:
+        text: {type: string}
+        ikona: {type: string}
+        teplota: {type: [number, "null"]}
+        pocitova: {type: [number, "null"]}
+        dnes: {oneOf: [{$ref: "#/components/schemas/Predpoved"}, {type: "null"}]}
+        zajtra: {oneOf: [{$ref: "#/components/schemas/Predpoved"}, {type: "null"}]}
+    Predpoved:
+      type: object
+      properties: {text: {type: string}, ikona: {type: string}, min: {type: [number, "null"]}, max: {type: [number, "null"]}, zrazky: {type: [number, "null"], description: Pravdepodobnosť v percentách}}
+    Udalost:
+      type: object
+      required: [od, do, nazov]
+      properties:
+        od: {type: string}
+        do: {type: string}
+        nazov: {type: string}
+        cely: {type: boolean, description: Celodenná}
+        osobne: {type: boolean, description: "Len z kalendára prihláseného človeka, stena ju neukáže"}
+    StavHudby:
+      type: object
+      properties:
+        dostupny: {type: boolean}
+        zapnuty: {type: boolean}
+        neznamy: {type: boolean, description: Hrá niečo, čo dom nespustil}
+        hodnota: {type: [number, "null"], description: Hlasitosť v percentách}
+        text: {type: string}
+        kratko: {type: string}
+        poznamka: {type: string}
+        zakaz: {type: string, description: "Prečo sa teraz nedá pustiť, prázdne keď sa dá"}
+        vecer: {type: string}
+        hlasnejsie: {type: [number, "null"], description: "Na koľko percent, null keď sa nedá"}
+        tichsie: {type: [number, "null"]}
+        dalsia: {type: boolean}
+        radio_zakaz: {type: object, additionalProperties: {type: string}, description: "id miesta → prečo tam teraz rádio nejde pustiť"}
+    StavKurenia:
+      type: object
+      properties:
+        stav: {type: string, description: "kúri, nekúri, porucha"}
+        veta: {type: string}
+        pauza: {type: string}
+        izby: {type: object, additionalProperties: {type: string}, description: "id izby → akurát, chladno, teplo"}
+    Upozornenie:
+      type: object
+      required: [id, text]
+      properties:
+        id: {type: string}
+        ikona: {type: string}
+        text: {type: string}
+        kratko: {type: [string, "null"], description: Kratšia veta na stenu}
+        kam: {type: [string, "null"], description: Stránka servera, kde sa to rieši}
+        prvok: {type: [string, "null"], description: Prvok, ktorého sa to týka}
+        kriticke: {type: boolean, description: "Poplach cez celú obrazovku (voda, dym, alarm)"}
+        pocka: {type: boolean, description: Známa vec, ktorá počká}
+        odpovede: {type: [array, "null"], description: "Na čo sa dá odpovedať ťuknutím: [[id, nápis, ikona]]. Povel je `prvok` upozornenia, `akcia` je id"}
+    Budiky:
+      type: object
+      required: [ok, veta, smie, verzia, budik_stav, riadky]
+      properties:
+        ok: {type: boolean}
+        sprava: {type: string}
+        veta: {type: string, description: Kedy najbližšie zazvoní}
+        poznamka: {type: string}
+        smie: {type: boolean, description: Tento človek smie budíky meniť}
+        verzia: {type: [string, integer]}
+        budik_stav: {type: string, description: Odtlačok stavu. Pri zmene ho aplikácia vráti a server tak spozná, že ho medzitým nezmenil niekto iný.}
+        riadky:
+          type: array
+          description: V jednej izbe môže byť viac budíkov, každý má svoj riadok. Ďalší sa ukáže, keď sú predošlé zapnuté.
+          items:
+            type: object
+            required: [id, nazov, pole, cas, zapnuty, mozno]
+            properties:
+              id: {type: string}
+              nazov: {type: string}
+              pole: {type: string, description: Meno poľa, v ktorom sa pri `ulozit` posiela čas}
+              cas: {type: [string, "null"], description: "HH:MM"}
+              zapnuty: {type: [boolean, "null"], description: "null = budík teraz neodpovedá"}
+              mozno: {type: boolean, description: Čas sa dá zmeniť}
+        hlasitost: {type: [object, "null"], description: Hlasitosť začiatku zvonenia, properties: {teraz: {type: string, description: "Napríklad 40 %"}, tichsie: {type: boolean}, hlasnejsie: {type: boolean}}}
+    Kamera:
+      type: object
+      required: [nazov, ide]
+      properties:
+        nazov: {type: string}
+        dom: {type: string, description: Domácnosť}
+        ide: {type: boolean}
+        stav: {type: string, description: Veta o stave}
+        bateria: {type: boolean, description: Obraz sa pýta len na ťuknutie}
+        obraz: {type: [string, "null"], description: "Adresa snímky na tomto serveri, null = server posiela len stav"}
+        stranka: {type: [string, "null"], description: Stránka so záznamami}

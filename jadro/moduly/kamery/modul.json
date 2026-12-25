@@ -1,0 +1,54 @@
+{
+  "id": "kamery",
+  "nazov": "Kamery",
+  "popis": "Upozorní na osobu vonku v noci alebo keď nikto nie je doma. Na požiadanie pošle snímku do telefónu.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "kamery.zoznam",
+      "domena": "camera",
+      "povinna": true,
+      "viac": true,
+      "otazka": "Ktoré kamery domácnosti mám používať?"
+    },
+    {
+      "rola": "kamery.osoba_{miestnost}",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktorý snímač rozpozná osobu vonku na tomto mieste, napríklad na dvore? Snímač vnútri domu sem nepatrí, v noci by hlásil domácich."
+    },
+    {
+      "rola": "kamery.osoby",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré ďalšie snímače rozpoznajú osobu vonku? Snímače vnútri domu sem nepatria, v noci by hlásili domácich."
+    },
+    {
+      "rola": "kamery.nehlasit",
+      "domena": "camera",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Pri ktorých kamerách nemám hlásiť, že nedávajú obraz?"
+    },
+    {
+      "rola": "dvere.vchod",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré snímače sú na vchodových dverách?"
+    },
+    {
+      "rola": "oznamenia.telefony",
+      "domena": "notify",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Do ktorých telefónov mám písať?"
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_kamery_nahlas_noc", "predvolene": false}
+  ],
+  "pre_ai": ["script.redimo_domov_vonku_kto"]
+}

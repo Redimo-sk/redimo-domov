@@ -55,8 +55,9 @@
     }
   ],
   "nastavenia": [
-    {"entita": "input_boolean.redimo_domov_rano_vecer_pripomienka", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_rano_vecer_pripomienka", "predvolene": true},
     {"entita": "input_datetime.redimo_domov_rano_vecer_pripomienka_cas", "predvolene": "19:00:00"},
+    {"entita": "input_boolean.redimo_domov_rano_vecer_volno", "predvolene": true, "len_novy_dom": true},
     {"entita": "input_boolean.redimo_domov_rano_vecer_osobne", "predvolene": false}
   ],
   "pre_ai": ["script.redimo_domov_rano_vecer_rano", "script.redimo_domov_rano_vecer_noc"]

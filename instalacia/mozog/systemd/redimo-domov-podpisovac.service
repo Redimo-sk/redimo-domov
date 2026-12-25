@@ -1,0 +1,43 @@
+# Redimo Domov: podpisovač domácnosti (docs/CLENOVIA.md). Nasadí ho krok 06-domacnost.
+# Drží tajomstvo, z ktorého sa odvodia kľúče domu. Podpíše len výzvu, ktorú mu podá služba členov po potvrdení človekom.
+# Iného používateľa, ani službu siete, odmietne podľa údaja z jadra systému. Na sieť sa nedostane.
+[Unit]
+Description=Podpisovač domácnosti Redimo Domov
+After=trezor-kardea.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=redimo-podpisovac
+Group=redimo-podpisovac
+ExecStart=/usr/bin/python3 -I /opt/redimo-clenovia/jadro/siet/podpisovac.py --soket /run/redimo-podpisovac/soket \
+  --uid-schvalenie redimo-clenovia --kluce-domu %d/kluce_domu
+LoadCredential=kluce_domu:/run/kardea/trezor/kluce_domu
+RuntimeDirectory=redimo-podpisovac
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=10
+MemoryMax=64M
+MemorySwapMax=0
+TasksMax=16
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/kardea -/etc/kardea-trezor -/run/kardea -/var/lib/kardea -/var/log/kardea
+
+[Install]
+WantedBy=multi-user.target

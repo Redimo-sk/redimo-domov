@@ -12,6 +12,7 @@ moduly smú používať. Neznáma časť automatizácie alebo neznáme meno v š
 from __future__ import annotations
 
 import ast
+import contextlib
 import copy
 import functools
 import json
@@ -22,6 +23,8 @@ import unicodedata
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
+from urllib.parse import unquote
 
 import jinja2
 from jinja2.sandbox import ImmutableSandboxedEnvironment
@@ -76,12 +79,30 @@ def chudobna(moduly=None):
     return uprav(p, roly=roly, miestnosti=miestnosti, osoby=(uprav(p.osoby[0], pritomnost=None),), moduly=_zapnute())
 
 
+def doplnok(priecinok) -> str:
+    """Pridá medzi moduly rozrobený doplnok domácnosti z jeho priečinka a vráti jeho id."""
+    id_ = km.DOPLNOK + Path(priecinok).name
+    nacitane()[id_] = km.nacitaj_modul(Path(priecinok), id_=id_)
+    return id_
+
+
+def ako_ha(balik: dict) -> dict:
+    """Balík po zlúčení v Home Assistante (config.py, _recursive_merge): prázdny slovník zmizne, zo zoznamu vypadnú prázdne položky."""
+    def zluc(x):
+        if isinstance(x, dict):
+            return {k: zluc(v) for k, v in x.items() if v != {}}
+        return [v for v in x if v] if isinstance(x, list) else x
+    return {k: zluc(v) for k, v in balik.items()}
+
+
 def vypln(profil, id_, nasadene=None, hlas=HLAS):
     """Balík a vety modulu tak, ako prídu do Home Assistanta."""
     moduly = nacitane()
-    subory, _ = km.vypln_modul(moduly[id_], profil, tuple(moduly) if nasadene is None else nasadene, hlas)
+    # Doplnok od agenta vypĺňa v dome oddelený proces. V skúške nie je systemd a profil je len v pamäti.
+    with mock.patch.object(km.kardea_doplnok, "je_od_agenta", return_value=False):
+        subory, _ = km.vypln_modul(moduly[id_], profil, tuple(moduly) if nasadene is None else nasadene, hlas)
     balik, vety = (subory[km.cesty(id_)[k]] for k in ("balik", "vety"))
-    return tuple(copy.deepcopy(_yaml(text, id_)) if text else None for text in (balik, vety))
+    return ako_ha(copy.deepcopy(_yaml(balik, id_))), copy.deepcopy(_yaml(vety, id_)) if vety else None
 
 
 # --- šablóny -----------------------------------------------------------------------------------
@@ -166,6 +187,7 @@ class Stavy:
             attributes=s["atributy"], last_changed=s["zmenene"],
             # Kto sám od seba posiela tú istú hodnotu, má novší čas ohlásenia než zmeny.
             last_updated=s["zmenene"], last_reported=max(s["zmenene"], s.get("ohlasene", s["zmenene"])),
+            context=SimpleNamespace(id="c." + entity_id, user_id=s.get("ucet"), parent_id=None),
             name=s["atributy"].get("friendly_name") or entity_id.split(".")[1].replace("_", " "))
 
     def __call__(self, entity_id):
@@ -210,6 +232,14 @@ def _funkcie(dom) -> dict:
                 raise
             return default
 
+    def z_textu(text, tvar, default=CHYBA):
+        try:
+            return datetime.strptime(text, tvar)
+        except (TypeError, ValueError):
+            if default is CHYBA:
+                raise
+            return default
+
     def sekundy(x, default=CHYBA):
         x = datum(x, None if default is not CHYBA else CHYBA)
         return default if x is None else x.timestamp()
@@ -234,7 +264,7 @@ def _funkcie(dom) -> dict:
         "now": lambda: dom.teraz, "utcnow": lambda: dom.teraz.astimezone(timezone.utc), "today_at": dnes_o,
         "timedelta": timedelta, "as_datetime": datum, "as_timestamp": sekundy, "as_local": lambda x: x,
         "as_timedelta": lambda x: timedelta(seconds=float(x)),
-        "strptime": lambda t, f, default=CHYBA: datetime.strptime(t, f),
+        "strptime": z_textu,
         "timestamp_custom": lambda t, f="%Y-%m-%d %H:%M:%S", local=True, default=None: datetime.fromtimestamp(
             t, dom.teraz.tzinfo).strftime(f),
         "floors": lambda: list(dom.poschodia), "floor_id": poschodie,
@@ -243,6 +273,7 @@ def _funkcie(dom) -> dict:
         "areas": lambda: list(dom.oblasti), "area_id": oblast, "area_name": lambda x: dom.oblasti.get(oblast(x)),
         "area_entities": lambda x: [e for e, s in dom.stavy.items() if s.get("oblast") and s["oblast"] == oblast(x)],
         "device_id": lambda e: (dom.stavy.get(e) or {}).get("zariadenie"),
+        "device_attr": lambda e, co: {"name": (dom.stavy.get(e) or {}).get("zariadenie")}[co],     # názov prístroja je tu jeho id
         "device_entities": lambda z: [e for e, s in dom.stavy.items() if z and s.get("zariadenie") == z],
         "is_hidden_entity": lambda e: bool((dom.stavy.get(e) or {}).get("skryte")),
         "float": _cislo(float), "int": _cislo(int), "bool": _bool, "iif": lambda x, ano=True, nie=False, nic=CHYBA: (
@@ -285,8 +316,20 @@ class Zastav(Exception):
         self.odpoved = odpoved
 
 
+class NesplnenaPodmienka(Exception):
+    """Podmienka medzi krokmi ukončí len blok, v ktorom je, a pokračuje sa za ním. Celý skript ukončí až stop."""
+
+
 class ChybaSluzby(Exception):
     """Zariadenie alebo služba zlyhala (HomeAssistantError)."""
+
+
+class ChybaSkriptu(ChybaSluzby):
+    """Skript sa ňou skončí aj s continue_on_error: zlá šablóna, chýbajúca služba, nečakaná chyba vnútri integrácie."""
+
+
+class Trva(float):
+    """Vráti ju služba, ktorá pracuje toľko sekúnd. Skript na ňu čaká, svet okolo ide ďalej."""
 
 
 def sekundy(x) -> float:
@@ -301,9 +344,14 @@ def sekundy(x) -> float:
 class Dom:
     """Domácnosť s nasadenými modulmi a s virtuálnym časom.
 
-    sluzby: vlastné správanie služieb, {"tts.speak": lambda dom, entita, data: ...}; výnimka ChybaSluzby je porucha.
-    Svetlo, vypínač a pomocníci menia stav samy, okrem entít v množine pokazene.
+    sluzby: vlastné správanie služieb, {"tts.speak": lambda dom, entita, data: ...}; ChybaSluzby je porucha, Trva(3) čakanie.
+    Svetlo, vypínač a pomocníci menia stav samy, okrem entít v množine pokazene. Povely zo spadne skončia nečakanou chybou.
+    odpovede: čo vráti služba pre jednu entitu, {"calendar.get_events": lambda dom, entita, data: {"events": []}}. Služba bez
+    entity vráti rovno svoju odpoveď.
+    ucet: číslo účtu človeka, ktorý poslal povel (context.user_id). Bez neho je to hlasová jednotka.
     """
+    spadne = frozenset()                                    # dvojice (služba, entita alebo None), pozri kazdy_povel
+    ucet = None
 
     def __init__(self, profil=None, stavy=None, teraz=TERAZ, *, moduly=(), oblasti=None, poschodia=None, sluzby=None,
                  hlas=HLAS):
@@ -312,6 +360,8 @@ class Dom:
         self.oblasti = oblasti or {m.oblast_ha: m.nazov for m in self.profil.miestnosti}
         self.poschodia = poschodia or {}
         self.sluzby, self.pokazene, self.volania, self.chyby = dict(sluzby or {}), set(), [], []
+        self.odpovede: dict = {}
+        self.poslane = []                                   # každý povel zo skriptov, aj ten, na ktorý odpovedá test
         self.stavy: dict = {}
         self._behy, self._planovane, self._sablony, self._drzi = [], [], {}, {}
         self.makra = km.vypln_text(km.MAKRA_SUBOR, km.hodnoty(self.profil, nacitane()["hlas"], tuple(moduly), hlas), km.MAKRA)
@@ -400,6 +450,9 @@ class Dom:
             nove["zmenene"] = self.teraz
         self.stavy[entita] = nove
         if stary and stary["stav"] != str(stav):
+            zo, na = stary["stav"], str(stav)
+            self._pamate(lambda t: t["trigger"] == "state" and t["entity_id"] == entita and t.get("from", zo) == zo
+                         and t.get("to", na) == na, SimpleNamespace(id="0", platform="state"))
             for a in self.automatizacie:
                 for t in a["triggers"]:
                     self._stav_spustac(a, t, entita, stary["stav"], str(stav))
@@ -427,9 +480,12 @@ class Dom:
         self._bez()
         while self.teraz < koniec:
             minuta = self.teraz.replace(second=0, microsecond=0) + timedelta(minutes=1)
+            na_cas = [x for x in self._na_cas() if x[0] > self.teraz]
             casy = [koniec, minuta, *(k for k, _ in self._planovane), *(b["do"] for b in self._behy if b["do"]),
-                    *(d[0] for d in self._drzi.values())]
+                    *(d[0] for d in self._drzi.values()), *(k for k, _, _ in na_cas)]
             self.teraz = max(self.teraz, min(casy))
+            for _, a, t in [x for x in na_cas if x[0] <= self.teraz]:
+                self._spust_automatizaciu(a, t, {})
             for p in [p for p in self._planovane if p[0] <= self.teraz]:
                 self._planovane.remove(p)
                 p[1]()
@@ -439,6 +495,14 @@ class Dom:
             if self.teraz == minuta:
                 self._casove()
             self._bez()
+
+    def _na_cas(self):
+        """Spúšťač time, ktorému čas určuje snímač. Čas, ktorý už prešiel, ho nespustí, tak ako v Home Assistante."""
+        for a in self.automatizacie:
+            for t in a["triggers"]:
+                if t["trigger"] == "time" and str(t["at"]).startswith("sensor."):
+                    with contextlib.suppress(ValueError):
+                        yield datetime.fromisoformat(self.states(t["at"])), a, t
 
     def start(self) -> None:
         """Home Assistant práve naštartoval."""
@@ -492,14 +556,18 @@ class Dom:
             return
         if self.plati(a.get("conditions", []), premenne):
             a["_naposledy"] = self.teraz
-            self._pridaj(a["id"], a["actions"], premenne, a.get("mode", "single"))
+            self._pridaj(a["id"], a["actions"], premenne, a.get("mode", "single"), a.get("max", 10))
 
     # --- skripty: každý beh je generátor, ktorý vracia (podmienka, najneskôr)
-    def _pridaj(self, meno, kroky, premenne, rezim="single") -> dict:
+    def _pridaj(self, meno, kroky, premenne, rezim="single", strop=10) -> dict:
         beh = {"meno": meno, "do": None, "treba": None, "odpoved": None, "hotovy": False}
+        if self.ucet:                                       # v bloku variables skriptu context ešte nie je
+            premenne = {"context": SimpleNamespace(user_id=self.ucet), **premenne}
         if rezim == "restart":
-            self._behy = [b for b in self._behy if b["meno"] != meno]
+            self._ukonci(meno)
         predosle = [b for b in self._behy if b["meno"] == meno]
+        if rezim in ("parallel", "queued") and len(predosle) >= strop:
+            return {**beh, "hotovy": True}                  # nad max sa beh ani nezačne a nikto sa to nedozvie
 
         def telo():
             if rezim == "queued" and predosle:
@@ -510,10 +578,24 @@ class Dom:
                 beh["odpoved"] = z.odpoved
             except ChybaSluzby as e:
                 self.chyby.append(f"{meno}: {e}")
+                beh["chyba"] = e
         beh["gen"] = telo()
         self._behy.append(beh)
+        self._zacal(meno)
         self._oznac(meno)
         return beh
+
+    def _zacal(self, meno) -> None:
+        """Čas posledného štartu skriptu. Mení sa, aj keď beh ešte len čaká v rade."""
+        if f"script.{meno}" in self.stavy:
+            self.stavy[f"script.{meno}"]["atributy"] = {"last_triggered": self.teraz}
+
+    def _ukonci(self, meno) -> None:
+        """Zruší všetky behy skriptu aj s povelom, na ktorý práve čakajú."""
+        for b in [b for b in self._behy if b["meno"] == meno]:
+            b["hotovy"] = True
+            self._behy.remove(b)
+        self._oznac(meno)
 
     def _oznac(self, skript) -> None:
         if f"script.{skript}" in self.stavy:
@@ -523,7 +605,7 @@ class Dom:
         for _ in range(500):
             pohlo = self._sleduj()
             for b in list(self._behy):
-                if b["treba"] and not b["treba"]() and not (b["do"] and self.teraz >= b["do"]):
+                if b["hotovy"] or b["treba"] and not b["treba"]() and not (b["do"] and self.teraz >= b["do"]):
                     continue
                 try:
                     b["treba"], b["do"] = next(b["gen"])
@@ -540,11 +622,14 @@ class Dom:
         """Premenná z vnorenej časti sa von nedostane, ani keď by to novší Home Assistant dovolil."""
         p = dict(p)
         for krok in kroky if isinstance(kroky, list) else [kroky]:
-            yield from self._krok({"condition": "template", "value_template": krok} if isinstance(krok, str) else krok, p)
+            try:
+                yield from self._krok({"condition": "template", "value_template": krok} if isinstance(krok, str) else krok, p)
+            except NesplnenaPodmienka:
+                return
 
     def _krok(self, k, p):
         if "action" in k:
-            yield from self._akcia(k, p)
+            yield from self._povel(k, p)
         elif "variables" in k:
             p.update(self.premenne(k["variables"], p))
         elif "if" in k:
@@ -570,10 +655,14 @@ class Dom:
             self._udalost(k["event"], self.sablona(k.get("event_data", {}), p))
         elif "condition" in k:
             if not self.plati(k, p):
-                raise Zastav
+                raise NesplnenaPodmienka
         elif "parallel" in k:
-            behy = [self._pridaj("vetva", v.get("sequence", v) if isinstance(v, dict) else v, p, "parallel") for v in k["parallel"]]
+            behy = [self._pridaj("vetva", v.get("sequence", v) if isinstance(v, dict) else v, p, "parallel", math.inf)
+                    for v in k["parallel"]]
             yield (lambda: all(b["hotovy"] for b in behy)), None
+            chyba = next((b["chyba"] for b in behy if "chyba" in b), None)         # vetvy dobehnú všetky, až potom chyba
+            if chyba and (isinstance(chyba, ChybaSkriptu) or not k.get("continue_on_error")):
+                raise chyba
         else:
             raise AssertionError(f"krok {sorted(k)} pomocník nepozná")
 
@@ -591,6 +680,23 @@ class Dom:
             if "until" in r and self.plati(r["until"], q):
                 return
 
+    def _povel(self, k, p):
+        """Povel zo spadne skončí chybou ako v Home Assistante: ostatné zariadenia z toho istého povelu ho ešte vykonajú,
+        nedostupné ho nedostane a skript spustený cez script.turn_on skončí sám, volajúci o tom nevie."""
+        sluzba, ciel = self.sablona(k["action"], p), self.sablona(k.get("target", {}), p).get("entity_id")
+        ciele = ciel if isinstance(ciel, list) else [ciel]
+        povely = {e: (e, None) if sluzba == "script.turn_on" else (sluzba, e) for e in ciele if self.states(e) != "unavailable"}
+        self.poslane += povely.values()
+        zle = [e for e, povel in povely.items() if povel in self.spadne]
+        if not zle:
+            yield from self._akcia(k, p)
+            return
+        if len(zle) < len(ciele):
+            yield from self._akcia({**k, "target": {"entity_id": [e for e in ciele if e not in zle]}}, p)
+        if sluzba != "script.turn_on":
+            raise ChybaSkriptu(f"{sluzba} {zle[0] or ''}: nečakaná chyba")
+        self.chyby.append(f"{zle[0]}: nečakaná chyba")
+
     def _akcia(self, k, p):
         sluzba = self.sablona(k["action"], p)
         data, ciel = self.sablona(k.get("data", {}), p), self.sablona(k.get("target", {}), p).get("entity_id")
@@ -600,15 +706,23 @@ class Dom:
                 beh = self._skript(sluzba, data)
                 if not beh["hotovy"]:
                     yield (lambda: beh["hotovy"]), None
+                if "chyba" in beh:                          # script.turn_on nečaká, preto sa ho chyba netýka
+                    raise beh["chyba"]
                 if "response_variable" in k:
                     p[k["response_variable"]] = beh["odpoved"]
             elif sluzba == "script.turn_on":
                 for e in entity:
                     self._skript(e, data.get("variables", {}))
-            else:
-                self._sluzba(sluzba, entity, data)
+            elif sluzba == "script.turn_off":
+                for e in entity:
+                    self._ukonci(e.partition(".")[2])
+            elif sluzba in self.odpovede:
+                f = self.odpovede[sluzba]
+                p[k["response_variable"]] = {e: f(self, e, data) for e in entity} if entity else f(self, None, data)
+            elif trva := self._sluzba(sluzba, entity, data):
+                yield (lambda: False), self.teraz + timedelta(seconds=trva)
         except ChybaSluzby as e:
-            if not k.get("continue_on_error"):
+            if isinstance(e, ChybaSkriptu) or not k.get("continue_on_error"):
                 raise
             self.chyby.append(str(e))
 
@@ -619,31 +733,34 @@ class Dom:
         rezim = s.get("mode", "single")
         if rezim == "single" and any(b["meno"] == meno for b in self._behy):
             return {"hotovy": True, "odpoved": None}
-        return self._pridaj(meno, s["sequence"], self.premenne(s.get("variables"), data), rezim)
+        return self._pridaj(meno, s["sequence"], self.premenne(s.get("variables"), data), rezim, s.get("max", 10))
 
     def _udalost(self, meno, data) -> None:
         self.volania.append(((self.teraz - self.zaciatok).total_seconds(), "event." + meno, data))
         trigger = SimpleNamespace(event=SimpleNamespace(event_type=meno, data=data), id="0", platform="event")
+        self._pamate(lambda t: t["trigger"] == "event" and t["event_type"] == meno, trigger)
+        self._udalost_spustaca("event", lambda t: t["event_type"] == meno, {"event": trigger.event})
+
+    def _pamate(self, sedi, trigger) -> None:
+        """Šablónové snímače, na ktorých spúšťač táto udalosť alebo zmena stavu sedí."""
         for blok in (t for b in self.baliky for t in b.get("template", [])):
-            if any(t["trigger"] == "event" and t["event_type"] == meno for t in blok.get("triggers", [])):
+            if any(sedi(t) for t in blok.get("triggers", [])):
                 for druh in set(blok) & {"sensor", "binary_sensor"}:
                     for s in blok[druh]:
                         e = f"{druh}.{slugify(s['name'])}"
                         this = SimpleNamespace(state=self.states(e), attributes=self.stavy.get(e, {"atributy": {}})["atributy"])
                         p = {"trigger": trigger, "this": this}
                         self._zmen(e, self.sablona(s["state"], p), self.sablona(s.get("attributes", {}), p))
-        self._udalost_spustaca("event", lambda t: t["event_type"] == meno, {"event": trigger.event})
 
-    def _sluzba(self, sluzba, entity, data) -> None:
-        """Nedostupnú entitu Home Assistant potichu preskočí, preto sa služba ani nezavolá."""
+    def _sluzba(self, sluzba, entity, data) -> float | None:
+        """Vráti, koľko služba trvala. Nedostupnú entitu Home Assistant potichu preskočí, preto sa služba ani nezavolá."""
         zive = [e for e in entity if self.states(e) != "unavailable"]
         if entity and not zive:
             return
         self.volania.append(((self.teraz - self.zaciatok).total_seconds(), sluzba, {**data, **({"entity_id": zive} if entity else {})}))
         if sluzba in self.sluzby:
-            for e in zive or [None]:
-                self.sluzby[sluzba](self, e, data)
-            return
+            vysledky = [self.sluzby[sluzba](self, e, data) for e in zive or [None]]
+            return max((x for x in vysledky if isinstance(x, Trva)), default=None)
         povel = sluzba.partition(".")[2]
         for e in [e for e in zive if e not in self.pokazene]:
             if povel in ("turn_on", "turn_off"):
@@ -683,6 +800,76 @@ class Dom:
     def sluzby_volane(self, *mena) -> list:
         """Len vybrané služby v poradí: [(služba, údaje)]."""
         return [(s, d) for _, s, d in self.volania if s in mena]
+
+
+class Reci:
+    """Jednotky a reproduktory izieb hovoria tak dlho, ako trvá text, desať znakov za sekundu. Povedané je vo vety.
+
+    Jednotka, ktorá práve hlási, iné hlásenie odmietne a preruší ju len tón na jej prehrávači. Izba v nevie má jednotku bez
+    prehrávača, tú neprerušia nijako. Bez jednotiek hovoria reproduktory, ktoré zastaví povel stop."""
+
+    def __init__(self, jednotky=True, nevie=""):
+        izby = {m.id: m for m in vzor().miestnosti if m.satelit}
+        self.nevie, self.vety, self.teraz = nevie, [], {}
+        self.stavy = {m.satelit: {"stav": "idle" if jednotky else "unavailable", "zariadenie": "z_" + i} for i, m in izby.items()}
+        self.stavy |= {m.reproduktor: "unavailable" if jednotky else "idle" for m in izby.values()}
+        self.stavy |= {f"media_player.vzor_j_{i}": {"stav": "idle", "zariadenie": "z_" + i,
+                                                    "atributy": {"supported_features": 1048576}} for i in izby if i != nevie}
+
+    def sluzby(self) -> dict:
+        return {"assist_satellite.announce": self._jednotka, "media_player.play_media": self._ton,
+                "tts.speak": lambda dom, e, u: self._hovor(dom, u["media_player_entity_id"], "playing", u["message"]),
+                "media_player.media_stop": lambda dom, e, u: self._ticho(dom, e)}
+
+    def _hovor(self, dom, kde, stav, text, trva=None):
+        self.teraz[kde] = veta = {"izba": kde.rsplit("_", 1)[1], "text": text, "cela": False,
+                                  "od": (dom.teraz - dom.zaciatok).total_seconds()}
+        self.vety.append(veta)
+        dom._zmen(kde, stav)
+        dom.stavy[kde]["ohlasene"] = dom.teraz
+
+        def koniec():
+            if self.teraz.get(kde) is veta:
+                veta["cela"] = True
+                self._ticho(dom, kde)
+        dom.naplanuj(trva or len(text) / 10, koniec)
+
+    def _ticho(self, dom, kde):
+        self.teraz.pop(kde, None)
+        dom._zmen(kde, "idle")
+
+    def _jednotka(self, dom, e, data):
+        if e in self.teraz:
+            raise ChybaSluzby("jednotka ešte hovorí")
+        text = data.get("message") or re.search("message=([^&]*)", data["media_id"])[1]
+        self._hovor(dom, e, "responding", unquote(text))
+
+    def _ton(self, dom, e, data):
+        self._hovor(dom, "assist_satellite.vzor_" + e.rsplit("_", 1)[1], "responding", "tón", 2)
+
+
+# Vlastní pomocníci a skripty modulu sami od seba nezlyhajú, hlásenie áno: chyba v ňom už raz zastavila zatváranie vody.
+CUDZI_POVEL = re.compile(r"(?!(?:input_\w+|timer|counter)\.|script\.redimo_domov_(?!(?:povedz|napis)$))")
+
+
+def kazdy_povel(dej, slub, okrem=()):
+    """Overí sľub, aj keď jeden z povelov skončí chybou, ktorú continue_on_error nezachytí. Skúsi po jednom každý, čo dej poslal.
+
+    dej() postaví dom, prežije ho a vráti. slub(dom, povel) overí, čo musí platiť; povel je (služba, entita), bez chyby None.
+    """
+    dom = dej()
+    slub(dom, None)
+    povely = [q for q in dict.fromkeys(dom.poslane) if CUDZI_POVEL.match(q[0]) and q not in okrem]
+    assert povely, "dej neposlal žiadny povel"
+    zle = []
+    for povel in povely:
+        with mock.patch.object(Dom, "spadne", frozenset({povel})):
+            dom = dej()
+            try:
+                slub(dom, povel)
+            except AssertionError as e:
+                zle.append(f"{povel[0]} {povel[1] or ''}: {str(e).splitlines()[0]}")
+    assert not zle, "sľub neplatí, keď skončí chybou:\n" + "\n".join(zle)
 
 
 def vyhodnot(text, stavy=None, teraz=TERAZ, *, profil=None, oblasti=None, poschodia=None, **premenne):

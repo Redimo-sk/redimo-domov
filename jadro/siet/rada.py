@@ -5,6 +5,7 @@
   zloz(…)                              kto je v rade nasledujúcich sedem dní
   ma_vacsinu, treba, treba_odporucanie potrebné počty
   vyhodnot(…)                          výsledok jedného hlasovania, aj s návrhmi, ktoré sa vylučujú
+  hlasy_useku, hlasy_z_dokazov         hlasy v sieti s viacerými úsekmi: čo dosvedčí úsek a čo sa z neho ráta
   smie(vec, dni, …)                    čo rada smie podľa dĺžky ticha
   prevzatie, over_prevzatie            podpísané potvrdenie, že centrála mlčí
   centrala_zije(prevzatie, tep)        tep, ktorý prevzatie vyvracia alebo ukončuje
@@ -16,6 +17,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
+from . import useky as us
 from . import zapis
 from .hodnotenie import poradie
 from .zapis import ChybaSiete, proto
@@ -27,6 +29,7 @@ DOSTUPNYCH_DNI = 6
 ROK = 12
 TICHO = timedelta(hours=24)
 HLASUJE_SA_DNI = {False: 3, True: 1}        # bežná vec, bezpečnostná oprava
+HLASY_UZAVIEROK = 7                 # tak dlho je hlas v súhrne úseku, aby sa stihol zarátať aj po vynechanom dni
 
 
 # --- potrebné počty ------------------------------------------------------------------------------------
@@ -85,8 +88,8 @@ def zloz(uzly, preukazy: dict, tepy: dict, *, den: str, uzavierka, vek_siete: in
 
 # --- čo smie rada --------------------------------------------------------------------------------------------
 
-_OD_DNA = {"poznatok": 1, "rele": 1, "pozastavenie": 14, "riesenie": 30, "vetva": 30, "vydanie": 30,
-           "preukaz": 30, "centrala": 365}
+_OD_DNA = {"poznatok": 1, "rele": 1, "ciele": 1, "pozastavenie": 14, "riesenie": 30, "vetva": 30, "vydanie": 30,
+           "preukaz": 30, "ucinok": 30, "centrala": 365}
 _OPRAVA_OD_DNA = 14
 
 
@@ -165,6 +168,24 @@ def vyhodnot(hlasovanie: str, navrhy: dict, hlasy, *, clenovia: dict, uzavierka:
                 vysledok = "odporucane"
         vysledky.append(Navrh(i, vysledok, tuple(h for h, _ in za), tuple(h for h, _ in proti), vaha_za, vaha_proti))
     return vysledky
+
+
+def hlasy_useku(hlasy) -> list:
+    """Platné hlasy uzlov úseku pre jeho denný súhrn, zo (id, uzol, telo). Uzol má v jednom hlasovaní najviac jeden: keby
+    úsek dosvedčil oba rôzne, ukázal by neskôr len ten, ktorý sa mu hodí."""
+    podla = defaultdict(dict)
+    for i, uzol, t in hlasy:
+        obsah = (t["navrh"], t["uzavierka"], t["hlas"], t["dovod"])
+        podla[uzol, t["hlasovanie"]][obsah] = min(i, podla[uzol, t["hlasovanie"]].get(obsah, i))
+    return sorted([i, uzol, hlasovanie, navrh, uzavierka, hlas] for (uzol, hlasovanie), x in podla.items() if len(x) == 1
+                  for (navrh, uzavierka, hlas, _), i in x.items())
+
+
+def hlasy_z_dokazov(telo: dict, dalsia: dict, hlasy) -> list:
+    """Hlasy pre `vyhodnot` z [(údaj, dôkaz)] podľa uzávierky `telo`, v ktorej sa hlasovanie skončilo; `dalsia` je tá, ktorou
+    sú jej súhrny konečné. Starší dôkaz neplatí: člen mohol medzitým hlasovať druhý raz a o hlas prísť."""
+    return [(x[0], x[1], {"hlasovanie": x[2], "navrh": x[3], "uzavierka": x[4], "hlas": x[5], "dovod": None})
+            for x, d in hlasy if us.ZOZNAMY["hlasy"](x) and us.over_dokaz(telo, dalsia, "hlasy", us.list_hlasu(*x), d)]
 
 
 def jedna_rodina(za, clenovia, rodiny: dict) -> bool:

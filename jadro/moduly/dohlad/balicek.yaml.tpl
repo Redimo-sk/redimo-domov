@@ -2,12 +2,13 @@
    Profil hovorí len to, čo sa z druhu nezistí.
 
    Čo si modul pamätá v sensor.redimo_domov_dohlad (prežije reštart):
-     poplachy   snímač → druh, miesto, odkedy a kedy naposledy zaznelo
+     poplachy   snímač → druh, miesto, odkedy, kedy naposledy zaznelo a kedy sa písalo
      viem       snímač → začiatok poplachu, ktorý človek stíšil; zapisuje len „viem o tom“, preto ho beh nič neprepíše
      veci       dôležitá vec → odkedy trvá, či je napísaná (p) a povedaná (h)
      videne     snímač, ktorý je nedostupný → odkedy a či predtým niečo poslal
      hodnoty    teplomer a vlhkomer, ktorý sa vyše dňa nepohol → hodnota a odkedy
      nahlasene  nálezy údržby, o ktorých už správa išla, a udrzba_den
+     noc        začiatok noci, na ktorú sa už skontrolovalo, čo ostalo otvorené
    Čo je v poriadku, si nepamätá. Pri stovkách zariadení by inak pamäť narástla nad to, čo Home Assistant uloží. #]
 [% set uzaver = rola("voda.uzaver") %]
 [% set zatvara = uzaver is not none and profil.citlive_povolene("ventily") %]
@@ -26,6 +27,16 @@
 [% set _ = oblasti.id.update({m.oblast_ha: m.id}) %]
 [% endfor %]
 [% set izby_oblasti = oblasti.id %]
+[# Kde sa večer býva. Kto zhasol tu, ide spať. V spálni, na chodbe a v kúpeľni sa vtedy ešte svieti. #]
+[% set vecer = namespace(izby=[]) %]
+[% for m in profil.miestnosti %]
+[% set iny = namespace(ano="izba" in m.id and "obyv" not in m.id) %]
+[% for cast in ["spal", "detsk", "host", "chodb", "predsien", "zadver", "schod", "kupel", "wc", "zachod", "toalet", "satnik"]
+   if cast in m.id %]
+[% set iny.ano = true %]
+[% endfor %]
+[% if not iny.ano %][% set vecer.izby = vecer.izby + [m.id] %][% endif %]
+[% endfor %]
 [% set chodte = "Choď von a vezmi všetkých" if tyka else "Choďte všetci von" %]
 [% set zavolajte = "zavolaj" if tyka else "zavolajte" %]
 [% set nezapinajte = "Nič nezapínaj ani nevypínaj" if tyka else "Nič nezapínajte ani nevypínajte" %]
@@ -81,8 +92,38 @@ chladnicky: [[ chladnicky | y ]]
 {%- endfor -%}
 {%- endif -%}
 [% endmacro %]
+[# Hlásenie na pozadí. Za ohlásené platí, až keď sa naozaj začalo: skript, ktorý niekto premenoval alebo má priveľa behov, sa
+   potichu nespustí. Premenná zaciatok je čas tesne pred hlásením a odislo() sa pýta až po ňom. #]
+[% macro hlas(skript, text, ine={}, vyrazy={}) %]
+- action: script.turn_on
+  continue_on_error: true
+  target:
+    entity_id: script.redimo_domov_[[ skript ]]
+  data:
+    variables:
+      text: "{{ [[ text | safe ]] }}"
+[% for meno, hodnota in ine.items() %]
+      [[ meno ]]: [[ hodnota | y ]]
+[% endfor %]
+[% for meno, vyraz in vyrazy.items() %]
+      [[ meno ]]: "{{ [[ vyraz | safe ]] }}"
+[% endfor %]
+[% endmacro %]
+[% macro odislo(skript) %]
+as_timestamp(state_attr('script.redimo_domov_[[ skript ]]', 'last_triggered'), 0) >= zaciatok
+[%- endmacro %]
 # Modul dohlad, vznikol z profilu domácnosti. Ručné zmeny sa prepíšu.
+input_boolean:
+  redimo_domov_dohlad_noc:
+    name: "Večer napísať, čo ostalo otvorené"
+    icon: mdi:door-open
+
 input_datetime:
+  redimo_domov_dohlad_noc_cas:
+    name: "Čo ostalo otvorené, najskôr o"
+    icon: mdi:clock-outline
+    has_date: false
+    has_time: true
   redimo_domov_dohlad_udrzba:
     name: "Správa o údržbe o"
     icon: mdi:wrench-clock
@@ -129,6 +170,7 @@ template:
                + (trigger.event.data.get('[[ cast ]]') or {}).items() | list).items() | rejectattr('1', 'none') | list) }}
 [% endfor %]
           udrzba_den: "{{ trigger.event.data.get('udrzba_den') or this.attributes.get('udrzba_den') or '' }}"
+          noc: "{{ trigger.event.data.get('noc') or this.attributes.get('noc') or 0 }}"
 
 automation:
   # Nebezpečenstvo: hneď, všade a aj v noci. Opakuje po piatich minútach, najviac hodinu.
@@ -161,8 +203,7 @@ automation:
             {%- set viem = state_attr('sensor.redimo_domov_dohlad', 'viem') or {} -%}
             {%- set pamata = states['sensor.redimo_domov_dohlad'] is not none and states('sensor.redimo_domov_dohlad') != 'unavailable' -%}
             {%- set teraz = now().timestamp() | int -%}
-            {%- set ns = namespace(zapis=[], aktivne=[], hlasit=false, nova_voda=false, stara_voda=false, viem=[]) -%}
-            {%- for e, x in pam.items() if x.druh == 'voda' and teraz - x.od < 3600 -%}{%- set ns.stara_voda = true -%}{%- endfor -%}
+            {%- set ns = namespace(zapis=[], aktivne=[], hlasit=false, pisat=false, voda=none, viem=[]) -%}
             {%- for e in (snimace.keys() | list + pam.keys() | list) | unique -%}
             {%- set s = states[e] -%}
             {%- set stav = s.state if s is not none else 'unavailable' -%}
@@ -171,7 +212,6 @@ automation:
             {%- set miesto = kde(area_id(e)) | string -%}
             {%- set r = {'druh': snimace[e], 'od': teraz, 'naposledy': 0,
                          'kde': miesto if miesto else ', hlási snímač ' ~ s.name} -%}
-            {%- if r.druh == 'voda' -%}{%- set ns.nova_voda = true -%}{%- endif -%}
             {#- Krátke preblesnutie nie je koniec. Snímač, ktorý počas poplachu stíchne, poplach neruší. -#}
             {%- elif r is not none and (e in vynechat or (stav == 'off' and (now() - s.last_changed).total_seconds() >= 60)
                 or (stav not in ['on', 'off'] and teraz - r.od >= 3600
@@ -180,31 +220,36 @@ automation:
             {%- set r = none -%}
             {%- endif -%}
             {%- if r is none and e in viem -%}{%- set ns.viem = ns.viem + [(e, none)] -%}{%- endif -%}
+            {%- if r is not none and r.druh == 'voda' and teraz - r.od < 3600 -%}
+            {%- set ns.voda = r.od if ns.voda is none else [ns.voda, r.od] | min -%}
+            {%- endif -%}
+            {#- Hlas aj správa majú vlastný čas. Čo sa nepodarilo, skúsi sa o minútu, čo odišlo, zopakuje sa až po piatich. -#}
             {%- if r is not none and stav != 'off' and teraz - r.od < 3600 and viem.get(e) != r.od -%}
             {%- set ns.aktivne = ns.aktivne + [dict(r, e=e)] -%}
-            {%- if teraz - r.naposledy >= 270 -%}{%- set ns.hlasit = true -%}{%- endif -%}
+            {%- set ns.hlasit = ns.hlasit or teraz - r.naposledy >= 270 -%}
+            {%- set ns.pisat = ns.pisat or teraz - r.get('pisane', r.naposledy) >= 270 -%}
             {%- endif -%}
             {%- endfor -%}
             {#- Bez pamäti (premenovaná entita) radšej opakuje po piatich minútach, než aby mlčal alebo kričal každú minútu. -#}
-            {%- if not pamata and trigger.platform != 'template' and now().minute % 5 != 0 -%}{%- set ns.hlasit = false -%}{%- endif -%}
-            {%- if ns.hlasit -%}
-            {%- for a in ns.aktivne -%}
-            {%- set ns.zapis = ns.zapis + [(a.e, {'druh': a.druh, 'od': a.od, 'naposledy': teraz, 'kde': a.kde})] -%}
-            {%- endfor -%}
+            {%- if not pamata and trigger.platform != 'template' and now().minute % 5 != 0 -%}
+            {%- set ns.hlasit = false -%}{%- set ns.pisat = false -%}
             {%- endif -%}
-            {{ {'hlasit': ns.hlasit, 'aktivne': ns.aktivne, 'zapis': dict(ns.zapis), 'viem': dict(ns.viem),
-                'zavri': ns.hlasit and ns.nova_voda and not ns.stara_voda,
+            {{ {'hlasit': ns.hlasit, 'pisat': ns.pisat, 'aktivne': ns.aktivne, 'zapis': dict(ns.zapis), 'viem': dict(ns.viem),
+                'teraz': teraz, 'voda': ns.voda,
                 'len_voda': ns.aktivne | rejectattr('druh', 'eq', 'voda') | list | count == 0} }}
       - condition: template
-        value_template: "{{ p.hlasit or p.zapis | count > 0 or p.viem | count > 0 }}"
+        value_template: "{{ p.hlasit or p.pisat or p.zapis | count > 0 or p.viem | count > 0 }}"
 [% if zatvara %]
-      # Vlastník to povolil v profile (citlive.ventily). Len zatvára, raz za únik; otvoriť musí človek.
-      - if: "{{ p.zavri and states('[[ uzaver ]]') in ['open', 'opening'] }}"
+      # Vlastník to povolil v profile (citlive.ventily). Len zatvára; uzáver, ktorý sa od začiatku úniku pohol, už nechá človeku.
+      # Povel beží na pozadí, aby chyba ventilu nezastavila poplach. Keď sa nezatvorí, skúsi to pri každom opakovaní.
+      - if: >-
+          {{ (p.hlasit or p.pisat) and p.aktivne | selectattr('druh', 'eq', 'voda') | list | count > 0
+             and states('[[ uzaver ]]') in ['open', 'opening'] and states['[[ uzaver ]]'].last_changed.timestamp() < p.voda }}
         then:
-          - action: valve.close_valve
+          - action: script.turn_on
             continue_on_error: true
             target:
-              entity_id: [[ uzaver ]]
+              entity_id: script.redimo_domov_dohlad_zatvor_vodu
           # Pri dyme a plyne sa s hlásením nečaká.
           - if: "{{ p.len_voda }}"
             then:
@@ -212,7 +257,9 @@ automation:
                 timeout: 15
                 continue_on_timeout: true
 [% endif %]
-      - if: "{{ p.hlasit }}"
+      - variables:
+          zaciatok: "{{ now().timestamp() }}"
+      - if: "{{ p.hlasit or p.pisat }}"
         then:
           - variables:
               veta: >-
@@ -240,33 +287,28 @@ automation:
 [% endif %]
                 {%- endif -%}
                 {{ (ns.v + [ [[ viete | y ]] ~ ': viem o tom.']) | join(' ') }}
+          - if: "{{ p.pisat }}"
+            then:
+              [[ hlas("napis", "veta | replace('stodvanásť', '112')") | trim | indent(14) ]]
 [% if vie_hovorit %]
-          - action: script.turn_on
-            continue_on_error: true
-            target:
-              entity_id: script.redimo_domov_napis
-            data:
-              variables:
-                text: "{{ veta | replace('stodvanásť', '112') }}"
+          - if: "{{ p.hlasit }}"
+            then:
+              # Aj v izbách s vypnutými hláseniami, v noci, v tichom režime a cez dovolenku.
+              [[ hlas("povedz", "veta", {"miestnost": "dom", "naliehave": true, "vsade": true}) | trim | indent(14) ]]
 [% endif %]
-          # Keď dom nemá čím hovoriť, tento skript správu napíše.
-          - action: script.turn_on
-            continue_on_error: true
-            target:
-              entity_id: script.redimo_domov_povedz
-            data:
-              variables:
-                text: "{{ veta }}"
-                miestnost: dom
-                naliehave: true
-                # Aj v izbách s vypnutými hláseniami, v noci, v tichom režime a cez dovolenku.
-                vsade: true
-      - if: "{{ p.zapis | count > 0 or p.viem | count > 0 }}"
-        then:
-          - event: redimo_domov_dohlad_zapis
-            event_data:
-              poplachy: "{{ p.zapis }}"
-              viem: "{{ p.viem }}"
+      - event: redimo_domov_dohlad_zapis
+        event_data:
+          viem: "{{ p.viem }}"
+          poplachy: >-
+            {%- set pisane = p.pisat and [[ odislo("napis") ]] -%}
+            {%- set hovorene = [% if vie_hovorit %]p.hlasit and [[ odislo("povedz") ]][% else %]pisane[% endif %] -%}
+            {%- set ns = namespace(z=p.zapis.items() | list) -%}
+            {%- for a in p.aktivne -%}
+            {%- set ns.z = ns.z + [(a.e, {'druh': a.druh, 'od': a.od, 'kde': a.kde,
+                'naposledy': p.teraz if hovorene else a.naposledy,
+                'pisane': p.teraz if pisane else a.get('pisane', a.naposledy)})] -%}
+            {%- endfor -%}
+            {{ dict(ns.z) }}
 
   # Dôležité veci: napíše hneď, ako trvajú dosť dlho, a raz povie, keď je deň a niekto doma.
   - id: redimo_domov_dohlad_dolezite
@@ -310,7 +352,7 @@ automation:
             {%- set doma = niekto_doma() == 'true' -%}
             {%- set smie = doma and je_ticho() != 'true' -%}
             {#- Kandidát: druh, entita, stav (áno, nie, neviem), odkedy pri novom, po koľkých sekundách, miesto, teplota. -#}
-            {%- set ns = namespace(k=[], zapis=[], pis=[], povedz=[], mam=[]) -%}
+            {%- set ns = namespace(k=[], zapis=[], pis=[], povedz=[], pisane=[], hovorene=[], mam=[]) -%}
             {%- set chladenie = [] -%}
 [% if mraznicky %]
             {%- set chladenie = chladenie + [('mraznicka', mraznicky, states('input_number.redimo_domov_dohlad_mraznicka') | float(-10))] -%}
@@ -367,24 +409,21 @@ automation:
             {%- if r is not none -%}{%- set ns.zapis = ns.zapis + [(kluc, none)] -%}{%- endif -%}
             {%- elif plati == true -%}
             {%- set n = r if r is not none else {'od': od, 'p': false, 'h': false} -%}
-            {%- if po is not none and teraz - n.od >= po -%}
+            {%- set uz = po is not none and teraz - n.od >= po -%}
             {%- set polozka = (druh, miesto if miesto else states[e].name, miesto != '',
                 teplota if druh != 'garaz' else 'hodiny' if teraz - n.od >= 3600 else 'štvrťhodiny') -%}
-            {%- if not n.p -%}
-            {%- set ns.pis = ns.pis + [polozka] -%}
+            {%- if uz and not n.p -%}
+            {%- set ns.pis = ns.pis + [polozka] -%}{%- set ns.pisane = ns.pisane + [kluc] -%}
+            {%- endif -%}
 [% if ns.hovori %]
-            {%- set n = dict(n, p=true) -%}
-[% else %]
-            {%- set n = dict(n, p=true, h=true) -%}
+            {%- if uz and not n.h and smie -%}
+            {%- set ns.povedz = ns.povedz + [polozka] -%}{%- set ns.hovorene = ns.hovorene + [kluc] -%}
+            {%- endif -%}
 [% endif %]
-            {%- endif -%}
-            {%- if not n.h and smie -%}
-            {%- set ns.povedz = ns.povedz + [polozka] -%}
-            {%- set n = dict(n, h=true) -%}
-            {%- endif -%}
-            {%- endif -%}
             {#- Otvorené okno, keď je vonku pekne, nie je nič, čo si treba pamätať. -#}
-            {%- if n != r and (po is not none or druh != 'pocasie') -%}{%- set ns.zapis = ns.zapis + [(kluc, n)] -%}{%- endif -%}
+            {%- if r is none and (po is not none or druh != 'pocasie') or kluc in ns.pisane + ns.hovorene -%}
+            {%- set ns.zapis = ns.zapis + [(kluc, n)] -%}
+            {%- endif -%}
             {%- endif -%}
             {%- endfor -%}
             {%- for kluc in veci if kluc not in ns.mam -%}{%- set ns.zapis = ns.zapis + [(kluc, none)] -%}{%- endfor -%}
@@ -408,33 +447,125 @@ automation:
             {%- endfor -%}
             {{- v.z | join(' ') -}}
             {%- endmacro -%}
-            {{ {'zapis': dict(ns.zapis), 'pis': vety(ns.pis) | string, 'povedz': vety(ns.povedz) | string} }}
+            {{ {'zapis': dict(ns.zapis), 'pis': vety(ns.pis) | string, 'povedz': vety(ns.povedz) | string,
+                'pisane': ns.pisane, 'hovorene': ns.hovorene} }}
       - condition: template
         value_template: "{{ p.zapis | count > 0 }}"
+      - variables:
+          zaciatok: "{{ now().timestamp() }}"
       - if: "{{ p.pis != '' }}"
         then:
-          - action: script.turn_on
-            continue_on_error: true
-            target:
-              entity_id: script.redimo_domov_napis
-            data:
-              variables:
-                text: "{{ p.pis }}"
+          [[ hlas("napis", "p.pis") | trim | indent(10) ]]
 [% if ns.hovori %]
       - if: "{{ p.povedz != '' }}"
         then:
-          - action: script.turn_on
-            continue_on_error: true
-            target:
-              entity_id: script.redimo_domov_povedz
-            data:
-              variables:
-                text: "{{ p.povedz }}"
-                miestnost: dom
+          [[ hlas("povedz", "p.povedz", {"miestnost": "dom"}) | trim | indent(10) ]]
 [% endif %]
+      # Za ohlásené platí len to, čo sa naozaj začalo. Ostatné sa o minútu skúsi znova.
       - event: redimo_domov_dohlad_zapis
         event_data:
-          veci: "{{ p.zapis }}"
+          veci: >-
+            {%- set napisala = p.pisane if [[ odislo("napis") ]] else [] -%}
+            {%- set povedala = [% if ns.hovori %]p.hovorene if [[ odislo("povedz") ]] else [][% else %]napisala[% endif %] -%}
+            {%- set ns = namespace(z=[]) -%}
+            {%- for kluc, n in p.zapis.items() -%}
+            {%- set ns.z = ns.z + [(kluc, none if n is none
+                else dict(n, p=n.p or kluc in napisala, h=n.h or kluc in povedala))] -%}
+            {%- endfor -%}
+            {{ dict(ns.z) }}
+
+  # Raz večer, keď sa dom ukladá spať: po „dobrú noc“, alebo keď v obývaných izbách zhasli a nič nehrá. Inak až potom, čo sa dom
+  # upokojil, a to už môžu spať, preto bez zvuku. Hodina je len najskôr. V prázdnom dome písal modul Odchod.
+  - id: redimo_domov_dohlad_noc
+    alias: "Dohľad: čo ostalo na noc otvorené"
+    description: "Raz večer napíše, čo ostalo otvorené alebo odomknuté, keď sa dom ukladá spať. Keď je všetko zatvorené, mlčí."
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+    variables:
+      # Začiatok tejto noci v sekundách, cez deň nula.
+      noc: >-
+        {%- set cas = states('input_datetime.redimo_domov_dohlad_noc_cas') -%}
+        {%- set dnes = today_at(cas[:5]) if cas[2:3] == ':' else now() + timedelta(days=1) -%}
+        {%- set od = dnes if dnes <= now() else dnes - timedelta(days=1) -%}
+        {{ od.timestamp() | int if (now() - od).total_seconds() < 28800 else 0 }}
+    conditions:
+      - "{{ is_state('input_boolean.redimo_domov_dohlad_noc', 'on') and noc > 0 }}"
+      # Bez pamäti by písal každú minútu, radšej teda mlčí.
+      - "{{ state_attr('sensor.redimo_domov_dohlad', 'noc') | int(noc) < noc }}"
+      - "{% from 'redimo_domov.jinja' import niekto_doma %}{{ niekto_doma() == 'true' }}"
+    actions:
+      - variables:
+[[ zoznamy() | indent(10, true) ]]
+          p: >-
+            {%- from 'redimo_domov.jinja' import niekto_hore, svetla_domu, zoznam_slovom, pocet_slovom -%}
+            {%- set veci = state_attr('sensor.redimo_domov_dohlad', 'veci') or {} -%}
+            {%- set teraz = now().timestamp() | int -%}
+            {%- set ns = namespace(ide=false, koniec=0, otvorene=[], odomknute=[], mlci=[], veci=[]) -%}
+            {%- for izba in [[ vecer.izby | y ]] -%}
+            {%- for e in svetla_domu(izba).split(',') | select | reject('in', [[ profil.roly_zoznam("svetla.nocne") | list | y ]]) -%}
+            {%- if is_state(e, 'on') -%}{%- set ns.ide = true -%}
+            {%- elif is_state(e, 'off') -%}{%- set ns.koniec = [ns.koniec, states[e].last_changed.timestamp() | int] | max -%}
+            {%- endif -%}
+            {%- endfor -%}
+            {%- endfor -%}
+            {%- for s in states.media_player if not is_hidden_entity(s.entity_id) -%}
+            {%- set tv = s.attributes.get('device_class') == 'tv' -%}
+            {%- if s.state in ['playing', 'buffering'] or tv and s.state not in ['off', 'standby', 'unavailable', 'unknown'] -%}
+            {%- set ns.ide = true -%}
+            {%- elif tv and s.state in ['off', 'standby'] -%}{%- set ns.koniec = [ns.koniec, s.last_changed.timestamp() | int] | max -%}
+            {%- endif -%}
+            {%- endfor -%}
+            {%- set bdenie = states['sensor.redimo_domov_bdenie'].attributes if states['sensor.redimo_domov_bdenie'] is not none else {} -%}
+            {%- set idu_spat = not ns.ide and 120 <= teraz - ns.koniec < 1800 and teraz >= bdenie.get('drzi') | int(0) -%}
+            {%- set ako = 'hned' if idu_spat or teraz - bdenie.get('dobru_noc') | int(0) < 600
+                else 'potichu' if niekto_hore() != 'true' else '' -%}
+            {#- Čo „dobrú noc“ práve vymenovala nahlas, druhýkrát netreba. Kto ju spustil v aplikácii, odpoveď nepočul. -#}
+[% if modul("rano_vecer") %]
+            {%- set s = states['script.redimo_domov_rano_vecer_noc'] -%}
+            {%- set povedane = as_timestamp(s.attributes.get('last_triggered'), 0) | int
+                if s is not none and s.context.user_id is none else 0 -%}
+[% else %]
+            {%- set povedane = 0 -%}
+[% endif %]
+            {%- for s in states if ako and s.domain in ['binary_sensor', 'cover', 'lock'] and s.entity_id not in nestrazit
+                and not is_hidden_entity(s.entity_id) and (s.domain == 'lock' or s.entity_id in vchody + garaze
+                or s.attributes.get('device_class') in (['door', 'window', 'garage_door', 'opening'] if s.domain == 'binary_sensor'
+                    else ['door', 'window', 'garage', 'gate'])) -%}
+            {%- set kluc = ('garaz ' if 'garaz ' ~ s.entity_id in veci else 'vchod ') ~ s.entity_id -%}
+            {%- set r = veci.get(kluc) -%}
+            {%- if s.state in ['unavailable', 'unknown', 'jammed'] -%}{%- set ns.mlci = ns.mlci + [s.name] -%}
+            {#- Ani to, čo dohľad napísal za poslednú hodinu. -#}
+            {%- elif s.last_changed.timestamp() <= povedane or (r is not none and r.p and teraz - r.od < 4500) -%}
+            {%- elif s.state in ['unlocked', 'unlocking'] -%}{%- set ns.odomknute = ns.odomknute + [s.name] -%}
+            {%- elif s.state in ['on', 'open', 'opening'] -%}{%- set ns.otvorene = ns.otvorene + [s.name] -%}
+            {%- if r is not none -%}{%- set ns.veci = ns.veci + [(kluc, dict(r, p=true))] -%}{%- endif -%}
+            {%- endif -%}
+            {%- endfor -%}
+            {%- macro vymenuj(z) -%}
+            {{- zoznam_slovom(z) if z | length <= 5 else z[:4] | join(', ') ~ ' a ešte '
+                ~ pocet_slovom(z | length - 4, 'ďalšia vec', 'ďalšie veci', 'ďalších vecí', 'z') }}.
+            {%- endmacro -%}
+            {%- set vety = (['Na noc ostalo otvorené: ' ~ vymenuj(ns.otvorene)] if ns.otvorene else [])
+                + (['Na noc ostalo odomknuté: ' ~ vymenuj(ns.odomknute)] if ns.odomknute else []) -%}
+            {{ {'ako': ako, 'veta': (vety + (['Neviem overiť: ' ~ vymenuj(ns.mlci)] if vety and ns.mlci else [])) | join(' '),
+                'veci': dict(ns.veci)} }}
+      - condition: template
+        value_template: "{{ p.ako != '' }}"
+      - variables:
+          zaciatok: "{{ now().timestamp() }}"
+      - if: "{{ p.veta != '' }}"
+        then:
+          [[ hlas("napis", "p.veta", vyrazy={"potichu": "p.ako == 'potichu'"}) | trim | indent(10) ]]
+      # Správa, ktorá neodišla, sa o minútu skúsi znova.
+      - condition: template
+        value_template: "{{ p.veta == '' or [[ odislo("napis") ]] }}"
+      - event: redimo_domov_dohlad_zapis
+        event_data:
+          noc: "{{ noc }}"
+          veci: "{{ p.veci }}"            # garáž, o ktorej je táto správa, už dohľad o chvíľu nepíše znova
 
   # Údržba: priebežne si pamätá len to, čo nie je v poriadku, a raz denne pošle jednu správu o tom, čo je nové.
   - id: redimo_domov_dohlad_udrzba
@@ -589,23 +720,33 @@ automation:
             {%- for e in hodnoty if e not in z.hodnoty | map(attribute='0') | list -%}{%- set z.hodnoty = z.hodnoty + [(e, none)] -%}{%- endfor -%}
             {{ {'sprava': [z.pozor, 'Údržba domu. ' ~ z.vety | join(' ') if z.vety else ''] | select | join(' '),
                 'videne': dict(z.videne), 'hodnoty': dict(z.hodnoty), 'nahlasene': dict(z.nahlasene), 'den': dnes if posli else ''} }}
+      - variables:
+          zaciatok: "{{ now().timestamp() }}"
       - if: "{{ p.sprava != '' }}"
         then:
-          - action: script.turn_on
-            continue_on_error: true
-            target:
-              entity_id: script.redimo_domov_napis
-            data:
-              variables:
-                text: "{{ p.sprava }}"
+          [[ hlas("napis", "p.sprava") | trim | indent(10) ]]
+      # Správa, ktorá neodišla, príde o štvrť hodiny.
+      - variables:
+          hotovo: "{{ p.sprava == '' or [[ odislo("napis") ]] }}"
       - event: redimo_domov_dohlad_zapis
         event_data:
           videne: "{{ p.videne }}"
           hodnoty: "{{ p.hodnoty }}"
-          nahlasene: "{{ p.nahlasene }}"
-          udrzba_den: "{{ p.den }}"
+          nahlasene: "{{ p.nahlasene if hotovo else dict(p.nahlasene.items() | selectattr('1', 'none') | list) }}"
+          udrzba_den: "{{ p.den if hotovo else '' }}"
 
 script:
+[% if zatvara %]
+  redimo_domov_dohlad_zatvor_vodu:
+    alias: "Dohľad: zatvor hlavný uzáver vody"
+    icon: mdi:water-off
+    mode: restart
+    sequence:
+      - action: valve.close_valve
+        target:
+          entity_id: [[ uzaver ]]
+
+[% endif %]
   redimo_domov_dohlad_stav:
     alias: "Zisti, či je doma všetko v poriadku"
     description: >-
@@ -747,9 +888,10 @@ script:
         response_variable: vysledok
 
 intent_script:
+  # So samokontrolou je odpoveď jedna: k snímačom pridá, či ide hlas a čo našla nočná kontrola.
   RedimoDomovDohladStav:
     action:
-      - action: script.redimo_domov_dohlad_stav
+      - action: script.redimo_domov_[[ "samokontrola" if modul("samokontrola") else "dohlad" ]]_stav
         response_variable: vysledok
       - stop: "Hotovo."
         response_variable: vysledok
@@ -763,3 +905,17 @@ intent_script:
         response_variable: vysledok
     speech:
       text: "{{ action_response.veta if action_response else 'Upozornenie sa mi nepodarilo stíšiť.' }}"
+  RedimoDomovDohladNocZapni:
+    action:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.redimo_domov_dohlad_noc
+    speech:
+      text: [[ ("Dobre, keď na noc ostane niečo otvorené, večer " ~ ("ti" if tyka else "vám") ~ " to raz napíšem.") | y ]]
+  RedimoDomovDohladNocVypni:
+    action:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.redimo_domov_dohlad_noc
+    speech:
+      text: "Dobre, čo ostalo na noc otvorené, už písať nebudem."

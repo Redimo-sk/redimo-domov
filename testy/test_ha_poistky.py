@@ -24,6 +24,7 @@ SAMY = {"climate", "cover", "fan", "humidifier", "light", "media_player", "scene
         "water_heater"}                                                              # DEFAULT_EXPOSED_DOMAINS
 
 
+CLENOVIA = {"zalozena": True, "spojeny": True, "clenov": 2, "ucet": True, "potvrdi": True, "spravcovia_navyse": []}
 STRAZ = {"straz": True, "ziadosti": True, "obchadzky": [], "potvrdia": ["Jana"], "nepotvrdia": [], "tlacidlo": False,
          "zle_tlacidla": [], "spustace": [], "spustace_neiste": []}
 
@@ -33,7 +34,7 @@ class FalosnyHa:
         self.stav, self.zariadenia, self.entity, self.stavy = "RUNNING", [], {}, {}
         self.ulozene, self.nove, self.zmeny, self.volania = {}, {"conversation": True}, [], []
         self.skripty, self.oblasti, self.rozdelene, self.upozornenia = {}, [], {}, []
-        self.straz, self.zapisy = dict(STRAZ), []
+        self.straz, self.zapisy, self.jej = dict(STRAZ), [], None       # jej: čo vybavila integrácia, None príkaz nepozná
 
     def pridaj(self, eid, meno=None, zariadenie=None, trieda=None, rucna=None, aliasy=(None,), clenovia=None, register=True,
                atributy=None, **e):
@@ -76,6 +77,10 @@ class FalosnyHa:
             if self.straz is None:
                 raise p.ChybaHa("Unknown command.")
             return self.straz
+        if typ == "redimo_domov/nove":
+            if self.jej is None:
+                raise p.ChybaHa("Unknown command.")
+            return copy.deepcopy(self.jej)
         if typ == "get_states":
             return copy.deepcopy(list(self.stavy.values()))
         if typ == "config/device_registry/list":
@@ -235,6 +240,17 @@ def test_nastavenie_strazcu_integracia_precita():
     n = ziadosti.nacitaj_nastavenie(yaml.safe_load(text)["redimo_domov"])
     assert n.povolene == {"zamky"} and [(o.id, o.vlastnik, bool(o.entita)) for o in n.osoby] == [
         ("jana", True, True), ("peter", False, True), ("ema", False, False)]
+    dane = yaml.safe_load(p.nastavenie_strazcu(profil()))["redimo_domov"]       # na prepojenie členov treba všetkých
+    assert [o["id"] for o in dane["osoby"]] == ["jana"] and [o["id"] for o in dane["ludia"]] == ["jana", "peter", "ema"]
+
+
+def test_skusky_strazcu_hlasu_nezaplnia_aktivitu_domu():
+    """Každých päť minút dva zápisy o miestnom hlase a prepise by z prehľadu Aktivita spravili nepoužiteľný zoznam."""
+    d = profil()
+    assert yaml.safe_load(p.nastavenie_strazcu(d))["logbook"] == {"exclude": {"entities": ["stt.faster_whisper", "tts.piper"]}}
+    for vypnuty in ("hlas", "samokontrola"):
+        bez = d.__class__(**{**d.__dict__, "moduly": {**d.moduly, vypnuty: False}})
+        assert set(yaml.safe_load(p.nastavenie_strazcu(bez))) == {"redimo_domov"}
 
 
 def test_zaradenie_z_profilu_dostane_strazca_aj_mozog():
@@ -332,6 +348,10 @@ def test_ked_sa_strazca_neda_nahrat_nastavenie_sa_nezapise():
     (None, "straz", False, "nebeží"), ({"straz": False}, "straz", False, "neplatí"),
     ({"ziadosti": False}, "ziadosti", False, "nefungujú"), ({"obchadzky": None}, "obchadzky", False, "nepodarilo skontrolovať"),
     ({"obchadzky": ["Pusti ma"]}, "obchadzky", True, "Pozor, tieto vlastné vety"),
+    ({"clenovia": {**CLENOVIA, "spojeny": False}}, "clenovia", True, "nie je spojený so službou členov"),
+    ({"clenovia": {**CLENOVIA, "ucet": False, "potvrdi": False}}, "clenovia", True, "do poľa pritomnost"),
+    ({"clenovia": {**CLENOVIA, "potvrdi": False}}, "clenovia", True, "nemá čím potvrdzovať"),
+    ({"clenovia": {**CLENOVIA, "spravcovia_navyse": ["Peter"]}}, "clenovia", True, "kto nie je správcom domácnosti: Peter"),
     ({"spustace": ["Príchod"]}, "spustace", True, "Tieto prepínače spúšťajú otváranie, preto ich hlas nedostane: Príchod."),
     ({"spustace_neiste": ["Hostia"]}, "spustace_neiste", True, "nevidím, čo všetko spustia"),
     ({"zle_tlacidla": ["Vypínač"]}, "zle_tlacidla", True, "skutočného prístroja: Vypínač."),
@@ -477,16 +497,15 @@ def test_prikazovy_riadok(tmp_path, monkeypatch, capsys):
 class Mozog(Stroj):
     def __init__(self, vystupy):
         self.meno, self.vystupy, self.prikazy, self.subory = "mozog", vystupy, [], {}
-        self.casovac = {"is-enabled": "disabled", "is-active": "inactive"}
+        self.jednotky = {}
 
     def spusti(self, prikaz, *, vstup=None, cas=120, over=True, cita=False):
         self.prikazy.append(tuple(prikaz))
         if prikaz[0] == "systemctl":
-            if prikaz[1] == "enable":
-                self.casovac["is-enabled"] = "enabled"
-            elif prikaz[1] == "restart":
-                self.casovac["is-active"] = "active"
-            return Vystup(0, self.casovac.get(prikaz[1], "") + "\n", "")
+            zapni = {"enable": ("is-enabled", "enabled"), "restart": ("is-active", "active")}.get(prikaz[1])
+            if zapni:
+                self.jednotky[zapni[0], prikaz[2]] = zapni[1]
+            return Vystup(0, self.jednotky.get(tuple(prikaz[1:]), "") + "\n", "")
         return Vystup(0, self.vystupy.get(prikaz[0], ""), "")
 
     def citaj(self, cesta):
@@ -503,27 +522,32 @@ def test_krok_spusti_poistky_pred_povelmi_a_zapne_casovac():
     zle = json.dumps([{"id": "x", "ok": False, "co": "Zámok je ponúknutý.", "rada": "Zopakujte."}])
 
     def krok(poistky):
-        mozog = Mozog({k08.POISTKY: poistky, k08.PROGRAM: dobre, k08.SIET: dobre, k08.ROZHOVOR: dobre})
+        mozog = Mozog({k08.POISTKY: poistky, k08.PROGRAM: dobre, k08.SIET: dobre, k08.ROZHOVOR: dobre, k08.STRAZCA: dobre})
         return mozog, K.Kontext({"mozog": mozog}, {}, None, lambda m: None)
     mozog, k = krok(dobre)
     k08.KROK.sprav(k)
-    zapnutie = [("systemctl", "daemon-reload"), ("systemctl", "enable", k08.CASOVAC), ("systemctl", "restart", k08.CASOVAC)]
+    ponuka, straz = ([("systemctl", "daemon-reload"), *(("systemctl", co, j) for j in co_zapne for co in ("enable", "restart"))]
+                     for co_zapne in ((k08.CASOVAC, k08.SPUSTAC), (k08.STRAZ,)))
     assert mozog.prikazy.pop(0) == ("install", "-d", "-m", "755", k08.INTEGRACIA, k08.INTEGRACIA + "/translations")
     assert mozog.subory["/opt/kardea/bin/triedenie.py"] == mozog.subory[k08.INTEGRACIA + "/triedenie.py"]
     assert {k08.INTEGRACIA + "/" + m for m in p.SUBORY_INTEGRACIE} <= set(mozog.subory)
     assert "/opt/kardea/bin/kardea_ha_subory.py" in mozog.subory
     assert [c for c in mozog.prikazy if not c[1].startswith("is-")] == [
-        (k08.POISTKY, "nastav"), *zapnutie, *((program, "nastav") for program in (k08.PROGRAM, k08.SIET, k08.ROZHOVOR))]
-    assert [z.ok for z in K.over_krok(k08.KROK, k)] == [True] * 4
+        (k08.POISTKY, "nastav"), *ponuka, *((program, "nastav") for program in (k08.PROGRAM, k08.SIET, k08.ROZHOVOR)),
+        ("mariadb", "kardea", "-N", "-B", "-e", "SELECT verzia FROM rd_schema"), ("mariadb", "kardea"),       # tabuľka nákladov
+        *straz, ("systemctl", "start", k08.SKUSKA)]
+    assert [z.ok for z in K.over_krok(k08.KROK, k)] == [True] * 5
     mozog.prikazy.clear()
     k08.KROK.sprav(k)
-    assert not set(zapnutie) & set(mozog.prikazy)                         # druhý beh časovač nechá tak
-    for stav in ("is-enabled", "is-active"):
-        mozog.casovac = {"is-enabled": "enabled", "is-active": "active", stav: "failed"}
-        assert [z.ok for z in K.over_krok(k08.KROK, k)] == [True, True, True, False]
+    assert not {*ponuka, *straz} & set(mozog.prikazy)                     # druhý beh časovače nechá tak
+    for co in list(mozog.jednotky):                                       # stačí, že nestráži jediná z nich
+        dobry, mozog.jednotky[co] = mozog.jednotky[co], "failed"
+        ktora = 4 if co[1] == k08.STRAZ else 3
+        assert [z.ok for z in K.over_krok(k08.KROK, k)] == [i != ktora for i in range(5)]
+        mozog.jednotky[co] = dobry
     for vystup, veta in ((zle, "Zámok je ponúknutý. Zopakujte."), ("", "nedokončil nastavenie")):
         mozog, k = krok(vystup)
         with pytest.raises(ChybaPrikazu, match=veta):
             k08.KROK.sprav(k)
         assert mozog.prikazy[1:] == [(k08.POISTKY, "nastav")]                 # bez poistiek sa hlas ani časovač nezapne
-        assert [z.ok for z in K.over_krok(k08.KROK, k)] == [False, True, True, False]
+        assert [z.ok for z in K.over_krok(k08.KROK, k)] == [False, True, True, False, False]

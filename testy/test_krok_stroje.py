@@ -178,7 +178,8 @@ class FalosnyProxmox(Stroj):
     def _nastavenie(self, id, ktore, disk):
         s = self.stroje[id]
         dns = f"nameserver: {s['dns']}\n" if s.get("dns") else ""
-        return (f"cores: {s[ktore][0]}\nmemory: {s[ktore][1]}\nnet0: {s['siet']}\n{dns}"
+        zamok = f"lock: {s['zamok']}\n" if s.get("zamok") else ""
+        return (f"cores: {s[ktore][0]}\n{zamok}memory: {s[ktore][1]}\nnet0: {s['siet']}\n{dns}"
                 f"{disk}: data:vm-{id}-disk-0,size={s['disk_gb']}G\n")
 
     def _pct(self, cmd):
@@ -418,6 +419,19 @@ def test_prerusenie_dokonci_len_treti(prostredie):
     data = json.loads(fake.sklad[str(stroje_subor)].decode("utf-8"))
     assert set(data) == {"ha", "mozog", "agenti"}
     assert all(s["stav"] == "running" for s in fake.stroje.values())
+
+
+@pytest.mark.parametrize("meno, zamok, rada", [
+    ("mozog", "snapshot-delete", ["zalohy zdvihni", "pct unlock 102", "pct start 102"]),
+    ("ha", "backup", ["zalohy zdvihni", "qm unlock 101", "qm start 101"]), ("agenti", "rollback", ["pct unlock 103"])])
+def test_o_zamknutom_stroji_povie_preco_stoji_a_co_s_tym(prostredie, meno, zamok, rada):
+    fake, k, _ = prostredie
+    k01.KROK.sprav(k)
+    s = next(s for s in fake.stroje.values() if s["meno"].endswith(meno))
+    s["stav"], s["zamok"] = "stopped", zamok
+    z = next(z for z in K.over_krok(k01.KROK, k) if not z.ok)
+    assert f"redimo-domov-{meno} stojí" in z.co and zamok in z.co and all(r in z.rada for r in rada)
+    assert ("zalohy zdvihni" in z.rada) is (zamok != "rollback")
 
 
 def test_ziadny_prikaz_nezmaze_ani_nezastavi(prostredie):

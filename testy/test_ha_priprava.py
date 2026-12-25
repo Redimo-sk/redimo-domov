@@ -28,6 +28,8 @@ class FalosnyHa:
                            "unit_system": {"temperature": "°F"}}
         self.spravca, self.doplnky, self.potvrdene, self.zmeny = True, {}, set(), []
         self.vlastne = []                    # integrácie, ktoré si domácnosť pridala sama
+        self.prechodne = {}                  # príkaz → koľkokrát ešte skončí chybou
+        self.chyba = "An unknown error occurred"
 
     def __call__(self, adresa, tajomstva):
         return self
@@ -62,6 +64,9 @@ class FalosnyHa:
         slug, co = casti[-2], casti[-1]
         if metoda == "post":
             self.zmeny.append(f"{slug} {co}")
+            if self.prechodne.get(f"{slug} {co}", 0):
+                self.prechodne[f"{slug} {co}"] -= 1
+                raise p.ChybaHa(f"{self.chyba} with app {slug}")
         if casti[0] == "store":
             self.doplnky[slug] = {"version": "1.0", "state": "stopped", "boot": "manual", **copy.deepcopy(PONUKA[slug])}
             return {}
@@ -123,6 +128,34 @@ def test_priprava_od_nuly_a_druhy_beh_bez_zmeny(prostredie):
     ha.zmeny.clear()
     assert beh(ha, True)[0] == 0 and beh(ha, False)[0] == 0
     assert ha.zmeny == []
+
+
+def test_prechodna_chyba_doplnku_sa_zopakuje_a_trvala_sa_prizna(prostredie, monkeypatch):
+    monkeypatch.setattr(p, "PAUZY", (0, 0))
+    ha, _, _ = prostredie
+    ha.prechodne = {"core_mosquitto install": 2, "core_mosquitto start": 1, "core_ssh start": 2}
+    kod, z = beh(ha, True)
+    assert kod == 0, z
+    ha = FalosnyHa()
+    ha.prechodne = {"core_mosquitto start": 9}
+    kod, z = beh(ha, True)
+    assert kod == 3 and "unknown error" in z["spojenie"]["co"] and ha.zmeny.count("core_mosquitto start") == 3
+
+
+def test_supervisor_po_zapnuti_pocitaca_dostane_viac_casu(prostredie, monkeypatch):
+    monkeypatch.setattr(p, "PAUZY", (0, 0))
+    ha, _, _ = prostredie
+    ha.chyba = "Supervisor is not ready to perform this operation, please try again later"
+    ha.prechodne = {"core_mosquitto install": 7, "core_ssh options": 7}
+    kod, z = beh(ha, True)
+    assert kod == 0, z
+    ha = FalosnyHa()
+    ha.chyba, ha.prechodne = "Another job is running for job group app_core_ssh", {"core_ssh start": 7}
+    assert beh(ha, True)[0] == 0
+    ha = FalosnyHa()
+    ha.chyba, ha.prechodne = "Supervisor is not ready", {"core_mosquitto install": 99}
+    monkeypatch.setattr(p, "STARTUJE", 0)
+    assert beh(ha, True)[0] == 3 and ha.zmeny.count("core_mosquitto install") == 3       # nečaká donekonečna
 
 
 def test_cudzie_ucty_kluce_a_volby_ostanu(prostredie):
@@ -198,4 +231,18 @@ def test_nedostupny_home_assistant(prostredie):
         async def __aenter__(self):
             raise ConnectionRefusedError
     kod, z = beh(Mrtvy(), False)
-    assert kod == 3 and "neodpovedá" in z["spojenie"]["co"]
+    assert kod == 3 and "neodpovedá" in z["spojenie"]["co"] and "caka" not in z["spojenie"]
+
+
+def test_na_cloveka_caka_len_token(prostredie):
+    class Odmietol(FalosnyHa):
+        async def __aenter__(self):
+            raise p.ChybaTokenu("Home Assistant odmietol prihlásenie, token neplatí")
+    ha, etc, _ = prostredie
+    assert beh(Odmietol(), False)[1]["spojenie"]["caka"] == "clovek"
+    ha.spravca = False
+    assert beh(ha, False)[1]["ucet"]["caka"] == "clovek"
+    (etc / "mqtt_pass").unlink()
+    assert "caka" not in beh(ha, False)[1]["mqtt"]
+    (etc / "ha_token").unlink()
+    assert beh(ha, False)[1]["token"]["caka"] == "clovek"

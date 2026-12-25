@@ -1,0 +1,14 @@
+{
+  "id": "samokontrola",
+  "nazov": "Samokontrola",
+  "popis": "Skúša, či hlas funguje, a zaseknutý opraví. Povie, čo je v neporiadku, čo dom urobil sám a koľko stojí AI.",
+  "zavisi": ["hlas"],
+  "roly": [],
+  "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_samokontrola_hlas", "predvolene": true},
+    {"entita": "input_boolean.redimo_domov_samokontrola_ai", "predvolene": false},
+    {"entita": "input_number.redimo_domov_samokontrola_strop_ai", "predvolene": 0}
+  ],
+  "pre_ai": ["script.redimo_domov_samokontrola_stav", "script.redimo_domov_samokontrola_dnes",
+             "script.redimo_domov_samokontrola_naklady"]
+}

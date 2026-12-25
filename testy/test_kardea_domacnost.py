@@ -6,9 +6,11 @@ Bez siete, bez práv správcu, bez závislosti od dátumu.
 
 import dataclasses
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -146,6 +148,20 @@ def test_neznama_modul_je_chyba(profil):
         profil.modul("roboticka vysavac")
 
 
+def test_doplnok_domacnosti_je_modul(tmp_path):
+    d = zaklad_domacnost()
+    d["moduly"]["doplnok_akvarium"] = True
+    uloz(tmp_path, domacnost=d)
+    (tmp_path / "moduly").mkdir()
+    (tmp_path / "moduly" / "doplnok_akvarium.json").write_text('{"ryby": 3}', encoding="utf-8")
+    p = kd.nacitaj(tmp_path)
+    assert p.modul("doplnok_akvarium") and p.udaje("doplnok_akvarium")["ryby"] == 3 and not p.modul("doplnok_iny")
+    for zle in ("doplnok_", "doplnok_a", "doplnok_Akvarium", "akvarium", "doplnok_" + "a" * 25):
+        d["moduly"] = {zle: True}
+        with pytest.raises(kd.ChybaProfilu, match="neznámy modul"):
+            kd.nacitaj(uloz(tmp_path, domacnost=d))
+
+
 def test_objekty_sa_nedaju_menit(profil):
     with pytest.raises(dataclasses.FrozenInstanceError):
         profil.nazov = "Iná"
@@ -239,6 +255,14 @@ def test_tri_stare_roly_su_jedna(tmp_path):
     assert set(d.roly) == {"dom.nehlasit", "dvere.vchod"}
 
 
+def test_stara_rola_televizora_je_v_zozname_televizorov(tmp_path):
+    uloz(tmp_path, roly={"tv.televizor": "media_player.vzor_a"})
+    assert dict(kd.nacitaj(tmp_path).roly) == {"tv.televizory": ("media_player.vzor_a",)}
+    uloz(tmp_path, roly={"tv.televizor": ["media_player.vzor_a"],
+                         "tv.televizory": ["media_player.vzor_b", "media_player.vzor_a"]})
+    assert dict(kd.nacitaj(tmp_path).roly) == {"tv.televizory": ("media_player.vzor_b", "media_player.vzor_a")}
+
+
 def test_nova_rola_ostane_ako_je(tmp_path):
     uloz(tmp_path, roly={"dom.nehlasit": ["binary_sensor.vzor_a"]})
     assert dict(kd.nacitaj(tmp_path).roly) == {"dom.nehlasit": ("binary_sensor.vzor_a",)}
@@ -324,6 +348,17 @@ def test_ochrana_pred_mrazom_je_zapnuta_kym_ju_clovek_nevypne(tmp_path, profil):
     assert profil.mraz is True and kd.nacitaj(VZOR).mraz is True and kd.TEPLOTA_MRAZU == 7
     d = kd.nacitaj(s_citlivymi(tmp_path, {"teplota": {"mraz": False, "najmenej": 5}}))
     assert d.mraz is False and d.teplota_hranice() == (5, 26)        # nižšiu hranicu smie zadať človek
+
+
+def test_bez_odpovede_ano_suhlas_nie_je(tmp_path, profil):
+    def s(**suhlasy):
+        return kd.nacitaj(uloz(tmp_path, domacnost={**zaklad_domacnost(), "suhlasy": suhlasy}))
+    assert s(pocasie=True).suhlas("pocasie") is True
+    for bez in (profil, s(), s(pocasie=None), s(pocasie=False), s(ine=True)):
+        assert bez.suhlas("pocasie") is False
+    for zle in ({"pocasie": "ano"}, {"Počasie": True}):
+        with pytest.raises(kd.ChybaProfilu, match="suhlasy"):
+            s(**zle)
 
 
 def test_kto_potvrdzuje_a_ktoru_branu_smie_hlas_zatvorit(tmp_path, profil):
@@ -437,3 +472,23 @@ def test_nemenne_roly_ipv6_a_opakovane_pole(tmp_path):
     (priecinok / "roly.json").write_text('{"a.b": "light.vzor_a", "a.b": "light.vzor_b"}', encoding="utf-8")
     with pytest.raises(kd.ChybaProfilu, match="opakované pole a.b"):
         kd.nacitaj(priecinok)
+
+
+# --- mená ľudí v texte, ktorý má odísť z domu ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("meno, tvary", [
+    ("Jana", "Jany Jane Janu Janou Janin Janina Janiným"), ("Mária", "Márie Márii Máriu Máriou Máriina"),
+    ("Peter", "Petra Petrovi Petrom Petrova Petrovho"), ("Pavol", "Pavla Pavlovi Pavlom Pavlove"),
+    ("Marek", "Marka Markovi Markom"), ("Juraj", "Juraja Jurajovi Jurajom"), ("Mišo", "Miša Mišovi Mišom Mišova"),
+    ("Honza", "Honzovi Honzu Honzom"), ("Vlčok", "Vlčka Vlčkovi Vlčkom Vlčkovci"), ("Hudáček", "Hudáčka Hudáčkovi Hudáčkovej"),
+    ("Mravec", "Mravca Mravcovi Mravcom"), ("Novotný", "Novotného Novotnému Novotnom Novotným Novotných Novotní"),
+    ("Vzorová", "Vzorovej Vzorovú Vzorovou"), ("Jiří", "Jiřího Jiřímu Jiřím"), ("René", "Reného Renému Reném"),
+])
+def test_meno_sa_spozna_vo_vsetkych_padoch(meno, tvary):
+    vzor = re.compile(kd.tvary_mena(meno))
+    assert not [t for t in (meno, *tvary.split()) if not vzor.fullmatch(kd.bez_diakritiky(t))]
+
+
+def test_z_mena_sa_strazi_aj_samotne_priezvisko():
+    osoba = SimpleNamespace(meno="Ing. Jana Vzorová, PhD.", oslovenie="Janka")
+    assert kd.slova_mien(SimpleNamespace(osoby=(osoba,))) == {"jana", "vzorova", "janka"}

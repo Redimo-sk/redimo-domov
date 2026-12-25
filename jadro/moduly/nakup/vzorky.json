@@ -1,0 +1,22 @@
+[
+  {"veta": "pridaj mlieko na nákup", "zamer": "RedimoDomovNakupPridaj", "hodnoty": {"veci": "mlieko"}},
+  {"veta": "pridaj na nákupný zoznam vajcia a maslo", "zamer": "RedimoDomovNakupPridaj", "hodnoty": {"veci": "vajcia a maslo"}},
+  {"veta": "čo mám kúpiť", "zamer": "RedimoDomovNakupZoznam"},
+  {"veta": "mlieko je kúpené", "zamer": "RedimoDomovNakupKupene", "hodnoty": {"veci": "mlieko"}},
+  {"veta": "treba kúpiť chlieb", "zamer": "RedimoDomovNakupPridaj", "hodnoty": {"veci": "chlieb"}},
+  {"veta": "zapíš na nákup toaletný papier", "zamer": "RedimoDomovNakupPridaj"},
+  {"veta": "musíme ešte kúpiť granule", "zamer": "RedimoDomovNakupPridaj", "hodnoty": {"veci": "granule"}},
+  {"veta": "čo je na nákupnom zozname", "zamer": "RedimoDomovNakupZoznam"},
+  {"veta": "prečítaj mi nákupný zoznam", "zamer": "RedimoDomovNakupZoznam"},
+  {"veta": "čo ešte treba kúpiť", "zamer": "RedimoDomovNakupZoznam"},
+  {"veta": "kúpila som chlieb a mlieko", "zamer": "RedimoDomovNakupKupene", "hodnoty": {"veci": "chlieb a mlieko"}},
+  {"veta": "odškrtni vajcia", "zamer": "RedimoDomovNakupKupene", "hodnoty": {"veci": "vajcia"}},
+  {"veta": "vymaž maslo z nákupného zoznamu", "zamer": "RedimoDomovNakupKupene", "hodnoty": {"veci": "maslo"}},
+  {"veta": "všetko je kúpené", "zamer": "RedimoDomovNakupKupene"},
+  {"veta": "vymaž nákupný zoznam", "zamer": "RedimoDomovNakupKupene", "hodnoty": {"veci": "všetko"}},
+  {"veta": "pridaj hlasitosť", "zamer": null},
+  {"veta": "daj svetlo na polovicu", "zamer": null},
+  {"veta": "pripomeň mi kúpiť mlieko", "zamer": null},
+  {"veta": "zapíš si že treba kúpiť chlieb", "zamer": null},
+  {"veta": "vypni televízor", "zamer": null}
+]

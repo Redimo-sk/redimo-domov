@@ -1,4 +1,4 @@
-[# Odchod a príchod. Roly: svetla.prichod, svetla.nezhasinat, svetla.pohyb_<izba>, tv.televizor, dvere.vchod,
+[# Odchod a príchod. Roly: svetla.prichod, svetla.nezhasinat, svetla.pohyb_<izba>, tv.televizory, dvere.vchod,
    dvere.garaz, odchod.kontrola, dom.nehlasit, pocasie.dazd. Prítomnosť je z osôb v profile. #]
 [% set osoby = profil.osoby | rejectattr("rola", "equalto", "host") | selectattr("pritomnost") | map(attribute="pritomnost") | list %]
 [% set hostia = profil.osoby | selectattr("rola", "equalto", "host") | selectattr("pritomnost") | map(attribute="pritomnost") | list %]
@@ -9,7 +9,7 @@
 [% set ns.pohyb = ns.pohyb + roly("svetla.pohyb_" ~ m.id) %]
 [% endfor %]
 [% set oblasti = profil.miestnosti | map(attribute="oblast_ha") | select | list %]
-[% set televizory = roly("tv.televizor") %]
+[% set televizory = roly("tv.televizory") %]
 [% set nechat = roly("svetla.nezhasinat") %]
 [% set prichod = roly("svetla.prichod") %]
 [# Mokrý dažďový snímač nie je voda v dome. #]
@@ -122,6 +122,59 @@
 {%- elif ns.okna -%}Otvorené ostalo: {{ zoznam_slovom(ns.okna[:3]) }}.
 {%- endif -%}
 [%- endmacro %]
+[# Trvá ešte odchod s touto značkou? Značka je čas odchodu. Bez pamäte (premenovaná entita) rozhoduje len prepínač. #]
+[% set PREC = "input_boolean.redimo_domov_odchod_prec" %]
+[% macro trva(znacka) %]
+is_state('[[ PREC ]]', 'on') and state_attr('sensor.redimo_domov_odchod', 'kedy') in [none, [[ znacka ]]]
+[%- endmacro %]
+[# Svetlá, ktoré pri odchode zhasne: svetlá domu a príchodu okrem tých, čo majú svietiť stále. #]
+[% macro svetla_odchodu() %]
+{%- from 'redimo_domov.jinja' import svetla_domu -%}
+{%- set svetla = (svetla_domu().split(',') | select | list + [[ prichod | y ]]) | unique | reject('in', [[ nechat | y ]]) | list -%}
+[%- endmacro %]
+[# Vykonalo zariadenie povel, ktorý zhasína, pozastavuje alebo zastavuje? #]
+[% macro poslusne() %]
+(is_state(komu, ['off', 'standby']) if sluzba.endswith('.turn_off')
+   else states(komu) not in ['playing', 'buffering', 'unavailable', 'unknown'])
+[%- endmacro %]
+[# Povel, správa a hlásenie na pozadí. Chyba zariadenia alebo hlásenia by inak odchod aj príchod nechala napoly: svetlá zhasnuté,
+   ale dom si myslí, že je niekto doma. Vstupy sú služba a výrazy pre Home Assistant. Povel, ktorý zhasína alebo zastavuje, nesie
+   značku odchodu a platí, len kým odchod trvá. Povel pri príchode ju nemá. #]
+[% macro povel(sluzba, komu, odchod="0") %]
+- action: script.turn_on
+  continue_on_error: true
+  target:
+    entity_id: script.redimo_domov_odchod_povel
+  data:
+    variables:
+      sluzba: [[ sluzba ]]
+      komu: "{{ [[ komu ]] }}"
+      odchod: "{{ [[ odchod ]] }}"
+[% endmacro %]
+[% macro napis(text) %]
+- action: script.turn_on
+  continue_on_error: true
+  target:
+    entity_id: script.redimo_domov_napis
+  data:
+    variables:
+      text: "{{ [[ text ]] }}"
+[% endmacro %]
+[# Začala sa správa naozaj posielať? Skript, ktorý niekto premenoval alebo má priveľa behov, sa potichu nespustí. Premenná
+   zaciatok je čas tesne pred ňou. #]
+[% macro odislo() %]
+as_timestamp(state_attr('script.redimo_domov_napis', 'last_triggered'), 0) >= zaciatok
+[%- endmacro %]
+[% macro povedz(text) %]
+- action: script.turn_on
+  continue_on_error: true
+  target:
+    entity_id: script.redimo_domov_povedz
+  data:
+    variables:
+      text: [[ text ]]
+      miestnost: dom
+[% endmacro %]
 # Modul odchod, vznikol z profilu domácnosti. Ručné zmeny sa prepíšu.
 input_boolean:
   redimo_domov_odchod_prec:
@@ -145,13 +198,30 @@ template:
         state: "{{ trigger.event.data.get('stav', this.state) }}"
         attributes:
           kedy: "{{ trigger.event.data.get('kedy', this.attributes.get('kedy', 0)) }}"
-          svetla: "{{ trigger.event.data.get('svetla', this.attributes.get('svetla', [])) }}"
+          nezhasnute: "{{ trigger.event.data.get('nezhasnute', this.attributes.get('nezhasnute', [])) }}"
           hudba: "{{ trigger.event.data.get('hudba', this.attributes.get('hudba', [])) }}"
           caka: "{{ trigger.event.data.get('caka', this.attributes.get('caka', false)) }}"
           odisli: "{{ trigger.event.data.get('odisli', this.attributes.get('odisli', false)) }}"
           navrat: "{{ trigger.event.data.get('navrat', this.attributes.get('navrat', 0)) }}"
           mlci: "{{ trigger.event.data.get('mlci', this.attributes.get('mlci', '')) }}"
           ozval: "{{ trigger.event.data.get('ozval', this.attributes.get('ozval', 0)) }}"
+          neposlane: "{{ trigger.event.data.get('neposlane', this.attributes.get('neposlane', '')) }}"
+  # Čo pri odchode zhasína skript. Udalosť vie poslať aj aplikácia v telefóne, preto sa zoznam z nijakej neberie: dom si ho
+  # spíše sám podľa toho, čo svieti, keď skript prepne dom na prázdny. Keď prepínač zapne človek, dom nič nezhasol.
+  - triggers:
+      - trigger: state
+        entity_id: input_boolean.redimo_domov_odchod_prec
+        from: "off"
+        to: "on"
+    sensor:
+      - name: "Redimo Domov odchod zhasnuté"
+        unique_id: redimo_domov_odchod_zhasnute
+        icon: mdi:lightbulb-off-outline
+        state: "{{ now().isoformat() }}"
+        attributes:
+          svetla: >-
+            [[ svetla_odchodu() | trim | indent(12) ]]
+            {{ svetla | select('is_state', 'on') | list if is_state('script.redimo_domov_odchod_odchadzame', 'on') else [] }}
 
 script:
   redimo_domov_odchod_odchadzame:
@@ -164,9 +234,10 @@ script:
     max: 3
     variables:
       sam: "{{ automaticky | default(false) | bool(false) }}"
+      znacka: "{{ now().timestamp() }}"
       svetla: >-
-        {%- from 'redimo_domov.jinja' import svetla_domu -%}
-        {{ (svetla_domu().split(',') | select | list + [[ prichod | y ]]) | unique | reject('in', [[ nechat | y ]]) | list }}
+        [[ svetla_odchodu() | trim | indent(8) ]]
+        {{ svetla }}
       zhasnut: "{{ svetla | select('is_state', 'on') | list }}"
       media: >-
         {%- set ns = namespace(pauza=[], stop=[], vypnut=[], nejde=[]) -%}
@@ -184,56 +255,65 @@ script:
         {%- endfor -%}
         {{ {'pauza': ns.pauza, 'stop': ns.stop, 'vypnut': ns.vypnut, 'nejde': ns.nejde} }}
     sequence:
-      - if: "{{ zhasnut | length > 0 }}"
-        then:
-          - action: homeassistant.turn_off
-            continue_on_error: true
-            target:
-              entity_id: "{{ zhasnut }}"
-      # Každý prehrávač zvlášť. Jeden, ktorý povel nepozná, by inak nechal hrať aj všetky ostatné.
-[% for sluzba, co in [("media_pause", "pauza"), ("media_stop", "stop"), ("turn_off", "vypnut")] %]
-      - repeat:
-          for_each: "{{ media.[[ co ]] }}"
-          sequence:
-            - action: script.turn_on
-              target:
-                entity_id: script.redimo_domov_odchod_zastav
-              data:
-                variables:
-                  prehravac: "{{ repeat.item }}"
-                  sluzba: [[ sluzba ]]
-[% endfor %]
+      # Najprv si dom zapíše, že je prázdny, až potom zhasína. Kto sa vráti, tým povely, ktoré ešte bežia, zruší.
+      - event: redimo_domov_odchod
+        event_data:
+          stav: "{{ 'prec_sam' if sam else 'prec_povel' }}"
+          kedy: "{{ znacka }}"
+          nezhasnute: "{{ zhasnut }}"
+          hudba: "{{ media.pauza }}"
+          caka: false
+          odisli: false
+          navrat: 0
+          neposlane: ""
       - action: input_boolean.turn_on
         continue_on_error: true
         target:
           entity_id: input_boolean.redimo_domov_odchod_prec
+      - wait_template: "{{ [[ trva("znacka") ]] }}"
+        timeout: 2
+        continue_on_timeout: true
+      # Každé zariadenie zvlášť. Prehrávač, ktorý povel nepozná, by inak nechal hrať aj všetky ostatné.
+[% for sluzba, komu in [("homeassistant.turn_off", "zhasnut"), ("media_player.media_pause", "media.pauza"),
+                        ("media_player.media_stop", "media.stop"), ("media_player.turn_off", "media.vypnut")] %]
+      - repeat:
+          for_each: "{{ [[ komu ]] }}"
+          sequence:
+            [[ povel(sluzba, "repeat.item", "znacka") | trim | indent(12) ]]
+[% endfor %]
       - wait_template: >-
-          {{ zhasnut | select('is_state', 'on') | list | length == 0
-             and (media.pauza + media.stop + media.vypnut) | select('is_state', ['playing', 'buffering']) | list | length == 0 }}
+          {{ not ([[ trva("znacka") ]]) or (zhasnut | select('is_state', 'on') | list | length == 0
+             and (media.pauza + media.stop + media.vypnut) | select('is_state', ['playing', 'buffering']) | list | length == 0) }}
         timeout: 8
         continue_on_timeout: true
+      - if: "{{ not ([[ trva("znacka") ]]) }}"
+        then:
+          - variables:
+              vysledok: {ok: false, veta: "Odchod som nedokončila, medzitým je zase niekto doma."}
+          - stop: "Niekto sa vrátil."
+            response_variable: vysledok
       - variables:
           stav_domu: >-
             [[ kontrola() | trim | indent(12) ]]
           dnes: "{{ now().strftime('%Y-%m-%d') }}"
           # Snímač, ktorý sa neozýva, do telefónu píše raz za deň.
           mlci_novy: "{{ stav_domu.mlci != '' and state_attr('sensor.redimo_domov_odchod', 'mlci') != dnes }}"
-          sprava: "{{ [stav_domu.nalez, stav_domu.mlci if mlci_novy else ''] | select | join(' ') }}"
+          nalezy: "{{ [stav_domu.nalez, stav_domu.mlci if mlci_novy else ''] | select | join(' ') }}"
+          sprava: "{{ ('Dom je prázdny. ' if sam else 'Pri odchode: ') ~ nalezy if nalezy else '' }}"
+          zaciatok: "{{ now().timestamp() }}"
       - if: "{{ sprava != '' }}"
         then:
-          - action: script.redimo_domov_napis
-            continue_on_error: true
-            data:
-              text: "{{ ('Dom je prázdny. ' if sam else 'Pri odchode: ') ~ sprava }}"
+          [[ napis("sprava") | trim | indent(10) ]]
+      # Správu, ktorá neodišla, a svetlá, ktoré nezhasli, skúša ďalej automatizácia, čo beží každú minútu.
       - event: redimo_domov_odchod
         event_data:
-          stav: "{{ 'prec_sam' if sam else 'prec_povel' }}"
-          kedy: "{{ now().timestamp() }}"
-          svetla: "{{ zhasnut }}"
-          hudba: "{{ media.pauza }}"
-          caka: false
-          odisli: false
-          navrat: 0
+          neposlane: "{{ '' if [[ odislo() ]] else sprava }}"
+          # Svetlo, ktoré už zhaslo a človek si ho hneď zase zapol, sem nepatrí.
+          nezhasnute: >-
+            {%- set ns = namespace(z=[]) -%}
+            {%- for e in zhasnut if not is_state(e, ['on', 'off']) or (is_state(e, 'on')
+                and states[e].last_changed.timestamp() <= znacka) -%}{%- set ns.z = ns.z + [e] -%}{%- endfor -%}
+            {{ ns.z }}
           mlci: "{{ dnes if mlci_novy else state_attr('sensor.redimo_domov_odchod', 'mlci') or '' }}"
       - variables:
           vysledok:
@@ -263,19 +343,42 @@ script:
       - stop: "Hotovo."
         response_variable: vysledok
 
-  # Jeden prehrávač. Beží na pozadí, aby pokazený nezastavil ostatné. Kto sa vie len pozastaviť, ostane pozastavený.
-  redimo_domov_odchod_zastav:
-    alias: "Redimo Domov: zastav prehrávač"
+  # Jedno zariadenie, pri príchode všetky svetlá naraz. Kto sa vie len pozastaviť, ostane pozastavený.
+  redimo_domov_odchod_povel:
+    alias: "Redimo Domov: povel pri odchode a príchode"
     mode: parallel
-    max: 50
+    max: 200
+    variables:
+      vrat: >-
+        {{ {'homeassistant.turn_off': 'homeassistant.turn_on', 'media_player.turn_off': 'media_player.turn_on',
+            'media_player.media_pause': 'media_player.media_play',
+            'media_player.media_stop': 'media_player.media_play'}.get(sluzba, '') }}
     sequence:
-[% for sluzba in ["media_pause", "media_stop", "turn_off"] %]
-      - if: "{{ sluzba == '[[ sluzba ]]' }}"
+      # Práve môže znieť poplach, aj dlhý. Prehrávač sa zastaví až po ňom.
+      - if: "{{ odchod > 0 and sluzba.startswith('media_player.') }}"
         then:
-          - action: media_player.[[ sluzba ]]
-            target:
-              entity_id: "{{ prehravac }}"
-[% endfor %]
+          - wait_template: "{{ not is_state('script.redimo_domov_povedz', 'on') }}"
+            timeout: 900
+            continue_on_timeout: false
+      - condition: template
+        value_template: "{{ odchod == 0 or ([[ trva("odchod") ]]) }}"
+      - action: "{{ sluzba }}"
+        target:
+          entity_id: "{{ komu }}"
+      - condition: template
+        value_template: "{{ odchod > 0 and vrat != '' }}"
+      # Zariadenie môže poslúchnuť až o niekoľko sekúnd. Čo zhaslo alebo stíchlo až po návrate, sa hneď zase zapne.
+      - wait_template: >-
+          {{ [[ poslusne() | trim | indent(10) ]] }}
+        timeout: 15
+        continue_on_timeout: true
+      - condition: template
+        value_template: >-
+          {{ is_state('[[ PREC ]]', 'off') and [[ poslusne() | trim | indent(10) ]]
+             and states[komu].last_changed >= states['[[ PREC ]]'].last_changed }}
+      - action: "{{ vrat }}"
+        target:
+          entity_id: "{{ komu }}"
 
   redimo_domov_odchod_prisli:
     alias: "Prišli sme"
@@ -290,12 +393,7 @@ script:
         {{ [[ prichod | y ]] | select('is_state', 'off') | list
            if state_attr('sun.sun', 'elevation') | float(-90) < 4 else [] }}
     sequence:
-      - if: "{{ rozsvietit | length > 0 }}"
-        then:
-          - action: homeassistant.turn_on
-            continue_on_error: true
-            target:
-              entity_id: "{{ rozsvietit }}"
+      # Najprv koniec odchodu, inak by povely, ktoré ešte bežia, zhasli dom, do ktorého sa práve niekto vrátil.
       - action: input_boolean.turn_off
         continue_on_error: true
         target:
@@ -306,6 +404,9 @@ script:
           caka: false
           odisli: false
           navrat: "{{ now().timestamp() if is_state('input_boolean.redimo_domov_dovolenka', 'on') else 0 }}"
+      - if: "{{ rozsvietit | length > 0 }}"
+        then:
+          [[ povel("homeassistant.turn_on", "rozsvietit") | trim | indent(10) ]]
       - if: "{{ rozsvietit | length > 0 }}"
         then:
           - wait_template: "{{ rozsvietit | reject('is_state', 'on') | list | length == 0 }}"
@@ -357,11 +458,13 @@ automation:
           zaciatok: "{{ now().timestamp() }}"
 [% if hovori %]
       # Dieťa bez telefónu môže doma ticho čítať.
-      - action: script.redimo_domov_povedz
-        continue_on_error: true
-        data:
-          text: [[ ("Vyzerá to, že doma nikto nie je. O dve minúty zhasnem a zastavím hudbu. " ~ ("Ak ste doma, ozvite sa mi alebo sa pohnite." if vykanie else "Ak si doma, ozvi sa mi alebo sa pohni.")) | y ]]
-          miestnost: dom
+      [[ povedz(("Vyzerá to, že doma nikto nie je. O dve minúty zhasnem a zastavím hudbu. " ~
+                 ("Ak ste doma, ozvite sa mi alebo sa pohnite." if vykanie else "Ak si doma, ozvi sa mi alebo sa pohni.")) | y)
+         | trim | indent(6) ]]
+      # Dve minúty plynú, až keď to dopovie.
+      - wait_template: "{{ not is_state('script.redimo_domov_povedz', 'on') }}"
+        timeout: 90
+        continue_on_timeout: true
 [% endif %]
       - wait_template: >-
           [[ ozval_sa() | trim | indent(10) ]]
@@ -463,20 +566,7 @@ automation:
       - variables:
           # Po hodine už svetlá ani hudbu nevracia, len prestane šetriť.
           cerstve: "{{ now().timestamp() - state_attr('sensor.redimo_domov_odchod', 'kedy') | float(0) < 3600 }}"
-          svetla: "{{ (state_attr('sensor.redimo_domov_odchod', 'svetla') or []) | select('is_state', 'off') | list if cerstve else [] }}"
-          hudba: "{{ (state_attr('sensor.redimo_domov_odchod', 'hudba') or []) | select('is_state', 'paused') | list if cerstve else [] }}"
-      - if: "{{ svetla | length > 0 }}"
-        then:
-          - action: homeassistant.turn_on
-            continue_on_error: true
-            target:
-              entity_id: "{{ svetla }}"
-      - if: "{{ hudba | length > 0 }}"
-        then:
-          - action: media_player.media_play
-            continue_on_error: true
-            target:
-              entity_id: "{{ hudba }}"
+      # Najprv koniec odchodu, až potom sa zisťuje, čo zhaslo. Čo zhasne ešte neskôr, vráti samotný povel.
       - action: input_boolean.turn_off
         continue_on_error: true
         target:
@@ -486,6 +576,21 @@ automation:
           # Po hodine je to skôr návrat než omyl; na telefón ešte štvrť hodiny čaká.
           stav: "{{ 'doma' if cerstve else 'pohyb' }}"
           caka: false
+      - variables:
+          # Len svetlá, ktoré zhasol dom. Čo pred odchodom nesvietilo, ostane zhasnuté.
+          svetla: >-
+            {{ (state_attr('sensor.redimo_domov_odchod_zhasnute', 'svetla') or []) | select('is_state', 'off') | list
+               if cerstve else [] }}
+          hudba: >-
+            {{ (state_attr('sensor.redimo_domov_odchod', 'hudba') or []) | select('is_state', 'paused') | list
+               if cerstve else [] }}
+      - if: "{{ svetla | length > 0 }}"
+        then:
+          [[ povel("homeassistant.turn_on", "svetla") | trim | indent(10) ]]
+      - repeat:
+          for_each: "{{ hudba }}"
+          sequence:
+            [[ povel("media_player.media_play", "repeat.item") | trim | indent(12) ]]
 
 [% endif %]
   - id: redimo_domov_odchod_minuta
@@ -500,7 +605,38 @@ automation:
       prec: "{{ is_state('input_boolean.redimo_domov_odchod_prec', 'on') }}"
       stav: "{{ states('sensor.redimo_domov_odchod') }}"
       navrat: "{{ state_attr('sensor.redimo_domov_odchod', 'navrat') | float(0) }}"
+      neposlane: "{{ state_attr('sensor.redimo_domov_odchod', 'neposlane') or '' }}"
+      kedy: "{{ state_attr('sensor.redimo_domov_odchod', 'kedy') | float(0) }}"
+      # Len svetlá domu, pamäť vie zapísať aj telefón člena, ktorý iné ovládať nesmie.
+      nezhasnute: >-
+        {%- from 'redimo_domov.jinja' import svetla_domu -%}
+        {{ (state_attr('sensor.redimo_domov_odchod', 'nezhasnute') or [])
+           | select('in', svetla_domu().split(',') + [[ prichod | y ]]) | list }}
     actions:
+      # Povel zhasnúť zanikol s reštartom Home Assistanta alebo ho svetlo nevykonalo. Čo raz zhaslo, zo zoznamu vypadne: keď si
+      # to potom niekto rozsvieti, ostane svietiť. Po návrate už nezhasne nič.
+      - if: >-
+          {{ prec and stav in ['prec_sam', 'prec_povel'] and kedy > 0 and nezhasnute | length > 0
+             and not is_state('script.redimo_domov_odchod_odchadzame', 'on') }}
+        then:
+          - repeat:
+              for_each: "{{ nezhasnute | select('is_state', 'on') | list }}"
+              sequence:
+                [[ povel("homeassistant.turn_off", "repeat.item", "kedy") | trim | indent(16) ]]
+          - event: redimo_domov_odchod
+            event_data:
+              nezhasnute: "{{ nezhasnute | reject('is_state', 'off') | list }}"
+      # Správa o odchode, ktorá sa nezačala posielať. Po návrate už nemá zmysel.
+      - if: "{{ neposlane != '' }}"
+        then:
+          - variables:
+              zaciatok: "{{ now().timestamp() }}"
+          - if: "{{ prec }}"
+            then:
+              [[ napis("neposlane") | trim | indent(14) ]]
+          - event: redimo_domov_odchod
+            event_data:
+              neposlane: "{{ neposlane if prec and not [[ odislo() ]] else '' }}"
       # Prepínač vypol človek v aplikácii.
       - if: "{{ not prec and stav in ['prec_sam', 'prec_povel'] }}"
         then:
@@ -549,10 +685,8 @@ automation:
         value_template: >-
           {% from 'redimo_domov.jinja' import je_noc %}{{ navrat > 0 and now().timestamp() - navrat >= 3600 and not prec
              and is_state('input_boolean.redimo_domov_dovolenka', 'on') and je_noc() != 'true' }}
-      - action: script.redimo_domov_povedz
-        data:
-          text: [[ ("Dovolenka je stále zapnutá. Ak ste už doma, povedzte: vypni dovolenku." if vykanie else "Dovolenka je stále zapnutá. Ak si už doma, povedz: vypni dovolenku.") | y ]]
-          miestnost: dom
+      [[ povedz(("Dovolenka je stále zapnutá. " ~ ("Ak ste už doma, povedzte" if vykanie else "Ak si už doma, povedz")
+                 ~ ": vypni dovolenku.") | y) | trim | indent(6) ]]
       - event: redimo_domov_odchod
         event_data:
           navrat: 0

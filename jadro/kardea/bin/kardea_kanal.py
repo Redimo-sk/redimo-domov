@@ -9,8 +9,9 @@ Použitie:
   kardea_kanal.py kluce         verejné časti kľúčov domácnosti (chýbajúce vytvorí v trezore)
   kardea_kanal.py stav          prehľad radu
   kardea_kanal.py navrhy        návrhy a odmietnuté správy
-  kardea_kanal.py ukaz <id>     presné telo, ktoré odíde
+  kardea_kanal.py ukaz <id>     presné telo, ktoré odíde, pri doplnku aj obsah balíka a podmienky
   kardea_kanal.py schval <id>   schválenie presného znenia (len z terminálu)
+  kardea_kanal.py vysledok      výsledok aktualizácie zo vstupu (JSON) ako návrh správy
   kardea_kanal.py pokracuj      znova spustí zastavený rad
   kardea_kanal.py preskoc       preskočí chýbajúce prijaté správy (len z terminálu)
   kardea_kanal.py raz           jeden cyklus (prijať + odoslať)
@@ -23,9 +24,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gzip
 import hashlib
 import http.client
 import importlib.util
+import io
 import json
 import os
 import random
@@ -33,6 +36,7 @@ import re
 import ssl
 import subprocess
 import sys
+import tarfile
 import time
 import unicodedata
 import urllib.error
@@ -70,6 +74,10 @@ MAX_NECITATELNYCH = 10  # za sebou, asi päť minút; jedna môže byť náhoda
 VEK_KLUCOV_S = 12 * HODINA  # /peers treba čítať aspoň raz denne, rezerva je na výpadok
 DOVODY_MEDZERY = ("expired", "erased", "quarantined", "delivered", "rejected", "skipped")
 LIMITY_AKCII = {"stav.technicky": (1, HODINA), "balik.ponuka": (3, DEN)}
+PONUKY = Path("/var/lib/kardea/baliky/ponuky")  # <odtlačok>.tar.gz a podmienky-<odtlačok>.md
+# Známe id Redimo spozná skôr než čas, číslo a vlákno. Tieto odpovede preto znamenajú, že správu nemá.
+NEMA_JU = ("ts_out_of_window", "seq_conflict", "thread_unknown", "thread_closed", "reply_invalid")
+CAS_NA_NAHRATIE = DEN  # od prijatia ponuky, podľa protokolu
 
 # Čo sa povie človeku: krátka veta bez kódov, čo sa stalo a či má niečo urobiť.
 T_OBNOVA = ("Domácnosť bola obnovená zo zálohy, preto sa kanál s Redimom zosúladil. "
@@ -100,6 +108,12 @@ T_NEZROZUMITELNE = ("Domácnosť nerozumie odpovediam Redima, preto správy od n
 T_MEDZERA = ("Niektoré správy od Redima neprišli a novšie na ne čakajú. "
              "Požiadajte svojho agenta, aby vám ukázal, ako ich preskočiť.")
 T_ODPOVED = "Prišla odpoveď od podpory Redimo. Požiadajte svojho agenta, aby vám ju ukázal."
+T_BALIK_ODMIETNUTY = ("Redimo váš doplnok neprijalo. Požiadajte svojho agenta, aby zistil príčinu "
+                      "a pripravil opravený balík.")
+T_BALIK_ZMESKANY = ("Váš doplnok sa do Redima nepodarilo nahrať včas. "
+                    "Ak ho chcete poslať, požiadajte agenta, aby ho ponúkol znova.")
+T_BALIK_ARCHIV = ("Váš doplnok sa do Redima nedá nahrať, lebo jeho archív chýba alebo sa zmenil. "
+                  "Požiadajte agenta, aby ho ponúkol znova.")
 T_VYDANIE = "Je dostupná nová verzia {}. Teraz nemusíte robiť nič."
 
 
@@ -217,10 +231,11 @@ class Spojenie:
         return odp.status, telo
 
     def volaj(self, metoda, cesta, data=None):
+        typ = "application/gzip" if cesta.startswith("/packages/") else "application/json"
         for pokus in (1, 2):
             kod, telo = self.posli(metoda, ADRESA_API + cesta, data, {
                 "Authorization": "Bearer " + self.prihlasenie.token(),
-                "Content-Type": "application/json"})
+                "Content-Type": typ})
             if kod != 401 or pokus == 2:
                 return kod, telo
             self.prihlasenie.zahod()  # raz si vyžiada nový token
@@ -229,28 +244,74 @@ class Spojenie:
 # --- databáza ------------------------------------------------------------------------------
 
 
+class Obsadene(Exception):
+    """Iný proces príliš dlho zapisuje alebo odosiela. Nič sa nezmenilo, stačí to skúsiť neskôr."""
+
+
+# Kto drží zámok a uviazne, toho databáza po tomto čase odpojí a zámok tým pustí ostatným. Najdlhšie oprávnené ticho je
+# nahrávanie balíka na pomalej linke.
+STROP_TICHA_S = 600
+STROP_SPOJENIA = f"SET SESSION wait_timeout={STROP_TICHA_S}"
+
+
 class Ulozisko:
     """Tenká vrstva nad spojením v režime autocommit. Vnorená transakcia sa pridá
-    k vonkajšej."""
+    k vonkajšej.
 
-    def __init__(self, conn):
-        self.conn, self._v_transakcii = conn, False
+    Do tých istých tabuliek píše viac služieb. MariaDB od verzie 11.6 transakciu, ktorej iný proces medzitým zmenil riadok,
+    ukončí chybou 1020, a služba by pre bežný súbeh spadla. Procesy s rovnakým `zamok` preto píšu po jednom, čítanie nečaká
+    nikdy. Zámok drží spojenie: keď proces skončí, uvoľní sa sám."""
+
+    CAKA_S = 10
+
+    def __init__(self, conn, zamok: str | None = None):
+        self.conn, self.zamok, self._v_transakcii, self._vyhradene = conn, zamok, False, set()
+
+    def ozij(self):
+        """Po čakaní na človeka: databáza dlho tiché spojenie medzitým ukončila."""
+        self.conn.ping(reconnect=True)
 
     @contextlib.contextmanager
-    def transakcia(self):
+    def vyhradne(self, co: str):
+        """Práca, ktorú smie naraz robiť jediný proces, aj keď pri nej čaká na sieť. Zápisy ostatných pritom nezdrží. Vnorená sa
+        pridá k vonkajšej. Kto sa zámku nedočká, dostane Obsadene skôr, než čokoľvek začal."""
+        if self.zamok is None or co in self._vyhradene:
+            yield
+            return
+        with self._zamkni(f"{self.zamok}-{co}"):
+            self._vyhradene.add(co)
+            try:
+                yield
+            finally:
+                self._vyhradene.discard(co)
+
+    @contextlib.contextmanager
+    def _zamkni(self, meno: str | None):
+        if meno and self.jeden("SELECT GET_LOCK(%s, %s) AS mam", meno, self.CAKA_S)["mam"] != 1:
+            raise Obsadene()
+        try:
+            yield
+        finally:
+            if meno:
+                self.jeden("SELECT RELEASE_LOCK(%s) AS pustil", meno)
+
+    @contextlib.contextmanager
+    def transakcia(self, zamkni: bool = True):
+        """`zamkni` je False pri dlhom výpočte, ktorý spoločné tabuľky len číta."""
         if self._v_transakcii:
             yield
             return
-        self.conn.begin()
-        self._v_transakcii = True
-        try:
-            yield
-            self.conn.commit()
-        except BaseException:
-            self.conn.rollback()
-            raise
-        finally:
-            self._v_transakcii = False
+        with self._zamkni(self.zamok if zamkni else None):
+            self.conn.begin()
+            self._v_transakcii = True
+            try:
+                yield
+                self.conn.commit()
+            except BaseException:
+                self.conn.rollback()
+                raise
+            finally:
+                self._v_transakcii = False
 
     def riadky(self, sql, *args):
         with self.conn.cursor() as c:
@@ -262,6 +323,9 @@ class Ulozisko:
         return r[0] if r else None
 
     def zmen(self, sql, *args) -> int:
+        if self.zamok and not self._v_transakcii:
+            with self.transakcia():
+                return self.zmen(sql, *args)
         with self.conn.cursor() as c:
             c.execute(sql, args)
             return c.rowcount
@@ -271,8 +335,8 @@ def _mariadb() -> Ulozisko:
     import pymysql
     return Ulozisko(pymysql.connect(
         unix_socket="/run/mysqld/mysqld.sock", user="root", database="kardea", autocommit=True,
-        connect_timeout=4, read_timeout=8, write_timeout=8, charset="utf8mb4",
-        cursorclass=pymysql.cursors.DictCursor))
+        connect_timeout=4, read_timeout=20, write_timeout=8, charset="utf8mb4", init_command=STROP_SPOJENIA,
+        cursorclass=pymysql.cursors.DictCursor), zamok="redimo-kanal")
 
 
 # --- kontrola údajov pred odoslaním -----------------------------------------------------------
@@ -308,13 +372,14 @@ def _mena_z_profilu(p):
     """Vzor pre mená ľudí, miestností, strojov a entít z profilu domácnosti."""
     if p is None:
         return None
-    mena = {m for o in p.osoby for m in (o.meno, o.oslovenie, o.pritomnost)}
+    import kardea_domacnost                   # služba siete ho pri sebe nemá a profil sem neposiela
+    mena = {o.pritomnost for o in p.osoby}
     mena |= {m for i in p.miestnosti
              for m in (i.id, i.nazov, i.kde, i.kam, i.oblast_ha, i.satelit, i.reproduktor)}
     mena |= {m for x in p.miesta for m in (x.nazov, x.kde) if m.lower() not in ("domov", "doma")}
     mena |= {s.adresa for s in p.stroje.values()} | {m for m in p.stroje if m not in STANDARDNE_STROJE}
     mena |= {e for kluc in p.roly for e in p.roly_zoznam(kluc)}
-    vzory = "|".join(sorted(_tvary(m) for m in mena if m))
+    vzory = "|".join(sorted({*(_tvary(m) for m in mena if m), *map(kardea_domacnost.tvary_mena, kardea_domacnost.slova_mien(p))}))
     return re.compile(rf"(?<!\w)(?:{vzory})(?!\w)")
 
 
@@ -342,6 +407,15 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _overeny_subor(cesta: Path, sha256: str) -> bytes | None:
+    """Uložený archív alebo podmienky; None, keď chýbajú alebo to už nie sú tie isté bajty."""
+    try:
+        data = cesta.read_bytes()
+    except OSError:
+        return None
+    return data if hashlib.sha256(data).hexdigest() == sha256 else None
+
+
 def _kid(obalka):
     """Kľúč, ku ktorému sa obálka hlási; podpis tým ešte overený nie je."""
     k = obalka.get("kid") if isinstance(obalka, dict) else None
@@ -349,16 +423,23 @@ def _kid(obalka):
 
 
 class Kanal:
-    """Návrh → schválenie človekom → odoslanie; prijatie → uloženie → potvrdenie."""
+    """Návrh → schválenie človekom → odoslanie; prijatie → uloženie → potvrdenie.
+
+    Rovnaké pravidlá má aj strana Redima, program podpora/podpora.py z nich vychádza. Čo sa medzi stranami líši,
+    je len v týchto dvoch hodnotách a v metódach _adresa a _zapis_stratene."""
+
+    druha_strana = proto.DRUHA_STRANA  # brána, od ktorej prijímame
+    agent_podpory = None               # vyplnené len na strane Redima
 
     def __init__(self, db, spojenie, podpisovy, kluce_redima, nastavenie, profil=None,
                  cesta_stop=CESTA_STOP, teraz=lambda: datetime.now(timezone.utc),
-                 nove_id=lambda: str(uuid.uuid4()), zaloz_prud=True):
+                 nove_id=lambda: str(uuid.uuid4()), zaloz_prud=True, ponuky=PONUKY):
         self.db, self.spoj = db, spojenie
         self.podpisovy, self.kluce_redima = podpisovy, kluce_redima
         self.nastavenie, self.projekt = nastavenie, nastavenie.domacnost
         self._mena = _mena_z_profilu(profil)
         self.cesta_stop, self._teraz, self._nove_id = Path(cesta_stop), teraz, nove_id
+        self.ponuky = Path(ponuky)
         self._cakanie = {}  # smer: (nevolať pred časom, odstup v sekundách)
         self._necitatelne = {}  # smer: koľko odpovedí za sebou sa nedalo prečítať
         self._modul_kontroly = None
@@ -499,9 +580,9 @@ class Kanal:
         self._necitatelne.pop(smer, None)
         self._vyriesene(f"necitatelne-{smer}")
 
-    def _volaj(self, smer, metoda, cesta, data=None):
+    def _volaj(self, smer, metoda, cesta, data=None, vrat=(507,)):
         """Jedno volanie. Dočasnú chybu podľa tabuľky vybaví odstupom a skončí cez _Pockaj,
-        chybu samotnej správy vráti volajúcemu ako (kód, odpoveď)."""
+        chybu samotnej správy a kódy `vrat` vráti volajúcemu ako (kód, odpoveď)."""
         try:
             kod, telo = self.spoj.volaj(metoda, cesta, data)
         except ChybaKanala as e:
@@ -516,7 +597,7 @@ class Kanal:
             if priznak in ("gateway_inactive", "agent_inactive") or (
                     priznak in ("channel_paused", "role_forbidden") and cesta == "/messages"):
                 self._obnovene()
-        elif kod != 507 and (kod >= 500 or kod < 400 or kod in (401, 403, 404, 429)):
+        elif kod not in vrat and (kod >= 500 or kod < 400 or kod in (401, 403, 404, 429)):
             self._odloz(smer, odp.get("retry_after") if kod == 429 else None)
             chyba = odp.get("error")
             znamy = kod == 403 and chyba in self.CHYBY_DOVODU and self._zisti_dovod(chyba)
@@ -674,21 +755,33 @@ class Kanal:
 
     def schval(self, id, telo_sha256, kto):
         """Schváli presné znenie. Platí pre odtlačok tela, nie pre obálku, preto sa správa
-        smie podpísať nanovo bez nového schválenia."""
-        r = self.db.jeden("SELECT * FROM kanal_odchadzajuce WHERE id=%s", id)
-        if r is None or r["stav"] not in ("navrh", "schvalena"):
-            raise ChybaKanala("stav", "schval", "Schváliť sa dá len existujúci neodoslaný návrh.")
-        if not telo_sha256 == r["telo_sha256"] == _sha(r["telo"]):
-            raise ChybaKanala("odtlacok", "schval", "Schvaľované znenie sa líši od uloženého návrhu.")
-        self.db.zmen("UPDATE kanal_odchadzajuce SET stav='schvalena', schvalene_sha256=%s,"
-                     " schvalil=%s, schvalene=%s, chyba=NULL WHERE id=%s",
-                     telo_sha256, kto, _cas(self._teraz()), id)
+        smie podpísať nanovo bez nového schválenia. Druhé schválenie toho istého nič nemení."""
+        neda_sa = ChybaKanala("stav", "schval", "Schváliť sa dá len existujúci neodoslaný návrh.")
+        with self.db.transakcia():                          # služba ju medzitým nesmie odoslať, šla by druhýkrát
+            r = self.db.jeden("SELECT * FROM kanal_odchadzajuce WHERE id=%s", id)
+            if r is None or r["stav"] not in ("navrh", "schvalena"):
+                raise neda_sa
+            if not telo_sha256 == r["telo_sha256"] == _sha(r["telo"]):
+                raise ChybaKanala("odtlacok", "schval", "Schvaľované znenie sa líši od uloženého návrhu.")
+            if r["stav"] == "navrh" and self.db.zmen(
+                    "UPDATE kanal_odchadzajuce SET stav='schvalena', schvalene_sha256=%s, schvalil=%s, schvalene=%s,"
+                    " chyba=NULL WHERE id=%s AND stav='navrh'", telo_sha256, kto, _cas(self._teraz()), id) != 1:
+                raise neda_sa
 
     # --- odosielanie ---
+
+    def _odosielanie(self):
+        """Od výberu správy po spracovanie odpovede. Dva procesy by tú istú správu poslali a pri zrážke čísel ju obaja
+        prečíslovali, čísla by potom nesedeli."""
+        return self.db.vyhradne(f"odosielanie-{self.projekt}")
 
     def odosli_dalsiu(self):
         """Pošle najviac jednu správu. Rozoslaná má prednosť a ide v tej istej obálke; po obnove
         Redima je ich viac a idú od najnižšieho čísla."""
+        with self._odosielanie():
+            return self._odosli_dalsiu()
+
+    def _odosli_dalsiu(self):
         stoji = self._stoji()
         if stoji:
             return stoji
@@ -770,13 +863,17 @@ class Kanal:
                      id, _cas(self._teraz()), slug)
         return id
 
+    def _adresa(self, r) -> dict:
+        """Kto posiela a komu. Na ping odpovedá program, nie agent."""
+        return {"from": self.projekt, "to": "side:redimo",
+                "agent": None if r["odpoved_na"] else self.nastavenie.agent}
+
     def _podpis(self, r, vlakno, seq, chyba):
         """Prevzatie čísla, podpis a zmena stavu v jednej transakcii."""
         odpoved_na = r["odpoved_na"]
         obalka = proto.zabal({
             "id": r["id"], "ts": self._teraz().astimezone(timezone.utc).isoformat(timespec="seconds"),
-            "from": self.projekt, "agent": None if odpoved_na else self.nastavenie.agent,
-            "to": "side:redimo", "project": self.projekt, "thread": vlakno,
+            **self._adresa(r), "project": self.projekt, "thread": vlakno,
             "type": "response" if odpoved_na else "request", "priority": "info",
             "reply_to": odpoved_na, "seq": seq, "body": proto.nacitaj_prisne(r["telo"]),
         }, self.podpisovy)
@@ -810,6 +907,103 @@ class Kanal:
                 self._obsad(r["seq"])
             self._dokonci_zosuladenie()
 
+    # --- balík s doplnkom ---
+
+    def ponukni_balik(self, doplnok, params, podmienky_sha256):
+        """Návrh ponuky archívu, ktorý už leží v `ponuky`. Vráti (id správy, stav): opakovanie toho
+        istého nič nezdvojí a starší neschválený návrh toho doplnku nahradí."""
+        odtlacok = params["odtlacok"]
+        r = self.db.jeden("SELECT b.stav AS balik, b.podmienky_sha256, o.id, o.stav, o.telo FROM kanal_baliky b"
+                          " LEFT JOIN kanal_odchadzajuce o ON o.id=b.sprava WHERE b.odtlacok=%s", odtlacok)
+        if r and r["balik"] == "nahrany":
+            return r["id"], "nahrany"
+        if r and r["balik"] == "odmietnuty":
+            raise ChybaKanala("odmietnuty", "ponuka", "Tento balík už Redimo neprijalo. Opravte doplnok, zvýšte jeho "
+                              "verziu a ponúknite ho znova.")
+        if r and r["balik"] == "caka" and r["stav"] in ("navrh", "schvalena", "odosiela", "odoslana"):
+            rovnaky = (r["podmienky_sha256"] == podmienky_sha256
+                       and proto.nacitaj_prisne(r["telo"])["params"] == params)
+            if r["stav"] != "navrh" or rovnaky:
+                return r["id"], r["stav"]
+        with self.db.transakcia():
+            self.db.zmen("UPDATE kanal_odchadzajuce SET stav='odmietnuta', chyba='nahradena' WHERE stav='navrh'"
+                         " AND id IN (SELECT sprava FROM kanal_baliky WHERE doplnok=%s)", doplnok)
+            id = self.navrhni("balik.ponuka", {"subject": "Doplnok", "params": params})
+            self.db.zmen("DELETE FROM kanal_baliky WHERE odtlacok=%s", odtlacok)
+            self.db.zmen("INSERT INTO kanal_baliky (odtlacok, doplnok, sprava, podmienky_sha256, zmenene)"
+                         " VALUES (%s,%s,%s,%s,%s)", odtlacok, doplnok, id, podmienky_sha256, _cas(self._teraz()))
+        return id, "navrh"
+
+    def prehlad_balika(self, sprava):
+        """Čo človek pred schválením ponuky uvidí: súbory, veľkosť, odtlačok, licenciu, podmienky
+        a poďakovanie. Číta sa z archívu, ktorý naozaj odíde."""
+        params = proto.nacitaj_prisne(sprava["telo"])["params"]
+        r = self.db.jeden("SELECT * FROM kanal_baliky WHERE sprava=%s", sprava["id"])
+        odtlacok = params["odtlacok"]
+        archiv = r and _overeny_subor(self.ponuky / f"{odtlacok}.tar.gz", odtlacok)
+        podmienky = r and _overeny_subor(self.ponuky / f"podmienky-{r['podmienky_sha256']}.md", r["podmienky_sha256"])
+        if not archiv or not podmienky or len(archiv) != params["velkost"] or r["odtlacok"] != odtlacok:
+            raise ChybaKanala("balik", "ponuka", "Archív alebo podmienky k tejto ponuke chýbajú, prípadne sa zmenili. "
+                              "Ponúknite doplnok znova: bin/domov balik <meno> --ponuknut.")
+        subory, popis = _obsah_archivu(archiv)
+        return "\n".join([
+            f"Doplnok {params['nazov']} {params['verzia']}, {len(archiv)} bajtov, {len(subory)} súborov",
+            *(f"  {velkost:>8}  {meno}" for meno, velkost in subory),
+            f"Odtlačok archívu: {odtlacok}", f"Licencia: {popis['licencia']}",
+            f"Uviesť domácnosť pri poďakovaní: {'áno' if params['uviest_meno'] else 'nie'}",
+            f"Podmienky pre prispievateľov, verzia {params['suhlas']}:", "",
+            podmienky.decode("utf-8").rstrip(), ""])
+
+    def nahraj_balik(self):
+        """Po odoslanej ponuke nahrá jej archív, najviac jeden za cyklus. Hotový stav platí pre to
+        prijatie ponuky, po ktorom vznikol, preto sa nič nenahráva dvakrát."""
+        if self._stoji():
+            return None
+        for r in self.db.riadky(
+                "SELECT b.*, o.odoslane FROM kanal_baliky b JOIN kanal_odchadzajuce o ON o.id=b.sprava"
+                " WHERE o.stav='odoslana' AND (b.prijatie IS NULL OR b.prijatie<>o.odoslane)"
+                " ORDER BY o.odoslane, b.odtlacok"):
+            if not self._odlozene(f"balik-{r['odtlacok']}"[:40]):
+                return self._nahraj(r)
+        return None
+
+    def _nahraj(self, r):
+        odtlacok, smer = r["odtlacok"], f"balik-{r['odtlacok']}"[:40]
+        if str(r["odoslane"]) <= _cas(self._teraz() - timedelta(seconds=CAS_NA_NAHRATIE)):
+            return self._stav_balika(r, "zmeskany", r["kod"], T_BALIK_ZMESKANY)
+        archiv = _overeny_subor(self.ponuky / f"{odtlacok}.tar.gz", odtlacok)
+        if archiv is None:
+            self._odloz(smer)
+            self.upozorni(f"archiv-{odtlacok[:40]}", T_BALIK_ARCHIV)
+            return {"balik": r["doplnok"], "chyba": "archiv"}
+        try:
+            kod, odp = self._volaj(smer, "PUT", f"/packages/{odtlacok}", archiv, vrat=(404,))
+        except _Pockaj as e:
+            self._kod_balika(r, e.args[0])
+            return {"balik": r["doplnok"], "chyba": e.args[0]}
+        if kod == 404:  # Redimo ponuku u seba ešte nemá
+            self._odloz(smer)
+            self._kod_balika(r, "http_404")
+            return {"balik": r["doplnok"], "chyba": "http_404"}
+        if kod in (200, 201):
+            return self._stav_balika(r, "nahrany", None)
+        druh = odp.get("error")
+        return self._stav_balika(r, "odmietnuty", druh if proto.KOD(druh) else f"http_{kod}", T_BALIK_ODMIETNUTY)
+
+    def _kod_balika(self, r, kod):
+        self.db.zmen("UPDATE kanal_baliky SET kod=%s, zmenene=%s WHERE odtlacok=%s",
+                     kod, _cas(self._teraz()), r["odtlacok"])
+
+    def _stav_balika(self, r, stav, kod, text=None):
+        """Konečný stav pre toto prijatie ponuky; človeku sa v tej istej transakcii povie, čo má urobiť."""
+        with self.db.transakcia():
+            self.db.zmen("UPDATE kanal_baliky SET stav=%s, prijatie=%s, kod=%s, zmenene=%s WHERE odtlacok=%s",
+                         stav, r["odoslane"], kod, _cas(self._teraz()), r["odtlacok"])
+            self._vyriesene(f"archiv-{r['odtlacok'][:40]}", "pristup-" + f"balik-{r['odtlacok']}"[:40])
+            if text:
+                self._povedz(text)
+        return {"balik": r["doplnok"], "stav": stav}
+
     # --- obnova Redima zo zálohy ---
     # Správy, ktoré Redimo stratilo, dostanú znova stav odosiela a prázdny čas odoslania, takže
     # sa nerátajú do limitov. Ďalej idú bežnou cestou po jednej a postup prežije reštart.
@@ -822,8 +1016,46 @@ class Kanal:
         """Správa s číslom zosuladit_do je tá, pri ktorej sa na obnovu prišlo; ešte neodišla."""
         return self._pri_zosuladeni(r) and r["seq"] < self._prud()["zosuladit_do"]
 
+    odoslane_overene = None
+
+    def _zistena_obnova(self):
+        """Redimo sa vrátilo k staršej zálohe. Strana podpory to povie aj ostatným domácnostiam."""
+
+    def over_odoslane(self) -> bool:
+        """Pošle poslednú odoslanú správu ešte raz v tej istej obálke. Redimo, ktoré ju má, to len potvrdí. Ktoré ju nemá,
+        sa vrátilo k zálohe a správa ide znova bežnou cestou, inak by sa jej strata ukázala, až keď niečo pošleme.
+        Vráti, či sa niečo posielalo."""
+        with self._odosielanie():
+            return self._over_odoslane()
+
+    def _over_odoslane(self) -> bool:
+        r = self.db.jeden("SELECT * FROM kanal_odchadzajuce WHERE stav='odoslana' AND obalka IS NOT NULL"
+                          " AND seq IS NOT NULL ORDER BY seq DESC")
+        caka = self.db.jeden("SELECT id FROM kanal_odchadzajuce WHERE stav IN ('schvalena','odosiela')")
+        if self._stoji() or self._prud()["zastavene"] or self._odlozene("von") or caka:  # čo čaká, to ukáže samo
+            return False
+        self.odoslane_overene = self._teraz()
+        if r is None:
+            return False
+        self._zapis_pokus("overenie")
+        with contextlib.suppress(_Pockaj):
+            _, odp = self._post("/messages", r["obalka"].encode("utf-8"))
+            if odp.get("error") in NEMA_JU:
+                with self.db.transakcia():
+                    self.db.zmen("UPDATE kanal_prud SET zosuladit_do=%s WHERE projekt=%s", r["seq"], self.projekt)
+                    self.db.zmen("UPDATE kanal_odchadzajuce SET stav='odosiela', obalka=NULL, odoslane=NULL WHERE id=%s",
+                                 r["id"])
+                self._zistena_obnova()
+        return True
+
+    def _over_po_tichu(self):
+        """Raz za deň, v ktorom sme nič neposlali. Bez toho by otázka, ktorú Redimo stratilo, čakala na odpoveď navždy."""
+        if not self._za(DEN, "kanal_odchadzajuce WHERE odoslane") and not self._pokusy("overenie", DEN):
+            self.over_odoslane()
+
     def _posli_znova(self, r, od):
         """Vráti do radu všetky odoslané správy od čísla, ktoré Redimo čaká."""
+        self._zistena_obnova()
         if od < self.db.jeden("SELECT MIN(seq) AS seq FROM kanal_odchadzajuce")["seq"]:
             self._zastav("seq_conflict", T_STARSIE_REDIMO)
             return
@@ -944,14 +1176,15 @@ class Kanal:
     def pokracuj(self):
         """Človek spustí zastavený rad. Čakajúca správa sa podpíše nanovo s tým istým id
         a číslom; ak predsa už odišla, Redimo ID ju spozná."""
-        if not self._prud()["zastavene"]:
-            return None
-        with self.db.transakcia():
-            self.db.zmen("UPDATE kanal_prud SET zastavene=NULL WHERE projekt=%s", self.projekt)
-            self.db.zmen("UPDATE kanal_odchadzajuce SET obalka=NULL, chyba=NULL,"
-                         " vlakno_vymenene=0 WHERE stav='odosiela'")
-            self._vyriesene("zastavene")
-        return self.odosli_dalsiu()
+        with self._odosielanie():
+            if not self._prud()["zastavene"]:
+                return None
+            with self.db.transakcia():
+                self.db.zmen("UPDATE kanal_prud SET zastavene=NULL WHERE projekt=%s", self.projekt)
+                self.db.zmen("UPDATE kanal_odchadzajuce SET obalka=NULL, chyba=NULL,"
+                             " vlakno_vymenene=0 WHERE stav='odosiela'")
+                self._vyriesene("zastavene")
+            return self.odosli_dalsiu()
 
     # --- prijatie ---
 
@@ -1005,7 +1238,7 @@ class Kanal:
             obalka, self.kluce_redima, self._teraz(), self.projekt,
             ocakavane_seq=self._prud()["posledne_prijate"] + 1,
             videne=lambda id: ulozene("obsah_sha256", id), prijate_seq=self._cislo_prislo,
-            zneplatnene=self._zneplatnene())
+            zneplatnene=self._zneplatnene(), agent_podpory=self.agent_podpory)
         if _kid(obalka) in neoverene:
             return {"vysledok": "nepotvrdena", "dovod": "kluc_sa_overuje"}, None
         if v.stav == "nepotvrdena":
@@ -1108,8 +1341,8 @@ class Kanal:
             pred = min(medzera[1] + 1, po + MAX_ROZSAH_MEDZERY)
             with contextlib.suppress(_Pockaj):
                 _, odp = self._volaj("medzery", "GET", f"/gaps?project={self.projekt}"
-                                     f"&from={proto.DRUHA_STRANA}&after={po}&before={pred}")
-                self._preskoc_vysvetlene(_vysvetlene(odp, po, pred))
+                                     f"&from={self.druha_strana}&after={po}&before={pred}")
+                self._preskoc_vysvetlene(_vysvetlene(odp, po, pred, self.druha_strana))
         if self.medzera() == medzera and self.db.jeden(
                 "SELECT projekt FROM kanal_prud WHERE projekt=%s AND medzera_od<=%s", self.projekt,
                 _cas(self._teraz() - timedelta(seconds=HODINA))):
@@ -1123,11 +1356,12 @@ class Kanal:
             spracovane = self._prud()["posledne_prijate"]
             for prve, posledne, dovod in rozsahy:
                 if dovod == "delivered" and posledne <= spracovane:
-                    self.db.zmen(
-                        "INSERT INTO udalosti (typ, popis, zavaznost, zdroj) VALUES"
-                        " ('kanal',%s,'info','kanal')",
-                        f"Správy od Redima s poradím {prve} – {posledne} domácnosť potvrdila už skôr;"
-                        " po obnove zo zálohy ich obsah nemá.")
+                    self._zapis_stratene(prve, posledne)
+
+    def _zapis_stratene(self, prve, posledne):
+        self.db.zmen("INSERT INTO udalosti (typ, popis, zavaznost, zdroj) VALUES ('kanal',%s,'info','kanal')",
+                     f"Správy od Redima s poradím {prve} – {posledne} domácnosť potvrdila už skôr;"
+                     " po obnove zo zálohy ich obsah nemá.")
 
     def preskoc(self, medzera):
         """Rozhodnutie človeka: preskočí práve tú medzeru, ktorú videl."""
@@ -1138,16 +1372,31 @@ class Kanal:
     def cyklus(self):
         """Najprv prijať, aby odpoveď na ping odišla hneď."""
         self._over_dovod()
+        self._over_po_tichu()
         vysledok = {"prijatie": self.prijmi(), "medzera": self.vyries_medzeru(),
-                    "odoslanie": self.odosli_dalsiu()}
+                    "odoslanie": self.odosli_dalsiu(), "balik": self.nahraj_balik()}
         return {k: v for k, v in vysledok.items() if v is not None}
 
 
-def _vysvetlene(odp, po, pred) -> list:
+def _obsah_archivu(archiv: bytes) -> tuple:
+    """Zoznam (meno, veľkosť) a doplnok.json z archívu. Nič sa nerozbaľuje na disk ani nespúšťa."""
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(archiv)) as gz, tarfile.open(fileobj=gz, mode="r|") as tar:
+            subory, popis = [], None
+            for polozka in tar:
+                subory.append((polozka.name, polozka.size))
+                if polozka.name.count("/") == 1 and polozka.name.endswith("/doplnok.json"):
+                    popis = json.loads(tar.extractfile(polozka).read())
+        return subory, {"licencia": popis["licencia"]}
+    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, tarfile.TarError):
+        raise ChybaKanala("balik", "archív", "Archív sa nedá prečítať, ponúknite doplnok znova.") from None
+
+
+def _vysvetlene(odp, po, pred, od=proto.DRUHA_STRANA) -> list:
     """Rozsahy (prvé, posledné, dôvod) z odpovede na /gaps s otázkou po < číslo < pred.
     Pri jedinej chybe sa neberie nič."""
     medzery = odp.get("gaps")
-    if (odp.get("from") != proto.DRUHA_STRANA or not isinstance(medzery, list)
+    if (odp.get("from") != od or not isinstance(medzery, list)
             or any(type(odp.get(k)) is not int for k in ("after", "before"))
             or (odp["after"], odp["before"]) != (po, pred)):
         return []
@@ -1262,6 +1511,8 @@ def _prikaz(args) -> int:
         for smer in ("odchadzajuce", "prijate"):
             for r in db.riadky(f"SELECT stav, COUNT(*) AS pocet FROM kanal_{smer} GROUP BY stav"):
                 print(f"{smer} {r['stav']}: {r['pocet']}")
+        for r in db.riadky("SELECT doplnok, stav, kod FROM kanal_baliky ORDER BY zmenene, odtlacok"):
+            print(f"balik {r['doplnok']}: {r['stav']}" + (f" ({r['kod']})" if r["kod"] else ""))
         prud = kanal._prud()
         print(f"dalsie_seq: {prud['dalsie_seq']}, posledne_prijate: {prud['posledne_prijate']}, "
               f"zastavene: {prud['zastavene'] or 'nie'}, medzera: {kanal.medzera() or 'nie'}, "
@@ -1277,10 +1528,13 @@ def _prikaz(args) -> int:
         r = db.jeden("SELECT * FROM kanal_odchadzajuce WHERE id=%s", args.id)
         if r is None:
             raise ChybaKanala("navrh", args.prikaz, "Návrh s týmto id neexistuje.")
+        if r["akcia"] == "balik.ponuka" and r["stav"] in ("navrh", "schvalena"):
+            print(kanal.prehlad_balika(r))
         print(f"{r['telo']}\ntelo_sha256={r['telo_sha256']}")
         if args.prikaz == "schval":
             if not _potvrdi_clovek("Odoslať presne toto znenie?"):
                 return 1
+            db.ozij()
             kanal.schval(args.id, r["telo_sha256"], os.environ.get("USER") or "clovek")
             print("Schválené presne v tomto znení.")
     elif args.prikaz == "preskoc":
@@ -1290,15 +1544,22 @@ def _prikaz(args) -> int:
             return 0
         if not _potvrdi_clovek("Neprišli správy s číslami %d až %d. Preskočiť ich natrvalo?" % medzera):
             return 1
+        db.ozij()
         kanal.preskoc(medzera)
         print("Preskočené, novšie správy sú spracované.")
+    elif args.prikaz == "vysledok":
+        print(kanal.navrhni("vydanie.vysledok", {"subject": "Výsledok aktualizácie", "params": json.load(sys.stdin)}))
     elif args.prikaz == "pokracuj":
         print(json.dumps(kanal.pokracuj(), ensure_ascii=False))
     elif args.prikaz == "raz":
         print(json.dumps(kanal.cyklus(), ensure_ascii=False))
     else:
         while True:
-            time.sleep(_pauza(kanal.cyklus(), random.uniform(-1, 1)))
+            try:
+                vysledok = kanal.cyklus()
+            except Obsadene:            # iný program práve píše alebo odosiela; ďalší cyklus si stav prečíta nanovo
+                vysledok = {}
+            time.sleep(_pauza(vysledok, random.uniform(-1, 1)))
     return 0
 
 
@@ -1306,7 +1567,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="kardea_kanal.py", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     pod = parser.add_subparsers(dest="prikaz", required=True, metavar="prikaz")
-    for meno in ("kluce", "stav", "navrhy", "pokracuj", "preskoc", "raz", "sluzba"):
+    for meno in ("kluce", "stav", "navrhy", "vysledok", "pokracuj", "preskoc", "raz", "sluzba"):
         pod.add_parser(meno)
     for meno in ("ukaz", "schval"):
         pod.add_parser(meno).add_argument("id")
@@ -1316,6 +1577,9 @@ def main(argv=None) -> int:
     except ChybaKanala as e:
         print(e.rada if e.druh == "nie_pripojeny" else f"chyba: {e}", file=sys.stderr)
         return 2 if e.druh == "terminal" else 1
+    except Obsadene:
+        print("chyba: S kanálom práve pracuje iný program, nič sa nezmenilo. Skúste to o chvíľu.", file=sys.stderr)
+        return 1
     except Exception as e:  # hlásenie knižnice môže niesť obsah správy, preto len jej druh
         print(f"chyba: {args.prikaz} sa nepodarilo ({type(e).__name__})", file=sys.stderr)
         return 1

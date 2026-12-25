@@ -1,0 +1,30 @@
+{
+  "id": "pamat",
+  "nazov": "Pamäť a pripomienky",
+  "popis": "Zapamätá si, o čo ju požiadate, a pripomenie, na čo nechcete zabudnúť, aj každý týždeň alebo rok. Pripomienky sú spoločné pre celú domácnosť. Sezónne práce si vyberte tu.",
+  "zavisi": ["hlas"],
+  "roly": [],
+  "nastavenia": [
+    {"entita": "input_datetime.redimo_domov_pamat_vecer", "predvolene": "18:00:00"},
+    {"entita": "input_boolean.redimo_domov_pamat_sezona_zimne_pneumatiky", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_pamat_sezona_letne_pneumatiky", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_pamat_sezona_komin", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_pamat_sezona_kotol", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_pamat_sezona_hlasice", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_pamat_sezona_voda_zima", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_pamat_sezona_voda_jar", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_pamat_sezona_odkvapy", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_pamat_sezona_klimatizacia", "predvolene": false}
+  ],
+  "pre_ai": [
+    "script.redimo_domov_pamat_uloz",
+    "script.redimo_domov_pamat_hladaj",
+    "script.redimo_domov_pamat_zabudni",
+    "script.redimo_domov_pamat_potvrd",
+    "script.redimo_domov_pamat_pripomen",
+    "script.redimo_domov_pamat_termin",
+    "script.redimo_domov_pamat_vynechaj",
+    "script.redimo_domov_pamat_pripomienky",
+    "script.redimo_domov_pamat_zrus_pripomienku"
+  ]
+}

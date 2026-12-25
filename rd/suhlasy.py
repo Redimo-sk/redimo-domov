@@ -1,0 +1,85 @@
+"""Súhlasy: čo vydanie prinesie vypnuté a zapne sa, až keď človek odpovie áno (docs/VYDAVANIE.md).
+
+Nový tok údajov von, poskytovateľ AI, kamera, mikrofón, zámok alebo rozpoznávanie osôb má v ZMENY.md riadok
+`Súhlas: vec: otázka?`. V kóde ho drží vypínač `suhlas("vec")`, alebo je to nový modul s tým istým id. Odpovede sú v profile
+domácnosti, pole `suhlasy`. Na čo človek neodpovedal, to je vypnuté.
+
+Sieť domácností má vlastnú obrazovku a jej súhlas je na stroji mozog. Keď ju prinesie až nová verzia, alebo keď nová verzia
+posiela viac, pýta sa tu tiež.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from rd.stroj import ChybaPrikazu
+
+REPO = Path(__file__).resolve().parents[1]
+RE_VEC = re.compile(r"([a-z][a-z0-9_]{1,39}): (\S[^;]{8,198}\?)")
+ZIADNY = "žiadny"
+SIET = "siet"
+
+
+def rozbor(hodnota: str) -> dict:
+    """{vec: otázka} z riadku Súhlas; číta ho aj vydávací nástroj. Otázka, na ktorú sa nedá odpovedať áno alebo nie, je chyba
+    (ValueError)."""
+    if hodnota.strip().rstrip(".").lower() == ZIADNY:
+        return {}
+    veci = [RE_VEC.fullmatch(cast.strip()) for cast in hodnota.split(";")]
+    if None in veci or len({m[1] for m in veci}) != len(veci):
+        raise ValueError(hodnota)
+    return {m[1]: m[2] for m in veci}
+
+
+def zo_zmien(zmeny: str) -> dict:
+    """Otázky zo všetkých verzií: domácnosť mohla niektorú preskočiť alebo začať až touto. Platí znenie najnovšej, tá je prvá."""
+    vsetky: dict = {}
+    for riadok in zmeny.splitlines():
+        if riadok.lower().startswith("súhlas:"):
+            vsetky = {**rozbor(riadok.split(":", 1)[1]), **vsetky}
+    return vsetky
+
+
+def otazky() -> dict:
+    """Na čo sa pýta táto verzia. Vývojová zmeny ešte nepíše."""
+    subor = REPO / "ZMENY.md"
+    return zo_zmien(subor.read_text(encoding="utf-8")) if subor.exists() else {}
+
+
+def je_modul(vec: str) -> bool:
+    return (REPO / "jadro" / "moduly" / vec / "modul.json").is_file()
+
+
+def _mozog(k):
+    from rd.kroky import k06_domacnost, k14_siet          # krok 06 číta otázky odtiaľto
+    s = k.stroje.get("mozog")
+    if s is None:
+        raise ChybaPrikazu("Stroj mozog nie je zapojený. Najprv dokončite krok 01-stroje.")
+    return s, k06_domacnost, k14_siet
+
+
+def cakaju(k) -> dict:
+    """{vec: otázka}, na ktoré domácnosť ešte neodpovedala. Modul, ktorý má človek zapnutý, otázku nepotrebuje; `null` v profile
+    znamená, že modul prišiel s novou verziou a čaká."""
+    s, domacnost, siet = _mozog(k)
+    profil = domacnost.nacitaj_profil(s)
+    caka = {vec: otazka for vec, otazka in otazky().items()
+            if profil["suhlasy"].get(vec, profil["moduly"].get(vec) or None) is None}
+    otazka = siet.KROK.caka_na_suhlas(k, s)
+    return {**caka, SIET: otazka} if otazka else caka
+
+
+def odpovedz(k, vec: str, ano: bool, kroky: dict) -> str:
+    """Zapíše odpoveď a vráti krok, ktorý ju prejaví."""
+    s, domacnost, siet = _mozog(k)
+    if vec == SIET:
+        kod, krok = siet.KROK.suhlas(k) if ano else kroky["09-moduly"].prepni(k, SIET, False), siet.KROK.id
+    else:
+        profil = domacnost.nacitaj_profil(s)
+        profil["suhlasy"][vec] = ano
+        if je_modul(vec):
+            profil["moduly"][vec] = ano
+        kod, krok = domacnost.zapis_profil(k, s, profil), "09-moduly"
+    if kod:
+        raise ChybaPrikazu("Odpoveď sa nezapísala.")
+    return krok

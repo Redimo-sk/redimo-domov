@@ -19,6 +19,8 @@ TREZOR = "/usr/local/sbin/domov-trezor"
 PAMAT = "kardea-embed"
 # Kontrola, že Kardea netvrdí, čo neurobila. LiteLLM ju hľadá v priečinku nastavenia, prenáša ju tam krok 05-ucty.
 PRAVDA = "kardea_brana_pravda.kontrola"
+# Koľko čo stálo a mesačný strop. Je prvý, lebo po strope sa poskytovateľovi už nič nepošle.
+STROP = "kardea_brana_strop.strop"
 
 # Poradie rozhoduje: prvý účet v trezore je hlavný, ďalšie sú záloha.
 # Kľúč v trezore: (meno pre človeka, model pre každú úlohu).
@@ -31,11 +33,40 @@ POSKYTOVATELIA = {
     "OPENAI_API_KEY": ("OpenAI", {
         "kardea-auto": "openai/gpt-5.4-mini", "kardea-hlbka": "openai/gpt-5.6",
         "kardea-stt": "openai/gpt-4o-mini-transcribe", PAMAT: "openai/text-embedding-3-small"}),
+    "GEMINI_API_KEY": ("Google", {
+        "kardea-auto": "gemini/gemini-3.5-flash-lite", "kardea-hlbka": "gemini/gemini-3.6-flash",
+        "kardea-stt": "openai/gemini-transcribe-1", PAMAT: "gemini/gemini-embedding-2"}),
 }
+# Prepis cez Google táto verzia LiteLLM nevie. Jeho model preto ukazuje späť na bránu, na cestu z kardea_brana_google.py.
+GOOGLE = "kardea_brana_google.google"
+CEZ_BRANU = {"openai/gemini-transcribe-1": {
+    "api_base": "http://127.0.0.1:4000/kardea/google", "api_key": "os.environ/LITELLM_MASTER_KEY"}}
 # Úloha: (časový strop v sekundách, druh modelu).
 ULOHY = {"kardea-auto": (25, None), "kardea-hlbka": (60, None),
          "kardea-stt": (15, "audio_transcription"), PAMAT: (30, "embedding")}
+# Horná cena jednej odpovede pre mesačný strop (kardea_brana_strop.py): dolárov, za koľko začatých znakov otázky, pri prepise
+# bajtov nahrávky (desať sekúnd), a najdlhšia odpoveď. Odloží sa pred otázkou a ostane zarátaná, keď LiteLLM cenu modelu nepozná.
+# Má byť vyššia než skutočná cena ktoréhokoľvek účtu. Pri zmene modelov ju porovnajte s cenníkmi.
+HORNA_CENA = {"kardea-auto": (0.15, 100_000, 8192), "kardea-hlbka": (0.4, 100_000, 16384),
+              "kardea-stt": (0.001, 320_000, 0), PAMAT: (0.001, 5_000, 0)}
 BEZ_UCTU = "Rozhovor zatiaľ nie je zapnutý. Zariadenia ovládať môžete."
+# Prirodzený hlas: tri hlasy na výber a hotová požiadavka, do ktorej Home Assistant doplní vetu a hlas. Prvý účet v poradí má
+# prednosť. Brána ju len prepustí a pridá kľúč účtu, preto zvuk ide prúdom a dom začne hovoriť skôr, než je veta celá. Google bez
+# `store` ukladá každú požiadavku na 55 dní. Mistral slovenský hlas nemá, jeho hlasy si nechajú svoj prízvuk. OpenAI hlasové
+# modely 6. 1. 2027 vypína a Anthropic ich nemá.
+HLASY = {
+    "GEMINI_API_KEY": {
+        "prizvuk": False, "cesta": "/gemini/v1beta/interactions", "hlavicky": {"x-pass-api-revision": "2026-05-20"},
+        "hlasy": {"Sulafat": "Sulafat", "Aoede": "Aoede", "Kore": "Kore"},
+        "telo": {"model": "gemini-3.8-flash-lite-tts", "store": False, "stream": True, "response_format": {"type": "audio"},
+                 "generation_config": {"speech_config": [{"voice": "{hlas}"}]},
+                 "input": [{"type": "user_input", "content": [{"type": "text", "text": "{veta}", "annotations": [{
+                     "type": "speech_metadata", "style": "warm, calm and natural, native Slovak pronunciation"}]}]}]}},
+    "MISTRAL_API_KEY": {
+        "prizvuk": True, "cesta": "/mistral/v1/audio/speech", "hlavicky": {},
+        "hlasy": {"Olivia": "voice_3146", "Irina": "voice_3155", "Elena": "voice_483"},
+        "telo": {"model": "voxtral-mini-tts-3-0", "stream": True, "input": "{veta}", "voice_id": "{hlas}", "language": "sk",
+                 "response_format": "wav"}}}
 
 
 def aktivne_kluce() -> set:
@@ -50,14 +81,21 @@ def aktivne_kluce() -> set:
 def _model(meno: str, model: str, kluc: str, uloha: str) -> dict:
     cas, druh = ULOHY[uloha]
     zaznam = {"model_name": meno, "litellm_params": {
-        "model": model, "api_key": f"os.environ/{kluc}", "timeout": cas, "stream_timeout": cas}}
+        "model": model, "api_key": f"os.environ/{kluc}", "timeout": cas, "stream_timeout": cas, **CEZ_BRANU.get(model, {})},
+        "model_info": dict(zip(("strop_dolarov", "strop_za", "strop_vystup"), HORNA_CENA[uloha]))}
     if druh:
-        zaznam["model_info"] = {"mode": druh}
+        zaznam["model_info"]["mode"] = druh
     return zaznam
 
 
 def model_pamate(nastavenie: dict | None) -> set:
     return {z["litellm_params"].get("model") for z in (nastavenie or {}).get("model_list", []) if z["model_name"] == PAMAT}
+
+
+def hlas(nastavenie: dict) -> dict | None:
+    """Prirodzený hlas cez účet, ktorý brána naozaj používa, aj s menom účtu, alebo None."""
+    ucty = {z["litellm_params"].get("api_key") for z in nastavenie.get("model_list", [])}
+    return next(({"ucet": POSKYTOVATELIA[kluc][0], **h} for kluc, h in HLASY.items() if f"os.environ/{kluc}" in ucty), None)
 
 
 def zostav(kluce, stare: dict | None = None) -> dict:
@@ -80,7 +118,8 @@ def zostav(kluce, stare: dict | None = None) -> dict:
         "model_list": modely,
         # Pri chybe sa neopakuje, hneď odpovie záloha.
         "litellm_settings": {"drop_params": True, "num_retries": 0, "request_timeout": 60,
-                             "fallbacks": zalohy, "telemetry": False, "callbacks": [PRAVDA]},
+                             "fallbacks": zalohy, "telemetry": False,
+                             "callbacks": [STROP, PRAVDA, *([GOOGLE] if "GEMINI_API_KEY" in kluce else [])]},
         "general_settings": {"master_key": "os.environ/LITELLM_MASTER_KEY"},
     }
 

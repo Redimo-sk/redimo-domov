@@ -14,10 +14,11 @@ import sys
 import urllib.error
 import urllib.parse
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -43,7 +44,7 @@ PAR_NAHRADNY = proto.novy_par_podpisovy()
 
 
 def schema_pre_sqlite():
-    text = (RA / "schema" / "002_kanal.sql").read_text(encoding="utf-8")
+    text = "".join((RA / "schema" / s).read_text(encoding="utf-8") for s in ("002_kanal.sql", "005_balik.sql"))
     zaklad = (RA / "schema" / "001_zaklad.sql").read_text(encoding="utf-8")
     for tabulka in ("hlasenia", "udalosti"):
         text += re.search(rf"CREATE TABLE IF NOT EXISTS `{tabulka}` .*?;", zaklad, re.S).group(0)
@@ -71,6 +72,10 @@ class Sqlite:
             self.c.execute(prikaz)
         self.begin, self.commit, self.rollback = (
             lambda p=p: self.c.execute(p) for p in ("BEGIN", "COMMIT", "ROLLBACK"))
+        self.ozivene = 0
+
+    def ping(self, reconnect):
+        self.ozivene += reconnect
 
     @contextmanager
     def cursor(self):
@@ -190,7 +195,8 @@ class Svet:
     def restart(self):
         self.kanal = kka.Kanal(self.db, self.redimo, PAR_DOMOV, self.kluce,
                                self.nastavenie, profil=self.profil,
-                               cesta_stop=self.tmp / "kanal_STOP", teraz=lambda: self.cas)
+                               cesta_stop=self.tmp / "kanal_STOP", teraz=lambda: self.cas,
+                               ponuky=self.tmp / "ponuky")
 
     def zalohuj(self):
         zaloha = sqlite3.connect(":memory:")
@@ -349,6 +355,14 @@ def test_kontrola_zachyti(svet, text, druh):
         svet.kanal.navrhni("navrh.novy", {"subject": "x", "params": VZORKY["navrh.novy", "params"], "text": text})
     assert e.value.druh == druh and e.value.miesto == "pole text"
     assert text.split()[-1] not in str(e.value)
+
+
+@pytest.mark.parametrize("text", ["Pani Vzorová volala", "Písal som Vzorovej", "Povedzte to Pavlovi", "Pavlov telefón mlčí"])
+def test_aj_samotne_priezvisko_a_vypadnute_o_neodide(text):
+    p = kardea_domacnost.nacitaj(RA / "domacnost-vzor")
+    osoby = (replace(p.osoby[0], meno="Ing. Jana Vzorová"), replace(p.osoby[1], meno="Pavol Novotný", oslovenie="Pavol"))
+    vzor = kka._mena_z_profilu(replace(p, osoby=osoby))
+    assert vzor.search(kka._bez_diakritiky(text)) and not vzor.search(kka._bez_diakritiky("Inžinier volal kvôli kúreniu"))
 
 
 def test_kontrola_zachyti_aj_params_a_adresu_stroja(svet):
@@ -719,6 +733,26 @@ def test_obnova_redima_posle_ulozene_spravy_znova_a_nove_pockaju(svet):
     assert cisla(svet) == {a: 1, b: 2, c: 3, d: 4, e: 5} and len(svet.redimo.obalky) == 4
     assert svet.hlasenia == [kka.T_ZOSULADENE] and svet.prud["zosuladit_do"] is None
     assert svet.prud["dalsie_seq"] == 6
+
+
+def test_ticha_domacnost_zisti_stratu_otazky_sama(svet):
+    """Redimo sa vráti k zálohe a domácnosť už nič neposiela. Bez denného overenia by na odpoveď čakala navždy."""
+    a, b = odosli_spravy(svet, 2)
+    svet.kanal.cyklus()
+    pred = len(svet.redimo.obalky)
+    svet.posun(86401)
+    svet.kanal.cyklus()                                    # správu má: len potvrdí, nič sa nezmení a človek nič nepočuje
+    assert len(svet.redimo.obalky) == pred + 1 and svet.prud["zosuladit_do"] is None and svet.hlasenia == []
+    svet.kanal.cyklus()
+    svet.posun(3600)
+    svet.kanal.cyklus()
+    assert len(svet.redimo.obalky) == pred + 1              # raz za deň
+    svet.redimo.obnov(2)
+    svet.posun(86401)
+    svet.redimo.odpovede = [svet.redimo.chyba(422, "ts_out_of_window")]     # skutočná brána starú obálku novej správy neprijme
+    svet.kanal.cyklus()
+    do_konca(svet)
+    assert b in {o["id"] for o in svet.redimo.prijate.values()} and cisla(svet)[b] == 2 and svet.hlasenia == [kka.T_ZOSULADENE]
 
 
 @pytest.mark.parametrize("vzorka", OBNOVA["po_obnove_druhej_strany"], ids=lambda v: v["nazov"])
@@ -1632,8 +1666,22 @@ def test_schval_len_clovek_v_terminali(svet, prikaz, capsys):
     assert prikaz("schval", id) == 2 and svet.sprava(id)["stav"] == "navrh"
     assert prikaz("schval", id, odpoved="nie") == 1 and svet.sprava(id)["stav"] == "navrh"
     assert prikaz("schval", id, odpoved="áno") == 0 and svet.sprava(id)["stav"] == "schvalena"
+    assert svet.db.conn.ozivene == 1                    # kým človek čítal, databáza mohla tiché spojenie ukončiť
     assert svet.sprava(id)["telo"] in capsys.readouterr().out
     assert prikaz("ukaz", "neexistuje") == 1
+
+
+def test_vysledok_aktualizacie_je_navrh_kym_majitel_nepovoli_viac(svet, prikaz, capsys, monkeypatch):
+    def vysledok(**zmena):
+        udaje = {"verzia": "2027.3.0", "z_verzie": "2027.2.0", "vysledok": "vratena", "kod": "krok.04-ha", "trvanie_s": 95}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({**udaje, **zmena})))
+        kod = prikaz("vysledok")
+        return kod, capsys.readouterr().out.strip()
+    kod, id = vysledok()
+    assert kod == 0 and svet.sprava(id)["stav"] == "navrh" and svet.sprava(id)["akcia"] == "vydanie.vysledok"
+    assert vysledok(kod="Prihlásenie zlyhalo")[0] == vysledok(poznamka="x")[0] == 1        # nič okrem pevných polí
+    svet.kanal.nastavenie = kka.Nastavenie(DOM, ("vydanie.vysledok",))
+    assert svet.sprava(vysledok()[1])["schvalil"] == "automat"
 
 
 def test_preskoc_len_clovek_v_terminali(svet, prikaz):
@@ -1641,7 +1689,7 @@ def test_preskoc_len_clovek_v_terminali(svet, prikaz):
     svet.prijmi(od_redima(3))
     assert prikaz("preskoc") == 2 and svet.kanal.medzera() == (1, 2)
     assert prikaz("preskoc", odpoved="nie") == 1 and svet.kanal.medzera() == (1, 2)
-    assert prikaz("preskoc", odpoved="áno") == 0 and svet.prud["posledne_prijate"] == 3
+    assert prikaz("preskoc", odpoved="áno") == 0 and svet.prud["posledne_prijate"] == 3 and svet.db.conn.ozivene == 1
 
 
 def test_prehlady_a_neznama_chyba_bez_obsahu(svet, prikaz, capsys, monkeypatch):
@@ -1907,3 +1955,194 @@ def test_upozornenia_su_kratke_vety_bez_kodov():
     for meno, text in vars(kka).items():
         if meno.startswith("T_"):
             assert text.endswith(".") and len(text) <= 180 and "_" not in text and not re.search(r"\d", text)
+
+
+def test_procesy_s_rovnakym_zamkom_pisu_po_jednom():
+    """MariaDB 11.8 ukončí transakciu, ktorej iný proces medzitým zmenil riadok, chybou 1020. Dve služby nad tými istými
+    tabuľkami by preto padali pri bežnom súbehu."""
+    class Spojenie:
+        def __init__(self, volny=1):
+            self.volny, self.videl = volny, []
+
+        def begin(self):
+            self.videl.append("BEGIN")
+
+        def commit(self):
+            self.videl.append("COMMIT")
+
+        def rollback(self):
+            self.videl.append("ROLLBACK")
+
+        @contextmanager
+        def cursor(self):
+            yield self
+
+        def execute(self, sql, args):
+            self.videl.append(re.search(r"GET_LOCK|RELEASE_LOCK|\w+", sql.replace("SELECT ", ""))[0])
+
+        def fetchall(self):
+            return [{"mam": self.volny}]
+
+        rowcount = 1
+
+    s = Spojenie()
+    db = kka.Ulozisko(s, zamok="skuska")
+    with db.transakcia(), db.transakcia():
+        db.zmen("INSERT x")
+    db.zmen("DELETE y")                                  # aj jediná zmena mimo transakcie
+    db.riadky("SELECT z")                                # čítanie nečaká nikdy
+    assert s.videl == ["GET_LOCK", "BEGIN", "INSERT", "COMMIT", "RELEASE_LOCK",
+                       "GET_LOCK", "BEGIN", "DELETE", "COMMIT", "RELEASE_LOCK", "z"]
+    s.videl.clear()
+    with pytest.raises(ValueError), db.transakcia():
+        raise ValueError
+    assert s.videl == ["GET_LOCK", "BEGIN", "ROLLBACK", "RELEASE_LOCK"]
+    obsadene = Spojenie(volny=0)
+    with pytest.raises(kka.Obsadene):
+        kka.Ulozisko(obsadene, zamok="skuska").zmen("INSERT x")
+    assert obsadene.videl == ["GET_LOCK"]                # nič sa nezačalo
+    bez = Spojenie()
+    with kka.Ulozisko(bez, zamok="skuska").transakcia(zamkni=False):
+        pass
+    kka.Ulozisko(bez).zmen("INSERT x")
+    assert bez.videl == ["BEGIN", "COMMIT", "INSERT"]
+
+
+# --- dva procesy nad tou istou databázou ----------------------------------------------------------------
+
+
+class DvaProcesy:
+    """Služba a príkaz človeka: dve spojenia nad jednou databázou. Pomenovaný zámok patrí spojeniu ako v MariaDB."""
+
+    def __init__(self, svet):
+        self.svet, self.zamky = svet, {}
+        self.sluzba, self.clovek = (self._proces(meno) for meno in ("sluzba", "clovek"))
+
+    def _proces(self, kto):
+        spojenie, zamky = Sqlite.__new__(Sqlite), self.zamky
+        spojenie.__dict__.update(self.svet.db.conn.__dict__)
+
+        @contextmanager
+        def cursor():
+            with Sqlite.cursor(spojenie) as k:
+                class Kurzor:
+                    rowcount = property(lambda self: k.rowcount)
+                    odpoved = None
+
+                    def execute(self, sql, args=()):
+                        if "_LOCK(" not in sql:
+                            return k.execute(sql, args)
+                        mam = zamky.setdefault(args[0], kto) == kto
+                        if "RELEASE_LOCK" in sql:
+                            del zamky[args[0]]
+                        self.odpoved = [{"mam": int(mam), "pustil": 1}]
+
+                    def fetchall(self):
+                        return self.odpoved or k.fetchall()
+                yield Kurzor()
+        spojenie.cursor = cursor
+        stare, self.svet.db = self.svet.db, kka.Ulozisko(spojenie, zamok="kanal")
+        self.svet.restart()
+        proces, self.svet.db = self.svet.kanal, stare
+        return proces
+
+
+def test_tu_istu_spravu_neposlu_dva_procesy_a_cisla_sa_neposunu_dvakrat(svet):
+    """Kým služba čaká na odpoveď, človek spustí `raz` alebo `pokracuj`. Redimo je o tri čísla ďalej."""
+    id = svet.navrh()
+    p, povodne, videne = DvaProcesy(svet), svet.redimo.volaj, []
+
+    def volaj(metoda, cesta, data=None):
+        if cesta == "/messages" and not videne:
+            videne.append(cesta)
+            with suppress(kka.Obsadene):
+                p.clovek.odosli_dalsiu()
+        return povodne(metoda, cesta, data)
+    svet.redimo.volaj, svet.redimo.ocakavane = volaj, 4
+    assert p.sluzba.odosli_dalsiu()["chyba"] == "seq_conflict"
+    assert [o["seq"] for o in svet.redimo.obalky] == [1] and (svet.sprava(id)["seq"], svet.prud["dalsie_seq"]) == (4, 5)
+    svet.posun(31)
+    assert p.sluzba.odosli_dalsiu() == {"id": id, "stav": "odoslana", "seq": 4} and p.zamky == {}
+
+
+def test_kym_jeden_odosiela_druhy_smie_zapisovat_a_zastaveny_rad_nespusti(svet):
+    svet.navrh()
+    p, povodne = DvaProcesy(svet), svet.redimo.volaj
+
+    def volaj(metoda, cesta, data=None):
+        if cesta == "/messages":
+            assert p.clovek.navrhni("navrh.novy", {"subject": "Ďalší", "params": VZORKY["navrh.novy", "params"]})
+            for praca in (p.clovek.pokracuj, p.clovek.over_odoslane):
+                with pytest.raises(kka.Obsadene):
+                    praca()
+        return povodne(metoda, cesta, data)
+    svet.redimo.volaj = volaj
+    assert p.sluzba.odosli_dalsiu()["stav"] == "odoslana"
+
+
+def test_druhe_schvalenie_odoslanu_spravu_neposle_znova(svet):
+    """Človek schvaľuje druhýkrát a medzi jeho čítaním a zápisom sa ozve služba, ktorá správu práve odosiela."""
+    id = svet.navrh()
+    p, odtlacok = DvaProcesy(svet), svet.sprava(id)["telo_sha256"]
+    povodne, videne = p.clovek.db.jeden, []
+
+    def jeden(sql, *args):
+        r = povodne(sql, *args)
+        if sql.startswith("SELECT * FROM kanal_odchadzajuce WHERE id=") and not videne:
+            videne.append(sql)
+            with suppress(kka.Obsadene):
+                p.sluzba.odosli_dalsiu()
+        return r
+    p.clovek.db.jeden = jeden
+    p.clovek.schval(id, odtlacok, "clovek")
+    assert videne
+    for _ in range(3):
+        svet.posun(31)
+        p.sluzba.odosli_dalsiu()
+    assert len(svet.redimo.obalky) == 1 and svet.sprava(id)["stav"] == "odoslana"
+
+
+def test_schvalenie_plati_az_ked_sa_naozaj_zapise(svet, monkeypatch):
+    """Riadok medzitým zmenil program, ktorý zámok nepozná: schválenie sa neohlási ako hotové a stav sa nevráti späť."""
+    id = svet.navrh(schval=False)
+    povodne = svet.db.zmen
+    monkeypatch.setattr(svet.db, "zmen", lambda sql, *args: povodne(
+        sql.replace("WHERE id=%s", "WHERE 0 AND id=%s") if "schvalene_sha256" in sql else sql, *args))
+    with pytest.raises(kka.ChybaKanala) as e:
+        svet.kanal.schval(id, svet.sprava(id)["telo_sha256"], "clovek")
+    assert e.value.druh == "stav" and svet.sprava(id)["stav"] == "navrh"
+    monkeypatch.undo()
+    svet.kanal.schval(id, svet.sprava(id)["telo_sha256"], "prvý")
+    svet.kanal.schval(id, svet.sprava(id)["telo_sha256"], "druhý")
+    assert svet.sprava(id)["schvalil"] == "prvý"
+
+
+def test_obsadena_databaza_sluzbu_neukonci(svet, monkeypatch, capsys):
+    vysledky, pauzy = [kka.Obsadene(), {"prijatie": {"viac": True}}, KeyboardInterrupt()], []
+
+    def cyklus():
+        v = vysledky.pop(0)
+        if isinstance(v, BaseException):
+            raise v
+        return v
+    monkeypatch.setattr(kka, "_zostav_kanal", lambda **_: svet.kanal)
+    monkeypatch.setattr(svet.kanal, "cyklus", cyklus)
+    monkeypatch.setattr(kka.time, "sleep", pauzy.append)
+    with pytest.raises(KeyboardInterrupt):
+        kka.main(["sluzba"])
+    assert len(pauzy) == 2 and 25 <= pauzy[0] <= 35 and pauzy[1] == 11
+
+    def obsadene():
+        raise kka.Obsadene
+    monkeypatch.setattr(svet.kanal, "pokracuj", obsadene)
+    assert kka.main(["pokracuj"]) == 1 and "nič sa nezmenilo" in capsys.readouterr().err      # príkaz človeka to povie vetou
+
+
+def test_uviaznuteho_drzitela_zamku_databaza_odpoji(monkeypatch):
+    volania = []
+    falosny = SimpleNamespace(connect=lambda **k: volania.append(k), cursors=SimpleNamespace(DictCursor=None))
+    monkeypatch.setitem(sys.modules, "pymysql", falosny)
+    kka._mariadb()
+    assert volania[0]["init_command"] == "SET SESSION wait_timeout=600"
+    # Pri bežnej práci sa služba ozve oveľa skôr, inak by ju databáza odpájala bez dôvodu.
+    assert kka.STROP_TICHA_S >= 10 * max(kka._pauza({}, 1), 4 * kka.CAS_SPOJENIA)

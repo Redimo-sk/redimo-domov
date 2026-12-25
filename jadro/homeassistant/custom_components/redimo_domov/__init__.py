@@ -21,6 +21,7 @@ from .ziadosti import Nastavenie, nacitaj_nastavenie, urcene_zariadenia
 
 _LOGGER = logging.getLogger(__name__)
 DOMAIN = "redimo_domov"
+HLAS = ["tts"]
 
 # Každá časť sa načíta zvlášť: zmena v Home Assistante smie vyradiť jednu, nie všetky.
 try:
@@ -38,6 +39,51 @@ try:
 except Exception:
     _LOGGER.exception("Overovanie výsledku povelov sa nepodarilo načítať")
     pravda = None
+try:
+    from . import vetva
+except Exception:
+    _LOGGER.exception("Povely z vetvy sa nepodarilo načítať, vetva nič neovládne")
+    vetva = None
+try:
+    from . import clenovia
+except Exception:
+    _LOGGER.exception("Členov domácnosti sa nepodarilo načítať")
+    clenovia = None
+try:
+    from . import aplikacia
+except Exception:
+    _LOGGER.exception("Povely z aplikácie sa nepodarilo načítať, telefón a tablet dom neovládnu")
+    aplikacia = None
+try:
+    from . import sluzby
+except Exception:
+    _LOGGER.exception("Pripojené služby sa nepodarilo načítať, dom funguje bez nich")
+    sluzby = None
+try:
+    from . import nove
+except Exception:
+    _LOGGER.exception("Ponuku nových zariadení sa nepodarilo načítať, ponúkne ich stroj mozog")
+    nove = None
+try:
+    from . import dnes
+except Exception:
+    _LOGGER.exception("Súhrn dňa sa nepodarilo načítať, rozhovor o dnešku nič nevie")
+    dnes = None
+try:
+    from . import pocuvanie
+except Exception:
+    _LOGGER.exception("Pokračovanie rozhovoru sa nepodarilo načítať, jednotka počúva len po oslovení")
+    pocuvanie = None
+try:
+    from . import tts as hlas_domu
+except Exception:
+    _LOGGER.exception("Prirodzený hlas sa nepodarilo načítať, dom hovorí miestnym")
+    hlas_domu = None
+try:
+    from . import dennik
+except Exception:
+    _LOGGER.exception("Denník domu sa nepodarilo načítať, dom nepovie, čo urobil sám")
+    dennik = None
 
 
 class Domov:
@@ -45,7 +91,8 @@ class Domov:
         self.hass, self._zamery = hass, zamery              # intent_script tak, ako platil pri štarte
         self._urcene = urcene                               # čo o zariadeniach povedal vlastník v profile
         self._povolene = povolene                           # skripty zapnutých modulov pre AI s odtlačkom obsahu
-        self.strazca = self.vybavenie = self.pravda = None
+        self.strazca = self.vybavenie = self.pravda = self.clenovia = self.aplikacia = self.sluzby = self.nove = None
+        self.dnes = self.hlas = None
         self.nastavenie_plati = True
 
     # --- výsledok povelu ----------------------------------------------------------------------------------
@@ -69,6 +116,13 @@ class Domov:
             self.strazca.nasad()
         except Exception:
             _LOGGER.exception("Strážcu sa nepodarilo nasadiť")
+
+    def pusti_vetvu(self) -> None:
+        """Bez tejto služby automatizácie z vetvy neovládnu nič."""
+        try:
+            vetva.zaregistruj(self.hass, DOMAIN, self._straz_plati)
+        except Exception:
+            _LOGGER.exception("Povely z vetvy sa nepodarilo spustiť, vetva nič neovládne")
 
     async def nacitaj_skripty(self) -> None:
         """Moduly sa zmenili. Keď sa zoznam nedá prečítať, AI nedostane žiadny skript, ktorý sa nedá posúdiť."""
@@ -137,6 +191,8 @@ class Domov:
         self.nasad_pravdu()
         self.zle_tlacidla()
         await self.obchadzky()
+        if self.clenovia is not None:
+            await self.clenovia.uplatni()
 
     def zle_tlacidla(self) -> list:
         """Mená tlačidiel na potvrdenie, ktoré nie sú fyzické. Rodina by sa na ne márne spoliehala."""
@@ -173,24 +229,123 @@ class Domov:
             _LOGGER.exception("Nastavenie strážcu sa nedá použiť")
             nastavenie, self.nastavenie_plati = Nastavenie(), False
         try:
-            self.vybavenie = vybavenie.Vybavenie(self.hass, lambda: self.strazca.dom(), nastavenie)
+            self.vybavenie = vybavenie.Vybavenie(self.hass, lambda: self.strazca.dom(), nastavenie, self._podpisani)
             await self.vybavenie.spusti()
         except Exception:
             _LOGGER.exception("Žiadosti sa nepodarilo spustiť")
             self.vybavenie = None
         self._oprava("ziadosti", self.vybavenie is None or not self.nastavenie_plati)
+        await self._spusti_clenov(nastavenie)
+
+    def _podpisani(self):
+        """Členovia, len keď má domácnosť podpísané členstvo. Dovtedy o potvrdení rozhoduje profil."""
+        return self.clenovia if self.clenovia is not None and self.clenovia.plati() else None
+
+    async def _spusti_clenov(self, nastavenie) -> None:
+        try:
+            self.clenovia = clenovia.Clenovia(self.hass, lambda: self.vybavenie, lambda: self.strazca.dom(), nastavenie)
+            await self.clenovia.spusti()
+            for prikaz in clenovia.PRIKAZY:
+                websocket_api.async_register_command(self.hass, prikaz)
+            if self.strazca is not None:
+                self.strazca.ziadatel, self.strazca.smie_ziadatel = clenovia.ZIADATEL, self.clenovia.smie_ziadatel
+        except Exception:                                   # účty ostanú s oprávneniami, ktoré majú uložené
+            _LOGGER.exception("Členov domácnosti sa nepodarilo spustiť")
+
+    def spusti_aplikaciu(self) -> None:
+        """Bez týchto príkazov aplikácia v telefóne povie, že sa s domom nevie spojiť. Hlas ide ďalej."""
+        try:
+            self.aplikacia = aplikacia.Aplikacia(self.hass, self)
+            for prikaz in aplikacia.PRIKAZY:
+                websocket_api.async_register_command(self.hass, prikaz)
+        except Exception:
+            _LOGGER.exception("Povely z aplikácie sa nepodarilo spustiť")
+
+    def spusti_sluzby(self) -> None:
+        """Bez tejto časti sa pripojené služby neovládajú, dom funguje ďalej."""
+        try:
+            self.sluzby = sluzby.Sluzby(self.hass, self)
+            self.sluzby.spusti()
+            for prikaz in sluzby.PRIKAZY:
+                websocket_api.async_register_command(self.hass, prikaz)
+        except Exception:
+            _LOGGER.exception("Pripojené služby sa nepodarilo spustiť")
+
+    async def spusti_nove(self) -> None:
+        """Bez tejto časti nové zariadenia ponúkne stroj mozog, len neskôr a bez otázky na miestnosť."""
+        try:
+            self.nove = nove.Nove(self.hass, self)
+            await self.nove.spusti()
+            for prikaz in nove.PRIKAZY:
+                websocket_api.async_register_command(self.hass, prikaz)
+            async_at_started(self.hass, self.nove.prezri)
+        except Exception:
+            _LOGGER.exception("Ponuku nových zariadení sa nepodarilo spustiť")
+            self.nove = None
+
+    # --- súhrn dňa pre rozhovor ------------------------------------------------------------------------------
+
+    async def spusti_dnes(self) -> None:
+        """Bez súhrnu rozhovor funguje ďalej, len o dnešku nič nevie. Bez strážcu niet kto povie, čo smie kto vidieť."""
+        if self.strazca is None:
+            return
+        try:
+            suhrn = dnes.Dnes(self.hass, self)
+            await suhrn.spusti()
+            websocket_api.async_register_command(self.hass, _ws_dnes)
+            self.dnes = suhrn
+        except Exception:
+            _LOGGER.exception("Súhrn dňa sa nepodarilo spustiť, rozhovor o dnešku nič nevie")
+
+    def nasad_pocuvanie(self) -> None:
+        """Bez tejto časti jednotka po odpovedi počúva ďalej len vtedy, keď to robí sám Home Assistant."""
+        try:
+            pocuvanie.Pocuvanie(self.hass).nasad()
+        except Exception:
+            _LOGGER.exception("Pokračovanie rozhovoru sa nepodarilo nasadiť")
+
+    async def spusti_hlas(self) -> None:
+        """Bez tejto časti niet prirodzeného hlasu. Krok 08-hlas potom asistentke vráti miestny."""
+        try:
+            hlas = hlas_domu.Hlas(self.hass)
+            await hlas.spusti()
+            websocket_api.async_register_command(self.hass, _ws_hlas)
+            self.hlas = hlas
+        except Exception:
+            _LOGGER.exception("Prirodzený hlas sa nepodarilo spustiť, dom hovorí miestnym")
+
+    async def zaloz_hlas(self, zaznam) -> None:
+        try:
+            await self.hass.config_entries.async_forward_entry_setups(zaznam, HLAS)
+        except Exception:
+            _LOGGER.exception("Prirodzený hlas sa nepodarilo založiť")
+            self.hlas = None
+
+    def spusti_dennik(self) -> None:
+        """Bez neho dom funguje ďalej, len na otázku, čo sám urobil, povie, že nevie."""
+        try:
+            dennik.Dennik(self.hass).spusti()
+        except Exception:
+            _LOGGER.exception("Denník domu sa nepodarilo spustiť")
+
+    def suhrn_dna(self) -> str | None:
+        """Chyba súhrnu nesmie AI vziať nástroje ani zastaviť odpoveď."""
+        try:
+            return self.dnes.suhrn() if self.dnes else None
+        except Exception:
+            _LOGGER.exception("Súhrn dňa sa nepodarilo zložiť")
+            return None
 
     async def stav(self) -> dict:
         """Odpoveď pre kontrolu na stroji mozog."""
         plati = self.skontroluj_straz()
         v = self.vybavenie
-        telefony = v.telefony() if v else {}
-        osoby = v.nastavenie.osoby if v else ()
+        potvrdia, nepotvrdia = v.kto_potvrdi() if v else ([], [])
         return {"straz": plati, "ziadosti": v is not None and self.nastavenie_plati, "obchadzky": await self.obchadzky(),
-                "potvrdia": [o.meno for o in osoby if o.id in telefony],
-                "nepotvrdia": [o.meno for o in osoby if o.id not in telefony],
+                "potvrdia": potvrdia, "nepotvrdia": nepotvrdia,
                 "tlacidlo": bool(v and v.tlacidla()), "zle_tlacidla": self.zle_tlacidla(),
-                "spustace": self._spustace(True), "spustace_neiste": self._spustace(False)}
+                "spustace": self._spustace(True), "spustace_neiste": self._spustace(False),
+                "clenovia": await self.clenovia.stav() if self.clenovia else None}
 
 
 @websocket_api.require_admin
@@ -208,15 +363,70 @@ async def _ws_skripty(hass, connection, msg) -> None:
     connection.send_result(msg["id"])
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "redimo_domov/dnes",
+                                  probatio.Optional("nastavenie"): probatio.Any(dict, None)})
+@callback
+def _ws_dnes(hass, connection, msg) -> None:
+    """Z čoho sa skladá súhrn dňa. S poľom nastavenie ho stroj mozog zmení, None ho vypne."""
+    _vymen_nastavenie(hass.data[DOMAIN].dnes, "súhrnu dňa", connection, msg)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "redimo_domov/hlas",
+                                  probatio.Optional("nastavenie"): probatio.Any(dict, None)})
+@callback
+def _ws_hlas(hass, connection, msg) -> None:
+    """Z ktorých prirodzených hlasov sa smie vyberať a kade idú. None ich vypne hneď."""
+    _vymen_nastavenie(hass.data[DOMAIN].hlas, "prirodzeného hlasu", connection, msg)
+
+
+def _vymen_nastavenie(cast, coho: str, connection, msg) -> None:
+    try:
+        if "nastavenie" in msg:
+            cast.nastav(msg["nastavenie"])
+        connection.send_result(msg["id"], cast.nastavenie)
+    except (ValueError, KeyError, TypeError) as e:
+        connection.send_error(msg["id"], "invalid_format", f"Nastavenie {coho} sa nedá použiť ({type(e).__name__}).")
+
+
+async def async_setup_entry(hass, entry) -> bool:
+    """Záznam integrácie nesie formuláre členov a domácej skupiny (config_flow.py) a entity pripojených služieb, všetko ostatné
+    robí async_setup."""
+    domov = hass.data.get(DOMAIN)
+    if getattr(domov, "hlas", None) is not None:
+        await domov.zaloz_hlas(entry)
+    if getattr(domov, "sluzby", None) is not None:
+        await domov.sluzby.zaloz_platformy(entry)
+    return True
+
+
+async def async_unload_entry(hass, entry) -> bool:
+    domov = hass.data.get(DOMAIN)
+    if getattr(domov, "hlas", None) is not None and not await hass.config_entries.async_unload_platforms(entry, HLAS):
+        return False
+    return getattr(domov, "sluzby", None) is None or await domov.sluzby.zrus_platformy(entry)
+
+
 async def async_setup(hass, config) -> bool:
     domov = hass.data[DOMAIN] = Domov(hass, dict(config.get("intent_script") or {}), urcene_zariadenia(config.get(DOMAIN)),
                                       povolene_skripty(config.get(DOMAIN)))
     domov.nasad_strazcu()
     domov.skontroluj_straz()
+    domov.pusti_vetvu()
     domov.nasad_pravdu()
     websocket_api.async_register_command(hass, _ws_stav)
     websocket_api.async_register_command(hass, _ws_skripty)
     await domov.spusti_ziadosti(config.get(DOMAIN) or {})
+    domov.spusti_sluzby()
+    await domov.spusti_nove()
+    domov.spusti_aplikaciu()
+    await domov.spusti_dnes()
+    domov.nasad_pocuvanie()
+    await domov.spusti_hlas()
+    domov.spusti_dennik()
     async_at_started(hass, domov.skontroluj)                # až po štarte sú známe všetky zariadenia a automatizácie
     hass.bus.async_listen("automation_reloaded", domov.skontroluj)
+    if not hass.config_entries.async_entries(DOMAIN):       # bez záznamu by integrácia nemala tlačidlo Nastaviť
+        hass.async_create_task(hass.config_entries.flow.async_init(DOMAIN, context={"source": "import"}, data={}))
     return True

@@ -32,19 +32,21 @@ Priečinok `jadro/moduly/<id>/`, `<id>` je zo zoznamu modulov v [PROFIL.md](PROF
   "zvuky": [{"subor": "budik.wav", "program": "vytvor_melodiu.py"}]
 }
 ```
-- `roly`: zariadenia, ktoré modul potrebuje, z `roly.json` domácnosti. Keď povinná rola chýba, modul sa nezapne a človek
-  dostane otázku z poľa `otazka`. Modul, ktorý už bežal, ostane dovtedy, ako bol. `domena` je jedna alebo zoznam.
-  Rola `svetla.pohyb_{miestnost}` platí pre každú miestnosť zvlášť a nemôže byť povinná.
+- `roly`: zariadenia, ktoré modul potrebuje, z `roly.json` domácnosti. Nepovinné pole `nove` opisuje časť Nové zariadenie. Keď
+  povinná rola chýba, modul sa nezapne a človek dostane otázku z poľa `otazka`. Modul, ktorý už bežal, ostane dovtedy, ako bol.
+  `domena` je jedna alebo zoznam. Rola `svetla.pohyb_{miestnost}` platí pre každú miestnosť zvlášť a nemôže byť povinná.
 - `nastavenia`: pomocníci, ktorých človek vidí na stránke Domov, v poradí, v akom ich má vidieť. Predvolená hodnota sa
   nastaví raz, potom ju mení len človek. Aktualizácia ani reštart ju neprepíšu. Po vypnutí a novom zapnutí modulu sa
-  začína odznova. Nastavenie, ktoré balík pre túto domácnosť nevytvorí, sa vynechá.
+  začína odznova. Nastavenie, ktoré balík pre túto domácnosť nevytvorí, sa vynechá. Keď do modulu pribudne prepínač, ktorým by
+  dom začal robiť niečo nové, patrí k nemu `"len_novy_dom": true`: zapne sa sám len tam, kde modul ešte nebežal. Pri výbere
+  z možností tam ostane prvá, má to byť doterajšie správanie.
 - `pre_ai`: skripty, ktoré smie použiť rozhovor. Každý má `description` a pri každom poli popis po slovensky. Hlasu sa
   ponúkne raz; keď ho človek z ponuky stiahne, program ho nevráti. Ani skript, ani to, čo spúšťa, nesmie volať zámok,
   bránu, alarm, sirénu, kameru, uzáver, ohrev, scénu, automatizáciu ani príkaz mimo Home Assistanta, inak sa modul
-  nenasadí. Pri nasadení dostane strážca presný zoznam `pre_ai` zapnutých modulov s odtlačkom ich obsahu aj všetkého, čo
-  spúšťajú (`packages/redimo_domov_straz_skripty.yaml`). Povolí len skript zo zoznamu, ktorého skutočný obsah odtlačku
-  zodpovedá. Zmenený, premenovaný alebo cudzí skript posúdi ako každý iný. Premennú, ktorá nie je medzi poliami
-  skriptu, od AI neprijme.
+  nenasadí. Jediná výnimka je pamäť domácnosti, `rest_command.redimo_domov_pamat`. Pri nasadení dostane strážca presný
+  zoznam `pre_ai` zapnutých modulov s odtlačkom ich obsahu aj všetkého, čo spúšťajú
+  (`packages/redimo_domov_straz_skripty.yaml`). Povolí len skript zo zoznamu, ktorého skutočný obsah odtlačku zodpovedá.
+  Zmenený, premenovaný alebo cudzí skript posúdi ako každý iný. Premennú, ktorá nie je medzi poliami skriptu, od AI neprijme.
 - Tú istú rolu môže mať viac modulov, človek ju vyplní raz. Otázka a domény sú potom všade rovnaké, napríklad
   `dom.nehlasit`: čo smie ostať otvorené alebo zapnuté a človek o tom nechce počuť.
 - `zvuky`: vlastné zvuky modulu, nepovinné pole. Zvuk sa do repozitára nedáva, `program` z priečinka modulu ho vyrobí na
@@ -65,38 +67,106 @@ Vypĺňajú sa z profilu, keď sa modul nasadzuje. Oddeľovače sú `[[ ]]`, `[%
 | `rola("budik.reproduktor")` | entita alebo `none` |
 | `roly("dvere.vchod")` | zoznam entít, aj prázdny |
 | `modul("kurenie")` | je modul zapnutý a naozaj sa nasadzuje |
-| `hlas` | hlas asistentky: `entita`, `jazyk`, `volby`, a náhradný `miestny`, `miestny_jazyk`; potrebuje ho len modul `hlas` |
+| `suhlas("pocasie")` | dovolil to človek? Nový tok údajov, poskytovateľ AI, kamera, mikrofón, zámok alebo rozpoznávanie osôb v module, ktorý už domácnosti majú, sa zapne len s ním; otázku nesie `ZMENY.md` ([VYDAVANIE.md](VYDAVANIE.md)) |
+| `hlas` | hlas asistentky: `entita`, `jazyk`, `volby`, náhradný `miestny`, `miestny_jazyk`, `ponuka`, mená prirodzených hlasov, z ktorých sa smie vyberať, a `prizvuk`, keď žiaden nie je slovenský; potrebuje ho len modul `hlas` |
+| `token_pamate` | token služby pamäte na stroji `mozog`; dostane ho len šablóna modulu `pamat`, jeho úprava iba miesto, kam ho doplní program |
 | `| y` | hodnota bezpečne vložená do YAML; každý text z profilu ide cez tento filter |
 | `| slova` | len písmená, číslice a medzery z textu, aby sa dal použiť vo vete; po ňom ešte `| y` |
+| `| kod` | krátka značka z id miestnosti alebo osoby, nemení sa, kým sa nezmení id |
+| `| pady` | oslovenie v pádoch: `koho` („zobuď Janu“) a `tvary`, všetky, ktoré dom pozná |
 
 - V šablóne nie je žiadna konkrétna entita, meno ani adresa. Keď niečo domácnosť nemá, časť sa vynechá.
 - Filter `y` píše hodnotu aj s úvodzovkami. V šablóne `{{ }}` ho preto používaj len v texte, ktorý začína `>-`. Bez
   filtra prejde len číslo, id a entita, iný text je chyba. Rola, ktorá nie je v `modul.json`, je tiež chyba.
 - Všetko, čo modul vytvorí, má meno `redimo_domov_<id>…`, `unique_id` alebo `id` rovnako a slovenský názov. Modul
-  `hlas` je spoločný základ, jeho veci sa volajú len `redimo_domov_…`.
+  `hlas` je spoločný základ, jeho veci sa volajú len `redimo_domov_…`. Modul `kamery` smie použiť aj `redimo_domov_vonku…`:
+  skript so slovom „kamery“ v mene sa hlasu neponúkne, hoci odpovedá len vetou.
 - Balík smie mať pomocníkov (`input_…`, `counter`, `timer`, `schedule`), `script`, `automation`, `scene`, `template`,
   `mqtt`, `sensor` a podobné entity, `rest_command` a odpovede na vety v `intent_script`. Iné časti program odmietne.
+- Zoznam úloh (`todo`) balík založiť nevie. Modulu ho pripraví `kardea_ha_pripomienky.py`, pre `nakup` ho spúšťa krok `09-moduly`.
 - Cudzie automatizácie, skripty ani pomocníkov modul nemení.
 
 ## Čo už je pripravené v module `hlas`
 | Vec | Načo |
 |---|---|
-| `script.redimo_domov_povedz` | povie text: `text`, `miestnost` (id, alebo `dom`), `naliehave` (áno len pri nebezpečenstve); s `naliehave` aj `vsade`: dym, plyn a voda zaznejú aj v izbe s vypnutými hláseniami |
-| `script.redimo_domov_napis` | pošle text do telefónov z roly `oznamenia.telefony`, inak ako upozornenie v aplikácii |
+| `script.redimo_domov_povedz` | povie text: `text`, `miestnost` (id, alebo `dom`), `naliehave` (áno len pri nebezpečenstve; pre `dom` je to poplach a bežné hlásenie preruší); s `naliehave` aj `vsade`: dym, plyn a voda zaznejú aj v izbe s vypnutými hláseniami; s `plati_kym` (prepínač) a `plati_od` (čas v sekundách) zaznie, len kým je prepínač od toho času bez prerušenia zapnutý, napríklad kým zvoní ten istý budík; po vypnutí stíchne aj uprostred vety |
+| `script.redimo_domov_napis` | pošle text do telefónov z roly `oznamenia.telefony`; bez nich, alebo keď sa do pol minúty nedá poslať ani do jedného, ako upozornenie v aplikácii; `obrazok` (cesta `/media/local/…`) dostanú len telefóny osôb zo zoznamu `osoby` (id z profilu), so `sukromne` nedostane nikto iný ani text; s `potichu` telefón nezazvoní ani sa nerozsvieti |
 | `input_boolean.redimo_domov_ticho` | tichý režim: nič nenaliehavé sa nepovie, len napíše |
 | `input_datetime.redimo_domov_noc_od`, `…_noc_do` | noc: platí rovnaké ako pri tichom režime |
 | `input_boolean.redimo_domov_dovolenka` | domácnosť je dlhšie preč |
-| `redimo_domov.jinja` | makrá: `niekto_doma()`, `cas_slovom()`, `teplota_slovom()`, `zoznam_slovom()`, `pocet_slovom()`, `kde()`, a ešte `cislo_slovom()`, `je_noc()`, `je_ticho()`, `miesto()`, `svetla_domu()`, `poschodia_domu()` |
+| `sensor.redimo_domov_bdenie` | `hore`, kým je v dome niekto hore, inak `pokoj`; pozri Kým je niekto hore |
+| `redimo_domov.jinja` | makrá: `niekto_doma()`, `cas_slovom()`, `teplota_slovom()`, `zoznam_slovom()`, `pocet_slovom()`, `dlzka_slovom()`, `kde()`, a ešte `cislo_slovom()`, `je_noc()`, `je_ticho()`, `miesto()`, `svetla_domu()`, `poschodia_domu()`, `telefony_osob()`, `niekto_hore()`, `upokojil_sa()`, `dom_spi()`, `termin_od()` (najbližší termín opakovania), `sviatok()`, `volno_komu()`, `clen()` a `clen_uctu()` (člen podľa mena alebo účtu) |
 
-- `povedz` vráti `povedane` a `napisane`. Hlásenie, ktoré by čakalo viac než minútu, sa len napíše. Pri nebezpečenstve
-  hovorí najprv miestny hlas, lebo nepotrebuje internet. Miestnosť, ktorá nemá čím hovoriť, správu napíše, pri
-  nebezpečenstve sa ozve celý dom.
+- `povedz` vráti `povedane` a `napisane`. Skript je zapnutý, kým hlásenie naozaj znie. Kto niečo púšťa, zastavuje alebo
+  vypína, počká na jeho koniec, inak ho pretne. Hlásenie, ktoré by čakalo viac než minútu, sa len napíše. Poplach nečaká:
+  bežné hlásenie preruší a do pár sekúnd zaznie, prerušené sa už nezopakuje, len napíše. Viac poplachov ide po poradí. Pri
+  nebezpečenstve hovorí najprv miestny hlas, lebo nepotrebuje internet. Miestnosť, ktorá nemá čím hovoriť, správu napíše,
+  pri nebezpečenstve sa ozve celý dom.
 - Makro vracia text. `niekto_doma()`, `je_noc()` a `je_ticho()` vrátia `true` alebo prázdny text, preto sa dajú použiť
-  v `if` aj v podmienke. Prázdny je dom, len keď to vieme o každom členovi. Neznámy údaj znamená, že niekto doma je.
+  v `if` aj v podmienke. Prázdny je dom, len keď to vieme o každom členovi. Neznámy údaj znamená, že niekto doma je, hosť sa ráta,
+  len keď je doma určite.
 - `cas_slovom(cas, tvar)` má tvary `je`, `o` a `na`, napríklad „je pol siedmej“, „o siedmej“, „na siedmu“. Presný opis
   každého makra je pri ňom v súbore.
+- `sviatok(deň)` je názov dňa, v ktorý sa na Slovensku nepracuje, aj Veľkého piatka. Zoznam je na jedinom mieste, v
+  `custom_components/redimo_domov/sviatky.py`. `volno_komu(názov udalosti)` povie, či celodenná udalosť znamená voľno a komu. Čo nie je isté, voľno nie je.
 
 Modul nikdy nehovorí ani neposiela správy inak.
+
+## Kým je niekto hore
+Dom nikdy nič nezhasne, nevypne, nestíši ani neuberie z tepla len preto, že je toľko a toľko hodín. **Každý čas, po ktorom modul
+niečo uberá, znamená „najskôr od“.** Modul sa k tomu času ešte spýta, či je niekto hore, a keď je, počká a dokončí to sám, len čo
+sa dom upokojí. Platí to pre každý modul aj doplnok, natrvalo.
+
+O tom, či je niekto hore, rozhoduje jediné miesto, `sensor.redimo_domov_bdenie`; nasadí sa s modulom `hlas`. Znamením človeka je
+pohyb, vypínač, televízor či hudba, ktoré niekto pustil, slovo do hlasovej jednotky, otvorené dvere, príchod domov, tlačidlo a
+telefón v ruke. Po poslednom znamení sa ešte čaká: tri štvrte hodiny v dome so snímačmi pohybu, dve hodiny bez nich alebo kým
+niektorý neodpovedá, a štyri hodiny, kým ide televízor. Pred snímačmi chodí aj mačka, preto tri hodiny po začiatku noci samotný
+pohyb nestačí. „Dobrú noc“ stav skončí hneď a tri minúty potom sa cesta do postele neráta, „som hore“ alebo „nechaj svietiť“ ho
+podrží tri hodiny.
+
+| Makro | Kedy je `true` | Načo |
+|---|---|---|
+| `niekto_hore()` | práve teraz je niekto hore | než niečo zhasneš alebo vypneš |
+| `upokojil_sa(od)` | od času `od` (sekundy) bol dom aspoň chvíľu v pokoji | čo má po upokojení platiť až do rána, napríklad nočná teplota; cesta po vodu o druhej ju nezruší |
+| `dom_spi()` | tichý režim, alebo je noc a dom sa po jej začiatku už upokojil | nočná hlasitosť |
+
+```yaml
+triggers:
+  - trigger: time                                  # najskôr od
+    at: input_datetime.redimo_domov_svetla_noc_cas
+  - trigger: state                                 # a potom hneď, ako sa dom upokojí
+    entity_id: sensor.redimo_domov_bdenie
+    to: "pokoj"
+  - trigger: time_pattern                          # reštart uprostred noci a čo sa zabudlo až nad ránom
+    minutes: "/10"
+conditions:
+  - "{% from 'redimo_domov.jinja' import niekto_hore %}{{ not niekto_hore() }}"
+```
+- **Koniec, ktorý si človek vypýtal, platí presne.** „Vypni o desiatej“, odložené vypnutie ani dĺžka polievania na nič nečakajú.
+- **Prázdny dom nie je noc.** Keď vieme, že doma nikto nie je, zhasína a uberá sa hneď.
+- **Bezpečnosť hodiny ani tento stav nemenia:** mráz, strop teploty, voda, dym a plyn.
+- **Čo sa pridáva, nečaká.** Rozsvietiť, začať kúriť alebo zazvoniť smie modul presne na čas.
+- Nočné ticho pre hlásenia (`je_ticho()`) sa riadi hodinami ďalej, vo vedľajšej izbe môže niekto spať.
+- **Dom bez snímača pohybu** nevie, či v izbe niekto potichu nečíta. Modul sa preto najprv raz spýta, počká štvrť hodiny a zhasne,
+  len keď sa nikto neozve. Čo človek potom rozsvieti znova, tú noc už nechá.
+- **Snímač, ktorý neodpovedá** (`unavailable`, `unknown`), neznamená, že všetci spia. Kým môže byť niekto doma, ostane cez deň
+  stav `hore`. V noci sa dom raz spýta sám a `pokoj` je, až keď sa štvrť hodiny nikto neozve. Modul sa potom už nepýta, spozná to
+  podľa atribútov: `opytane` je novšie než `naposledy`. Kým sa nedá zistiť ani stav `sensor.redimo_domov_bdenie`, platí, že je
+  niekto hore. V dome, ktorý túto entitu vôbec nemá, to neplatí.
+- V teste patria ku každému takému miestu štyri deje: niekto je hore aj po nočnej hodine, všetci spia a niečo ostalo zapnuté,
+  návrat o tretej ráno a reštart uprostred.
+
+## Nové zariadenie
+Zariadenie, ktoré dnes pribudlo v Home Assistante, má fungovať dnes, nie po ďalšom vydaní. Integrácia `redimo_domov` ho zbadá
+sama, do piatich minút sa raz opýta, v ktorej je miestnosti, a po odpovedi ho dom zaradí tam, kam patrí. Modul preto:
+- **Nikdy nemá zoznam zariadení ani druhov napevno.** Zariadenia izby hľadá podľa jej oblasti (`svetla_domu()`,
+  `area_entities()`), alebo ich má v roli.
+- **Pri roli, do ktorej nové zariadenie patrí bez rozmýšľania, uvedie v `modul.json` pole `nove`:** doménu a typy, napríklad
+  `"nove": {"binary_sensor": ["motion", "occupancy"]}`. Prázdny zoznam znamená každý typ. Do roly s `{miestnost}` sa zariadenie
+  zapíše k izbe, ktorú povedal človek, a modul sa hneď nasadí znova. Čo v roli už je, sa nemení. Do `svetla.pohyb_{miestnost}` ide
+  snímač, len keď človek povie, že má rozsvecovať. Vypínač, na ktorom je svetlo, má typ `svetlo`.
+- **Kde má rozhodnúť človek, pole `nove` nedáva.** Citlivé zariadenie (zámok, brána, alarm, uzáver, ohrev, kamera) sa samo
+  nezaradí nikdy, zapne ho len správca v profile.
 
 ## Ako sa má modul správať
 1. **Človek má prednosť.** Čo zmenil rukou, modul nevráti späť, kým nepríde ďalšia prirodzená chvíľa (iný čas, prázdna
@@ -105,16 +175,23 @@ Modul nikdy nehovorí ani neposiela správy inak.
 3. **Výpadok jedného zariadenia nezastaví zvyšok.** Volania majú `continue_on_error`, dôležitá vec má náhradu.
 4. **Bez internetu robí všetko podstatné.** Počasie, rádio a AI sú navyše.
 5. **Nič citlivé.** Zámky, brány, dvere, garáž, alarm, kamery ani uzávery modul neotvára, neodomyká ani nevypína. Zatvoriť
-   vodu pri úniku smie, len keď to vlastník povolil v profile.
+   vodu pri úniku smie, len keď to správca povolil v profile.
+   Jediná výnimka: modul závlaha smie otvoriť okruhy zo svojej roly `zavlaha.okruhy`, najviac na hodinu. Hlavný ventil nikdy.
 6. **Neotravuje.** Tú istú vec pripomenie raz, najviac raz za deň znova. V noci hovorí len pri nebezpečenstve.
 7. **Nevymýšľa si.** Keď údaj nie je alebo je starý, povie to alebo ho vynechá. Čo neoverila, netvrdí.
 8. **Nezaťažuje.** Reaguje na zmenu stavu alebo najviac raz za minútu. Žiadne nekonečné čakanie, každé čakanie má strop.
+9. **Čas znamená najskôr od.** Kým je niekto hore, hodiny samy nič nezhasnú, nevypnú, nestíšia ani neuberú z tepla.
+10. **Nové zariadenie berie hneď**, bez nového vydania a bez úpravy modulu.
+11. **Vie povedať prečo.** Čo automatizácia zmení, to si integrácia zapíše sama a „čo si dnes robila?“ to povie aj s dôvodom.
+    Dôvod je v module `samokontrola`, slovník `DOVODY`; bez neho zaznie meno automatizácie, preto má byť zrozumiteľné.
 
 ## Vety
 - Píšu sa s diakritikou, varianty bez nej doplní nástroj sám. Zámery sa volajú `RedimoDomov<Modul><Čo>`.
 - Odpoveď je v balíku v `intent_script` s rovnakým menom zámeru. Modul používa len vlastné pravidlá a zoznamy
   `redimo_domov_<id>_…` a z Home Assistanta `area`, `floor` a `name`.
 - Slová „prosím“ a „môžeš“ Home Assistant z vety vynechá, vo vzore preto nesmú byť.
+- Keď odpoveď na vetu končí otáznikom, hlasová jednotka po nej počúva ďalej bez oslovenia, modul sa o to nestará. Otázkou preto
+  nekonči nič, na čo sa odpovedať nemá.
 - Odpoveď je krátka, v ženskom rode, bez skratiek, čísla a časy slovom tak, ako sa povedia nahlas.
 - `vzorky.json` má aspoň desať viet, ako ich ľudia naozaj povedia, a tri podobné, ktorým modul rozumieť nemá:
 ```json
@@ -133,17 +210,81 @@ Toto virtuálny čas ani pomocník v testoch neodhalia, každý bod raz pokazil 
 - **Najprv urob, potom si zapíš, že je hotovo.** Opačne sa po výpadku správa ani povel už nezopakuje.
 - **Izba môže mať viac prístrojov toho istého druhu**, napríklad klimatizáciu aj hlavicu. Priemer aj povel sa rátajú zo všetkých.
 - **Po polnoci je „zajtra“ ešte dnešné ráno.** V odpovedi hovor deň podľa kalendára, inak si veta odporuje.
+- **Služba môže potichu nič neurobiť.** Kamera, ktorá obraz nedá, nechá v súbore starú snímku a chybu nepovie. Entita
+  `notify` pošle len text, obrázok prijme iba služba `notify.mobile_app_…` toho istého telefónu.
 - **Udalosť, ktorú modul sám vyvolá, ho nesmie spustiť znova**, a dva behy v tej istej minúte nesmú poslať to isté dvakrát.
+- **Nesplnená podmienka ukončí len svoj blok.** Vo vetve `then`, `choose` a `repeat` sa pokračuje krokom za ňou. Celý skript
+  ukončí až `stop`.
+- **`continue_on_error` nezachytí každú chybu.** Zlá šablóna, chýbajúca služba a nečakaná chyba integrácie skript ukončia, aj keď
+  nastali v skripte, na ktorý sa čaká. Povel, od ktorého závisí bezpečnosť, a hlásenie preto spúšťaj cez `script.turn_on`.
+  Keď na výsledku záleží, počkaj so stropom, kým `script.…` nie je `off`, a over, čo sa naozaj stalo. Makro na to má každý modul
+  vlastné, lebo sa musí dať skopírovať ako jeden priečinok. Pri `parallel` dobehnú všetky vetvy, chyba príde až po nich.
+- **`script.turn_on` nepovie, že sa skript nezačal.** Premenovaný skript alebo priveľa behov prejde potichu. Za ohlásené preto
+  platí len to, čo sa naozaj začalo: atribút `last_triggered` je novší než čas tesne pred povelom.
+- **Porucha a to, či o nej človek vie, sú dve veci.** Porucha platí hneď, „ohlásené“ až po hlásení. Jeden prepínač na oboje by
+  poruchu buď zatajil, alebo by pokazené zariadenie znova pustil.
+- **Povel na pozadí môže zariadenie vykonať až po zmene, ktorá ho zrušila.** Hlas aj hudba sa pripravujú niekoľko sekúnd. Dôvod
+  povelu over tesne pred ním aj hneď po ňom a to, čo medzitým prestalo platiť, vráť späť.
+- **Povel, na ktorý zariadenie nikdy neodpovie, ostane visieť a zaberá miesto do `max`.** Poistka, ktorá beží stále, ho musí
+  pri ďalšej kontrole zrušiť (`script.turn_off`), inak jedno mlčiace zariadenie zoberie ochranu všetkým.
+- **Každý zámer z `intent_script` dostane AI ako nástroj.** Čo musí potvrdiť človek, v ňom byť nesmie, odpovedá integrácia.
 
 ## Skúška
 `python3 -m pytest -q testy/test_moduly.py` skúša každý priečinok v `jadro/moduly/` sám, netreba ho upravovať. Vety skúša,
-len keď sú dostupné balíky `hassil` a `home_assistant_intents`. Správanie modulu si autor vyskúša vo vlastnom teste s
+len keď sú dostupné balíky `hassil` a `home_assistant_intents`, inak ich preskočí. Správanie modulu si autor vyskúša vo vlastnom teste s
 pomocníkom `testy/pomoc_moduly.py`: `vyhodnot()` vyhodnotí šablónu, `Dom` púšťa automatizácie a skripty vo virtuálnom
-čase. Skutočný Home Assistant to nenahradí.
+čase. `kazdy_povel(dej, slub)` prehrá dej znova pre každý povel, ktorý modul poslal, a nechá ho skončiť nečakanou chybou. Dôležitý
+sľub modulu musí platiť aj vtedy. Skutočný Home Assistant to nenahradí.
 
 Nový modul zmení aj doklad pre človeka a zoznam modulov. Po jeho pridaní preto pustite aj `testy/test_krok_moduly.py` a
 `testy/test_krok_odovzdanie.py`. Prvý odsek časti „Čo povedať“ v `NAVOD.md` sa vypíše do dokladu, dajte doň len vety,
 ktoré fungujú vždy.
+
+## Doplnky
+Čo si domácnosť napíše sama, leží na stroji `mozog` v `/opt/kardea/doplnky/<meno>/`. Priečinok `doplnky` je jej vlastný
+Git, aktualizácia jadra sa ho nedotkne. `<meno>` má 2 až 24 znakov `a-z`, `0-9` a `_`. Každý doplnok má `NAVOD.md`, testy
+v `testy/test_….py` a `doplnok.json`:
+
+```json
+{"nazov": "Akvárium", "popis": "Svetlo a krmenie rýb.", "verzia": "1.0.0", "modul": "doplnok_akvarium",
+ "pre_verziu": "2027.1.0", "licencia": "AGPL-3.0"}
+```
+- `modul` je `doplnok_<meno>`, keď je doplnok sám modulom, inak modul jadra, ku ktorému patrí. `pre_verziu` je vydanie, s
+  ktorým bol vyskúšaný.
+- Doplnok, ktorý je modulom, má tú istú stavbu ako `jadro/moduly/<id>/`. V `modul.json` má `id` `doplnok_<meno>`, všetko v
+  Home Assistante sa preto volá `redimo_domov_doplnok_<meno>…`. Zapne ho `bin/domov modul zapni doplnok_<meno>`.
+- Keď má rovnaké meno modul jadra, platí ten. Doplnok sa z Home Assistanta odstráni a kontrola to povie. Zvuk s menom, ktoré
+  už niekto má, doplnok vyradí.
+- Doplnok s chybou ostane, ako bol, a ostatné moduly sa nasadia aj tak.
+
+**Doplnok od agenta domácnosti** príde ako návrh (krok `10-agenti`) a nasadí sa, až keď ho človek schváli. Schválený nesie súbor
+`.od-agenta`. Kým ho má, platia preň pri každom nasadení prísnejšie pravidlá (`jadro/kardea/bin/kardea_doplnok.py`):
+- V balíku smú byť len pomocníci, skripty, automatizácie, `template` a odpovede na vety. Vlastný program na zvuk nie, bežal by
+  s právami správcu.
+- Každé zariadenie musí byť v povele vymenované a každý povel ide cez službu `redimo_domov.vetva`. Strážca pri ňom vždy znova
+  posúdi skutočné zariadenie. Doplnok preto smie len na to, čo smie ovládať aj hlas, a zámok, brána, alarm, kamera, uzáver ani ohrev
+  to nikdy nie je, ani v skupine. Rovnako sa posudzujú zariadenia, ktoré návrh dáva do rolí v profile.
+- Šablóny vypĺňa oddelený proces bez práv z profilu bez ľudí (`osoba_1`, `osoba_2`). Meno človeka v doplnku byť nesmie.
+
+Kto si doplnok prevezme do vlastných rúk, súbor `.od-agenta` na stroji `mozog` zmaže.
+
+`bin/domov balik <meno>` z doplnku vyrobí archív, ktorý sa dá ponúknuť Redimu, pozri [KANAL.md](KANAL.md).
+
+## Úprava modulu jadra
+Čo chce domácnosť zmeniť v module jadra, zmení v jeho kópii. `kardea_moduly.py doplnok <id>` ju pripraví v
+`/opt/kardea/doplnky/<id>/`. Úpravu spozná program podľa poľa `zaklad` v `doplnok.json`, je to odtlačok modulu, z ktorého vznikla.
+Priečinok aj `id` sa volajú ako modul jadra. Vlastný modul nesmie mať ani jedno, preto sa tieto dve veci zameniť nedajú. Úprava sa
+nezapína, platí so svojím modulom. Mohla prísť z iného domu skupiny ([SIET.md](SIET.md), Spoločný vývoj), preto jej šablóny aj
+program na zvuk bežia v oddelenom procese bez práv, siete a trezora. Odkazy v YAML (`&` a `*`) mať nesmie. Token pamäte nevidí,
+doplní sa jej až potom a len tam, kam ho posiela hlavná verzia.
+
+Úprava z iného domu, ktorú nepotvrdil správca, má vedľa svojho priečinka značku `.<id>.z-domu`. Smie zmeniť len to, čo dom povie, časy
+a jas svetla, inak platí hlavná verzia. Keď domácnosť niektorý jej súbor zmení sama, značka prestane platiť a úprava je jej vlastná.
+
+**Ktorý modul platí.** Vrstvy sú tri a platí najvyššia: hlavná verzia, nad ňou úprava domácnosti a nad ňou modul zo zapnutej
+vetvy skupiny. Úprava počká, kým jej modul mení vetva, a prestane platiť, keď hlavná verzia zmení modul, z ktorého vznikla.
+Chybná úprava ani chybný modul z vetvy nič nezastavia: platí namiesto nich vrstva pod nimi, ostatné moduly sa nasadia a kontrola
+povie dôvod. Vlastné moduly `doplnok_<meno>` žiadny modul jadra nenahrádzajú, do tohto poradia preto nepatria.
 
 ## Nasadenie
 `kardea_moduly.py over|nastav` na stroji `mozog`: overí profil a moduly, vyplní šablóny, zapíše súbory do Home Assistanta,

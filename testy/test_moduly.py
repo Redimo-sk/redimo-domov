@@ -82,7 +82,11 @@ def test_modul_neotvara_nehovori_inak_a_neckaka_bez_konca(modul, domacnost):
     balik, _ = p.vypln(DOMACNOSTI[domacnost], modul)
     akcie = [str(c.get("action") or c.get("service") or "") for c in casti(balik)]
     citlive = r"(lock|alarm_control_panel)\.|valve\.(open|toggle|set)|camera\.turn_off"
-    assert not [a for a in akcie if re.match(citlive, a)]
+    # Závlaha bez otvorenia ventilu nepolieva. Smie otvoriť len okruh zo svojej roly a len týmto presným krokom. Hlavný ventil,
+    # iný ventil, oblasť ani šablóna namiesto entity neprejdú a iný modul nemá výnimku žiadnu.
+    okruhy = DOMACNOSTI[domacnost].roly_zoznam("zavlaha.okruhy") if modul == "zavlaha" else ()
+    povolene = [{"action": "valve.open_valve", "continue_on_error": True, "target": {"entity_id": e}} for e in okruhy]
+    assert not [c for c in casti(balik) if re.match(citlive, str(c.get("action") or c.get("service") or "")) and c not in povolene]
     if modul != km.ZAKLAD:
         hlas = r"(tts|notify|assist_satellite|persistent_notification)\."
         assert not [a for a in akcie if re.match(hlas, a)], "hovorí a píše len modul hlas"
@@ -179,3 +183,17 @@ def test_veta_ma_jeden_zamer(modul, vzorka, reci):
         assert vybrany(veta, reci) == vzorka["zamer"], veta
         chcem = {k: str(v) for k, v in vzorka.get("hodnoty", {}).items()}
         assert any(chcem.items() <= dict(h).items() for _, h in nase), f"{veta}: {nase}"
+
+
+@pytest.mark.parametrize("modul, domacnost", KDE)
+def test_home_assistant_z_balika_nic_nevynecha(modul, domacnost):
+    """V dome bez reproduktora bola premenná so zoznamom izieb prázdna, Home Assistant ju vynechal a hlásenie skončilo chybou."""
+    subory, _ = km.vypln_modul(MODULY[modul], DOMACNOSTI[domacnost], tuple(MODULY), p.HLAS)
+    balik = p._yaml(subory[km.cesty(modul)["balik"]], modul)
+    assert p.ako_ha(balik) == balik
+
+
+def test_hlasenie_sa_v_dome_bez_reproduktora_aspon_napise():
+    d = p.Dom(p.chudobna(), moduly=("hlas",))
+    odpoved = d.spusti("redimo_domov_povedz", text="Hlavný ventil sa nezatvoril.", naliehave=True)
+    assert odpoved["napisane"] and not odpoved["povedane"]

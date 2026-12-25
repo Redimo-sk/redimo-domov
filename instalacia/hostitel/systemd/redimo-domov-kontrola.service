@@ -6,6 +6,7 @@ After=pve-guests.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/redimo-domov/bin/domov over --samo
+# Cez python3, aby spustenie nezáviselo od práva súboru, ktoré sa pri kopírovaní ľahko stratí.
+ExecStart=/usr/bin/python3 -I -B /opt/redimo-domov/bin/domov over --samo
 SuccessExitStatus=1
 TimeoutStartSec=1h

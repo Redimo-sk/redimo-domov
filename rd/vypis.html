@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Stránka sa nesmie s nikým spojiť. Heslo ani údaje by z nej neodišli ani po chybe v programe nižšie. -->
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Výpis údajov domácnosti</title>
+<style>
+:root { color-scheme: light; }
+body { margin: 0; background: #fff; color: #1b2a33; font: 1.0625rem/1.6 system-ui, sans-serif; }
+main { max-width: 34rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
+h1 { color: #0d6ba0; font-size: 1.75rem; line-height: 1.25; border-left: .5rem solid #12b0c4; padding-left: .75rem; }
+label { display: block; font-weight: 600; }
+input, button, .uloz { font: inherit; padding: .6rem .8rem; border-radius: .375rem; box-sizing: border-box; }
+input { width: 100%; margin: .25rem 0 1rem; border: .125rem solid #0d6ba0; font-family: ui-monospace, monospace; }
+button, .uloz { display: inline-block; border: 0; background: #0d6ba0; color: #fff; text-decoration: none; cursor: pointer; }
+:focus-visible { outline: .1875rem solid #12b0c4; outline-offset: .125rem; }
+code { background: #eef7fa; padding: .1rem .3rem; border-radius: .25rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>Výpis údajov domácnosti</h1>
+<p>Súbor je zašifrovaný. Otvorí ho heslo, ktoré ste si odpísali z obrazovky počítača domácnosti. Stránka funguje bez internetu
+a nič nikam neposiela.</p>
+<form id="formular">
+<label for="heslo">Heslo</label>
+<input id="heslo" autocomplete="off" autocapitalize="characters" spellcheck="false" autofocus>
+<button>Otvoriť</button>
+</form>
+<p id="stav" role="status"></p>
+<div id="hotovo" hidden>
+<p><a id="odkaz" class="uloz">Uložiť archív ZIP</a></p>
+<ol>
+<li>Archív uložte, rozbaľte a otvorte v ňom <code>PRECITAJTE.html</code>.</li>
+<li>Rozbalené súbory už zašifrované nie sú. Keď ich nebudete potrebovať, zmažte ich aj z koša.</li>
+</ol>
+</div>
+<noscript><p>Prehliadač má vypnutý JavaScript. Zapnite ho pre túto stránku, inak sa súbor otvoriť nedá.</p></noscript>
+</main>
+<script type="application/json" id="hlavicka">@@HLAVICKA@@</script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const h = JSON.parse($("hlavicka").textContent);
+
+function bajty(text) {
+  const s = atob(text), b = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
+  return b;
+}
+
+async function kluc(heslo) {
+  const zaklad = await crypto.subtle.importKey("raw", new TextEncoder().encode(heslo), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: bajty(h.sol), iterations: h.kol },
+    zaklad, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+}
+
+async function otvor(heslo) {
+  const sifra = await new Blob($("data").textContent.trim().split("\n").map(bajty)).arrayBuffer();
+  if (sifra.byteLength !== h.bajtov) throw new Error("neúplný súbor");
+  return crypto.subtle.decrypt({ name: "AES-GCM", iv: bajty(h.iv) }, await kluc(heslo), sifra);
+}
+
+$("formular").addEventListener("submit", async (udalost) => {
+  udalost.preventDefault();
+  $("stav").textContent = "Otváram, chvíľu to trvá.";
+  // V hesle nie je písmeno O, I ani L. Kto ich odpísal namiesto číslic, nemá pre to prísť o výpis.
+  const heslo = $("heslo").value.toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+  try {
+    const archiv = await otvor(heslo);
+    $("odkaz").href = URL.createObjectURL(new Blob([archiv], { type: "application/zip" }));
+    $("odkaz").download = h.meno;
+    $("stav").textContent = "Heslo sedí.";
+    $("formular").hidden = true;
+    $("hotovo").hidden = false;
+    $("odkaz").focus();
+  } catch (chyba) {
+    $("stav").textContent = chyba.name === "OperationError"
+      ? "Heslo nesedí. Skontrolujte ho znak po znaku a skúste to znova."
+      : "Súbor je neúplný alebo poškodený. Skopírujte ho z počítača domácnosti znova.";
+  }
+});
+
+if (!globalThis.crypto?.subtle) {
+  $("formular").hidden = true;
+  $("stav").textContent = "Tento prehliadač súbor otvoriť nevie. Otvorte ho na počítači v aktuálnom prehliadači Firefox, Chrome, "
+    + "Edge alebo Safari.";
+}
+</script>
+<!-- Údaje sú posledné: keď sa súbor skopíruje len sčasti, program vyššie to aj tak povie. -->
+<script type="text/plain" id="data">
+@@DATA@@
+</script>
+</body>
+</html>

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Skúška celej inštalácie Redima Domov na čistom počítači. Do vydania produktu nepatrí.
 
-Program odohrá agenta aj človeka presne podľa návodu, nič si neuľahčí a zapíše všetko, na čom by sa zasekli.
+Program odohrá agenta aj človeka presne podľa návodu, nič si neuľahčí a zapíše všetko, na čom by sa zasekli. Zariadenia domu sú
+vymyslené (skuska_pocitac_dom.yaml), v závere na nich zazvoní budík, zahrá rádio a dom požiada o potvrdenie pri zámku.
 Spúšťa ho správca počítača (root) v /opt/redimo-domov, najlepšie v tmux, aby ho nezastavilo odpojenie SSH:
 
   nastroje/skuska_pocitac.py izolacia --zakazane SUBOR     internet ide a cudzie adresy neodpovedajú
@@ -45,6 +46,7 @@ from pathlib import Path
 
 STROM = Path(__file__).resolve().parents[1]
 DOMOV = STROM / "bin" / "domov"
+VYMYSLENY_DOM = STROM / "nastroje" / "skuska_pocitac_dom.yaml"
 VYSTUP = Path("/var/tmp/rd-pocitac")
 ZNACKA = Path("/etc/redimo-domov/skusobny")
 STROJE = Path("/var/lib/redimo-domov/stroje.json")
@@ -53,35 +55,53 @@ MEMINFO = Path("/proc/meminfo")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 JEDNOTKA = Path("/etc/systemd/system/rd-skuska-pocitac.service")
 SUBORY_POCITACA = ("/etc/redimo-domov/*", "/etc/systemd/system/redimo-domov*", "/etc/pve/jobs.cfg", "/etc/pve/storage.cfg",
-                   "/var/lib/redimo-domov/stroje.json")
+                   "/etc/pve/lxc/*.conf", "/etc/pve/qemu-server/*.conf", "/var/lib/redimo-domov/stroje.json")
 CESTA_PROGRAMOV = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 INTERNET = ("https://www.home-assistant.io", "https://deb.debian.org")
 NAVRH = "/etc/kardea/domacnost-navrh"
 
 MERAJ_S = 15
-PAUZA_S = 30                     # medzi otázkami, či sa krok už dokončil
+PAUZA_S = 10                     # medzi otázkami, či sa krok už dokončil
 CAKANIE_S = 45 * 60              # hlásenie kroku 01 hovorí o 20 minútach
 NABEH_HA_S = 15 * 60
 NABEH_POCITACA_S = 60 * 60
 PAUZA_NABEHU_S = 5
-TICHO_S = 10 * 60
+TICHO_S = 3 * 60                 # dvanásť meraní, na spotrebu v pokoji to stačí
 ODPOJENIE_S = 180
 ZMENA_STAVU_S = 10
+ZARIADENIA_S = 60                # MQTT a kamera sa po štarte objavia o chvíľu
+KONTROLA_S = 120                 # najviac na jednu kontrolu, či sa dom ozve
+OZVE_SA_S = 280                  # na všetky spolu; aj so stíchnutím po poslednej záver predĺžia najviac o päť minút
+BUDIK_NAJSKOR_S = 150            # budík „o tri minúty“ zvoní na celú minútu, teda po dvoch a pol až tri a pol minúte
+STICHNUTIE_S, PRESTAVKA_S = 15, 4        # do kedy má byť ticho; prestávka je dlhšia než medzera medzi prehratiami melódie
+PAUZA_STAVU_S = 1
 
 POCKAJ = re.compile(r"počkajte|prvý štart môže trvať", re.I)
+CAKA_NA_CLOVEKA = 3              # návratový kód bin/domov
 # Na čo skúška čakať nevie: krok -> (ako to povie jeho kontrola, čo chýba).
 CAKA_NA = {
     "05-ucty": (r"API_KEY", "účet AI"),
     "11-kanal": (r"kľúč Redima|registráciu domácnosti|zapnutie v portáli", "kľúč Redima"),
-    "12-zalohy": (r"Miesto zálohy ešte nie je vybrané", "iný disk na zálohy"),
     "13-odovzdanie": (r"Skúška s človekom nie je hotová", "veci, ktoré môže vyskúšať len človek"),
 }
 NEDOKONCENY = "Krok sa nedal dokončiť, skúška nemá:"
+# Ukážková siréna po každom štarte húka. Počas alarmu sa Home Assistant právom nereštartuje, preto ju človek utíši. Ukážkový
+# televízor zase po štarte hrá a dom by si myslel, že ho niekto pozerá.
+TICHA_SIRENA = {"alias": "Ukážková siréna po štarte stíchne", "triggers": [{"trigger": "homeassistant", "event": "start"}],
+                "actions": [{"action": f"{co}.turn_off", "target": {"entity_id": "all"}} for co in ("siren", "media_player")]}
+KAMERA, OBRAZ_KAMERY = "camera.skuska_kamera", "/config/skuska_kamera.png"         # meno kamery je z mena súboru
+OBRAZ = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+HLAS_DOMU, MELODIA, RADIO = "media-source://tts/", "/redimo_domov/budik.wav", "http"       # čo reproduktor dostane prehrať
+STAV_HUDBY = "sensor.redimo_domov_hudba_stav"
+# Kontroly v závere a čo o nich musí povedať súbor s odpoveďami.
+KONTROLY = {"budik": ("text", "zariadenie", "potom"), "hudba": ("text", "zariadenie", "potom"),
+            "zamok": ("text", "zariadenie", "reproduktor")}
 JWT = re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]+")
 OBNOVOVACI_KOD = re.compile(r"\b[0-9A-Z]{4}(?: [0-9A-Z]{4}){7,}\b")
 ZARGON = re.compile(r"\b(?:journalctl|systemctl|timedatectl|pvesm|pvesh|NTP|DHCP|MAC|HTTP|WebSocket|Traceback"
                     r"|[A-Z]\w*(?:Error|Exception))\b|skončil kódom|\bkód \d+")
-PRIKAZ_V_TEXTE = re.compile(r"(?:bin/domov|domov-trezor) [a-z][a-z-]+|journalctl")
+V_KONZOLE = "/usr/local/sbin"          # človeku v konzole Proxmoxu stačí meno programu, `pct exec` v tomto priečinku nehľadá
+PRIKAZ_V_TEXTE = re.compile(r"(?:bin/domov|domov-trezor|domov-clenovia) [a-z][a-z-]+|journalctl")
 
 
 class ChybaSkusky(Exception):
@@ -441,6 +461,14 @@ class Ha:
         with self.spojenie(cas) as z:
             return z(typ, **polia)
 
+    def stav(self, eid: str) -> dict:
+        try:
+            return self.http("GET", f"/api/states/{eid}", prihlaseny=True, cas=20)
+        except ChybaHa as e:
+            if e.kod != 404:
+                raise
+            return {"state": "nie je", "attributes": {}}
+
     # --- úvodné nastavenie ---
 
     def zaloz_ucet(self, meno: str) -> list:
@@ -487,6 +515,15 @@ class Ha:
             return False
 
 
+def rec(odpoved: dict) -> str:
+    return ((odpoved.get("speech") or {}).get("plain") or {}).get("speech", "")
+
+
+def hra(co: str):
+    """Hrá reproduktor práve toto? Vymyslený si v poli source pamätá, čo dostal."""
+    return lambda s: s["state"] == "playing" and co in str((s.get("attributes") or {}).get("source") or "")
+
+
 def najstarsi_stav(stavy: list) -> float:
     casy = [datetime.fromisoformat(s["last_updated"]).timestamp() for s in stavy or [] if s.get("last_updated")]
     return min(casy, default=0.0)
@@ -495,7 +532,8 @@ def najstarsi_stav(stavy: list) -> float:
 # --- čo sa zmenilo druhým behom ---------------------------------------------------
 
 SLUZBY = ("mariadb.service", "qdrant.service", "trezor-kardea.service", "kardea-litellm.service", "kardea-kanal.service",
-          "redimo-domov-brana.service", "redimo-domov-ponuka.timer")
+          "kardea-pamat.service", "redimo-domov-brana.service", "redimo-domov-ponuka.timer", "redimo-domov-zariadenia.path",
+          "redimo-domov-podpisovac.service", "redimo-domov-clenovia.service", "redimo-domov-navrhy.socket")
 # Kľúč trezora sa nečíta ani na odtlačok.
 ODTLACOK_MOZGU = (
     "p='/etc /opt/kardea /usr/local'; "
@@ -562,10 +600,22 @@ class Skuska:
         self._pokusy: dict = {}
         self._navod = " ".join("\n".join((STROM / "docs" / n).read_text(encoding="utf-8")
                                          for n in ("NAVOD-AGENT.md", "NAVOD-CLOVEK.md")).split())
-        self.pred = {"04-ha": self.ucet_a_token, "05-ucty": self.bez_uctu_ai, "06-domacnost": self.ukazkovy_dom,
-                     "09-moduly": self.vyber_modulov, "11-kanal": self.bez_kanala, "12-zalohy": self.miesto_zalohy}
-        self.po = {"03-trezor": self.obnovovaci_kod, "06-domacnost": self.potvrd_profil, "08-hlas": self.skusobna_veta,
-                   "12-zalohy": self.prva_zaloha, "13-odovzdanie": self.tri_veci}
+        self.pred = {"05-ucty": self.bez_uctu_ai, "06-domacnost": self.ukazkovy_dom, "09-moduly": self.vyber_modulov,
+                     "11-kanal": self.bez_kanala}
+        # Človek koná, až keď krok povie, že naňho čaká. Potom sa krok zopakuje, tak to hovorí aj bin/domov dalsi.
+        self.na_rade = {"03-trezor": self.obnovovaci_kod, "04-ha": self.ucet_a_token, "06-domacnost": self.profil_a_domacnost,
+                        "12-zalohy": self.zalohy, "13-odovzdanie": self.prevezme_dom, "14-siet": self.rozhodne_o_sieti}
+        self.po = {"08-hlas": self.skusobna_veta}
+
+    @contextlib.contextmanager
+    def _meraj(self, co: str):
+        """Na čo ide čas. Tabuľka v správe ukáže, kde sa oplatí zrýchľovať."""
+        zaciatok = time.monotonic()
+        try:
+            yield
+        finally:
+            casy = self.stav.setdefault("casy", {})
+            casy[co] = round(casy.get(co, 0) + time.monotonic() - zaciatok, 1)
 
     # --- príkazy ---
 
@@ -629,10 +679,10 @@ class Skuska:
 
     # --- kroky ---
 
-    def over(self, id_: str) -> list:
-        """Čo v kroku nie je v poriadku; prázdny zoznam znamená hotový krok."""
+    def over(self, id_: str) -> tuple[int, list]:
+        """Kód a čo v kroku nie je v poriadku; prázdny zoznam znamená hotový krok."""
         kod, data, riadky = self.domov("over", id_, cas=3600)
-        return self._zle(id_, kod, data, riadky)
+        return kod, self._zle(id_, kod, data, riadky)
 
     def _zle(self, id_: str, kod: int, data, riadky: list) -> list:
         zistenia = self._zistenia(data)
@@ -648,15 +698,15 @@ class Skuska:
         vzor, co = CAKA_NA.get(id_, ("(?!)", ""))
         return co if zle and all(re.search(vzor, z["co"]) and "Nefungovalo" not in z["rada"] for z in zle) else ""
 
-    def _pockaj(self, id_: str, zle: list) -> list:
+    def _pockaj(self, id_: str, kod: int, zle: list) -> tuple[int, list]:
         """Hlásenie radí počkať, tak agent čaká a overuje."""
         koniec = time.time() + CAKANIE_S
-        while any(POCKAJ.search(f"{z['co']} {z['rada']}") for z in zle) and time.time() < koniec:
-            if self._caka_na(id_, zle):
-                break
-            time.sleep(PAUZA_S)
-            zle = self.over(id_)
-        return zle
+        while (kod != CAKA_NA_CLOVEKA and any(POCKAJ.search(f"{z['co']} {z['rada']}") for z in zle)
+               and time.time() < koniec and not self._caka_na(id_, zle)):
+            with self._meraj("čakanie, keď hlásenie radí počkať"):
+                time.sleep(PAUZA_S)
+                kod, zle = self.over(id_)
+        return kod, zle
 
     def _clovek(self, id_: str, kedy: str) -> str:
         """Odohrá časť človeka. Vráti chybu vetou, alebo prázdny text."""
@@ -664,7 +714,8 @@ class Skuska:
         if rola is None:
             return ""
         try:
-            rola()
+            with self._meraj("úlohy človeka aj s prvou zálohou"):
+                rola()
         except (ChybaSkusky, OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError) as e:
             text = self.v.cisti(e if isinstance(e, (ChybaSkusky, OSError)) else f"Nečakaná odpoveď ({type(e).__name__}: {e}).")
             self.v.nalez(id_, f"Človeku sa jeho časť nepodarila: {text}")
@@ -678,11 +729,25 @@ class Skuska:
         self.v.zapis("clovek", f"  človek: {co}", krok=id_, co=co, **polia)
         self.v.uloz()
 
-    def _je_rad_na_cloveku(self, id_: str, zle: list) -> bool:
-        """Skúšobná veta nie je podmienkou kroku 08, človek ju povie raz. Inak koná, keď kontrola ešte neprešla."""
-        if id_ == "08-hlas":
-            return not zle and "po" not in self.stav["kroky"][id_].get("clovek_hotove", [])
-        return id_ in self.po and bool(zle) and (id_ == "13-odovzdanie" or not self._caka_na(id_, zle))
+    def _je_rad_na_cloveku(self, id_: str, kod: int, zle: list) -> bool:
+        """Vec, ktorá človeku nefungovala, sa skúša znova aj bez toho, aby naňho krok čakal."""
+        if id_ == "13-odovzdanie":
+            return bool(zle)
+        return id_ in self.na_rade and kod == CAKA_NA_CLOVEKA and not self._caka_na(id_, zle)
+
+    def _po_dokonceni(self, id_: str) -> None:
+        """Skúšobná veta nie je podmienkou kroku 08, človek ju povie raz, keď krok prejde."""
+        if id_ in self.po and "po" not in self.stav["kroky"][id_].get("clovek_hotove", []):
+            self._clovek(id_, "po")
+
+    def _sprav(self, id_: str, zaznam: dict) -> tuple[int, list]:
+        zaciatok = time.time()
+        with self._meraj("prvé behy krokov"):
+            kod, data, riadky = self.domov("sprav", id_)
+        zle = self._zle(id_, kod, data, riadky)
+        zaznam.update(kod=kod, hlasenia=riadky, zistenia=self._zistenia(data),
+                      sprav_s=round(zaznam.get("sprav_s", 0) + time.time() - zaciatok, 1))
+        return self._pockaj(id_, kod, zle) if data is not None else (kod, zle)
 
     def pokus(self, id_: str) -> list:
         """Jeden pokus o krok od začiatku do konca. Vráti, čo ostalo zle."""
@@ -694,14 +759,11 @@ class Skuska:
         if chyba := self._clovek(id_, "pred"):
             zle = [{"co": chyba, "rada": ""}]
         else:
-            kod, data, riadky = self.domov("sprav", id_)
-            zaznam.update(kod=kod, hlasenia=riadky, zistenia=self._zistenia(data), sprav_s=round(time.time() - zaciatok, 1))
-            zle = self._zle(id_, kod, data, riadky)
-            if data is not None:
-                zle = self._pockaj(id_, zle)
-                if self._je_rad_na_cloveku(id_, zle):
-                    self._clovek(id_, "po")
-                    zle = self.over(id_)
+            kod, zle = self._sprav(id_, zaznam)
+            predtym = None
+            while zle != predtym and self._je_rad_na_cloveku(id_, kod, zle) and not self._clovek(id_, "na_rade"):
+                predtym = zle                    # čo človek urobil a nič sa tým nezmenilo, to neopakuje
+                kod, zle = self._sprav(id_, zaznam)
         zaznam.update(koniec=cas_text(), trvanie_s=round(time.time() - zaciatok, 1), zle=zle)
         self.v.uloz()
         return zle
@@ -718,6 +780,7 @@ class Skuska:
             if not zle:
                 self._hotovy(id_)
                 self.v.zapis("krok", f"{id_}: hotový", krok=id_, stav="hotovy")
+                self._po_dokonceni(id_)
                 self.druhy_beh(id_)
                 return True
             if co := self._caka_na(id_, zle):
@@ -739,7 +802,8 @@ class Skuska:
 
     def dalsi(self) -> tuple | None:
         """Ďalší krok podľa bin/domov dalsi. Keď ukazuje na krok, ktorý čaká, hľadá sa v zozname krokov."""
-        kod, data, riadky = self.domov("dalsi", cas=3600)
+        with self._meraj("bin/domov dalsi, kontrola všetkých krokov"):
+            kod, data, riadky = self.domov("dalsi", cas=3600)
         if data is None or "dalsi" not in data:
             self.v.nalez("dalsi", f"bin/domov dalsi zlyhal (kód {kod}): {' '.join(riadky)}")
             time.sleep(PAUZA_S)
@@ -781,15 +845,14 @@ class Skuska:
                 k["stav"] = "predtym"
             elif k.get("stav") != "predtym":
                 self._hotovy(id_)
-                if self._je_rad_na_cloveku(id_, []):
-                    self._clovek(id_, "po")
+                self._po_dokonceni(id_)
             if "druhy_beh" not in k:
                 self.druhy_beh(id_)
 
     def instaluj(self) -> int:
         self.stav["instalacia"] = "beží"
         self.stav["ucet"] = self.odp["ucet"]["prihlasenie"]
-        self.stav["vety_plan"] = self.odp["vety"]
+        self.stav["vety_plan"], self.stav["kontroly"] = self.odp["vety"], self.odp.get("kontroly")
         self.stav.setdefault("zaciatok", cas_text())
         self.v.uloz()
         self.stav["cakaju"] = {}                 # čo minule chýbalo, mohol správca medzitým doplniť
@@ -806,7 +869,8 @@ class Skuska:
 
     def druhy_beh(self, id_: str) -> None:
         pred, od = self.odtlacok(), time.time()
-        kod, _, riadky = self.domov("sprav", id_)
+        with self._meraj("druhé behy krokov"):
+            kod, _, riadky = self.domov("sprav", id_)
         zmeny, nezname = rozdiely(pred, self.odtlacok(od))
         self.stav["kroky"][id_]["druhy_beh"] = {"kod": kod, "trvanie_s": round(time.time() - od, 1), "zmeny": zmeny,
                                                 "neporovnane": nezname, "hlasenia": riadky}
@@ -816,30 +880,41 @@ class Skuska:
         self.v.uloz()
 
     def odtlacok(self, od: float | None = None) -> dict:
-        """Stav domácnosti po častiach; None je časť, ktorá sa nedala prečítať. `od` je začiatok druhého behu."""
-        casti: dict = {"počítač": self._odtlacok_pocitaca()}
+        """Stav domácnosti po častiach; None je časť, ktorá sa nedala prečítať. `od` je začiatok druhého behu.
+        Časti na seba nečakajú, porovnanie by inak trvalo tak dlho ako samotný krok."""
+        casti: dict = {"počítač": self._odtlacok_pocitaca}
         if "mozog" in self._stroje():
-            kod, text, _ = spusti(self.mozog("sh", "-c", ODTLACOK_MOZGU), cas=600)
-            casti["mozog"] = rozbor_odtlacku(text) or None if kod == 0 else None
-        if self.stav.get("ucet_ha"):
-            try:
-                casti["Home Assistant"] = self._odtlacok_ha(od)
-            except ChybaHa:
-                casti["Home Assistant"] = None
-        return casti
+            casti["mozog"] = self._odtlacok_mozgu
+        with self._meraj("porovnanie stavu pred druhým behom a po ňom"):
+            if self.stav.get("ucet_ha"):
+                with contextlib.suppress(ChybaHa):       # adresu zisťuje bin/domov, ten nesmie bežať popri ostatnom
+                    self.ha()
+                casti["Home Assistant"] = lambda: self._odtlacok_ha(od)
+            with concurrent.futures.ThreadPoolExecutor(len(casti)) as bazen:
+                return dict(zip(casti, bazen.map(lambda cast: cast(), casti.values())))
+
+    def _odtlacok_mozgu(self) -> dict | None:
+        kod, text, _ = spusti(self.mozog("sh", "-c", ODTLACOK_MOZGU), cas=600)
+        return rozbor_odtlacku(text) or None if kod == 0 else None
 
     def _odtlacok_pocitaca(self) -> dict:
-        vysledok = {}
+        vysledok, stroje = {}, self._stroje()
         for vzor in SUBORY_POCITACA:
             for c in sorted(Path("/").glob(vzor.lstrip("/"))):
                 with contextlib.suppress(OSError):
                     vysledok[f"súbor {c}"] = hashlib.sha256(c.read_bytes()).hexdigest()
-        for meno, id_ in self._stroje().items():
-            vysledok[f"nastavenie stroja {meno}"] = spusti(["qm" if meno == "ha" else "pct", "config", id_])[1]
-            vysledok[f"stav stroja {meno}"] = spusti(["qm" if meno == "ha" else "pct", "status", id_])[1]
+        with concurrent.futures.ThreadPoolExecutor(max(len(stroje), 1)) as bazen:       # nastavenie strojov je medzi súbormi
+            stavy = bazen.map(lambda m: spusti(["qm" if m == "ha" else "pct", "status", stroje[m]])[1], stroje)
+            vysledok.update(zip((f"stav stroja {m}" for m in stroje), stavy))
         return vysledok
 
-    def _odtlacok_ha(self, od: float | None) -> dict:
+    def _odtlacok_ha(self, od: float | None) -> dict | None:
+        try:
+            return self._nastavenie_ha(od)
+        except ChybaHa:
+            return None
+
+    def _nastavenie_ha(self, od: float | None) -> dict:
         with self.ha().spojenie() as z:
             c = z("get_config")
             v = {"základné nastavenie": {k: c.get(k) for k in ("language", "country", "currency", "time_zone", "unit_system")}}
@@ -857,6 +932,15 @@ class Skuska:
     # --- úloha človeka -----------------------------------------------------------
 
     def obnovovaci_kod(self) -> None:
+        self._odpis_kod("03-trezor", "v konzole stroja mozog si zobrazil obnovovací kód",
+                        f"{V_KONZOLE}/domov-trezor", "obnovovaci-kluc")
+        self.v.neskusane("03-trezor", "Vytlačenie obnovovacieho kódu a jeho odloženie mimo počítača.")
+
+    def zaloz_domacnost(self) -> None:
+        self._odpis_kod("06-domacnost", "v konzole stroja mozog založil domácnosť", f"{V_KONZOLE}/domov-clenovia", "zaloz")
+        self.v.neskusane("06-domacnost", "Potvrdenie zmeny člena na skutočnom telefóne.")
+
+    def _odpis_kod(self, krok: str, uloha: str, *prikaz) -> None:
         """Človek si v konzole zobrazí kód a prepíše poslednú skupinu. Kód ostane len v pamäti."""
         videl = {"zobrazil_sa": False, "znakov": 0}
 
@@ -867,13 +951,11 @@ class Skuska:
             self.v.utaj(m[0])
             videl.update(zobrazil_sa=True, znakov=len(m[0].replace(" ", "")))
             return m[0].split()[-1]
-        kod, text = v_terminali(self.mozog("domov-trezor", "obnovovaci-kluc"),
-                                [(re.compile(r"poslednú skupinu[^:]*: ?"), posledna_skupina)])
-        self._uloha("03-trezor", "v konzole stroja mozog si zobrazil obnovovací kód", kod=kod, **videl)
+        kod, text = v_terminali(self.mozog(*prikaz), [(re.compile(r"poslednú skupinu[^:]*: ?"), posledna_skupina)])
+        self._uloha(krok, uloha, kod=kod, **videl)
         if kod or not videl["zobrazil_sa"]:
             dovod = "" if videl["zobrazil_sa"] else " " + " ".join(text.split())[-300:]
             raise ChybaCloveka(f"Obnovovací kód sa v konzole nepodarilo potvrdiť (kód {kod}).{dovod}")
-        self.v.neskusane("03-trezor", "Vytlačenie obnovovacieho kódu a jeho odloženie mimo počítača.")
 
     def ucet_a_token(self) -> None:
         self.v.neskusane("01-stroje", "Rezervácia adries strojov v routeri.")
@@ -884,7 +966,7 @@ class Skuska:
         self.stav["ucet_ha"] = True
         self._uloha("04-ha", "v Home Assistante vytvoril účet správcu", casti=urobene)
         token = ha.dlhodoby_token()
-        kod, text = v_terminali(self.mozog("domov-trezor", "vloz", "HA_TOKEN"),
+        kod, text = v_terminali(self.mozog(f"{V_KONZOLE}/domov-trezor", "vloz", "HA_TOKEN"),
                                 [(re.compile(r"Hodnota \(nezobrazuje sa\): ?"), lambda _: token),
                                  (re.compile(r"Hodnota znova: ?"), lambda _: token)])
         self._uloha("04-ha", "v konzole stroja mozog vložil prístupový token", kod=kod)
@@ -901,11 +983,13 @@ class Skuska:
         self.v.neskusane("11-kanal", "Registrácia domácnosti u Redima a výmena správ.")
 
     def ukazkovy_dom(self) -> None:
-        """Človek pridá zariadenia a zaradí ich do izieb. Ukážkové sa pridávajú riadkom `demo:` v nastavení."""
+        """Človek pridá zariadenia a zaradí ich do izieb. Sú vymyslené, do nastavenia ich pridá skuska_pocitac_dom.yaml."""
         ha = self.ha()
         if "demo" not in ha.zavolaj("get_config")["components"]:
             self._zapni_demo(ha)
         chcene = {e: (izba["nazov"], meno) for izba in self.odp["izby"] for e, meno in izba["zariadenia"].items()}
+        dovod = self._pridaj_kameru(ha) if KAMERA in chcene else ""
+        entity = self._pockaj_na_zariadenia(ha, set(chcene))
         with ha.spojenie() as z:
             izby = {o["name"]: o["area_id"] for o in z("config/area_registry/list")}
             if navyse := sorted(set(izby) - {i["nazov"] for i in self.odp["izby"]}):
@@ -914,8 +998,7 @@ class Skuska:
             for izba in self.odp["izby"]:
                 if izba["nazov"] not in izby:
                     izby[izba["nazov"]] = z("config/area_registry/create", name=izba["nazov"])["area_id"]
-            entity = {e["entity_id"]: e for e in z("config/entity_registry/list")}
-            chybaju = sorted(set(chcene) - set(entity))
+            self.stav["chybaju_zariadenia"] = chybaju = sorted(set(chcene) - set(entity))
             for e in sorted(set(chcene) & set(entity)):
                 izba, meno = chcene[e]
                 if entity[e].get("device_id"):
@@ -923,28 +1006,57 @@ class Skuska:
                 else:
                     z("config/entity_registry/update", entity_id=e, name=meno, area_id=izby[izba])
         if chybaju:
-            self.v.nalez("06-domacnost", f"Ukážkové zariadenia zo súboru s odpoveďami v Home Assistante nie sú: {', '.join(chybaju)}.")
-        self._uloha("06-domacnost", "pridal ukážkové zariadenia a zaradil ich do izieb",
+            self.v.nalez("06-domacnost", f"Zariadenia zo súboru s odpoveďami v Home Assistante nie sú: {', '.join(chybaju)}.")
+        if KAMERA in chybaju:                    # modul bez kamery by v kroku 09 zastavil celú skúšku
+            self.odp["profil"]["domacnost"].setdefault("moduly", {})["kamery"] = False
+            self.v.neskusane("06-domacnost", f"Kamery, vymyslená kamera sa nepridala. {dovod}".strip())
+        self._uloha("06-domacnost", "pridal vymyslené zariadenia a zaradil ich do izieb",
                     izieb=len(self.odp["izby"]), zariadeni=len(chcene) - len(chybaju))
-        self.v.neskusane("06-domacnost", "Pridanie skutočných zariadení, v skúške sú len ukážkové.")
+        self.v.neskusane("06-domacnost", "Pridanie skutočných zariadení, v skúške sú len vymyslené. Reproduktor dostane, čo má "
+                                         "hrať, zvuk však nevydá. Telefón v dome nemá nikto.")
+
+    def _pridaj_kameru(self, ha: Ha) -> str:
+        """Kamera so súborom namiesto obrazu sa pridáva len formulárom. Druhú s tým istým súborom Home Assistant nezaloží. Vráti,
+        prečo sa to nepodarilo."""
+        try:
+            tok = ha.http("POST", "/api/config/config_entries/flow", {"handler": "local_file"}, prihlaseny=True)
+            odpoved = ha.http("POST", f"/api/config/config_entries/flow/{tok['flow_id']}", {"file_path": OBRAZ_KAMERY},
+                              prihlaseny=True)
+        except (ChybaHa, KeyError) as e:
+            return str(e)
+        return f"Formulár odmietol súbor: {odpoved['errors']}." if odpoved.get("errors") else ""
+
+    def _pockaj_na_zariadenia(self, ha: Ha, chcene: set) -> dict:
+        """Záznamy z registra. Čo nie je v nastavení Home Assistanta priamo, objaví sa v nich o chvíľu."""
+        koniec = time.monotonic() + ZARIADENIA_S
+        while True:
+            entity = {e["entity_id"]: e for e in ha.zavolaj("config/entity_registry/list")}
+            if chcene <= set(entity) or time.monotonic() > koniec:
+                return entity
+            time.sleep(PAUZA_STAVU_S)
 
     def _zapni_demo(self, ha: Ha) -> None:
-        skript = ("f=/config/configuration.yaml; grep -q '^demo:' $f || "
-                  "{ [ -z \"$(tail -c1 $f)\" ] || echo >> $f; echo 'demo:' >> $f; }")
+        """Nové nastavenie sa najprv pripraví celé vedľa. Prerušený zápis by inak nechal Home Assistant s polovicou súboru."""
+        skript = (f"f=/config/configuration.yaml; echo {OBRAZ} | base64 -d > {OBRAZ_KAMERY} && {{ grep -q '^demo:' $f || "
+                  "{ cp -p $f $f.skuska && { [ -z \"$(tail -c1 $f)\" ] || echo; cat; } >> $f.skuska && mv $f.skuska $f; }; }")
         kod, _, chyba = spusti(self.mozog(
             "ssh", "-i", "/etc/kardea/ha_ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o",
-            "ConnectTimeout=15", "-o", "UserKnownHostsFile=/etc/kardea/ha_known_hosts", f"root@{ha.host}", skript))
+            "ConnectTimeout=15", "-o", "UserKnownHostsFile=/etc/kardea/ha_known_hosts", f"root@{ha.host}", skript),
+            vstup=VYMYSLENY_DOM.read_text(encoding="utf-8"))
         if kod:
-            raise ChybaCloveka(f"Ukážkové zariadenia sa nepodarilo zapnúť (kód {kod}): {chyba.strip()[-300:]}")
+            raise ChybaCloveka(f"Vymyslené zariadenia sa nepodarilo pridať (kód {kod}): {chyba.strip()[-300:]}")
         kontrola = ha.http("POST", "/api/config/core/check_config", {}, prihlaseny=True, cas=300)
         if kontrola.get("result") != "valid":
-            raise ChybaCloveka(f"Home Assistant neprijal nastavenie s ukážkovými zariadeniami: {kontrola.get('errors')}")
+            raise ChybaCloveka(f"Home Assistant neprijal nastavenie s vymyslenými zariadeniami: {kontrola.get('errors')}")
+        if kontrola.get("warnings"):             # časť s chybou by len potichu vynechal
+            self.v.nalez("06-domacnost", f"Home Assistant má k vymysleným zariadeniam výhradu: {kontrola['warnings']}")
+        ha.http("POST", "/api/config/automation/config/skuska_sirena", TICHA_SIRENA, prihlaseny=True)
         od = time.time()
         with contextlib.suppress(ChybaHa):       # reštart spojenie preruší skôr, než príde odpoveď
             ha.zavolaj("call_service", domain="homeassistant", service="restart", service_data={})
         while not ha.nabehol(od):
             if time.time() - od > NABEH_HA_S:
-                raise ChybaCloveka("Home Assistant po pridaní ukážkových zariadení nenabehol do 15 minút.")
+                raise ChybaCloveka("Home Assistant po pridaní vymyslených zariadení nenabehol do 15 minút.")
             time.sleep(PAUZA_NABEHU_S)
 
     # --- profil ---
@@ -961,6 +1073,12 @@ class Skuska:
         if kod:
             raise ChybaCloveka(f"Súbor {cesta} sa nedá zapísať: {chyba.strip()}")
 
+    def profil_a_domacnost(self) -> None:
+        """Prijatý návrh zanikne, po prerušení preto ostane len založiť domácnosť."""
+        if not spusti(self.mozog("test", "-f", f"{NAVRH}/otazky.json"))[0]:
+            self.potvrd_profil()
+        self.zaloz_domacnost()
+
     def potvrd_profil(self) -> None:
         otazky = self._zo_stroja(f"{NAVRH}/otazky.json")
         profil = self.odp["profil"]
@@ -971,6 +1089,8 @@ class Skuska:
             cesta = f"{NAVRH}/{subor}.json"
             data = self._zo_stroja(cesta)
             nove = dopln_profil(subor, data, profil.get(subor) or {})
+            if subor == "roly":
+                nove = bez_chybajucich(nove, self.stav.get("chybaju_zariadenia") or ())
             if nove != data:
                 self._na_stroj(cesta, nove)
         self._uloha("06-domacnost", "odpovedal na otázky a súhlasil s návrhom", otazky=[o["otazka"] for o in otazky],
@@ -981,25 +1101,39 @@ class Skuska:
 
     def vyber_modulov(self) -> None:
         for id_, zapnuty in (self.odp["profil"].get("domacnost", {}).get("moduly") or {}).items():
-            kod, data, riadky = self.domov("modul", "zapni" if zapnuty else "vypni", id_)
-            self._uloha("09-moduly", f"{'chce' if zapnuty else 'nechce'} modul {id_}", kod=kod)
-            if kod:
-                raise ChybaCloveka(f"Modul {id_} sa nedá prepnúť: {' '.join((data or {}).get('hlasenia', []) + riadky)}")
+            self._rozhodol("09-moduly", f"{'chce' if zapnuty else 'nechce'} modul {id_}", "modul",
+                           "zapni" if zapnuty else "vypni", id_)
 
     # --- zálohy ---
 
-    def miesto_zalohy(self) -> None:
+    def zalohy(self) -> None:
+        """Vyberie miesto zálohy alebo zálohu odloží. Keď miesto už je, spustí prvú zálohu."""
         try:
             data = json.loads(NASTAVENIE.read_text(encoding="utf-8"))
         except FileNotFoundError:
             data = {}
-        if "zalohy" not in data:                 # čo už v nastavení je, to neprepisuje
-            if not self.odp.get("zalohy"):
-                return
+        if data.get("zalohy"):                   # čo už v nastavení je, to neprepisuje
+            self.stav["ulozisko"] = data["zalohy"]["ulozisko"]
+            self.prva_zaloha()
+        elif self.odp.get("zalohy"):
             data["zalohy"] = self.odp["zalohy"]
             zapis_subor(NASTAVENIE, json.dumps(data, ensure_ascii=False, indent=2) + "\n", 0o644)
-        self.stav["ulozisko"] = data["zalohy"]["ulozisko"]
-        self._uloha("12-zalohy", "vybral miesto zálohy", ulozisko=self.stav["ulozisko"])
+            self._uloha("12-zalohy", "vybral miesto zálohy", ulozisko=data["zalohy"]["ulozisko"])
+        else:
+            self._rozhodol("12-zalohy", "nemá kam zálohovať a zálohu odložil", "zalohy", "odlozit")
+            self.v.neskusane("12-zalohy", "Záloha a obnova z nej, počítač nemá iný disk na zálohy.")
+
+    def _rozhodol(self, krok: str, co: str, *prikaz) -> None:
+        """Rozhodnutie človeka, ktoré agent zapíše príkazom bin/domov."""
+        kod, data, riadky = self.domov(*prikaz)
+        self._uloha(krok, co, kod=kod)
+        if kod:
+            raise ChybaCloveka(f"Rozhodnutie sa nezapísalo: {' '.join((data or {}).get('hlasenia', []) + riadky)}")
+
+    def rozhodne_o_sieti(self) -> None:
+        """Vymyslená domácnosť medzi skutočné nepatrí."""
+        self._rozhodol("14-siet", "sieť domácností nechce", "modul", "vypni", "siet")
+        self.v.neskusane("14-siet", "Zapojenie do siete domácností.")
 
     def prva_zaloha(self) -> None:
         """To isté, čo v Proxmoxe tlačidlo Run now, a potom skúška obnovy."""
@@ -1008,7 +1142,7 @@ class Skuska:
         self._uloha("12-zalohy", "spustil prvú zálohu", kod=kod)
         if kod:
             raise ChybaCloveka(f"Prvá záloha zlyhala (kód {kod}): {chyba.strip()[-300:]}")
-        self.skus_obnovu()
+        self.stav["obnova"] = self.skus_obnovu()
 
     def skus_obnovu(self) -> dict:
         zaciatok = time.time()
@@ -1038,10 +1172,9 @@ class Skuska:
             o = (z("conversation/process", text=text, language="sk") or {}).get("response") or {}
             trvanie = round(time.monotonic() - zaciatok, 2)
             po = pockaj(lambda su: dost(je == stav for je in su.values()))
-        rec = ((o.get("speech") or {}).get("plain") or {}).get("speech", "")
         ok = (o.get("response_type") not in (None, "error") and stav not in pred.values()
               and dost(pred[e] == opak and po[e] == stav for e in zariadenia))
-        return {"cas": cas_text(), "veta": text, "odpoved": rec, "ok": ok, "trvanie_s": trvanie, "pred": pred, "po": po}
+        return {"cas": cas_text(), "veta": text, "odpoved": rec(o), "ok": ok, "trvanie_s": trvanie, "pred": pred, "po": po}
 
     def _veta_z_planu(self, p: dict) -> dict:
         return self.veta(p["text"], [p["zariadenie"]], p["stav"])
@@ -1049,7 +1182,10 @@ class Skuska:
     def zapis_vetu(self, kde: str, vysledok: dict) -> dict:
         self.stav["vety"].append({"kde": kde, **vysledok})
         if not vysledok["ok"]:
-            self.v.nalez(kde, f"Veta „{vysledok['veta']}“ neurobila, čo mala. Dom odpovedal: „{vysledok['odpoved']}“.")
+            chyba, odpoved = vysledok.get("chyba"), vysledok["odpoved"]
+            if not chyba:
+                chyba, odpoved = f"Veta „{vysledok['veta']}“ neurobila, čo mala. Dom odpovedal: „{odpoved}“.", ""
+            self.v.nalez(kde, chyba + (f" Na vetu „{vysledok['veta']}“ dom odpovedal: „{odpoved}“." if odpoved else ""))
         self.v.zapis("veta", f"  veta „{vysledok['veta']}“: {'fungovala' if vysledok['ok'] else 'nefungovala'}", **vysledok)
         self.v.uloz()
         return vysledok
@@ -1139,6 +1275,8 @@ class Skuska:
                 break
             if v.get("vysledok") == "ano":
                 continue
+            if v["id"] == "budik" and self.stav["kontroly"]:       # zazvoní v závere
+                continue
             vysledok = self._vyskusaj(v["id"], v["co"])
             if vysledok is None:
                 self.v.neskusane("13-odovzdanie", v["co"])
@@ -1148,18 +1286,36 @@ class Skuska:
         self.v.neskusane("13-odovzdanie", "Tri veci vyskúšal program, nie človek. Doklad nikto neprečítal a agentovi "
                                              "nikto neodobral prístup.")
 
+    def potvrdi_pristup(self) -> None:
+        """Kto skúšobný počítač spravuje, prihlasuje sa naň vlastným kľúčom. Agent je v skúške program a kľúč nemá."""
+        kod, data, riadky = self.domov("pristup")
+        if not data or "zoznam" not in data:
+            raise ChybaCloveka(f"Nedá sa zistiť, kto má k počítaču prístup (kód {kod}): {' '.join(riadky)}")
+        for p in (p for p in data["zoznam"] if p["stav"] == "cudzi"):
+            kod, text = v_terminali([DOMOV, "pristup", "moj", p["id"]], [(re.compile(r"Napíšte áno: ?"), lambda _: "áno")])
+            self._uloha("13-odovzdanie", f"vo svojom termináli potvrdil vlastný prístup „{p['meno']}“", kod=kod)
+            if kod:
+                raise ChybaCloveka(f"Vlastný prístup sa nepodarilo potvrdiť (kód {kod}): {' '.join(text.split())[-300:]}")
+
+    def prevezme_dom(self) -> None:
+        self.tri_veci()
+        self.potvrdi_pristup()
+
     # --- záver ---------------------------------------------------------------------
 
     def zaver(self) -> int:
         z = self.stav["zaver"]
         if "restart" in z and z["restart"]["boot_id"] != BOOT_ID.read_text(encoding="ascii").strip():
             return self._po_restarte(z)
-        for nazov, praca in (("pokoj", self._pokoj), ("over_pred", self._cela_kontrola), ("obnova", self._obnova),
-                             ("vety", self._vety)):
+        for nazov, co, praca in (
+                ("pokoj", "tiché minúty na meranie", self._pokoj), ("over_pred", "celá kontrola", self._cela_kontrola),
+                ("obnova", "skúška obnovy", self._obnova), ("vety", "vety", self._vety),
+                ("ozve_sa", "budík, rádio a zámok", self._ozve_sa)):
             if nazov not in z:
                 self.meranie.faza = nazov
-                self.v.zapis("zaver", f"Záver: {nazov}")
-                z[nazov] = praca()
+                self.v.zapis("zaver", f"Záver: {co}")
+                with self._meraj(f"záver, {co}"):
+                    z[nazov] = praca()
                 self.v.uloz()
         self._restartuj(z)
         return 0
@@ -1173,7 +1329,9 @@ class Skuska:
             return {"trvanie_s": TICHO_S, "disk_ha_gb": None}
 
     def _cela_kontrola(self) -> dict:
-        kod, data, riadky = self.domov("over", cas=3600)
+        return self._zhodnot(*self.domov("over", cas=3600))
+
+    def _zhodnot(self, kod: int, data: dict | None, riadky: list) -> dict:
         zle = {k["id"]: [f"{n['co']} {n['rada']}".strip() for n in k["zistenia"] if not n["ok"]]
                for k in (data or {}).get("kroky", []) if not k["ok"]}
         if data is None:
@@ -1187,7 +1345,9 @@ class Skuska:
         if not self.stav.get("ulozisko"):
             self.v.neskusane("12-zalohy", "Skúška obnovy zo zálohy, počítač nemá iný disk na zálohy.")
             return None
-        vysledok = self.skus_obnovu()
+        vysledok = self.stav.get("obnova") or {}
+        if not vysledok.get("ok"):               # tú istú zálohu raz obnovil už krok 12, druhá obnova by nič nové nedokázala
+            vysledok = self.skus_obnovu()
         if not vysledok["ok"]:
             self.v.nalez("12-zalohy", f"Skúška obnovy neprešla: {' '.join(vysledok['hlasenia'])}")
         return vysledok
@@ -1203,8 +1363,92 @@ class Skuska:
                 vysledky.append(self.veta_bez_internetu("záver", p["text"], [p["zariadenie"]], p["stav"]))
         return [v for v in vysledky if v]
 
+    # --- dom sa ozve a počúva ---
+
+    def _povedz(self, text: str) -> str:
+        """Napíše vetu ako človek v aplikácii a vráti, čo dom odpovedal."""
+        return rec((self.ha().zavolaj("conversation/process", cas=30, text=text, language="sk") or {}).get("response") or {})
+
+    def _pockaj_na(self, eid: str, hotovo, do: float) -> bool:
+        while not (ano := hotovo(self.ha().stav(eid))) and time.monotonic() < do:
+            time.sleep(PAUZA_STAVU_S)
+        return ano
+
+    def _stichne(self, eid: str, co: str) -> bool:
+        """Medzi dvoma prehratiami melódie je chvíľu ticho aj vtedy, keď budík zvoní ďalej, preto sa pozrie dvakrát."""
+        if not self._pockaj_na(eid, lambda s: not hra(co)(s), time.monotonic() + STICHNUTIE_S):
+            return False
+        time.sleep(PRESTAVKA_S)
+        return not hra(co)(self.ha().stav(eid))
+
+    def _ozve_sa(self) -> list:
+        """Budík, rádio a žiadosť o odomknutie. Kým budík čaká na svoj čas, vyskúša sa ostatné."""
+        k, zaciatok = self.stav.get("kontroly"), time.monotonic()
+        if not k:
+            self.v.neskusane("záver", "Budík, rádio a žiadosť o odomknutie, súbor s odpoveďami pre ne nemá vety.")
+            return []
+
+        def kontrola(praca, meno: str, veta: str = "text") -> dict:
+            od = time.monotonic()
+            try:
+                odpoved, chyba = praca(k[meno], min(od + KONTROLA_S, zaciatok + OZVE_SA_S))
+            except ChybaHa as e:                 # výpadok je výsledok tejto kontroly, ostatné môžu prejsť
+                odpoved, chyba = "", str(e)
+            return self.zapis_vetu("záver", {"cas": cas_text(), "veta": k[meno][veta], "odpoved": odpoved, "ok": not chyba,
+                                             "trvanie_s": round(time.monotonic() - od, 1), "chyba": chyba})
+        vysledky = [kontrola(self._nastav_budik, "budik"), kontrola(self._pusti_radio, "hudba"),
+                    kontrola(self._poziada_o_zamok, "zamok")]
+        if vysledky[0]["ok"]:
+            time.sleep(max(0.0, zaciatok + BUDIK_NAJSKOR_S - time.monotonic()))
+            vysledky.append(kontrola(self._zazvoni, "budik", "potom"))
+        self.v.neskusane("záver", "Potvrdenie odomknutia. Telefón v dome nemá nikto a vymyslené tlačidlo sa stlačiť nedá.")
+        return vysledky
+
+    def _nastav_budik(self, p: dict, _do: float) -> tuple:
+        odpoved = self._povedz(p["text"])
+        return odpoved, "" if "zobudím" in odpoved else "Budík sa nenastavil, na zvonenie sa nečakalo."
+
+    def _zazvoni(self, p: dict, do: float) -> tuple:
+        zazvonil = self._pockaj_na(p["zariadenie"], hra(MELODIA), do)
+        odpoved = self._povedz(p["potom"])       # aj budík, ktorý zvoní inde, má pred reštartom počítača stíchnuť
+        if not zazvonil:
+            return odpoved, f"Budík nezazvonil, na reproduktore {p['zariadenie']} sa melódia nepustila."
+        return odpoved, "" if self._stichne(p["zariadenie"], MELODIA) else "Budík zazvonil, ale nedal sa vypnúť."
+
+    def _pusti_radio(self, p: dict, do: float) -> tuple:
+        odpoved, eid = self._povedz(p["text"]), p["zariadenie"]
+        if not self._pockaj_na(eid, hra(RADIO), do):
+            return odpoved, f"Reproduktor {eid} rádio nepustil."
+
+        def vie(s: dict) -> bool:                # dom po ôsmich sekundách sám overí, či stanica naozaj hrá
+            return (((s.get("attributes") or {}).get("prehravace") or {}).get(eid) or {}).get("stav") == "hra"
+        overil = self._pockaj_na(STAV_HUDBY, vie, do)
+        self._povedz(p["potom"])
+        if not self._stichne(eid, RADIO):
+            return odpoved, f"Rádio hralo, ale po vete „{p['potom']}“ neprestalo."
+        return odpoved, "" if overil else "Reproduktor hral, ale dom si to neoveril."
+
+    def _poziada_o_zamok(self, p: dict, do: float) -> tuple:
+        """Kým dom pri tlačidle povie, o čo ide, a dohovorí, mal by chybný dom dosť času zámok odomknúť."""
+        zamok, reproduktor = p["zariadenie"], p["reproduktor"]
+        self.ha().zavolaj("call_service", domain="lock", service="lock", service_data={}, target={"entity_id": zamok})
+        odpoved = self._povedz(p["text"])
+        if "potvrďte" not in odpoved:
+            chyba = "Dom o potvrdenie nepožiadal."
+        elif not self._pockaj_na(reproduktor, hra(HLAS_DOMU), do) or not self._stichne(reproduktor, HLAS_DOMU):
+            chyba = "Žiadosť čaká, ale dom pri tlačidle nepovedal, čo sa má stať."
+        else:
+            chyba = ""
+        if (je := self.ha().stav(zamok)["state"]) != "locked":
+            chyba = f"Zámok nie je zamknutý (stav {je}), hoci odomknutie nikto nepotvrdil."
+        return odpoved, chyba
+
     def _restartuj(self, z: dict) -> None:
-        """Po nábehu pokračuje jednotka systemd, aby sa čas meral hneď a nie až po prihlásení človeka."""
+        """Po nábehu pokračuje jednotka systemd, aby sa čas meral hneď a nie až po prihlásení človeka. Reštart uprostred nočnej
+        zálohy by nechal stroj zamknutý, preto sa na ňu najprv počká, tak ako to radí návod."""
+        kod, _, riadky = self.domov("zalohy", "pockaj", cas=2 * 3600)
+        if kod:
+            self.v.nalez("záver", f"Počítač sa reštartuje počas zálohy. {' '.join(riadky)}".strip())
         zapis_subor(JEDNOTKA, "[Unit]\nDescription=Redimo Domov: dokončenie skúšky počítača\nWants=network-online.target\n"
                               "After=network-online.target pve-cluster.service\n\n[Service]\nType=exec\n"
                               f"ExecStart=/usr/bin/python3 -I {Path(__file__).resolve()} zaver\n\n"
@@ -1232,12 +1476,13 @@ class Skuska:
         if "over_po" not in z:
             pred, koniec = set(z["over_pred"]["zle"]), time.time() + CAKANIE_S
             while True:
-                _, data, _ = self.domov("over", cas=3600)
+                kod, data, riadky = self.domov("over", cas=3600)
                 if data and {k["id"] for k in data["kroky"] if not k["ok"]} <= pred or time.time() > koniec:
                     break
                 time.sleep(PAUZA_S)
             r["kontrola_presla_min"] = round((time.time() - r["od"]) / 60, 1)
-            z["over_po"] = self._cela_kontrola()
+            z["over_po"] = self._zhodnot(kod, data, riadky)
+            self.stav.setdefault("casy", {})["reštart počítača, kým prejde kontrola"] = round(r["kontrola_presla_min"] * 60)
         self.stav["skuska_dokoncena"] = cas_text()
         self.v.uloz()
         spusti(["systemctl", "disable", JEDNOTKA.name])
@@ -1274,6 +1519,12 @@ def ma_odpoved(id_: str, profil: dict) -> bool:
         return "nazov" in d and "id" in d
     if id_ == "citlive":
         return "citlive" in d
+    if id_ == "budiace-slovo":
+        return "budiace_slovo" in (d.get("asistentka") or {})
+    if id_ in ("kamery", "zavlaha"):
+        return id_ in (d.get("moduly") or {})
+    if rola := {"budik": "budik.reproduktor", "pocasie": "pocasie.domov", "kalendar": "kalendar.rodina"}.get(id_):
+        return rola in (profil.get("roly") or {})
     druh, _, izba = id_.partition("-")
     if druh == "termostat":
         return f"termostat.{izba}" in (profil.get("roly") or {})
@@ -1295,6 +1546,12 @@ def dopln_profil(subor: str, data, odpovede):
     return nove
 
 
+def bez_chybajucich(roly: dict, chybaju) -> dict:
+    """Rola so zariadením, ktoré v dome nie je, by zastavila krok 09 aj celú skúšku. Že chýba, hovorí už nález."""
+    zoznamy = {r: [e for e in ([h] if isinstance(h, str) else h) if e not in chybaju] for r, h in roly.items()}
+    return {r: roly[r] if isinstance(roly[r], str) else z for r, z in zoznamy.items() if z}
+
+
 def _dopln_osoby(su: list, odpovede: list) -> list:
     osoby = [dict(o) for o in su]
     for o in odpovede:
@@ -1314,6 +1571,8 @@ def nacitaj_odpovede(cesta: str) -> dict:
                  and isinstance(data["profil"], dict) and len(data["vety"]) >= 2
                  and all(v["text"] and "." in v["zariadenie"] and v["stav"] in ("on", "off") for v in data["vety"])
                  and any(v.get("bez_internetu") for v in data["vety"])
+                 and (data.get("kontroly") is None or all(isinstance(data["kontroly"][k][p], str)
+                                                          for k, polia in KONTROLY.items() for p in polia))
                  and (data.get("zalohy") is None or isinstance(data["zalohy"]["ulozisko"], str)))
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise ChybaSkusky(f"Súbor s odpoveďami {cesta} sa nedá použiť ({type(e).__name__}: {e}). Vzor je v "
@@ -1403,7 +1662,7 @@ def _bunka(text) -> str:
 def udaje_spravy(v: Vysledky) -> dict:
     s = v.stav
     udaje = {k: s.get(k) for k in ("zaciatok", "koniec", "instalacia", "skuska_dokoncena", "izolacia", "kroky", "cakaju", "nalezy",
-                                   "hlasenia", "neskusane", "vety", "zaver", "zoznam_krokov")}
+                                   "hlasenia", "neskusane", "vety", "zaver", "zoznam_krokov", "casy")}
     return {"vytvorene": cas_text(), **udaje, "merania": prehlad_merani(v.priecinok / "merania.jsonl")}
 
 
@@ -1439,12 +1698,15 @@ def _zaver_textom(z: dict) -> list:
         if k is None:
             return "neskúšané"
         return "prešla" if not k["zle"] else "neprešla v krokoch " + ", ".join(sorted(k["zle"]))
-    obnova, restart = z.get("obnova"), z.get("restart") or {}
+    obnova, restart, ozve = z.get("obnova"), z.get("restart") or {}, z.get("ozve_sa")
+    neslo = [f"„{v['veta']}“" for v in ozve or () if not v["ok"]]
     nesiel = restart.get("dom_nesiel_min", "neskúšané")
     disk = (z.get("pokoj") or {}).get("disk_ha_gb")
     return [f"- Celá kontrola pred reštartom: {kontrola(z.get('over_pred'))}",
             "- Skúška obnovy zo zálohy: " + ("neskúšané" if not obnova else
                                              f"{'prešla' if obnova['ok'] else 'neprešla'}, {_cas_slovom(obnova['trvanie_s'])}"),
+            "- Dom zazvonil, zahral rádio a pri zámku počkal na potvrdenie: " + (
+                "neskúšané" if not ozve else f"nie, neprešlo {', '.join(neslo)}" if neslo else "áno"),
             "- Dom po reštarte počítača nešiel: " + ("viac než hodinu" if nesiel is None else
                                                     nesiel if isinstance(nesiel, str) else f"{nesiel} min"),
             f"- Celá kontrola po reštarte: {kontrola(z.get('over_po'))}"
@@ -1460,6 +1722,9 @@ def text_spravy(u: dict) -> str:
          "Izolácia: " + ("neskúšané" if not izolacia else "v poriadku" if izolacia["ok"] else "neprešla") + ".",
          "", "## Kroky", "", *_tabulka_krokov(u["kroky"], u["zoznam_krokov"] or []), "", "## Nálezy", ""]
     r += [f"- {n['krok']}: {_bunka(n['co'])}" for n in u["nalezy"]] or ["Žiadne."]
+    casy = sorted((u["casy"] or {}).items(), key=lambda x: -x[1])
+    r += ["", "## Na čo išiel čas", "", *(["| Čo | Čas |", "|---|---|", *(f"| {co} | {_cas_slovom(s)} |" for co, s in casy)]
+                                          if casy else ["neskúšané"])]
     zmeny = [f"- {i}: {_bunka(z)}" for i, k in sorted(u["kroky"].items()) for z in (k.get("druhy_beh") or {}).get("zmeny", [])]
     r += ["", "## Čo zmenil druhý beh hotového kroku", "", *(zmeny or ["Nič z toho, čo sa porovnalo."])]
     r += ["", "## Namerané hodnoty", "", *_tabulka_merani(u["merania"]), "", "## Vety", ""]

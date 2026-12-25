@@ -6,6 +6,8 @@ ktorej odtlačok predošlá uzávierka nesie. Z nej sa berie váha hodnotiteľov
 bez nej by si uzol vedel činnosť spätne dopísať zápismi so starou uzávierkou.
 
   vypocitaj(zapisy, …)        hodnotenie každého uzla, dôvody bodov, podozrivé kruhy a tabuľka
+  spoj_tabulky, rozloz, zloz  základ výpočtu po delení alebo spojení úsekov a tabuľka po častiach
+  udaj, uzol_z_udaja          čo z hodnotenia nesie súhrn úseku
   odtlacok(tabulka)           hodnota poľa `hodnotenie` v uzávierke
   poradie(uzly)               od najlepšieho; pri zhode starší uzol, potom menší odtlačok kódu
   veta(bod)                   dôvod bodu jednou vetou pre človeka
@@ -22,6 +24,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from . import preukaz as pr
+from . import useky as us
 from . import zapis as zp
 from .zapis import proto
 
@@ -36,6 +39,7 @@ PLNA_VAHA_MESIACOV = 24
 NAJMENEJ_PROMILE = 100              # váha neklesne pod desatinu
 NAJMENSIA_VAHA = JEDNOTKA * NAJMENEJ_PROMILE // 1000
 NAMIETOK_NARAZ = 3
+BODY_UCINKU = 200                   # za riešenie, po ktorom trápenie domov preukázateľne kleslo
 STROP_NOVYCH_DELITEL = 4            # noví spolu najviac štvrtina váhy, ktorú dali vyššie úrovne
 STROP_NOVYCH_NAJMENEJ = JEDNOTKA
 KRUH_NAJVIAC = 10                   # väčší kruh, v ktorom je nad tretinu autorov, je bežný život siete
@@ -64,9 +68,11 @@ VETY = {
     "nepravdivy_popis": "Popis príspevku nebol pravdivý.",
     "skodlivy_kod": "Príspevok obsahoval škodlivý kód.",
     "rozdvojeny": "Denník sa rozdvojil: s jedným číslom vznikli dva rôzne zápisy.",
+    "falosny_suhrn": "Uzol podpísal súhrn svojho úseku, ktorý nebol pravdivý.",
     "riesenie_prijate": "Riešenie prešlo posúdením.",
     "riesenie_vratene": "Riešenie sa vrátilo alebo sa po chybe stiahlo.",
     "pouzivane": "Riešenie používajú iné domácnosti a ohodnotili ho.",
+    "znizilo": "Po riešení domy preukázateľne prestalo trápiť to, čo malo napraviť.",
     "cinny_mesiac": "V tomto mesiaci uzol prispel, odpovedal alebo hodnotil.",
     "tichy_mesiac": "V tomto mesiaci bol uzol v sieti, ale neprispel; ráta sa polovicou.",
 }
@@ -102,6 +108,7 @@ class Vysledok:
     uzly: dict          # kód -> Uzol
     tabulka: dict       # čo potrebuje ďalšia uzávierka; jej odtlačok je v uzávierke
     kruhy: tuple        # uzly, ktoré si dávajú hodnotenie prevažne navzájom; pre centrálu na preverenie
+    katalog: tuple = () # (id zápisu, prijate alebo odporucane, uzávierka posledného použitia); do tabuľky ani odtlačku nejde
 
 
 def veta(b: Bod) -> str:
@@ -163,8 +170,8 @@ def _zloz_novych(vyssie, novi):
 class _Dennik:
     """Zápisy zoradené a prezreté raz. Nič v ňom nezávisí od poradia, v akom prišli."""
 
-    def __init__(self, zapisy, uzavierky, centrala):
-        self.uzavierky = uzavierky
+    def __init__(self, zapisy, uzavierky, centrala, usek=False):
+        self.uzavierky, self.usek = uzavierky, usek
         self.zapisy = {zp.id_zapisu(h): (h, t) for h, t in zapisy}
         poradie_ = sorted(self.zapisy, key=lambda i: (self.zapisy[i][0]["uzol"], self.zapisy[i][0]["cislo"], i))
         self.uzla = defaultdict(list)
@@ -182,7 +189,8 @@ class _Dennik:
     def _rozhodnutia(self, centrala):
         """Posledné rozhodnutie o každom zápise: (výsledok, dôvod, id, uzávierka). Berie sa len od centrály
         a z výsledkov rady v uzávierkach. Posudok ani tvrdenie iného uzla nikomu body nevezme."""
-        udalosti, self.oporne, self.namietky = [], {}, {}
+        udalosti, self.oporne, self.namietky, self.odporucane = [], {}, {}, {}
+        self.ucinne = {}                    # zápis -> (id rozhodnutia, uzávierka), že naozaj pomohol
         for i in self.podla_druhu["rozhodnutie"]:
             h, t = self.zapisy[i]
             n = h["uzavierka"][0]
@@ -192,9 +200,13 @@ class _Dennik:
             for p, v in enumerate(u["hlasovania"]):
                 navrh = self.zapisy.get(v["navrh"])
                 if (navrh and navrh[1] is not None and navrh[0]["druh"] == "navrh"
-                        and navrh[1]["vec"] in ("poznatok", "riesenie") and v["vysledok"] in ("prijate", "zrusene")):
-                    udalosti.append(((n, 1, p, v["navrh"]), navrh[1]["odtlacok"], None, v["vysledok"], None,
+                        and navrh[1]["vec"] in ("poznatok", "riesenie", "ucinok") and v["vysledok"] in ("prijate", "zrusene")):
+                    udalosti.append(((n, 1, p, v["navrh"]), navrh[1]["odtlacok"], None, v["vysledok"],
+                                     "pomohlo" if navrh[1]["vec"] == "ucinok" else None,
                                      v["navrh"], n))
+                elif navrh and navrh[1] is not None and navrh[0]["druh"] == "navrh" and v["vysledok"] == "odporucane":
+                    if zapis := self._vec(navrh[1]["odtlacok"], None):
+                        self.odporucane[zapis] = n
         self.rozhodnute = {}
         for _, vec, uzol, vysledok, dovod, i, n in sorted(udalosti, key=lambda u: u[0]):
             if vec == VEC_OPORNY and uzol:
@@ -202,13 +214,26 @@ class _Dennik:
             elif vysledok in ("uznane", "zamietnute"):
                 self.namietky[vec] = vysledok
             elif (zapis := self._vec(vec, uzol)) and vysledok not in ("pozastavene", "vylucene"):
+                if dovod == "pomohlo":      # uznanie navyše; prijaté už bolo a starne odvtedy
+                    self._ucinok(zapis, vysledok, i, n)
+                    if vysledok != "prijate" or self.rozhodnute.get(zapis, ("",))[0] == "prijate":
+                        continue
                 self.rozhodnute[zapis] = (vysledok, dovod, i, n)
+
+    def _ucinok(self, zapis, vysledok, i, n):
+        if vysledok == "prijate":
+            self.ucinne.setdefault(zapis, (i, n))
+        else:
+            self.ucinne.pop(zapis, None)
 
     def _vec(self, vec, uzol):
         """Zápis, o ktorom sa rozhodlo. Keď ten istý balík ponúkajú dvaja a rozhodnutie nepovie ktorý, nedostane
-        body nikto; inak by si cudzie riešenie privlastnil, kto ho skopíruje so staršou uzávierkou."""
+        body nikto; inak by si cudzie riešenie privlastnil, kto ho skopíruje so staršou uzávierkou. V úseku nevidno, či ho
+        neponúka aj niekto odinakiaľ, preto tam rozhodnutie musí uviesť zápis alebo uzol vždy."""
         if vec in self.zapisy:
             return vec
+        if self.usek and uzol is None:
+            return None
         ponuky = [i for i in self.balik.get(vec, ()) if uzol in (None, self.zapisy[i][0]["uzol"])]
         return ponuky[0] if len({self.zapisy[i][0]["uzol"] for i in ponuky}) == 1 else None
 
@@ -265,9 +290,10 @@ def _kruhy(hrany: dict) -> dict:
 class _Prinos:
     """Kto komu dal akú známku a s akou váhou."""
 
-    def __init__(self, d: _Dennik, s_hlasom, predosla, preveruje):
+    def __init__(self, d: _Dennik, s_hlasom, predosla, preveruje, cudzi, cudzie_baliky):
         self.d, self.s_hlasom, self.preveruje = d, s_hlasom, preveruje
-        self.vahy = predosla["uzly"] if predosla else {}
+        self.vahy = {**(predosla["uzly"] if predosla else {}),
+                     **{u: {"vaha": vaha, "uroven": uroven} for u, (_, vaha, uroven) in cudzi.items()}}
         self.stare = predosla or {"hodnotenia": {}, "sucty": {}}
         self.skupiny = defaultdict(list)            # (autor, modul, názov) -> prijaté verzie
         self.skupina_balika = {}
@@ -284,6 +310,10 @@ class _Prinos:
         for kto, skupina in self.znamky:
             if skupina in self.skupiny:
                 self.hrany[kto].add(skupina[0])
+        for i in d.podla_druhu["hodnotenie"] if cudzie_baliky else ():     # náš uzol hodnotí autora z iného úseku
+            autor = cudzie_baliky.get(d.zapisy[i][1]["odtlacok"])
+            if autor and autor != d.zapisy[i][0]["uzol"]:
+                self.hrany[d.zapisy[i][0]["uzol"]].add(autor)
         self.v_kruhu = _kruhy(self.hrany)
         self.velkost = Counter(self.v_kruhu.values())
         self.autorov = len({skupina[0] for skupina in self.skupiny})
@@ -330,7 +360,7 @@ class _Prinos:
         return not self._bezny_zivot(kruh) or kto in self.hrany.get(autor, ())
 
     def spocitaj(self, den) -> dict:
-        """{autor: [(id riešenia, body)]}"""
+        """{autor: [(id riešenia alebo rozhodnutia o účinku, body, dôvod)]}"""
         triedy = defaultdict(lambda: [0, 0, 0, 0])      # váha a súčin vyšších úrovní, to isté pri nových
         for (_, skupina), (i, b, _) in self.znamky.items():
             vaha, znamka, novy = self.hodnotenia[b][i]
@@ -344,7 +374,12 @@ class _Prinos:
             vaha, sucin = _zloz_novych(triedy[skupina][:2], triedy[skupina][2:])
             i = max(verzie, key=lambda i: (self.d.rozhodnute[i][3], i))      # starne posledná prijatá verzia
             vek = mesiacov(self.d.den(self.d.rozhodnute[i][3]), den)
-            body[skupina[0]].append((i, body_riesenia(vaha, sucin, vek)))
+            body[skupina[0]].append((i, body_riesenia(vaha, sucin, vek), "pouzivane"))
+            # Raz za riešenie, nie za každú jeho verziu.
+            if ucinne := [x for j in verzie if (x := self.d.ucinne.get(j)) and x[0] not in self.preveruje]:
+                r, n = max(ucinne, key=lambda x: (x[1], x[0]))
+                vek = mesiacov(self.d.den(n), den)
+                body[skupina[0]].append((r, BODY_UCINKU * STARNUTIE[vek % 18] // (1000 * 2 ** (vek // 18)), "znizilo"))
         return body
 
     def podozrive(self) -> tuple:
@@ -373,7 +408,7 @@ def _postupne(zlozka, zaciatok, udalosti, vzorec):
 
 
 def _d(dovody) -> int:
-    if "skodlivy_kod" in dovody:
+    if "skodlivy_kod" in dovody or "falosny_suhrn" in dovody:
         return 0
     pokuty = sum(POKUTY.get(d, ROZDVOJENIE if d == "rozdvojeny" else 0) for d in dovody)
     return max(0, ZACIATOK_D + min(PRIJATE_NAJVIAC, PRIJATY * dovody.count("prijaty")) - pokuty)
@@ -399,7 +434,18 @@ def _namietane(d: _Dennik, uzol) -> tuple:
     return {*uznane, *caka}, tuple(caka), bez
 
 
-def _udalosti(d: _Dennik, uzol, nerata):
+def _falosne_suhrny(d: _Dennik, preukazy) -> list:
+    """[(číslo uzávierky, id tej, ktorá súhrn zrušila)] za súhrny, ktoré uzol podpísal a námietka ich zvrátila."""
+    von = []
+    for n, u in d.uzavierky.items():
+        if vinnici := us.delenie(u)["vinnici"]:
+            majak = d.uzavierky[n - 1]["predosla"]
+            if any(us.vinnik(zp.kid(p["podpisovy"]), majak) in vinnici for p in preukazy):
+                von.append((n, zp.id_uzavierky(u)))
+    return von
+
+
+def _udalosti(d: _Dennik, uzol, nerata, falosne=()):
     """Udalosti dôveryhodnosti a spoľahlivosti v poradí rozhodnutí a mesiace s porušením ako dni."""
     pre_d, pre_s, porusenia = [], [], []
     for i in d.uzla[uzol]:
@@ -415,6 +461,9 @@ def _udalosti(d: _Dennik, uzol, nerata):
             porusenia.append(d.den(n))
         if d.zapisy[i][0]["druh"] == "riesenie" and vysledok in ("prijate", "vratene", "zrusene"):
             pre_s.append((n, r, "riesenie_prijate" if vysledok == "prijate" else "riesenie_vratene"))
+    for n, i in falosne:
+        pre_d.append((n, i, "falosny_suhrn"))
+        porusenia.append(d.den(n))
     for i, n in d.rozdvojenia(uzol):
         if i not in nerata:
             pre_d.append((n, i, "rozdvojeny"))
@@ -469,7 +518,8 @@ def _uroven(b, prijatych, oporny) -> str:
 # --- celý výpočet ------------------------------------------------------------------------------------------------
 
 
-def vypocitaj(zapisy, *, den: str, uzavierky: dict, preukazy: dict, centrala, predosla: dict | None = None) -> Vysledok:
+def vypocitaj(zapisy, *, den: str, uzavierky: dict, preukazy: dict, centrala, predosla: dict | None = None,
+              cudzi: dict | None = None, cudzie_baliky: dict | None = None) -> Vysledok:
     """Hodnotenie pre uzávierku z dňa `den`.
 
     zapisy      (hlavička, telo alebo None) všetkých denníkov po koniec, ktorý uzávierka uvádza
@@ -477,17 +527,21 @@ def vypocitaj(zapisy, *, den: str, uzavierky: dict, preukazy: dict, centrala, pr
     preukazy    {uzol: [jeho preukazy]} uzlov s platným preukazom; kto odišiel, tu už nie je
     centrala    funkcia: číslo uzávierky -> kód uzla centrály
     predosla    tabuľka z predošlej uzávierky, None len pri prvej
+    cudzi       len pre úsek: {uzol: [uzávierka, váha, úroveň]} hodnotiteľov z iných úsekov, ako ju dokázali. Kto tu nie je,
+                toho známka sa neráta. `preukazy` sú vtedy len uzly úseku a `zapisy` aj cudzie zápisy o nich
+    cudzie_baliky   len pre úsek: {odtlačok: autor} riešení tých istých hodnotiteľov, aby sa našlo vzájomné hodnotenie dvojice
 
     Odchody, ktoré uzávierka uvádza, sa musia spracovať pred výpočtom, inak by sa výsledky uzlov líšili.
     """
-    d = _Dennik(zapisy, uzavierky, centrala)
+    d = _Dennik(zapisy, uzavierky, centrala, usek=cudzi is not None)
     zaciatky = {}
     for uzol, zoznam in preukazy.items():
         prvy = min((p for p in zoznam if p["hlas"]), key=lambda p: p["seria"], default=None)
         zaciatky[uzol] = min(d.den(prvy["od_uzavierky"]) or den, den) if prvy else None
     s_hlasom = {u for u, zoznam in preukazy.items() if max(zoznam, key=lambda p: p["seria"])["hlas"]}
+    s_hlasom |= {u for u, (_, vaha, _) in (cudzi or {}).items() if vaha}
     namietky = {u: _namietane(d, u) for u in preukazy}
-    prinos = _Prinos(d, s_hlasom, predosla, _vlastne_namietky(d, namietky))
+    prinos = _Prinos(d, s_hlasom, predosla, _vlastne_namietky(d, namietky), cudzi or {}, cudzie_baliky)
     body_p = prinos.spocitaj(den)
     stare = predosla["uzly"] if predosla else {}
     posledna = max(uzavierky, default=0)
@@ -495,13 +549,37 @@ def vypocitaj(zapisy, *, den: str, uzavierky: dict, preukazy: dict, centrala, pr
     uzly, riadky = {}, {}
     for uzol in sorted(preukazy):
         mesiace = _mesiace(d, uzol, zaciatky[uzol] or den, den, uzavretie, stare.get(uzol))
-        u = _uzol(d, uzol, zaciatky[uzol], mesiace, body_p.get(uzol, ()), namietky[uzol], uzol in s_hlasom)
+        u = _uzol(d, uzol, zaciatky[uzol], mesiace, body_p.get(uzol, ()), namietky[uzol], uzol in s_hlasom,
+                  _falosne_suhrny(d, preukazy[uzol]))
         uzly[uzol] = u
         riadky[uzol] = {**mesiace, "od": u.od, "uroven": u.uroven, "vaha": u.vaha, "hodnotenie": u.hodnotenie,
                         "zlozky": [u.doveryhodnost, u.spolahlivost, u.prinos, u.vek]}
     tabulka = {"v": VERZIA, "den": den, "uzly": riadky, "sucty": prinos.sucty,
                "hodnotenia": dict(prinos.hodnotenia)}
-    return Vysledok(uzly, tabulka, prinos.podozrive())
+    if cudzi is not None:       # váha cudzieho hodnotiteľa platí, kým nepríde s novým zápisom a dôkazom
+        znamkovali = {d.zapisy[i][0]["uzol"] for i in d.podla_druhu["hodnotenie"]}
+        tabulka["cudzi"] = {u: list(x) for u, x in cudzi.items() if u in znamkovali}
+    return Vysledok(uzly, tabulka, prinos.podozrive(), _katalog(d, preukazy))
+
+
+def _katalog(d: _Dennik, preukazy) -> tuple:
+    """Prijaté a radou odporúčané príspevky, ktoré nikto nevrátil. Z verzií jedného riešenia len posledná prijatá. Použitie je
+    prijatie a každá neskoršia známka."""
+    naposledy = defaultdict(int)
+    for i in d.podla_druhu["hodnotenie"]:
+        h, t = d.zapisy[i]
+        naposledy[t["odtlacok"]] = max(naposledy[t["odtlacok"]], h["uzavierka"][0])
+    posledne = {}
+    for i in [i for druh in sorted(PRISPEVKY) for i in d.podla_druhu[druh]]:
+        h, t = d.zapisy[i]
+        vysledok, _, _, n = d.rozhodnute.get(i, ("", None, None, 0))
+        if h["uzol"] not in preukazy or vysledok in ZLE_ROZHODNUTIA or not (vysledok == "prijate" or i in d.odporucane):
+            continue
+        stav, n = ("prijate", n) if vysledok == "prijate" else ("odporucane", d.odporucane[i])
+        pouzite = max(n, naposledy[i], naposledy[t["odtlacok"]] if h["druh"] == "riesenie" else 0)
+        vec = (stav, h["uzol"], t["modul"], " ".join(t["nazov"].casefold().split())) if h["druh"] == "riesenie" else i
+        posledne[vec] = max(posledne.get(vec, (0, 0, "", "", 0)), (n, h["cislo"], i, stav, pouzite))
+    return tuple(sorted(x[2:] for x in posledne.values()))
 
 
 def _vlastne_namietky(d, namietky) -> set:
@@ -519,21 +597,75 @@ def _vlastne_namietky(d, namietky) -> set:
     return platne
 
 
-def _uzol(d, uzol, od, mesiace, riesenia, namietky, hlas) -> Uzol:
+def _uzol(d, uzol, od, mesiace, riesenia, namietky, hlas, falosne=()) -> Uzol:
     nerata, caka, bez = namietky
     if bez:
         return Uzol(uzol, 0, 0, 0, 0, 0, "novy", NAJMENSIA_VAHA if hlas else 0, 0, od, True, caka, ())
-    pre_d, pre_s, porusenia = _udalosti(d, uzol, nerata)
+    pre_d, pre_s, porusenia = _udalosti(d, uzol, nerata, falosne)
     dov, body_d = _postupne("D", ZACIATOK_D, pre_d, _d)
     spol, body_s = _postupne("S", ZACIATOK_S, pre_s, _s)
     porusene = {mesiacov(od, x) for x in porusenia} if od else set()
     vek, body_v, cinnych = _vek(mesiace, porusene)
     pri, body_p = 0, []
-    for i, hodnota in sorted(riesenia, key=lambda r: (-r[1], r[0])):
-        body_p.append(Bod("P", min(1000, pri + hodnota) - pri, i, "pouzivane"))
+    for i, hodnota, dovod in sorted(riesenia, key=lambda r: (-r[1], r[0])):
+        body_p.append(Bod("P", min(1000, pri + hodnota) - pri, i, dovod))
         pri = min(1000, pri + hodnota)
     b = hodnotenie_zo_zloziek(dov, spol, pri, vek)
     prijatych = sum(x == "prijaty" for _, x in pre_d)
     return Uzol(uzol, dov, spol, pri, vek, b, _uroven(b, prijatych, d.oporne.get(uzol, False)),
                 vaha_uzla(b, cinnych) if hlas else 0, cinnych, od, False, caka,
                 (*body_d, *body_s, *body_p, *body_v))
+
+
+# --- úsek --------------------------------------------------------------------------------------------------------------
+
+
+def spoj_tabulky(tabulky) -> dict | None:
+    """Z čoho sa počíta úsek: vlastná tabuľka, po delení tabuľka starého úseku, po spojení obe. Riadky uzlov, ktoré do úseku
+    nepatria, výpočet nepoužije. Balík, ktorý ponúkajú dva úseky, má v oboch tie isté známky, preto sa súčty nesčítajú."""
+    von = {"v": VERZIA, "den": "", "uzly": {}, "sucty": {}, "hodnotenia": {}, "cudzi": {}, "baliky": {}}
+    for t in tabulky:
+        von["den"] = max(von["den"], t["den"])
+        von["uzly"].update(t["uzly"])
+        for b, s in t["sucty"].items():
+            von["sucty"][b] = [max(x) for x in zip(s, von["sucty"].get(b, s))]
+        for b, znamky in t["hodnotenia"].items():
+            von["hodnotenia"][b] = {**von["hodnotenia"].get(b, {}), **znamky}
+        for u, x in t.get("cudzi", {}).items():
+            von["cudzi"][u] = max(x, von["cudzi"].get(u, x))
+        von["baliky"].update(t.get("baliky", {}))
+    return von if tabulky else None
+
+
+_CASTI = ("baliky", "cudzi", "hodnotenia", "sucty", "uzly", "zmazane")
+
+
+def rozloz(tabulka: dict) -> list:
+    """Tabuľka po riadkoch, aby sa dala poslať po častiach."""
+    return [["", k, {} if k in _CASTI else h] for k, h in sorted(tabulka.items())] + [
+        [cast, k, h] for cast in _CASTI if cast in tabulka for k, h in sorted(tabulka[cast].items())]
+
+
+def zloz(riadky):
+    """Opak `rozloz`, alebo None pri nezmysle. Či je to naozaj ona, povie odtlačok v súhrne."""
+    t = {}
+    for r in riadky:
+        if (not isinstance(r, list) or len(r) != 3 or r[0] not in ("", *_CASTI) or not isinstance(r[1], str)
+                or r[0] == "" and (r[1] in _CASTI) != (r[2] == {})):
+            return None
+        if r[0] == "":
+            t.setdefault(r[1], r[2])
+        else:
+            t.setdefault(r[0], {})[r[1]] = r[2]
+    return t
+
+
+def udaj(u: Uzol, sol: str) -> list:
+    """Čo z hodnotenia uzla nesie súhrn úseku, pozri `useky.UDAJ_HODNOTENIA`."""
+    return [sol, u.kod, u.hodnotenie, u.uroven, u.vaha, u.cinnych, u.od]
+
+
+def uzol_z_udaja(x: list) -> Uzol:
+    """Hodnotenie, ktoré uzol dokázal zo súhrnu svojho úseku. Na zloženie rady stačí, zložky ani dôvody v ňom nie sú."""
+    _, kod, hodnotenie, uroven, vaha, cinnych, od = x
+    return Uzol(kod, 0, 0, 0, 0, hodnotenie, uroven, vaha, cinnych, od, False, (), ())

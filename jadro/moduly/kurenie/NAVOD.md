@@ -3,6 +3,8 @@
 ## Čo to robí
 - V každej izbe s termostatom drží teplotu podľa času: ráno a večer keď ste doma, cez deň úspornú, v noci nočnú.
 - Keď nikto nie je doma, drží úspornú teplotu. Cez dovolenku nižšiu z úspornej a nočnej. Po návrate platí zase plán.
+- Časy, od ktorých sa uberá, znamenajú „najskôr od“. Kým ste večer hore, nočná teplota počká, kým dom neutíchne alebo kým
+  nepoviete „dobrú noc“. Rovnako cez deň tá úsporná. Potom už platí, aj keď sa v noci niekto zobudí.
 - Pred budíkom začne kúriť skôr.
 - Keď je okno otvorené dlhšie než 2 minúty, v izbe nekúri. V zime to po pol hodine raz pripomenie.
 - Spoločný kotol zapne, len keď je v niektorej izbe chladnejšie, než má byť. Hlasom sa kotol zapnúť ani vypnúť nedá.

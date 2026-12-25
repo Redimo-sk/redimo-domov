@@ -347,6 +347,55 @@ def test_dve_uzavierky_centraly_sa_zadrzia_a_rozhodne_hlavny_kluc():
     assert dovod(uz.over_retaz, a.tela(), c.poverenia) == "podpis"                # zneužitý kľúč už nevydá nič
 
 
+def po_volbe(kluc="nastupca", dni=364):
+    """Spoločná história po prevzatie radou a časť siete, ktorá si po roku ticha zvolila nástupcu. Ten ešte nič neuzavrel."""
+    spolu = Siet()
+    spolu.rada(1)
+    volba = spolu.kopia()
+    volba.rada(dni)
+    prijate = {"hlasovanie": hexa("navrh"), "navrh": hexa("navrh"), "vysledok": "prijate", "za": 5, "proti": 0, "vaha_za": 5,
+               "vaha_proti": 0}
+    volba.rada(dni + 1, hlasovania=[prijate],
+               nastupca={"navrh": hexa("navrh"), "uzol": kod(kluc), "pracovny": par(kluc).jwk["x"]})
+    return spolu, volba
+
+
+def test_nastupca_vyhra_nad_povodnou_centralou_ktora_volbu_nevidela():
+    """Obe vetvy majú rovnakú epochu a na konci centrálu. Platí tá, ktorú vedie nástupca, nech je ktorákoľvek dlhšia."""
+    spolu, s_nastupcom = po_volbe()
+    stara = spolu.kopia()
+    for n in range(2, 7):
+        stara.centrala(n)
+    s_nastupcom.centrala(366, kluc="nastupca")
+    assert stara.retaz[-1].telo["epocha"] == s_nastupcom.retaz[-1].telo["epocha"] == 2
+    platna, zadrzane = vsade_rovnako(stara, s_nastupcom)
+    assert platna == s_nastupcom.retaz and zadrzane == (stara.retaz[2:],)        # odložená je celá, nič sa nestratí
+    stara.centrala(400)
+    s_nastupcom.centrala(400, kluc="nastupca")                                  # kto sa spojí neskôr, rozhodne rovnako
+    assert vsade_rovnako(stara, s_nastupcom)[0] == s_nastupcom.retaz
+
+
+def test_poverenie_hlavnym_klucom_vyhra_aj_nad_nastupcom():
+    spolu, s_nastupcom = po_volbe()
+    s_nastupcom.centrala(366, kluc="nastupca")
+    hlavna = spolu.kopia()
+    hlavna.poverenia = [poverenie(), poverenie(2, od=3, kluc="novy")]
+    hlavna.centrala(2, kluc="novy", seria=2)                                    # rovnaká epocha, vyššia séria
+    assert hlavna.retaz[-1].telo["epocha"] == s_nastupcom.retaz[-1].telo["epocha"]
+    assert vsade_rovnako(hlavna, s_nastupcom)[0] == hlavna.retaz
+
+
+def test_dvaja_zvoleni_nastupcovia_sa_zadrzia():
+    """Dve voľby naraz by potrebovali dve väčšiny rady. Keby sa to stalo, domy nehádajú, rozhodne hlavný kľúč."""
+    spolu, a = po_volbe()
+    b = spolu.kopia()
+    b.retaz += po_volbe("iny", 370)[1].retaz[2:]
+    a.centrala(372, kluc="nastupca")
+    b.centrala(372, kluc="iny")
+    platna, zadrzane = vsade_rovnako(a, b)
+    assert platna == spolu.retaz and len(zadrzane) == 2
+
+
 def test_retaze_bez_spolocneho_zaciatku_sa_neporovnavaju():
     a, b = Siet(3), Siet(5)
     assert dovod(uz.vyber, a.retaz, b.retaz) == "retaz"

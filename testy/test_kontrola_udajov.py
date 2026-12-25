@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -90,13 +91,13 @@ def test_email_zachyti_a_nezachyti():
 
 
 def test_telefon_zachyti_a_nezachyti():
-    assert "telefon" in druhy("cislo " + "+421" + "917123456")
-    assert "telefon" in druhy("cislo " + "+420" + "777 123 456")
-    assert "telefon" in druhy("cislo " + "00421" + "917 123 456")
-    assert "telefon" in druhy("cislo " + "0917" + " 123 456")
-    assert "telefon" in druhy("cislo " + "0917" + "123456")
+    assert "telefon" in druhy("cislo " + "+421" + "999999999")
+    assert "telefon" in druhy("cislo " + "+420" + "999 999 999")
+    assert "telefon" in druhy("cislo " + "00421" + "999 999 999")
+    assert "telefon" in druhy("cislo " + "0999" + " 999 999")
+    assert "telefon" in druhy("cislo " + "0999" + "999999")
     assert "telefon" not in druhy("cislo 12345")
-    assert "telefon" not in druhy("+421 917 12")  # prilis kratke
+    assert "telefon" not in druhy("+421 999 99")  # prilis kratke
 
 
 # --- tajomstvo ------------------------------------------------------------
@@ -221,7 +222,7 @@ def test_kodovanie_neutf8_je_nalez():
 
 
 def test_binarny_subor_sa_nekontroluje_obsahovo():
-    nalezy = ku.kontroluj_obsah(".env", b"\x00\x01" + "+421".encode() + b"917123456", [], [])
+    nalezy = ku.kontroluj_obsah(".env", b"\x00\x01" + "+421".encode() + b"999999999", [], [])
     assert [n.druh for n in nalezy] == ["subor", "binarny"]
 
 
@@ -281,7 +282,7 @@ def _repo_s_tajomstvom(tmp_path):
     subor = repo / "kluc.txt"
     subor.write_text("kluc = " + taj + "\n", encoding="utf-8")
     _git(repo, "add", ".")
-    _git(repo, "commit", "-q", "-m", "pridany kluc " + "0917" + " 123 456")
+    _git(repo, "commit", "-q", "-m", "pridany kluc " + "0999" + " 999 999")
     sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
     subor.unlink()
     _git(repo, "add", "-A")
@@ -521,3 +522,19 @@ def test_zakazane_entity_domacnosti(tmp_path):
     pravidla = ku.nacitaj_zakazane(str(zoznam))
     assert "zakazane" in druhy("zapni(\"light.vymyslene_svetlo\")", pravidla)
     assert "zakazane" not in druhy("light.vymyslene_svetlo_vzor a sensor.kardea_stav", pravidla)
+
+
+def test_zakerny_text_kontrolu_nezdrzi():
+    """Kontrola číta aj zápisy cudzích uzlov. Dva tisíce znakov „tokentoken…“ ju kedysi zastavili na pol minúty."""
+    for slovo in ("token", "heslo", "token=", "heslo:", "a", "a.", "x@", "secret:", "lat", "latitude", "://a:", "_", "' ", "09"):
+        for koniec in ("", " x", "!"):
+            text = slovo * (32_000 // len(slovo)) + koniec
+            od = time.process_time()
+            ku.detekuj_tajomstvo(text), ku.detekuj_email(text), ku.detekuj_telefon(text)
+            assert time.process_time() - od < 1.5, repr(slovo)
+
+
+def test_priradenie_v_priradeni_a_poznamka_za_hodnotou():
+    tajne = "Ab" + "C1" * 9
+    for text in (f"heslo: api_token:{tajne}", f"token={tajne}#poznámka k tomu", f"moj_token_{'x' * 90} = {tajne}", f"a.token={tajne};"):
+        assert ku.detekuj_tajomstvo(text), text

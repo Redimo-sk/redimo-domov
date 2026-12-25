@@ -1,4 +1,4 @@
-"""Ochrana portu brány modelov; falošný program nft vracia výpis v tvare skutočného `nft -j list table`."""
+"""Ochrana portov brány modelov a pamäte; falošný program nft vracia výpis v tvare skutočného `nft -j list table`."""
 import copy
 import ipaddress
 import json
@@ -74,8 +74,8 @@ def beh(capsys, prikaz):
 def test_pravidla_pustia_len_tento_stroj_a_home_assistant():
     riadky = [r.strip() for r in b.text_pravidiel(HA).splitlines()]
     assert riadky[1:3] == ["table inet redimo_domov", "delete table inet redimo_domov"]      # opakované načítanie
-    assert [r for r in riadky if "dport" in r] == [
-        'iifname "lo" tcp dport 4000 accept', "ip saddr 192.0.2.10 tcp dport 4000 accept", "tcp dport 4000 drop"]
+    assert [r for r in riadky if "dport" in r] == [r for port in (4000, 4010) for r in (
+        f'iifname "lo" tcp dport {port} accept', f"ip saddr 192.0.2.10 tcp dport {port} accept", f"tcp dport {port} drop")]
     assert "policy accept" in b.text_pravidiel(HA) and "flush" not in b.text_pravidiel(HA)
     assert "ip6 saddr 2001:db8::10 tcp dport 4000 accept" in b.text_pravidiel(ipaddress.ip_address("2001:db8::10"))
 
@@ -83,7 +83,7 @@ def test_pravidla_pustia_len_tento_stroj_a_home_assistant():
 def test_bez_profilu_len_tento_stroj_a_po_profile_aj_home_assistant(nft, capsys):
     assert beh(capsys, "over")[0] == 1 and not b.SUBOR.exists()
     kod, z = beh(capsys, "nastav")
-    assert kod == 0 and z["co"] == "Na bránu modelov sa dostane len tento stroj."
+    assert kod == 0 and z["co"] == "Na bránu modelov a do pamäte domácnosti sa dostane len tento stroj."
     assert "saddr" not in b.SUBOR.read_text(encoding="utf-8") and b.SUBOR.stat().st_mode & 0o777 == 0o644
     shutil.copytree(KOREN / "domacnost-vzor", nft.profil)
     assert beh(capsys, "over")[0] == 0                       # brána je stále chránená
@@ -117,7 +117,8 @@ def test_oslabena_ochrana_sa_nepovazuje_za_platnu():
     assert b.rozbor(json.dumps(dobre)) == b.ocakavane(HA)
     ipv4 = _podmienka({"meta": {"key": "nfproto"}}, "ipv4")
     for ako in (
-        lambda p, r: p.pop(),                                                  # chýba zákaz
+        lambda p, r: p.pop(),                                                  # chýba zákaz pamäte
+        lambda p, r: p.pop(5),                                                 # chýba zákaz brány modelov
         lambda p, r: r[2].insert(0, ipv4),                                     # zákaz bez IPv6
         lambda p, r: r[1].pop(0),                                              # výnimka pre všetkých
         lambda p, r: r[1][0]["match"].update(op="!="),
@@ -177,4 +178,8 @@ def test_bez_ochrany_brana_nenabehne():
     assert "Requires=redimo-domov-brana.service" in brana and "--host 0.0.0.0 --port 4000" in brana
     assert "redimo-domov-brana.service" in re.search(r"^After=(.*)$", brana, re.M)[1].split()
     assert f"ExecStart={b.NFT} -f /etc/redimo-domov/brana.nft" in ochrana
-    assert "Type=oneshot" in ochrana and "RemainAfterExit=yes" in ochrana and "Before=kardea-litellm.service" in ochrana
+    assert "Type=oneshot" in ochrana and "RemainAfterExit=yes" in ochrana
+    pamat = (JEDNOTKY / "kardea-pamat.service").read_text(encoding="utf-8")
+    assert "Requires=redimo-domov-brana.service" in pamat
+    assert "redimo-domov-brana.service" in re.search(r"^After=(.*)$", pamat, re.M)[1].split()
+    assert "Before=kardea-litellm.service kardea-pamat.service" in ochrana

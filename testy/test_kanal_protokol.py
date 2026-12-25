@@ -137,8 +137,8 @@ def test_canonical_a_prisny_json():
 
 @pytest.mark.parametrize("text", [
     '{"x": 1.5}', '{"x": NaN}', '{"x": Infinity}', '{"x": -0}', '{"x": 9007199254740992}',
-    '{"x": ' + "9" * 5000 + "}", '{"x": "\\ud800"}', '{"\\ud800": 1}', '{"a": 1, "a": 1}', "nie",
-    "[" * 200000,
+    pytest.param('{"x": ' + "9" * 5000 + "}", id="dlhe_cislo"), '{"x": "\\ud800"}', '{"\\ud800": 1}', '{"a": 1, "a": 1}', "nie",
+    pytest.param("[" * 200000, id="hlboke_vnorenie"),
 ])
 def test_prisny_json_odmietne(text):
     with pytest.raises(proto.ChybaProtokolu):

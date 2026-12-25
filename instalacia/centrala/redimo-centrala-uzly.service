@@ -1,0 +1,47 @@
+# Centrála siete domácností: služba pre uzly (docs/CENTRALA.md). V domácnosti sa nikdy nenasadí.
+# Jediná je na internete. Má sieťový kľúč uzla, pracovný kľúč ani podpisovač nevidí. Certifikát dostane pri štarte, po jeho
+# obnove ju treba reštartovať.
+[Unit]
+Description=Centrála Redimo Domov pre uzly
+Wants=network-online.target redimo-centrala-kluce.service
+After=network-online.target mariadb.service redimo-centrala-kluce.service
+StartLimitIntervalSec=0
+
+[Service]
+User=redimo-centrala-uzly
+Group=redimo-centrala-uzly
+ExecStart=/opt/redimo-centrala-iroh/bin/python -I /opt/redimo-centrala/jadro/siet/sluzba_centrala.py uzly
+LoadCredential=sietovy:/run/redimo-centrala-kluce/sietovy
+LoadCredential=tls.crt:/etc/redimo-centrala/uzly.crt
+LoadCredential=tls.key:/run/redimo-centrala-kluce/uzly.key
+StateDirectory=redimo-centrala-uzly
+StateDirectoryMode=0700
+Restart=always
+RestartSec=30
+MemoryMax=768M
+TasksMax=128
+LimitNOFILE=8192
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=multicast
+InaccessiblePaths=-/run/redimo-centrala-podpis -/run/redimo-centrala-kluce
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -113,6 +113,15 @@ def test_over_nic_nemeni_nastav_raz_a_druhy_beh_nic(pamat):
     assert ha.zmeny == [] and pamat.read_bytes() == zapisane and pamat.stat().st_mtime_ns == cas
 
 
+@pytest.mark.parametrize("vie, povie", [(3, False), (1, True), (None, False)])
+def test_jednotka_ktora_nevie_pocuvat_dalej_to_povie_a_porucha_to_nie_je(vie, povie):
+    ha = FalosnyHa()
+    ha.su[JEDNOTKA]["attributes"] = {} if vie is None else {"supported_features": vie}
+    kod, z = beh(ha)
+    assert kod == 0 and (KLUC + "pocuvanie" in z) is povie
+    assert not povie or "treba ju znova osloviť" in z[KLUC + "pocuvanie"]["co"]
+
+
 def test_volbu_cloveka_necha_aj_ked_potom_citlivost_znizi():
     ha = FalosnyHa()
     beh(ha)
@@ -154,13 +163,28 @@ def test_jednotka_ktoru_profil_nepozna_si_pyta_novy_navrh():
     assert "navrh-profilu" not in beh(FalosnyHa())[1][KLUC + "izba"]["co"]
 
 
-@pytest.mark.parametrize("slovo, ok", [("okay nabu", True), ("Okay, Nabu!", True), ("hej kardea", False)])
-def test_budiace_slovo_porovna_s_profilom_a_nemeni(slovo, ok):
+@pytest.mark.parametrize("slovo, sedi", [("okay nabu", True), ("Okay, Nabu!", True), ("hej kardea", False)])
+def test_budiace_slovo_ostane_na_jednotke_a_ine_v_profile_krok_nezdrzi(slovo, sedi, pamat):
     ha = FalosnyHa()
-    z = beh(ha, pr=profil(slovo))[1][KLUC + "slovo"]
-    assert z["ok"] is ok and "Okay Nabu" in z["co"] and "Hey Jarvis" in z["co"]
-    assert ok or ("hej kardea" in z["co"] and "„Okay Nabu“" in z["rada"])
+    kod, z = beh(ha, pr=profil(slovo))
+    co = z[KLUC + "slovo"]["co"]
+    assert kod == 0 and z[KLUC + "slovo"]["ok"] and co.count(".") == 1
+    assert "počúva na „Okay Nabu“" in co and "„Hey Jarvis“" in co and "na stránke zariadenia" in co
+    assert ("nie na „hej kardea“ z profilu" in co) is not sedi
     assert ha.konf[JEDNOTKA]["active_wake_words"] == ["okay_nabu"]
+    assert json.loads(pamat.read_text(encoding="utf-8"))["slova"] == {JEDNOTKA: ["Okay Nabu"]}      # odtiaľ ho vezme doklad
+
+
+def test_co_musi_urobit_clovek_ma_znacku():
+    ha = FalosnyHa()
+    ha.konf[JEDNOTKA]["active_wake_words"] = []
+    ha.zariadenia[0]["area_id"] = None
+    kod, z = beh(ha)
+    assert kod == 1 and [i for i, x in z.items() if x.get("caka") == "clovek"] == [KLUC + "izba", KLUC + "slovo"]
+    ha.su[JEDNOTKA]["state"] = "unavailable"
+    assert beh(ha)[1][KLUC + "spojenie"]["caka"] == "clovek"
+    ha = FalosnyHa()
+    assert not any(x.get("caka") for x in beh(ha, False)[1].values())          # asistentku a citlivosť dorobí krok
 
 
 def test_vypnute_a_neohlasene_budiace_slovo():
@@ -305,6 +329,19 @@ def test_ked_obnova_nic_nezmeni_pocka_pred_dalsim_pokusom():
     assert len(obnovy(d)) == 2 and len(spravy(d)) == 1
 
 
+def test_sprava_o_zaseknutej_jednotke_ktora_neodisla_pride_neskor_a_raz():
+    d = dom()
+    d.spadne = frozenset({("script.redimo_domov_napis", None)})
+    d.zmen(JEDNOTKA, "listening")
+    d.cakaj(600)
+    assert len(obnovy(d)) == 2 and spravy(d) == []
+    d.spadne = frozenset()
+    d.cakaj(60)
+    assert len(spravy(d)) == 1
+    d.cakaj(1200)
+    assert len(spravy(d)) == 1
+
+
 def test_po_hodine_smie_obnovit_znova():
     d = dom()
     zasekni(d, "listening")
@@ -322,6 +359,22 @@ def test_kazda_jednotka_ma_svoje_pocitadlo():
     d.zmen(JEDNOTKA, "idle")
     zasekni(d, "responding", jednotka="assist_satellite.vzor_nova")
     assert obnovy(d) == [JEDNOTKA, JEDNOTKA, "assist_satellite.vzor_nova"] and spravy(d) == []
+
+
+def test_chyba_pri_obnove_nezastavi_druhu_jednotku_ani_spravu():
+    jednotky = (JEDNOTKA, "assist_satellite.vzor_nova")
+
+    def dej():
+        d = dom()
+        for e in jednotky:
+            d.zmen(e, "listening")
+        d.cakaj(600)
+        return d
+
+    def slub(d, povel):
+        assert [d.poslane.count((OBNOVA, e)) for e in jednotky] == [2, 2]
+        assert povel == ("script.redimo_domov_napis", None) or len({text for _, text in spravy(d)}) == 2, spravy(d)
+    p.kazdy_povel(dej, slub, okrem=[("persistent_notification.create", None)])
 
 
 def test_kratke_a_bezne_stavy_necha():

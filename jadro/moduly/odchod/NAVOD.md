@@ -34,7 +34,7 @@ Tieto veci povedzte svojmu agentovi, zapíše ich do `roly.json` v profile domá
 | `svetla.prichod` | svetlá, ktoré sa rozsvietia po návrate potme |
 | `svetla.nezhasinat` | čo má svietiť ďalej, napríklad akvárium |
 | `svetla.pohyb_kuchyna` | snímač pohybu mimo oblasti miestnosti; za podčiarkovníkom je id izby |
-| `tv.televizor` | televízor, ktorý sa sám ako televízor nehlási |
+| `tv.televizory` | televízory, aj tie, ktoré sa samy ako televízor nehlásia; prvý je hlavný |
 | `dvere.vchod` | vchodové dvere; potom o vnútorných dverách nehovorí |
 | `dvere.garaz` | garáž, ktorá sa sama ako garáž nehlási |
 | `odchod.kontrola` | čo ešte skontrolovať, napríklad ventil záhradného kohútika |

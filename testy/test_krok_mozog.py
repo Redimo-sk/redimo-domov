@@ -57,6 +57,7 @@ class FalsosnyMozog(Stroj):
         self.ma_db = False
         self.ucety = set()
         self.ma_venv = False
+        self.baliky_brany = ("litellm",)
         self.ma_lokal = False
         self.cas = "Europe/Bratislava"
         self.ss = ss
@@ -187,10 +188,14 @@ class FalsosnyMozog(Stroj):
             return Vystup(0, "", "")
         if p0 == k02.LITELLM_PIP:
             if "show" in prikaz:
-                return Vystup(1, "", "")  # litellm-enterprise chýba
+                su = [b for b in prikaz[2:] if self.ma_venv and b in self.baliky_brany]
+                chybaju = set(prikaz[2:]) - set(su)
+                return Vystup(0 if su else 1, "---\n".join(f"Name: {b}\nVersion: 1.0.0\nSummary: x\n" for b in su),
+                              f"WARNING: Package(s) not found: {', '.join(sorted(chybaju))}\n" if chybaju else "")
             return Vystup(0, "", "")
         if p0 == k02.LITELLM_BIN:
-            return Vystup(0, "litellm 1.0.0\n", "") if self.ma_venv else Vystup(1, "", "")
+            assert not cita, "kontrola nesmie spúšťať celú bránu modelov, trvá to sekundy a berie stovky MB"
+            return Vystup(0, "LiteLLM: Current Version = 1.0.0\n", "")
         return Vystup(0, "", "")
 
     def citaj(self, cesta):
@@ -255,7 +260,7 @@ def test_rozbory_male():
 def test_baliky_json_struktura():
     data = json.load(open(os.path.join(REPO, "instalacia", "baliky.json"), encoding="utf-8"))
     skupiny = data["skupiny"]
-    assert set(skupiny) == {"zaklad", "hudba", "portal", "kamery"}
+    assert set(skupiny) == {"zaklad", "hudba", "portal", "kamery", "agenti", "skusobna", "odovzdavka"}
     zaklad = {b["nazov"] for b in skupiny["zaklad"]["baliky"]}
     assert {"mariadb-server", "python3-venv", "ffmpeg", "mosquitto-clients", "nftables"} <= zaklad
     assert len(zaklad) == 18
@@ -288,6 +293,15 @@ def test_over_stary_zamok_brany_modelov_je_nesplneny(zamok):
         assert len(z) == 1 and "litellm.lock" in z[0].co
 
 
+def test_over_brana_modelov_bez_programu_alebo_s_platenou_castou(zamok):
+    s = FalsosnyMozog(hotovy=True)
+    s.baliky_brany = ("litellm", "litellm-enterprise")
+    z = [x.co for x in KROK.over(kontext(s)) if not x.ok]
+    assert z == ["Balík litellm-enterprise je nainštalovaný, čo nesmie byť."]
+    s.baliky_brany = ()
+    assert [x.co for x in KROK.over(kontext(s)) if not x.ok] == ["Brána modelov nie je nainštalovaná."]
+
+
 def test_over_stary_debian_a_chybajuce_baliky(zamok):
     s = FalsosnyMozog(hotovy=True, os_release=DEBIAN12)
     s.nainstalovane.discard("ffmpeg")
@@ -307,6 +321,8 @@ def test_sprav_prvy_beh_vsetko_nastavi(zamok):
     assert k02.MARIADB_CNF in s.zapisy and k02.QDRANT_CONFIG in s.zapisy
     assert any(p[0] == k02.LITELLM_PIP and "install" in p for p in prikazy)   # brána modelov
     assert "--require-hashes" in next(p for p in prikazy if p[0] == k02.LITELLM_PIP)
+    assert prikazy.count((k02.LITELLM_BIN, "--version")) == 1                 # nainštalované sa dá aj spustiť
+    assert prikazy[prikazy.index((k02.LITELLM_BIN, "--version")) + 1] == ("sync",)      # značku smie dostať, až keď je na disku
     assert s.ma_db and s.schema_verzie == {1} and s.aktivne == {"mariadb", "qdrant"}
 
 
@@ -320,7 +336,7 @@ def test_sprav_druhy_beh_nic_nereinstaluje_ani_nerestartuje(zamok):
     assert not any(p[0] == "env" for p in prikazy)                 # žiadny apt-get
     assert not any("dpkg" in p for p in prikazy)                 # žiadny dpkg -i
     assert not any(p[0] == "curl" and "-o" in p for p in prikazy)   # žiadne sťahovanie
-    assert not any(p[0] == k02.LITELLM_PIP for p in prikazy)        # žiadny pip install
+    assert not any(p[0] in (k02.LITELLM_PIP, k02.LITELLM_BIN) for p in prikazy)        # žiadny pip install
     assert s.restarty == []                                         # žiadny restart
     assert not any("restart" in p for p in prikazy)
 

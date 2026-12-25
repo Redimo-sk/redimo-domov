@@ -1,0 +1,12 @@
+{
+  "popis": "Čo smie z podpory odísť bez človeka. Čo v zozname samo nie je, čaká na jeho schválenie. Poškodený súbor alebo neznáme slovo znamená, že samo neodíde nič.",
+  "slova": {
+    "potvrdenie_prijatia": "potvrdenka doručenia a skúška spojenia, bez textu; bez tohto slova sa správy nepreberajú",
+    "vyriesene": "odpoveď agenta s hotovou radou",
+    "treba_viac": "odpoveď agenta, ktorá sa na niečo pýta",
+    "prevzal_clovek": "oznámenie, že otázku prevzal človek",
+    "hromadna_odpoved": "jedna odpoveď viacerým otázkam naraz; potrebuje aj svoje slovo z predošlých troch",
+    "oznam_vydania": "oznam o vydaní všetkým domácnostiam"
+  },
+  "samo": ["potvrdenie_prijatia"]
+}

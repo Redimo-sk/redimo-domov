@@ -1,0 +1,26 @@
+# Redimo Domov: jedna otázka od odovzdávky, teda podklady, návrh alebo stav. Spúšťa ju redimo-domov-navrhy.socket.
+# Práva správcu potrebuje na profil, prístup do Home Assistanta a na oddelený proces, ktorý vyplní šablóny z návrhu.
+[Unit]
+Description=Návrhy agenta domácnosti
+Wants=trezor-kardea.service
+After=trezor-kardea.service
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/kardea/navrhy/kardea_navrhy.py sluzba
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=300
+MemoryMax=512M
+TasksMax=64
+UMask=0022
+LimitCORE=0
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/kardea/doplnky /var/lib/redimo-navrhy /run
+ProtectHome=yes
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

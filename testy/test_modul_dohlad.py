@@ -142,6 +142,20 @@ def test_poplach_zaznie_aj_v_izbe_bez_hlaseni_v_noci_v_tichu_a_cez_dovolenku(ent
     assert {d["entity_id"][0] for _, d in dom.sluzby_volane("assist_satellite.announce")} == {"assist_satellite.vzor_kuchyna"}
 
 
+def test_poplach_neceka_kym_dom_dohovori_beznu_spravu():
+    """Od snímača po reč v každej izbe do pár sekúnd, hoci dom práve číta správu na dve minúty."""
+    reci = p.Reci()
+    dom = dom_s_dohladom({**reci.stavy, "tts.piper": "unknown", "tts.vzor_hlas": "unknown", DYM: vec(druh="smoke")},
+                         sluzby=reci.sluzby())
+    dom._skript("script.redimo_domov_povedz", {"text": "Zajtra bude polooblačno. " * 48, "miestnost": "dom"})
+    dom.cakaj(10)
+    dom.zmen(DYM, "on")
+    dom.cakaj(30)
+    dym = [v for v in reci.vety if v["text"].startswith("Pozor, dym v kuchyni.")]
+    assert len(dym) == 3 and max(v["od"] for v in dym) <= 16 and all(v["cela"] for v in dym), reci.vety
+    assert [x[:12] for x in napisane(dom)] == ["Pozor, dym v", "Zajtra bude "], "prerušená správa príde písomne, raz"
+
+
 def test_dom_len_s_vypnutymi_hlaseniami_poplach_povie_aj_napise():
     profil = vzor()
     profil = uprav(profil, miestnosti=tuple(uprav(m, hlasenia=False) for m in profil.miestnosti))
@@ -280,7 +294,7 @@ def test_bez_cim_hovorit_pride_jedna_pisomna_sprava():
     profil = uprav(profil, miestnosti=tuple(uprav(m, satelit=None, reproduktor=None) for m in profil.miestnosti))
     dom = dom_s_dohladom({VODA: vec(druh="moisture")}, profil=profil)
     dom.zmen(VODA, "on")
-    assert len(povedane(dom)) == 1 and len(dom.sluzby_volane("persistent_notification.create")) == 1
+    assert povedane(dom) == [] and len(dom.sluzby_volane("persistent_notification.create")) == 1
 
 
 def test_tykanie():
@@ -357,6 +371,130 @@ def test_dym_vodu_nezatvara():
     dom = dom_s_uzaverom()
     dom.zmen(PLYN, "on")
     assert zatvorenia(dom) == []
+
+
+@pytest.mark.parametrize("snimac, druh, veta, ma_hlas", [
+    (VODA, "moisture", "voda na zemi v kuchyni", True), (VODA, "moisture", "voda na zemi v kuchyni", False),
+    (DYM, "smoke", "dym v kuchyni", True), (PLYN, "gas", "uniká plyn v kuchyni", True)],
+    ids=["voda", "voda_bez_reproduktorov", "dym", "plyn"])
+def test_poplach_pride_aj_ked_hociktory_povel_skonci_chybou(snimac, druh, veta, ma_hlas):
+    """Uzáver, hlas ani jeden z telefónov nezastaví ostatné a o päť minút sa všetko skúša znova."""
+    telefony, profil = ("notify.vzor_jana", "notify.vzor_peter"), vzor()
+    if not ma_hlas:
+        profil = uprav(profil, miestnosti=tuple(uprav(m, satelit=None, reproduktor=None) for m in profil.miestnosti))
+
+    def dej():
+        dom = dom_s_dohladom({snimac: vec(druh=druh), UZAVER: "open"}, roly={
+            "voda.uzaver": UZAVER, "oznamenia.telefony": telefony}, ventily=True, profil=profil)
+        dom.zmen(snimac, "on")
+        dom.cakaj(330)
+        return dom
+
+    def slub(dom, povel):
+        prislo = [s for s, d in dom.sluzby_volane(*telefony) if veta in d["message"]]
+        zaznelo = [e for _, d in dom.sluzby_volane("assist_satellite.announce") for e in d["entity_id"]]
+        skript, komu = povel or ("", None)
+        assert skript.endswith("napis") or min(prislo.count(t) for t in telefony if t != skript) == 2, prislo
+        assert skript.endswith("povedz") or not ma_hlas or min(zaznelo.count(e) for e in SATELITY if e != komu) == 2, zaznelo
+    p.kazdy_povel(dej, slub)
+
+
+def o_com(slovo):
+    """Kde a čo prišlo o tejto veci; predstavenie asistentky sa neráta."""
+    return {k: lambda dom, f=f: [x for x in f(dom) if slovo in x] for k, f in (("napis", napisane), ("povedz", povedane))}
+
+
+def bez(dom, *skripty):
+    """Tieto skripty sa odteraz nespustia, ako keby ich niekto premenoval. Bez mena zase všetko funguje."""
+    dom.spadne = frozenset((f"script.redimo_domov_{s}", None) for s in skripty)
+
+
+BEZ_HLASU = uprav(vzor(), miestnosti=tuple(uprav(m, satelit=None, reproduktor=None) for m in vzor().miestnosti))
+
+
+@pytest.mark.parametrize("profil, nejde", [(BEZ_HLASU, "napis"), (None, "napis"), (None, "povedz")],
+                         ids=["dom_bez_hlasu", "sprava", "hlas"])
+def test_dolezita_vec_plati_za_ohlasenu_az_ked_sa_hlasenie_naozaj_zacalo(profil, nejde):
+    """Mraznička je vyše pol hodiny teplá a hlásenie sa nedá spustiť. Skúša to každú minútu, a keď to ide, príde raz."""
+    dom = dom_s_dohladom({MRAZAK: teplomer("-5")}, profil=profil, roly={"chladenie.mraznicka": (MRAZAK,)})
+    prislo = o_com("Mraznička v kuchyni")
+    bez(dom, nejde)
+    dom.cakaj(40 * 60)
+    druhe = "povedz" if nejde == "napis" else "napis"
+    assert not prislo[nejde](dom) and len(prislo[druhe](dom)) == (0 if profil else 1), dom.spravy
+    bez(dom)
+    dom.cakaj(3 * 3600)
+    assert len(prislo[nejde](dom)) == 1, dom.spravy
+    assert len(prislo[druhe](dom)) == (0 if profil else 1), dom.spravy
+
+
+@pytest.mark.parametrize("profil, nejde", [
+    (BEZ_HLASU, ["napis"]), (None, ["napis"]), (None, ["povedz"]), (None, ["napis", "povedz"])],
+    ids=["dom_bez_hlasu", "sprava", "hlas", "nic"])
+def test_poplach_ktory_neodisiel_sa_skusi_o_minutu_a_nic_nezahlti(profil, nejde):
+    dom = dom_s_dohladom({VODA: vec(druh="moisture")}, profil=profil)
+    prislo = o_com("voda na zemi v kuchyni")
+    ide = [s for s in ("napis", "povedz") if s not in nejde and not (profil and s == "povedz")]
+    bez(dom, *nejde)
+    dom.zmen(VODA, "on")
+    dom.cakaj(200)
+    assert not any(prislo[s](dom) for s in nejde) and all(len(prislo[s](dom)) == 1 for s in ide), dom.spravy
+    bez(dom)
+    dom.cakaj(60)
+    assert all(len(prislo[s](dom)) == 1 for s in nejde + ide), dom.spravy
+    dom.cakaj(200)
+    assert all(len(prislo[s](dom)) == 1 for s in nejde), "opakuje sa až po piatich minútach"
+
+
+def test_uzaver_ktory_sa_nezatvoril_skusi_znova_ale_po_cloveku_nie():
+    dom = dom_s_uzaverom()
+    dom.spadne = frozenset({("valve.close_valve", UZAVER)})
+    dom.zmen(VODA, "on")
+    dom.cakaj(30)
+    assert dom.states(UZAVER) == "open" and "zatvorte ho ručne" in povedane(dom)[0]
+    dom.spadne = frozenset()
+    dom.cakaj(330)
+    assert dom.states(UZAVER) == "closed" and "Uzáver vody je zatvorený." in povedane(dom)[1]
+    dom.zmen(UZAVER, "open")
+    dom.cakaj(900)
+    assert dom.states(UZAVER) == "open", "človek ho otvoril zámerne"
+
+
+def test_sprava_o_udrzbe_ktora_neodisla_pride_o_stvrt_hodiny():
+    dom = dom_s_dohladom({"sensor.vzor_bateria": bateria("3")}, o(16, 50))
+    bez(dom, "napis")
+    dom.cakaj(30 * 60)
+    assert not napisane(dom)
+    bez(dom)
+    dom.cakaj(3 * 3600)
+    assert napisane(dom) == ["Údržba domu. Slabá batéria: Okno (3 %)."]
+
+
+@pytest.mark.parametrize("ako", ["unavailable", "unknown", "bez_atributov", "chybaju"])
+def test_poplach_pride_aj_ked_ostatne_zariadenia_mlcia_alebo_zmizli(ako):
+    """Šablóna, ktorá by na nich spadla, by zobrala aj vodu."""
+    vzdy = SATELITY + TELEFONY + [EMA]
+    ostatne = {DYM: vec(druh="smoke"), PLYN: vec(druh="gas"), OKNO: vec("on", "window"), VCHOD: vec("on", "door"),
+               GARAZ: vec("open", "garage"), MRAZAK: teplomer("-5"), CHLAD: teplomer("9"), DAZD: vec("on", "moisture"),
+               VONKU: teplomer("-2"), UZAVER: "open", POCASIE: "rainy", "sensor.vzor_bateria": bateria("3"),
+               **dict.fromkeys(vzdy, "idle")}
+    if ako == "chybaju":
+        ostatne = {}
+    elif ako == "bez_atributov":
+        ostatne = {e: s if isinstance(s, str) else s["stav"] for e, s in ostatne.items()}
+    else:
+        ostatne = {e: {**(s if isinstance(s, dict) else {}), "stav": ako} for e, s in ostatne.items()}
+    dom = dom_s_dohladom({VODA: vec(druh="moisture")}, ventily=True, roly={
+        "voda.uzaver": UZAVER, "oznamenia.telefony": ("notify.vzor_jana",), "chladenie.mraznicka": (MRAZAK,),
+        "chladenie.chladnicka": (CHLAD,), "dvere.vchod": (VCHOD,), "dvere.garaz": (GARAZ,), "pocasie.teplota": VONKU,
+        "pocasie.dazd": (DAZD, POCASIE)})
+    for e in vzdy:
+        dom.stavy.pop(e)
+    dom.stavy.update({e: dom._stav(s) for e, s in ostatne.items()})
+    dom.zmen(VODA, "on")
+    dom.cakaj(1000)
+    prislo = {round(t, -2) for t, s, d in dom.volania if s == "notify.vzor_jana" and "voda na zemi v kuchyni" in d["message"]}
+    assert prislo == {0, 300, 600, 900}
 
 
 # --- dôležité ----------------------------------------------------------------------------------
@@ -833,3 +971,156 @@ def test_navod_ma_vetu_od_pravnika():
     assert ("Modul dohľadu je len doplnkové upozornenie. Nie je to certifikovaný hlásič dymu, plynu ani oxidu uhoľnatého a "
             "nenahrádza ho. Môže zlyhať, napríklad pri výpadku elektriny, siete alebo snímača. Samostatné hlásiče majte "
             "nainštalované a funkčné vždy.") in navod.split("## ")[0]
+
+
+# --- čo ostalo na noc otvorené -------------------------------------------------------------------
+
+BDENIE, VECER = "sensor.redimo_domov_bdenie", "input_boolean.redimo_domov_dohlad_noc"
+LAMPA, TELKA, ZAMOK, TERASA = "light.vzor_lampa", "media_player.vzor_tv", "lock.vzor_vchod", "binary_sensor.vzor_terasa"
+NOCNA_SPRAVA = "Na noc ostalo otvorené: Okno."
+
+
+def dom_vecer(teraz=None, *, bdenie="hore", dalsie=(), stavy=None, pamat=True, **k):
+    """Okno v kuchyni je otvorené od popoludnia, v obývačke sa svieti a hrá televízor."""
+    dom = dom_s_dohladom({
+        OKNO: vec("on", "window", meno="Okno"), LAMPA: vec("on", izba="obyvacka"), TELKA: vec("on", "tv", izba="obyvacka"),
+        BDENIE: {"stav": bdenie, "atributy": {"dobru_noc": 0, "drzi": 0, "pokoj": 0}}, **(stavy or {})},
+        teraz or o(21, 30), dalsie=dalsie, pamat=pamat, **k)
+    if pamat:
+        dom.stavy[PAMAT] = {"stav": "x", "atributy": {"noc": 0}, "zmenene": dom.teraz}
+    return dom
+
+
+def na_noc(dom):
+    return [s for s in napisane(dom) if "Na noc" in s]
+
+
+def zhasni(dom):
+    dom.zmen(TELKA, "off")
+    dom.zmen(LAMPA, "off")
+
+
+def test_na_noc_napise_co_ostalo_otvorene_ked_sa_dom_uklada_spat():
+    dom = dom_vecer()
+    dom.cakaj(90 * 60)                                                      # do jedenástej svietia a pozerajú televízor
+    assert napisane(dom) == []
+    zhasni(dom)
+    dom.cakaj(60)
+    assert napisane(dom) == []                                              # možno sa len presúvajú do inej izby
+    dom.cakaj(180)
+    assert [d for _, _, d in dom.spravy] == [{"text": NOCNA_SPRAVA, "potichu": False}]
+    dom.zmen(BDENIE, "pokoj")
+    dom.cakaj(8 * 3600)
+    assert len(dom.spravy) == 1 and povedane(dom) == []                     # raz za noc a nikdy nahlas
+    zabudni(dom)
+    dom.zmen(BDENIE, "hore")
+    dom.cakaj(16 * 3600)                                                    # večer sú všetci zasa hore
+    assert napisane(dom) == []
+
+
+def test_na_noc_nepise_skor_nez_o_desiatej_a_bez_zhasnutia_pocka_na_pokoj():
+    dom = dom_vecer(o(20))
+    zhasni(dom)
+    dom.cakaj(110 * 60)                                                     # o 21:50, malé deti už spia
+    assert napisane(dom) == []
+    dom.cakaj(30 * 60)
+    assert napisane(dom) == []                                              # zhasli dávno, ale niekto je ešte hore
+    dom.zmen(BDENIE, "pokoj")
+    dom.cakaj(60)
+    assert [d for _, _, d in dom.spravy] == [{"text": NOCNA_SPRAVA, "potichu": True}]      # už môžu spať
+
+
+def test_na_noc_po_navrate_nad_ranom_a_po_nocnom_restarte_len_raz():
+    dom = dom_vecer(o(22, 30), stavy=dict.fromkeys(TELEFONY + [EMA], "not_home"), bdenie="pokoj")
+    dom.cakaj(3 * 3600)
+    assert na_noc(dom) == []                                                # nikto nie je doma, o tom sa píše inak
+    dom.zmen(EMA, "home", bdenie=1)
+    dom.zmen(BDENIE, "hore")
+    dom.cakaj(1800)
+    dom.zmen(BDENIE, "pokoj")
+    dom.cakaj(60)
+    assert na_noc(dom) == [NOCNA_SPRAVA]
+    restart(dom)
+    dom.cakaj(3 * 3600)
+    assert len(na_noc(dom)) == 1
+
+
+@pytest.mark.parametrize("co", ["zatvorené", "vypnuté", "nehlásiť", "bez pamäti", "cez deň"])
+def test_na_noc_mlci(co):
+    dom = dom_vecer(o(12) if co == "cez deň" else o(22), roly={"dom.nehlasit": (OKNO,)} if co == "nehlásiť" else None,
+                    pamat=co != "bez pamäti")
+    if co == "bez pamäti":
+        dom._udalost = lambda meno, data: None                              # senzor niekto premenoval
+    if co == "zatvorené":
+        dom.zmen(OKNO, "off")
+    elif co == "vypnuté":
+        assert "nebudem" in dom.povedz("RedimoDomovDohladNocVypni") and dom.states(VECER) == "off"
+    zhasni(dom)
+    dom.cakaj(20 * 60)
+    assert napisane(dom) == []
+    if co == "vypnuté":
+        assert "raz napíšem" in dom.povedz("RedimoDomovDohladNocZapni")
+        dom.cakaj(60)
+        assert napisane(dom) == [NOCNA_SPRAVA]
+
+
+def test_na_noc_povie_aj_odomknute_a_co_sa_neda_overit():
+    dom = dom_vecer(o(22), stavy={
+        ZAMOK: vec("unlocked", meno="Vchodové dvere"), GARAZ: vec("open", "garage", meno="Garáž"),
+        TERASA: vec("unavailable", "door", meno="Terasa")})
+    zhasni(dom)
+    dom.cakaj(180)
+    assert napisane(dom)[-1] == ("Na noc ostalo otvorené: Okno a Garáž. Na noc ostalo odomknuté: Vchodové dvere. "
+                                 "Neviem overiť: Terasa.")
+    dom = dom_vecer(o(22), stavy={OKNO: vec("off", "window"), TERASA: vec("unavailable", "door", meno="Terasa")})
+    zhasni(dom)
+    dom.cakaj(180)
+    assert napisane(dom) == []                                              # o snímači, ktorý mlčí, píše údržba
+
+
+def test_na_noc_neopakuje_garaz_o_ktorej_prave_pisal():
+    garaz = {GARAZ: vec("closed", "garage", meno="Garáž"), OKNO: vec("off", "window")}
+    dom = dom_vecer(o(22), stavy=garaz)
+    dom.zmen(GARAZ, "open")
+    dom.cakaj(20 * 60)
+    zhasni(dom)
+    dom.cakaj(300)
+    assert len(napisane(dom)) == 1 and napisane(dom)[0].startswith("Garáž je otvorená")
+    dom = dom_vecer(o(20), stavy=garaz)
+    dom.zmen(GARAZ, "open")
+    dom.cakaj(150 * 60)
+    zhasni(dom)
+    dom.cakaj(300)
+    assert napisane(dom)[1:] == ["Na noc ostalo otvorené: Garáž."]          # od štvrť na deväť ju nikto nezatvoril
+    dom = dom_vecer(o(22), stavy=garaz)
+    zhasni(dom)
+    dom.zmen(GARAZ, "open")
+    dom.cakaj(3600)
+    assert napisane(dom) == ["Na noc ostalo otvorené: Garáž."]              # ani opačne, o štvrť hodiny po nej
+
+
+@pytest.mark.parametrize("ucet, spravy", [(None, []), ("ucet-jana", [NOCNA_SPRAVA])], ids=["hlasom", "v aplikácii"])
+def test_na_noc_neopakuje_co_povedala_dobru_noc(ucet, spravy):
+    dom = dom_vecer(o(22, 15), dalsie=("rano_vecer",))
+    skript = "script.redimo_domov_rano_vecer_noc"
+    dom.stavy[skript]["ucet"] = ucet
+    assert "Otvorené ostalo: Okno" in dom.spusti(skript.partition(".")[2])["veta"]
+    dom.zmen(BDENIE, "pokoj", dobru_noc=int(dom.teraz.timestamp()), drzi=0)
+    dom.cakaj(120)
+    assert napisane(dom) == spravy
+    dom.zmen(GARAZ, "open", device_class="garage", friendly_name="Garáž")
+    dom.cakaj(3600)
+    assert not [s for s in na_noc(dom) if "Garáž" in s]                     # jedna správa za noc
+
+
+def test_na_noc_som_hore_podrzi_a_nedorucena_sprava_sa_zopakuje():
+    dom = dom_vecer(o(22))
+    dom.zmen(BDENIE, "hore", dobru_noc=0, drzi=int(dom.teraz.timestamp()) + 1500)
+    zhasni(dom)
+    dom.cakaj(1380)
+    assert napisane(dom) == []
+    dom.spadne = {("script.redimo_domov_napis", None)}
+    dom.cakaj(300)
+    dom.spadne = frozenset()
+    dom.cakaj(60)
+    assert napisane(dom)[-1] == NOCNA_SPRAVA and dom.stavy[PAMAT]["atributy"]["noc"] > 0

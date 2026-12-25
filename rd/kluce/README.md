@@ -1,28 +1,34 @@
-# Verejné kľúče vydania Redima Domov
+# Verejné kľúče vydaní Redima Domov
 
-V tomto priečinku sú verejné kľúče (`*.pub`, formát PEM), ktorými domácnosť overuje
-podpis súpisu `SUPIS.sig` každého vydania. Súkromné kľúče sem nikdy nepatria — tie sú len
-v trezore Redima a vydávací nástroj ich nikdy nevypíše ani neukladá na disk.
+V tomto priečinku sú verejné kľúče (`*.pub`, formát PEM), ktorými domácnosť overuje podpis súpisu `SUPIS.sig` každého
+vydania a zoznamu vydaní. Súkromné kľúče sem nikdy nepatria. Sú len v trezore Redima a vydávací nástroj ich nikdy nevypíše
+ani neuloží na disk.
 
-## Prečo sú kľúče dva
+Ostré kľúče sem dodá Redimo pred prvým ostrým vydaním. Kým tu nie sú, nástroj ostré vydanie nezostaví a domácnosť žiadne
+neprijme: nemá čím overiť podpis.
 
-V každom vydaní sú vždy dva verejné kľúče:
+## Dva kľúče
+V každom ostrom vydaní sú práve dva rôzne kľúče. Úlohu určuje poradie mien, meno nesie rok a poradie:
 
-1. **používaný** — tým sa bežne podpisujú vydania;
-2. **záložný** — drží sa v trezore mimo bežnej prevádzky.
+1. **používaný** je prvý, napríklad `redimo-2027-1.pub`; bežne sa ním podpisuje;
+2. **záložný** je druhý, napríklad `redimo-2027-2.pub`; drží sa v trezore mimo bežnej prevádzky.
 
-Dva kľúče znamenajú, že pri strate alebo kompromitácii jedného z nich druhá strana stále
-vie, čo je ešte dôveryhodné, a nový kľúč sa dá ohlásiť vydaním podpísaným tým starým.
-Keď sa kľúč mení, nové vydanie to oznámi a domácnosť starý kľúč po čase vyradí.
+Domácnosť prijme podpis ktorýmkoľvek z kľúčov, ktoré má vo svojom doterajšom vydaní.
 
-## Kto kľúče dodáva
+## Prechod na nový kľúč
+Kľúče sa menia po jednom a nový vždy ohlási vydanie podpísané kľúčom, ktorý domácnosti už poznajú:
 
-Kľúče dodáva výhradne autorita Redima (trezor Redima) spolu s vydaním. Do tohto
-priečinka ich vkladá iba oprávnený človek pri príprave vydania, nie žiadny automat
-v domácnosti. Ak sem nie je dodaný žiadny platný kľúč, `rd/vydanie.py:over` každé
-vydanie odmietne — bez kľúča nie je čím podpis overiť.
+1. Do vydania ide doterajší záložný kľúč a nový, ktorý bude záložný. Používaný sa vyradí.
+2. Vydanie podpíše ešte doterajší kľúč.
+3. Od ďalšieho vydania sa podpisuje kľúčom, ktorý bol záložný.
+
+Rovnako sa postupuje, keď sa používaný kľúč stratí alebo prezradí, len vydanie podpíše záložný. Vydanie, v ktorom neostal ani
+jeden kľúč z predošlého, nástroj nezostaví a domácnosť odmietne.
+
+## Skúšobný kľúč
+Kľúč s menom `skusobny-….pub` je len na skúšanie. Vydanie s ním sa zostaví voľbou `--skusobne` a prijme ho len počítač,
+ktorý má v súbore `/etc/redimo-domov/skusobny` slovo `ano`. Ostré vydanie skúšobný kľúč neobsahuje a domácnosť podpis ním
+odmietne.
 
 ## Formát
-
-- jeden súbor `*.pub` na kľúč, PEM výstup `openssl pkey -pubout` z Ed25519 kľúča;
-- názov nesie informáciu o roku a poradí, napríklad `redimo-2027.pub`.
+Jeden súbor `*.pub` na kľúč, výstup `openssl pkey -pubout` z kľúča Ed25519.

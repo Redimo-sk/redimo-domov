@@ -1,11 +1,13 @@
 [# Prvý raz sa súbor vyplní z profilu ([[ ]], [% %]), druhý raz ho číta Home Assistant ({{ }}, {% %}). #]
 {#- Spoločné makrá Redimo Domov. Súbor vzniká z profilu domácnosti, ručné zmeny sa prepíšu.
     Makro vracia text. Áno je „true“, nie je prázdny text, preto sa dá použiť v podmienke if aj v condition. -#}
-[% set ns = namespace(izby={}, osoby=[], hostia=[], vsetci=true) %]
+[% set ns = namespace(izby={}, osoby=[], hostia=[], vsetci=true, kto={}, ludia=[]) %]
 [% for m in profil.miestnosti %]
 [% set _ = ns.izby.update({m.id: {"nazov": m.nazov, "kde": m.kde, "oblast": m.oblast_ha or "", "svetla": profil.roly_zoznam("svetla." ~ m.id)}}) %]
 [% endfor %]
 [% for o in profil.osoby %]
+[% set _ = ns.ludia.append(dict(o.oslovenie | pady, meno=o.oslovenie, kde=o.pritomnost or "")) %]
+[% set _ = o.pritomnost and ns.kto.update({o.id: o.pritomnost}) %]
 [% if o.rola == "host" %]
 [% set _ = o.pritomnost and ns.hostia.append(o.pritomnost) %]
 [% elif o.pritomnost %]
@@ -18,6 +20,11 @@
 {%- set OSOBY = [[ ns.osoby | y ]] -%}
 {%- set HOSTIA = [[ ns.hostia | y ]] -%}
 {%- set VSETCI = [[ ns.vsetci | y ]] -%}
+{%- set PRITOMNOST = [[ ns.kto | y ]] -%}
+{%- set LUDIA = [[ ns.ludia | y ]] -%}
+{#- Sviatky, v ktoré sa nepracuje, a koľko dní po 22. marci je od roku 2026 Veľkonočná nedeľa. -#}
+{%- set SVIATKY = [[ sviatky | y ]] -%}
+{%- set VELKA_NOC = [[ velka_noc | y ]] -%}
 {#- Ako ľudia volajú poschodia, prvé je najbežnejšie. -#}
 {%- set PRIZEMIE = ['prizemie', 'spodne_poschodie', 'dole'] -%}
 {%- set POSCHODIE = ['poschodie', 'prve_poschodie', '1_poschodie', 'horne_poschodie', 'hore'] -%}
@@ -46,6 +53,32 @@
 {{- 'true' if is_state('input_boolean.redimo_domov_ticho', 'on') else je_noc() -}}
 {%- endmacro -%}
 
+{#- Je práve teraz niekto hore? Rozhoduje o tom balík redimo_domov_bdenie, moduly sa len pýtajú (docs/MODULY.md). Kým sa jeho stav
+    nedá zistiť, je to áno, aby dom nezhasol človeku, o ktorom len nevie. Kde balík nie je, je to nie, inak by nezhasol nikdy. -#}
+{%- macro niekto_hore() -%}
+{{- 'true' if is_state('sensor.redimo_domov_bdenie', ['hore', 'unavailable', 'unknown']) else '' -}}
+{%- endmacro -%}
+
+{#- Bol dom od tohto času (sekundy) aspoň chvíľu v pokoji? Čo sa po upokojení začalo, to nočná cesta po vodu nezruší. -#}
+{%- macro upokojil_sa(od) -%}
+{{- 'true' if niekto_hore() != 'true' or state_attr('sensor.redimo_domov_bdenie', 'pokoj') | float(0) >= od | float(0) else '' -}}
+{%- endmacro -%}
+
+{#- Kedy sa začala táto noc, v sekundách. Cez deň prázdny text. -#}
+{%- macro zaciatok_noci() -%}
+{%- if je_noc() -%}
+{%- set od = today_at(states('input_datetime.redimo_domov_noc_od')[:5]) -%}
+{{- (od if od <= now() else od - timedelta(days=1)).timestamp() | int -}}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- Spí už dom? Tichý režim, alebo noc, po ktorej začiatku sa dom upokojil. Samotné hodiny nestačia. -#}
+{%- macro dom_spi() -%}
+{%- if is_state('input_boolean.redimo_domov_ticho', 'on') -%}true
+{%- elif je_noc() -%}{{- upokojil_sa(zaciatok_noci()) -}}
+{%- endif -%}
+{%- endmacro -%}
+
 {#- cislo_slovom(22) = dvadsaťdva. Rod je m, z alebo s a mení len jeden a dva: jedna, dve. -#}
 {%- macro cislo_slovom(n, rod='m') -%}
 {%- set n = n | int(-1) -%}
@@ -68,6 +101,20 @@
 {%- macro pocet_slovom(n, jeden, dva, pat, rod='s') -%}
 {%- set n = n | int(0) -%}
 {{- cislo_slovom(n, rod) }} {{ jeden if n == 1 else (dva if 2 <= n <= 4 else pat) -}}
+{%- endmacro -%}
+
+{#- dlzka_slovom(200) = tri minúty a dvadsať sekúnd. Nad desať minút hovorí len celé minúty nahor. Tvar je alebo na (na jednu
+    minútu). -#}
+{%- macro dlzka_slovom(sekundy, tvar='je') -%}
+{%- set s = [sekundy | float(0) | round(0) | int, 1] | max -%}
+{%- set s = (s + 59) // 60 * 60 if s > 600 else s -%}
+{%- set ns = namespace(z=[]) -%}
+{%- for n, jeden, dva, pat in [(s // 3600, 'hodin', 'hodiny', 'hodín'), (s % 3600 // 60, 'minút', 'minúty', 'minút'),
+    (s % 60, 'sekund', 'sekundy', 'sekúnd')] if n -%}
+{%- set ns.z = ns.z + [('jednu ' ~ jeden ~ 'u' if tvar == 'na' else 'jedna ' ~ jeden ~ 'a') if n == 1
+    else pocet_slovom(n, '', dva, pat, 'z')] -%}
+{%- endfor -%}
+{{- ns.z | join(' a ') -}}
 {%- endmacro -%}
 
 {#- teplota_slovom(21.5) = dvadsaťjeden a pol stupňa. Zaokrúhli na pol stupňa, neplatný údaj je prázdny text. -#}
@@ -146,6 +193,122 @@
 {%- set ns.kde = ns.kde or 'na podlaží ' ~ floor_name(miesto) -%}
 {%- endif -%}
 {{- ns.kde or ('v miestnosti ' ~ area_name(miesto) if miesto and area_name(miesto) else '') -}}
+{%- endmacro -%}
+
+{#- Ktoré z telefónov patria týmto osobám (id z profilu), oddelené čiarkou. Telefón patrí osobe, keď je to ten istý prístroj,
+    podľa ktorého Home Assistant sleduje jej polohu. Telefón, pri ktorom to nevieme, tu nie je. -#}
+{%- macro telefony_osob(osoby, telefony) -%}
+{%- set ns = namespace(z=[], sleduje=[]) -%}
+{%- for id_ in osoby if PRITOMNOST.get(id_) -%}
+{%- set e = PRITOMNOST[id_] -%}
+{%- set ns.sleduje = ns.sleduje + [e] + (state_attr(e, 'device_trackers') or []) | list -%}
+{%- for o in states.person if e in (o.attributes.get('device_trackers') or []) -%}
+{%- set ns.sleduje = ns.sleduje + o.attributes.get('device_trackers') | list -%}
+{%- endfor -%}
+{%- endfor -%}
+{%- for t in telefony -%}
+{%- for s in ns.sleduje | unique if device_id(s) and t not in ns.z
+    and (device_id(t) == device_id(s) or t == 'notify.mobile_app_' ~ device_attr(s, 'name') | slugify) -%}
+{%- set ns.z = ns.z + [t] -%}
+{%- endfor -%}
+{%- endfor -%}
+{{- ns.z | join(',') -}}
+{%- endmacro -%}
+
+{#- Názov sviatku, v ktorý sa na Slovensku nepracuje, pre deň RRRR-MM-DD. Iný deň je prázdny text, aj štátny sviatok, v ktorý sa
+    pracuje. -#}
+{%- macro sviatok(den) -%}
+{%- set d = strptime(den, '%Y-%m-%d', none) -%}
+{%- if d is not none -%}
+{%- set od_nedele = (d - strptime(d.year ~ '-03-22', '%Y-%m-%d')).days - VELKA_NOC[d.year - 2026]
+    if 0 <= d.year - 2026 < VELKA_NOC | length else none -%}
+{{- SVIATKY.get(den[5:]) or {-2: 'Veľký piatok', 0: 'Veľkonočná nedeľa', 1: 'Veľkonočný pondelok'}.get(od_nedele, '') -}}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- Prvý termín opakovania v deň po alebo neskôr, RRRR-MM-DD. Krok: d14 je každých štrnásť dní od dňa od, m1 každý mesiac, m12
+    každý rok, p každý pracovný deň. Deň, ktorý v mesiaci nie je (31. alebo 29. február), je jeho posledný. -#}
+{%- macro termin_od(od, krok, po) -%}
+{%- set z, p = strptime(od, '%Y-%m-%d'), strptime([od, po] | max, '%Y-%m-%d') -%}
+{%- set n = krok[1:] | int(1) -%}
+{%- if krok[:1] == 'm' -%}
+{%- set ns = namespace(k=none, vysledok='') -%}
+{%- set prvy = ((p.year - z.year) * 12 + p.month - z.month) // n * n -%}
+{%- for i in [prvy, prvy + n] if not ns.vysledok -%}
+{%- set m = z.month - 1 + i -%}
+{%- set ns.k = none -%}
+{%- for d in [z.day, 30, 29, 28] if ns.k is none and d <= z.day -%}
+{%- set ns.k = strptime('%04d-%02d-%02d' % (z.year + m // 12, m % 12 + 1, d), '%Y-%m-%d', none) -%}
+{%- endfor -%}
+{%- if ns.k >= p -%}{%- set ns.vysledok = ns.k.strftime('%Y-%m-%d') -%}{%- endif -%}
+{%- endfor -%}
+{{- ns.vysledok -}}
+{%- elif krok[:1] == 'p' -%}
+{%- set ns = namespace(vysledok='') -%}
+{%- for i in range(12) -%}
+{%- set d = p + timedelta(days=i) -%}
+{%- if not ns.vysledok and d.weekday() < 5 and not sviatok(d.strftime('%Y-%m-%d')) -%}
+{%- set ns.vysledok = d.strftime('%Y-%m-%d') -%}
+{%- endif -%}
+{%- endfor -%}
+{{- ns.vysledok -}}
+{%- else -%}{{- (z + timedelta(days=((p - z).days + n - 1) // n * n)).strftime('%Y-%m-%d') -}}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- Oslovenie člena domácnosti, ktorého myslí meno v ktoromkoľvek páde: clen('Petrovi') = Peter. Presný tvar aj s dĺžňami rozhodne
+    prvý, „Jána“ je Ján a „Jana“ Jana. Bez dĺžňov má s pad='koho' prednosť štvrtý pád. Čo nie je isté, je prázdny text. -#}
+{%- macro clen(meno, pad='') -%}
+{%- set presne = meno | string | trim | lower -%}
+{%- set t = presne | slugify -%}
+{%- set ns = namespace(z=[]) -%}
+{%- for o in LUDIA if t and presne in o.koho + [o.meno | lower] -%}{%- set ns.z = ns.z + [o.meno] -%}{%- endfor -%}
+{%- if ns.z | length != 1 -%}
+{%- set ns.z = [] -%}
+{%- for o in LUDIA if t and t in ((o.koho if pad == 'koho' else [o.meno]) | map('slugify')) -%}
+{%- set ns.z = ns.z + [o.meno] -%}
+{%- endfor -%}
+{%- endif -%}
+{%- if not ns.z -%}
+{%- for o in LUDIA if t and t in (o.tvary | map('slugify')) -%}{%- set ns.z = ns.z + [o.meno] -%}{%- endfor -%}
+{%- endif -%}
+{{- ns.z[0] if ns.z | length == 1 else '' -}}
+{%- endmacro -%}
+
+{#- Oslovenie člena domácnosti podľa jeho účtu v Home Assistante (context.user_id). Hlasová jednotka účet človeka nemá, vtedy je
+    to prázdny text. -#}
+{%- macro clen_uctu(ucet) -%}
+{%- set ns = namespace(z='') -%}
+{%- for s in states.person if ucet and s.attributes.get('user_id') == ucet -%}
+{%- for o in LUDIA if o.kde and o.kde in [s.entity_id] + (s.attributes.get('device_trackers') or []) | list -%}
+{%- set ns.z = o.meno -%}
+{%- endfor -%}
+{%- endfor -%}
+{{- ns.z -}}
+{%- endmacro -%}
+
+{#- Čie voľno znamená celodenná udalosť s týmto názvom: mená členov oddelené čiarkou, „vsetci“, alebo prázdny text. Voľnom je
+    len názov, v ktorom nič iné nie je. „Schváliť dovolenku“ ani „Voľno v škole“ ním nie je, inak by budík nezazvonil tomu, kto
+    má vstať. -#}
+{%- macro volno_komu(nazov) -%}
+{%- set text = nazov | default('', true) | string -%}
+{%- set bez_dlznov, volny_den = not text | regex_search('[^ -~]'), 'volny_den' in text | slugify -%}
+{%- set ns = namespace(volno=volny_den, ine='?' in text, mena=[], mozni=0) -%}
+{%- for slovo in text | regex_findall('\\w+') -%}
+{%- set s = slovo | slugify -%}
+{%- if s in ['volno', 'volna', 'dovolenka', 'dovolenke', 'dovolenku'] -%}{%- set ns.volno = true -%}
+{%- elif s not in ['a', 'aj', 'cela', 'celozavodna', 'cely', 'den', 'firemna', 'mam', 'mame', 'ma', 'maju', 'na', 'nahradne',
+    'nasa', 'od', 'prace', 'praci', 'pracovne', 'rodina', 'rodinna', 'spolocna', 'spolocne', 'v', 'vsetci',
+    'volny' if volny_den else ''] -%}
+{%- set ns.mozni = 0 -%}
+{%- for o in LUDIA if s in (o.tvary | map('slugify')) -%}{%- set ns.mozni = ns.mozni + 1 -%}{%- endfor -%}
+{#- „jana volno“ bez dĺžňov môže byť voľno Jany aj Jána. -#}
+{%- if clen(slovo) and (ns.mozni == 1 or not bez_dlznov) -%}{%- set ns.mena = ns.mena + [clen(slovo)] -%}
+{%- else -%}{%- set ns.ine = true -%}
+{%- endif -%}
+{%- endif -%}
+{%- endfor -%}
+{{- '' if ns.ine or not ns.volno else (ns.mena | unique | join(',') or 'vsetci') -}}
 {%- endmacro -%}
 
 {#- Veta o tom, ktoré poschodia dom pozná. -#}

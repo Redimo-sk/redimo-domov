@@ -23,7 +23,10 @@
     {"entita": "input_boolean.redimo_domov_ticho", "predvolene": false},
     {"entita": "input_datetime.redimo_domov_noc_od", "predvolene": "22:00:00"},
     {"entita": "input_datetime.redimo_domov_noc_do", "predvolene": "06:00:00"},
-    {"entita": "input_boolean.redimo_domov_dovolenka", "predvolene": false}
+    {"entita": "input_boolean.redimo_domov_dovolenka", "predvolene": false},
+    {"entita": "input_select.redimo_domov_pocuva_dalej", "predvolene": "po otázke"},
+    {"entita": "input_boolean.redimo_domov_dnes", "predvolene": true},
+    {"entita": "input_select.redimo_domov_hlas", "predvolene": "miestny"}
   ],
   "pre_ai": ["script.redimo_domov_povedz", "script.redimo_domov_napis"]
 }

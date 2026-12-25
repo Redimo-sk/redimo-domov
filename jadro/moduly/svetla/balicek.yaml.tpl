@@ -1,6 +1,9 @@
 [# Roly: svetla.<izba> svetlá a vypínače, svetla.pohyb_<izba> snímače pohybu, svetla.jas_<izba> snímač jasu,
    svetla.nezhasinat čo má svietiť, aj keď sa zhasína celý dom. #]
-[% set ns = namespace(pohyb={}, jas=false, osoby=[], vsetci=true) %]
+[% set ns = namespace(pohyb={}, izby={}, jas=false, osoby=[], vsetci=true) %]
+[% for m in profil.miestnosti %]
+[% set _ = ns.izby.update({m.id: m.oblast_ha or ""}) %]
+[% endfor %]
 [% for m in profil.miestnosti if roly("svetla.pohyb_" ~ m.id) %]
 [% set _ = ns.pohyb.update({m.id: roly("svetla.pohyb_" ~ m.id)}) %]
 [% set ns.jas = ns.jas or rola("svetla.jas_" ~ m.id) is not none %]
@@ -20,6 +23,25 @@
 {{- ': ' ~ zoznam_slovom(mena) if mena | length == n | length and n | length < 4 }}.
 {%- endif -%}
 [% endmacro %]
+[# Každé svetlo zo zoznamu dostane povel zvlášť a na pozadí, aby pokazené nezastavilo ostatné. #]
+[% macro prepni(zoznam, sluzba) %]
+- repeat:
+    for_each: "{{ [[ zoznam ]] }}"
+    sequence:
+      - action: script.turn_on
+        target:
+          entity_id: script.redimo_domov_svetla_prepni
+        data:
+          variables:
+            svetlo: "{{ repeat.item }}"
+            sluzba: [[ sluzba | safe ]]
+[% endmacro %]
+[# Svetlo môže zhasnúť až o niekoľko sekúnd. Počká na to, aby bolo vidno, či medzitým niekto neprišiel. #]
+[% macro pocka_na_zhasnutie(zoznam) %]
+- wait_template: "{{ [[ zoznam ]] | select('is_state', 'on') | list | length == 0 }}"
+  timeout: 15
+  continue_on_timeout: true
+[% endmacro %]
 # Modul svetla, vznikol z profilu domácnosti. Ručné zmeny sa prepíšu.
 input_boolean:
 [% if ns.pohyb %]
@@ -38,10 +60,25 @@ input_boolean:
 
 input_datetime:
   redimo_domov_svetla_noc_cas:
-    name: "Zabudnuté svetlá zhasnúť o"
+    name: "Zabudnuté svetlá zhasnúť najskôr o"
     icon: mdi:clock-outline
     has_date: false
     has_time: true
+
+# Čo dom túto noc už zhasol a či sa na to pýtal. Prežije reštart, inak by sa pýtal dvakrát.
+template:
+  - triggers:
+      - trigger: event
+        event_type: redimo_domov_svetla_noc
+    sensor:
+      - name: "Redimo Domov svetlá v noci"
+        unique_id: redimo_domov_svetla_v_noci
+        icon: mdi:lightbulb-night
+        # začiatok noci v sekundách
+        state: "{{ trigger.event.data.noc }}"
+        attributes:
+          opytane: "{{ trigger.event.data.opytane }}"
+          zhasnute: "{{ trigger.event.data.zhasnute }}"
 
 [% if ns.pohyb %]
 input_number:
@@ -98,16 +135,7 @@ script:
         {{ [[ nechat | y ]] | select('in', svetla) | list if kam == 'dom' or kam in (floors() | list) else [] }}
       zhasnut: "{{ svetla | reject('in', nechat) | select('is_state', 'on') | list }}"
     sequence:
-      - repeat:
-          for_each: "{{ zhasnut }}"
-          sequence:
-            - action: script.turn_on
-              target:
-                entity_id: script.redimo_domov_svetla_prepni
-              data:
-                variables:
-                  svetlo: "{{ repeat.item }}"
-                  sluzba: homeassistant.turn_off
+      [[ prepni("zhasnut", "homeassistant.turn_off") | trim | indent(6) ]]
       - if: "{{ zhasnut | length > 0 }}"
         then:
           - wait_template: "{{ zhasnut | select('is_state', 'on') | list | length == 0 }}"
@@ -155,16 +183,7 @@ script:
       svetla: "{% from 'redimo_domov.jinja' import svetla_domu %}{{ svetla_domu(kam).split(',') | select | list if kam else [] }}"
       zapnut: "{{ svetla | select('is_state', 'off') | list }}"
     sequence:
-      - repeat:
-          for_each: "{{ zapnut }}"
-          sequence:
-            - action: script.turn_on
-              target:
-                entity_id: script.redimo_domov_svetla_prepni
-              data:
-                variables:
-                  svetlo: "{{ repeat.item }}"
-                  sluzba: homeassistant.turn_on
+      [[ prepni("zapnut", "homeassistant.turn_on") | trim | indent(6) ]]
       - if: "{{ zapnut | length > 0 }}"
         then:
           - wait_template: "{{ zapnut | reject('is_state', 'on') | list | length == 0 }}"
@@ -240,75 +259,125 @@ automation:
         continue_on_timeout: false
       - condition: template
         value_template: "{% from 'redimo_domov.jinja' import niekto_doma %}{{ not niekto_doma() }}"
-      - repeat:
-          for_each: >-
+      - variables:
+          zhasnut: >-
             {%- from 'redimo_domov.jinja' import svetla_domu -%}
             {%- set ns = namespace(z=[]) -%}
             {%- for s in svetla_domu().split(',') | select | reject('in', nechat) | select('is_state', 'on')
                 if states[s].last_changed.timestamp() <= hranica -%}{%- set ns.z = ns.z + [s] -%}{%- endfor -%}
             {{ ns.z }}
-          sequence:
-            - action: script.turn_on
-              target:
-                entity_id: script.redimo_domov_svetla_prepni
-              data:
-                variables:
-                  svetlo: "{{ repeat.item }}"
-                  sluzba: homeassistant.turn_off
+      [[ prepni("zhasnut", "homeassistant.turn_off") | trim | indent(6) ]]
+      # Kto sa vrátil práve v tej chvíli, neostane potme.
+      [[ pocka_na_zhasnutie("zhasnut") | trim | indent(6) ]]
+      - condition: template
+        value_template: "{% from 'redimo_domov.jinja' import niekto_doma %}{{ niekto_doma() == 'true' }}"
+      [[ prepni("(zhasnut | select('is_state', 'off') | list)" | safe, "homeassistant.turn_on") | trim | indent(6) ]]
 
 [% endif %]
+[# Zhasne a zapíše si, čo tú noc zhasol a či sa už pýtal. Svetlo, ktoré neposlúchlo, si nezapíše a neskôr to skúsi znova. #]
+[% macro zhasni_v_noci(zoznam, predtym, opytane) %]
+- variables:
+    zhasnut: "{{ [[ zoznam | safe ]] }}"
+- repeat:
+    for_each: "{{ zhasnut }}"
+    sequence:
+      - action: script.turn_on
+        target:
+          entity_id: script.redimo_domov_svetla_prepni
+        data:
+          variables:
+            svetlo: "{{ repeat.item }}"
+            sluzba: homeassistant.turn_off
+- wait_template: "{{ zhasnut | select('is_state', 'on') | list | length == 0 }}"
+  timeout: 15
+  continue_on_timeout: true
+- event: redimo_domov_svetla_noc
+  event_data:
+    noc: "{{ noc }}"
+    opytane: "{{ [[ opytane | safe ]] }}"
+    zhasnute: "{{ [[ predtym | safe ]] + zhasnut | reject('is_state', 'on') | list }}"
+[% endmacro %]
   - id: redimo_domov_svetla_noc
     alias: "Svetlá: zhasnúť zabudnuté v noci"
-    description: "Raz za noc zhasne, čo svieti dlhšie než pol hodiny a kde sa nikto nehýbe."
+    description: >-
+      Keď už všetci spia, zhasne, čo ostalo svietiť. Kým je niekto hore, čaká, a v izbe bez snímača pohybu sa raz za noc spýta.
     mode: single
     max_exceeded: silent
     triggers:
+      # Najskôr od tohto času a potom, len čo sa dom upokojí.
       - trigger: time
-        id: cas
         at: input_datetime.redimo_domov_svetla_noc_cas
-      - trigger: homeassistant
-        id: start
-        event: start
+      - trigger: state
+        entity_id: sensor.redimo_domov_bdenie
+        to: "pokoj"
+      # Reštart uprostred noci, zmeškaný čas a svetlo zabudnuté až nad ránom.
+      - trigger: time_pattern
+        minutes: "/10"
     variables:
-      izby: [[ ns.pohyb | y ]]
-      nechat: [[ nechat | y ]]
+      # Začiatok tejto noci v sekundách, cez deň nula. Noc trvá do rána podľa nastavenia, najmenej štyri a najviac desať hodín.
+      noc: >-
+        {%- set od, po = states('input_datetime.redimo_domov_svetla_noc_cas'), states('input_datetime.redimo_domov_noc_do') -%}
+        {%- if od[2:3] == ':' -%}
+        {%- set dnes = today_at(od) -%}
+        {%- set zaciatok = dnes if dnes <= now() else dnes - timedelta(days=1) -%}
+        {%- set do_rana = (today_at(po) - dnes).total_seconds() % 86400 if po[2:3] == ':' else 0 -%}
+        {{ zaciatok.timestamp() | int if (now() - zaciatok).total_seconds() < [14400, [do_rana, 36000] | min] | max else 0 }}
+        {%- else -%}0{%- endif -%}
+      stare: >-
+        {%- set s = states['sensor.redimo_domov_svetla_v_noci'] -%}
+        {%- set dnes = s is not none and s.state == noc | string -%}
+        {{ {'opytane': dnes and s.attributes.get('opytane') | bool(false),
+            'zhasnute': (s.attributes.get('zhasnute') or []) | list if dnes else []} }}
+      snimace: [[ ns.pohyb | y ]]
+      nechat: [[ (nechat + roly("svetla.nocne")) | unique | list | y ]]
+      # Čo svieti aspoň pol hodiny. Čo dom túto noc už zhasol a svieti zas, to si zažal človek a nechá mu to. „Vidi“ sú svetlá
+      # v izbe, kde by snímač človeka prezradil. Snímač, ktorý mlčí alebo celé hodiny hlási pohyb, nevidí nič.
+      zabudnute: >-
+        {%- from 'redimo_domov.jinja' import svetla_domu -%}
+        {%- set ns = namespace(vidi=[], pohyb=[], z=[]) -%}
+        {%- for izba, oblast in [[ ns.izby | y ]].items() -%}
+        {%- for s in states.binary_sensor if s.state in ['on', 'off'] and (s.entity_id in snimace.get(izba, [])
+            or s.attributes.get('device_class') in ['motion', 'occupancy', 'presence'] and area_id(s.entity_id) == oblast) -%}
+        {%- set trva = (now() - s.last_changed).total_seconds() -%}
+        {%- set tu = svetla_domu(izba).split(',') -%}
+        {%- if s.state == 'off' or trva < 14400 -%}{%- set ns.vidi = ns.vidi + tu -%}{%- endif -%}
+        {%- if trva < (1790 if s.state == 'off' else 14400) -%}{%- set ns.pohyb = ns.pohyb + tu -%}{%- endif -%}
+        {%- endfor -%}
+        {%- endfor -%}
+        {%- for e in svetla_domu().split(',') | select | reject('in', nechat + ns.pohyb + stare.zhasnute)
+            if is_state(e, 'on') and (now() - states[e].last_changed).total_seconds() >= 1790 -%}
+        {%- set ns.z = ns.z + [e] -%}
+        {%- endfor -%}
+        {{ {'vidi': ns.z | select('in', ns.vidi) | list, 'nevidi': ns.z | reject('in', ns.vidi) | list} }}
+      # Po dobrej noci alebo v prázdnom dome sa nie je koho pýtať. Ani vtedy, keď sa dom už spýtal sám a nikto sa neozval.
+      opytaj: >-
+        {%- from 'redimo_domov.jinja' import niekto_doma -%}
+        {%- set bdenie = 'sensor.redimo_domov_bdenie' -%}
+        {{ zabudnute.nevidi | length > 0 and not stare.opytane and niekto_doma() == 'true'
+           and now().timestamp() - state_attr(bdenie, 'dobru_noc') | int(0) > 43200
+           and state_attr(bdenie, 'opytane') | int(0) <= state_attr(bdenie, 'naposledy') | int(0) }}
+      hned: "{{ zabudnute.vidi + ([] if opytaj else zabudnute.nevidi) }}"
     conditions:
       - "{{ is_state('input_boolean.redimo_domov_svetla_noc', 'on') }}"
-      # Zmeškaný čas dobehne do štyroch hodín, ale len keď túto noc ešte nebežal.
-      - >-
-        {%- set cas = states('input_datetime.redimo_domov_svetla_noc_cas') -%}
-        {%- if cas[2:3] == ':' -%}
-        {%- set dnes = today_at(cas) -%}
-        {%- set mal = dnes if dnes <= now() else dnes - timedelta(days=1) -%}
-        {{ (now() - mal).total_seconds() < 14400 and as_timestamp(this.attributes.last_triggered, 0) < mal.timestamp() }}
-        {%- else -%}false{%- endif -%}
+      - "{% from 'redimo_domov.jinja' import niekto_hore %}{{ noc > 0 and niekto_hore() != 'true' }}"
+      - "{{ hned | length > 0 or opytaj }}"
     actions:
-      # Po štarte nevie, ako dlho čo svieti, preto pol hodiny počká.
-      - if: "{{ trigger.id == 'start' }}"
-        then:
-          - delay:
-              minutes: 30
-      - repeat:
-          for_each: >-
-            {%- from 'redimo_domov.jinja' import svetla_domu -%}
-            {%- set ns = namespace(z=[], hore=[]) -%}
-            {%- for izba, snimace in izby.items() -%}
-            {%- for s in snimace if is_state(s, 'on') or (is_state(s, 'off')
-                and (now() - states[s].last_changed).total_seconds() < 1790) -%}
-            {%- set ns.hore = ns.hore + svetla_domu(izba).split(',') -%}
-            {%- endfor -%}
-            {%- endfor -%}
-            {%- for s in svetla_domu().split(',') | select | reject('in', nechat + ns.hore) | select('is_state', 'on')
-                if (now() - states[s].last_changed).total_seconds() >= 1790 -%}{%- set ns.z = ns.z + [s] -%}{%- endfor -%}
-            {{ ns.z }}
-          sequence:
-            - action: script.turn_on
-              target:
-                entity_id: script.redimo_domov_svetla_prepni
-              data:
-                variables:
-                  svetlo: "{{ repeat.item }}"
-                  sluzba: homeassistant.turn_off
+      [[ zhasni_v_noci("hned", "stare.zhasnute", "stare.opytane or opytaj") | trim | indent(6) ]]
+      - condition: template
+        value_template: "{{ opytaj }}"
+      # Otázku aj s tlačidlom „Nechať svietiť“ skladá balík redimo_domov_bdenie. Modul mu povie len, ktoré svetlá myslí.
+      - event: redimo_domov_svetla_otazka
+        event_data:
+          svetla: "{{ zabudnute.nevidi }}"
+      - wait_template: "{% from 'redimo_domov.jinja' import niekto_hore %}{{ niekto_hore() == 'true' }}"
+        timeout:
+          minutes: 15
+        continue_on_timeout: true
+      # Ozval sa. Svetlá ostanú, kým sa dom znova neupokojí, a druhýkrát sa už nepýta.
+      - condition: template
+        value_template: "{{ not wait.completed }}"
+      [[ zhasni_v_noci("zabudnute.nevidi | select('is_state', 'on') | list",
+                       "stare.zhasnute + (hned | reject('is_state', 'on') | list)", "true") | trim | indent(6) ]]
 
 [% for id, snimace in ns.pohyb.items() %]
 [% set m = profil.miestnost(id) %]
@@ -360,6 +429,13 @@ automation:
         {%- endfor -%}
         {{ ns.s / 60 }}
       odkedy: "{{ (now() - states[kto].last_changed).total_seconds() / 60 if states[kto] is not none else 0 }}"
+      # Pri televízore sa nikto nehýbe a potme byť nechce, keď si svetlo zapol sám.
+      pozera: >-
+        {%- set ns = namespace(ide=false) -%}
+        {%- for s in states.media_player if s.attributes.get('device_class') == 'tv'
+            and area_id(s.entity_id) == [[ (m.oblast_ha or "") | y ]]
+            and s.state not in ['off', 'standby', 'unavailable', 'unknown'] -%}{%- set ns.ide = true -%}{%- endfor -%}
+        {{ ns.ide }}
       tma: >-
         {%- set podla_slnka = state_attr('sun.sun', 'elevation') | float(-90) < 4 -%}
 [% if rola("svetla.jas_" ~ id) %]
@@ -379,7 +455,7 @@ automation:
         {%- elif stav == 'rozsvietila automatika' and svieti -%}
         {{ 'zhasnuté' if povolene and pokoj >= minuty }}
         {%- elif stav == 'rozsvietil človek' and svieti -%}
-        {{ 'zhasnuté' if povolene and pokoj >= 2 * minuty and odkedy >= 2 * minuty }}
+        {{ 'zhasnuté' if povolene and pokoj >= 2 * minuty and odkedy >= 2 * minuty and not pozera }}
         {%- elif stav == 'zhasol človek' and not svieti -%}
         {{ 'zhasnuté' if pokoj >= 2 * minuty and odkedy >= 2 * minuty }}
         {%- elif stav != 'zhasnuté' and zhasnute and odkedy >= 1 -%}zhasnuté
@@ -395,18 +471,25 @@ automation:
           entity_id: "{{ kto }}"
         data:
           option: "{{ novy }}"
-      - repeat:
-          for_each: >-
+      - variables:
+          zmenit: >-
             {{ svetla | reject('is_state', 'on') | list if novy == 'rozsvietila automatika'
                else (svetla | select('is_state', 'on') | list if novy == 'zhasnuté' else []) }}
-          sequence:
-            - action: script.turn_on
-              target:
-                entity_id: script.redimo_domov_svetla_prepni
-              data:
-                variables:
-                  svetlo: "{{ repeat.item }}"
-                  sluzba: "homeassistant.turn_{{ 'on' if novy == 'rozsvietila automatika' else 'off' }}"
+      [[ prepni("zmenit", "\"homeassistant.turn_{{ 'on' if novy == 'rozsvietila automatika' else 'off' }}\"")
+         | trim | indent(6) ]]
+      # Kto vošiel práve vtedy, keď svetlo zhasínalo, by ostal potme. Snímač sa pri tej istej osobe druhýkrát neozve.
+      - condition: template
+        value_template: "{{ novy == 'zhasnuté' and zmenit | length > 0 }}"
+      [[ pocka_na_zhasnutie("zmenit") | trim | indent(6) ]]
+      - condition: template
+        value_template: "{{ is_state(kto, 'zhasnuté') and tma and snimace | select('is_state', 'on') | list | length > 0 }}"
+      - action: input_select.select_option
+        continue_on_error: true
+        target:
+          entity_id: "{{ kto }}"
+        data:
+          option: "rozsvietila automatika"
+      [[ prepni("(zmenit | select('is_state', 'off') | list)" | safe, "homeassistant.turn_on") | trim | indent(6) ]]
 
 [% endfor %]
 intent_script:

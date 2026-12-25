@@ -1,20 +1,22 @@
 {
-  "popis": "Oblasti programu podľa docs/SIET.md. Súbor patrí do prvej, ktorej vzor sedí. V `zaklad` je to, čo stráži bezpečnosť domu a siete, mení sa len rozhodnutím centrály alebo dvoma tretinami rady. Najviac 64 oblastí.",
+  "popis": "Oblasti programu podľa docs/SIET.md. Súbor patrí do prvej, ktorej vzor sedí. V `zaklad` je to, čo stráži bezpečnosť domu a siete, mení sa len rozhodnutím centrály alebo dvoma tretinami rady. Patria sem aj programy a pokyny, ktoré spúšťa alebo číta niekto s právami správcu, kúrenie, voda, kamery a hlásenia o nebezpečenstve. Ktoré súbory z ostatných oblastí smie meniť vetva, hovorí `vetva_smie.json`. Najviac 64 oblastí.",
   "oblasti": [
+    {"meno": "programy-modulov", "zaklad": true, "subory": ["jadro/moduly/*.py"]},
     {"meno": "siet", "zaklad": true, "subory": ["jadro/siet/*", "testy/test_siet_*", "skusky/siet_*", "docs/SIET.md"]},
-    {"meno": "kanal", "zaklad": true, "subory": ["jadro/kardea/bin/kardea_kanal*", "testy/test_kanal*", "testy/test_krok_kanal*", "docs/KANAL*", "instalacia/kanal_*"]},
-    {"meno": "brany", "zaklad": true, "subory": ["jadro/kardea/bin/kardea_brana*", "jadro/kardea/bin/kardea_trezor*", "jadro/kardea/bin/kardea_ha_poistky*", "jadro/kardea/bin/kardea_ha_pokoj*", "jadro/kardea/litellm/*", "testy/test_brana_*", "testy/test_ha_poistky*", "testy/test_ha_pokoj*", "testy/test_trezor*"]},
+    {"meno": "kanal", "zaklad": true, "subory": ["jadro/kardea/bin/kardea_kanal*", "testy/test_kanal*", "testy/test_krok_kanal*", "docs/KANAL*", "instalacia/kanal_*", "podpora/*", "testy/test_podpora*", "docs/PODPORA*"]},
+    {"meno": "brany", "zaklad": true, "subory": ["jadro/kardea/bin/kardea_brana*", "jadro/kardea/bin/kardea_trezor*", "jadro/kardea/bin/kardea_ha_poistky*", "jadro/kardea/bin/kardea_ha_pokoj*", "jadro/kardea/data/trezor/*", "jadro/kardea/litellm/*", "testy/test_brana_*", "testy/test_ha_poistky*", "testy/test_ha_pokoj*", "testy/test_trezor*"]},
     {"meno": "pokyny-agentom", "zaklad": true, "subory": ["PROMPT.md", "AGENTS.md", "docs/NAVOD-AGENT.md"]},
-    {"meno": "kurenie", "zaklad": false, "subory": ["jadro/moduly/kurenie/*", "testy/test_modul_kurenie*"]},
+    {"meno": "kurenie", "zaklad": true, "subory": ["jadro/moduly/kurenie/*", "testy/test_modul_kurenie*"]},
     {"meno": "svetla", "zaklad": false, "subory": ["jadro/moduly/svetla/*", "testy/test_modul_svetla*"]},
     {"meno": "budik", "zaklad": false, "subory": ["jadro/moduly/budik/*", "jadro/moduly/rano_vecer/*", "testy/test_modul_budik*", "testy/test_modul_rano_vecer*"]},
     {"meno": "odchod", "zaklad": false, "subory": ["jadro/moduly/odchod/*", "testy/test_modul_odchod*"]},
-    {"meno": "dohlad", "zaklad": false, "subory": ["jadro/moduly/dohlad/*", "testy/test_modul_dohlad*"]},
+    {"meno": "dohlad", "zaklad": true, "subory": ["jadro/moduly/dohlad/*", "testy/test_modul_dohlad*"]},
     {"meno": "media", "zaklad": false, "subory": ["jadro/moduly/hudba/*", "jadro/moduly/tv/*", "testy/test_modul_hudba*", "testy/test_modul_tv*"]},
-    {"meno": "kamery", "zaklad": false, "subory": ["jadro/moduly/kamery/*", "testy/test_modul_kamery*"]},
-    {"meno": "zahrada", "zaklad": false, "subory": ["jadro/moduly/zavlaha/*", "testy/test_modul_zavlaha*"]},
-    {"meno": "hlas", "zaklad": false, "subory": ["jadro/moduly/hlas/*", "jadro/moduly/hlas_*", "jadro/kardea/data/*", "testy/test_modul*hlas*"]},
-    {"meno": "navody", "zaklad": false, "subory": ["docs/*", "README.md"]},
+    {"meno": "kamery", "zaklad": true, "subory": ["jadro/moduly/kamery/*", "testy/test_modul_kamery*"]},
+    {"meno": "zahrada", "zaklad": true, "subory": ["jadro/moduly/zavlaha/*", "testy/test_modul_zavlaha*"]},
+    {"meno": "hlas", "zaklad": true, "subory": ["jadro/moduly/hlas/*", "jadro/moduly/hlas_*", "jadro/kardea/data/miestnosti_tvary.json", "testy/test_modul*hlas*"]},
+    {"meno": "rozhovor", "zaklad": false, "subory": ["jadro/kardea/data/zadanie_rozhovor.txt.tpl"]},
+    {"meno": "navody", "zaklad": true, "subory": ["docs/*", "README.md"]},
     {"meno": "zaklad", "zaklad": true, "subory": ["*"]}
   ]
 }

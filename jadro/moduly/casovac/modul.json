@@ -1,0 +1,21 @@
+{
+  "id": "casovac",
+  "nazov": "Minútky",
+  "popis": "Odpočíta čas a ozve sa tam, kde ste minútku spustili. Prežije aj reštart domu.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "oznamenia.telefony",
+      "domena": "notify",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Do ktorých telefónov mám písať?"
+    }
+  ],
+  "nastavenia": [],
+  "pre_ai": [
+    "script.redimo_domov_casovac_nastav",
+    "script.redimo_domov_casovac_stav",
+    "script.redimo_domov_casovac_zrus"
+  ]
+}

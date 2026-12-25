@@ -1,7 +1,9 @@
 """Modul ráno a večer: čo sa povie, čo sa zhasne a čo sa pamätá, vo virtuálnom čase a nad vymyslenými stavmi."""
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from testy import pomoc_moduly as p
 
@@ -49,32 +51,36 @@ class Dom(p.Dom):
     def __init__(self, teraz=None, stavy=None, *, profil=None, moduly=MODULY, udalosti=None, predpoved=None,
                  pocut=True, **k):
         self.udalosti, self.predpoved, self.pocut = udalosti or {}, predpoved, pocut
-        self.povedal, self.napisal, self.dopyty = [], [], []
+        self.povedal, self.napisal, self.dopyty, self.citanie = [], [], [], 0          # koľko sekúnd odpovedá kalendár
         super().__init__(profil or p.bohata(), stavy, teraz or cas(), moduly=moduly, **k)
 
     def _akcia(self, k, premenne):
         sluzba = self.sablona(k["action"], premenne)
-        nase = ("calendar.get_events", "weather.get_forecasts", "script.redimo_domov_povedz", "script.redimo_domov_napis")
-        if sluzba not in nase:
+        if sluzba not in ("calendar.get_events", "weather.get_forecasts"):
             yield from super()._akcia(k, premenne)
             return
         data = self.sablona(k.get("data", {}), premenne)
         ciel = self.sablona(k.get("target", {}), premenne).get("entity_id")
-        if sluzba == "script.redimo_domov_povedz":
-            self.povedal.append((data["text"], data.get("miestnost", "dom")))
-            odpoved = {"povedane": self.pocut, "napisane": not self.pocut}
-        elif sluzba == "script.redimo_domov_napis":
-            self.napisal.append(data["text"])
-            odpoved = None
-        else:
-            self.dopyty.append((sluzba, ciel, data))
-            zdroj = self.udalosti.get(ciel, []) if sluzba == "calendar.get_events" else self.predpoved
-            if isinstance(zdroj, Exception):
-                assert k.get("continue_on_error"), "porucha zdroja nesmie zastaviť zvyšok"
-                return
-            odpoved = {ciel: {"events" if sluzba == "calendar.get_events" else "forecast": zdroj or []}}
-        if "response_variable" in k:
-            premenne[k["response_variable"]] = odpoved
+        self.dopyty.append((sluzba, ciel, data))
+        if self.citanie:
+            yield (lambda: False), self.teraz + timedelta(seconds=self.citanie)
+        zdroj = self.udalosti.get(ciel, []) if sluzba == "calendar.get_events" else self.predpoved
+        if isinstance(zdroj, Exception):
+            assert k.get("continue_on_error"), "porucha zdroja nesmie zastaviť zvyšok"
+            return
+        premenne[k["response_variable"]] = {ciel: {"events" if sluzba == "calendar.get_events" else "forecast": zdroj or []}}
+
+    def _skript(self, entita, data):
+        """Hlásenie a správa sa len zapíšu, či na ne modul čaká, alebo idú na pozadí."""
+        if entita not in ("script.redimo_domov_povedz", "script.redimo_domov_napis"):
+            return super()._skript(entita, data)
+        self._zacal(entita.partition(".")[2])
+        if entita.endswith("napis"):
+            return {"hotovy": True, "odpoved": self.napisal.append(data["text"])}
+        self.povedal.append((data["text"], data.get("miestnost", "dom")))
+        if self.pocut:
+            self._zmen("sensor.redimo_domov_povedane", f"h{len(self.povedal)}", {"pocute": ["obyvacka"]})
+        return {"hotovy": True, "odpoved": {"povedane": self.pocut, "napisane": not self.pocut}}
 
     def rano(self):
         return self.povedz("RedimoDomovRanoVecerRano")
@@ -127,7 +133,7 @@ def test_meniny_v_nepriestupnom_aj_priestupnom_roku_a_den_bez_mena():
     assert "Zlatica" in povie(cas(28, mesiac=2, rok=2027))
     assert "Albín" in povie(cas(1, mesiac=3, rok=2027))
     assert "majú" in povie(cas(2)) and "Alexandra a Karina" in povie(cas(2))
-    assert len(vety(povie(cas(1)))) == 1
+    assert len(vety(povie(cas(2, mesiac=11)))) == 1
 
 
 # --- ráno ----------------------------------------------------------------------------------------
@@ -154,6 +160,36 @@ def test_stara_predpoved_a_pokazene_zdroje_sa_vynechaju_a_ostatne_ostane():
                  stavy={OKNO: okno("unavailable")})
     text = d.rano()
     assert "o piatej Plavecký" in text and "stup" not in text and "Okno" not in text
+
+
+RODINA, SKOLA = ({"stav": "off", "atributy": {"friendly_name": n}} for n in ("Rodina", "Škola"))
+
+
+@pytest.mark.parametrize("pokazene, veta", [
+    ({KAL}, "Nepodarilo sa mi prečítať kalendár Rodina."),
+    ({KAL, KAL2}, "Nepodarilo sa mi prečítať kalendár Rodina a kalendár Škola."),
+    ({KAL2, POCASIE}, "Nepodarilo sa mi prečítať kalendár Škola a predpoveď počasia."), (set(), "")])
+def test_co_sa_nepodarilo_precitat_to_rano_kratko_povie(pokazene, veta):
+    """Prázdny zoznam po chybe nie je to isté ako prázdny deň."""
+    chyba = p.ChybaSluzby("neodpovedá")
+    d = plny_den(stavy={KAL: RODINA, KAL2: SKOLA}, udalosti={k: chyba if k in pokazene else [] for k in (KAL, KAL2)},
+                 **({"predpoved": chyba} if POCASIE in pokazene else {}))
+    text = d.rano()
+    assert text.count("Nepodarilo") == bool(pokazene) and text.endswith(veta) and ("stup" in text) is (POCASIE not in pokazene)
+
+
+def test_dva_prehlady_v_tej_istej_chvili_su_oba_cele():
+    """Kalendár, ktorý sa práve číta pre jedného, nie je pre druhého pokazený."""
+    d = plny_den()
+    d.citanie = 3
+    behy = []
+    for _ in range(3):
+        behy.append(d._skript("script.redimo_domov_rano_vecer_udaje", {"posun": 0}))
+        d.cakaj(1)
+    d.cakaj(60)
+    assert [(b["odpoved"]["udalosti"], b["odpoved"]["pocasie"] != "") for b in behy] == [
+        ("celý deň Odvoz smetí a o deviatej Zubár", True)] * 3
+    assert "Zubár" in d.rano()                                           # ani potom neostal označený za pokazený
 
 
 def test_nazvy_udalosti_su_len_udaje_skratene_a_najviac_tri():
@@ -190,6 +226,22 @@ def test_kazde_rano_ine_poradie_a_slova():
     assert len({vety(t)[0] for t in texty}) >= 3
 
 
+def test_cez_volno_povie_len_najdolezitejsie_a_v_dome_ktory_uz_bezal_ostane_cely():
+    """Sviatok, víkend aj voľno v spoločnom kalendári: najviac tri veci, prednosť má program."""
+    def povie(teraz, nazov="Kino", **k):
+        den = teraz.strftime("%Y-%m-%d")
+        return plny_den(teraz, udalosti={KAL: [udalost(nazov, den)]}, **k).rano()
+    sobota, streda = cas(17), cas(6, rok=2027)
+    for teraz in (sobota, streda):
+        text = povie(teraz)
+        assert "Kino" in text and "stupň" in text and "Okno" not in text and len(vety(text)) == 4 + (teraz is streda), text
+        assert "Okno v kuchyni" in povie(teraz, stavy={"input_boolean.redimo_domov_rano_vecer_volno": "off"})
+    assert vety(povie(streda))[1] == "Dnes je sviatok, Traja králi."
+    assert "Okno" not in povie(cas(), "Dovolenka")
+    assert all("Okno" in povie(cas(), nazov) for nazov in ("Dovolenka Petra", "Schváliť dovolenku"))
+    assert "input_boolean.redimo_domov_rano_vecer_volno" in p.nacitane()["rano_vecer"].len_novy
+
+
 def test_raz_za_den_zopakuj_znova_a_na_druhy_den_opat():
     d = plny_den()
     cele = d.rano()
@@ -221,6 +273,21 @@ def test_po_budiku_povie_v_izbe_kde_zvonil_a_len_raz_za_den():
     assert [m for _, m in d.povedal] == ["obyvacka"] and "Dobroslav" in d.povedal[0][0]
     assert d.states(RANO) == "2026-01-15 07:00:00"
     assert "zopakuj" in d.rano()
+
+
+def test_prehlad_pocka_kym_v_izbe_este_niekto_spi():
+    """Jana vstala o siedmej, Peter má v tej istej izbe budík o pol ôsmej. Prehľad príde, až keď je hore aj on."""
+    d = plny_den()
+    for e, s in budik("2026-01-15 07:30:00", izba="obyvacka_druhy").items():
+        d._zmen(e, s)
+    d.budik_zastaveny()
+    d.cakaj(30)
+    assert not d.povedal
+    d.posun(cas(15, 7, 31))
+    d._zmen("input_select.redimo_domov_budik_opakovanie_obyvacka_druhy", "vypnutý")
+    d.budik_zastaveny()
+    d.cakaj(30)
+    assert len(d.povedal) == 1
 
 
 def test_po_budiku_bez_hlasu_v_izbe_povie_dom_aj_ked_skoncil_sam():
@@ -413,10 +480,85 @@ def pred_pripomienkou(teraz=None, stavy=None, **k):
     return Dom(teraz or cas(hodina=18, minuta=59), {PRIPOMIENKA: "on", POCASIE: "cloudy", **(stavy or {})}, **k)
 
 
-def test_pripomienka_je_na_zaciatku_vypnuta():
+def test_pripomienka_je_od_zaciatku_zapnuta_a_vypnuta_rukou_mlci():
+    assert dict(p.nacitane()["rano_vecer"].nastavenia)[PRIPOMIENKA] is True
     d = pred_pripomienkou(stavy={PRIPOMIENKA: "off"})
     d.cakaj(120)
     assert not d.povedal and not d.napisal
+
+
+@pytest.mark.parametrize("budik, ozve_sa", [
+    (None, False), ("2026-01-19 06:30:00", False), ("2026-01-15 21:00:00", False),    # žiadny, v pondelok, ešte dnes
+    ("2026-01-16 06:30:00", True), ("unknown", True)])                                  # zajtra a budík, ktorý sa nedá zistiť
+def test_vecer_sa_ozve_len_pre_zajtrajsiu_udalost_alebo_budik(budik, ozve_sa):
+    """Samo počasie nie je dôvod hovoriť do celého domu."""
+    d = pred_pripomienkou(udalosti={})
+    if budik:
+        d._zmen("input_select.redimo_domov_budik_opakovanie_obyvacka", "raz")
+        d._zmen("input_datetime.redimo_domov_budik_najblizsie_obyvacka", budik)
+    d.cakaj(120)
+    assert len(d.povedal) == ozve_sa and not d.napisal and d.states(PRIPOMENUTE).startswith("2026-01-15")
+    assert not ozve_sa or "sneženie" in d.povedal[0][0]
+
+
+def test_vecer_povie_co_neprecital_a_sam_sa_pre_to_ozve_len_raz():
+    """Kalendár, v ktorom inak niečo býva, zlyhal: dom to raz povie. Prázdny kalendár ani počasie samy nie sú dôvod hovoriť."""
+    chyba = p.ChybaSluzby("kalendár")
+    plne = "input_text.redimo_domov_rano_vecer_plne"
+    d = pred_pripomienkou(udalosti={KAL: chyba}, stavy={KAL: RODINA, KAL2: SKOLA, plne: "k1=2026-01-10 k2=2025-11-01"})
+    d.cakaj(120)
+    assert len(d.povedal) == 1 and "Nepodarilo sa mi prečítať kalendár Rodina." in d.povedal[0][0]
+    d.posun(cas(16, 18, 59))
+    d.cakaj(120)
+    assert len(d.povedal) == 1 and d.states(PRIPOMENUTE).startswith("2026-01-16")
+    d.udalosti = {KAL: [udalost("Kino", "2026-01-18")]}                        # ide znova a potom zase nie
+    d.posun(cas(17, 18, 59))
+    d.cakaj(120)
+    d.udalosti = {KAL: chyba}
+    d.posun(cas(18, 18, 59))
+    d.cakaj(120)
+    assert len(d.povedal) == 3 and "Kino" in d.povedal[1][0] and "Nepodarilo" in d.povedal[2][0]
+
+
+@pytest.mark.parametrize("k", [
+    {"udalosti": {KAL: p.ChybaSluzby("kalendár")}}, {"udalosti": {}, "predpoved": p.ChybaSluzby("počasie")},
+    {"udalosti": {KAL2: p.ChybaSluzby("kalendár")},
+     "stavy": {"input_text.redimo_domov_rano_vecer_plne": "k1=2026-01-14 k2=2025-12-24"}}])
+def test_necitatelny_zdroj_v_ktorom_nic_nebyva_vecer_mlci_a_pri_budiku_sa_spomenie(k):
+    d = pred_pripomienkou(**k)
+    d.cakaj(120)
+    assert not d.povedal and d.states(PRIPOMENUTE).startswith("2026-01-15")
+    d = pred_pripomienkou(**k)
+    for e, s in budik("2026-01-16 06:30:00").items():
+        d._zmen(e, s)
+    d.cakaj(120)
+    (veta, _), = d.povedal
+    assert veta.count("Nepodarilo sa mi prečítať") == 1 and "zazvoní zajtra o pol siedmej" in veta
+
+
+def test_vecer_pred_sviatkom_povie_budik_len_pripomienka():
+    """Modul budík by to povedal sám, pri zapnutom pripomenutí to však zaznie raz a spolu so zajtrajškom."""
+    d = pred_pripomienkou(cas(5, 18, 59, rok=2027), udalosti={})
+    d._zmen("input_datetime.redimo_domov_budik_cas_obyvacka", "06:30:00")
+    for e, s in budik("2027-01-07 06:30:00", "pracovné dni").items():
+        d._zmen(e, s)
+    d.cakaj(180)
+    assert len(d.povedal) == 1, d.povedal
+    assert d.povedal[0][0].endswith(
+        "Budík zazvoní vo štvrtok o pol siedmej ráno. Zajtra je sviatok, Traja králi, preto budík na pracovné dni nezazvoní. "
+        "Ak vás mám zobudiť, povedzte: zobuď ma zajtra o pol siedmej.")
+    d = pred_pripomienkou(cas(5, 18, 59, rok=2027))                            # budík nie je, sviatok sa len spomenie
+    d.udalosti = {KAL: [udalost("Výlet", "2027-01-06T09:00:00+01:00")]}
+    d.cakaj(120)
+    assert d.povedal[0][0].startswith("Pripomienka na zajtra. Je sviatok, Traja králi. V kalendári: o deviatej Výlet.")
+
+
+def test_vecerna_otazka_na_budik_nahradi_vetu_ze_nie_je():
+    d = pred_pripomienkou(udalosti={}, stavy={"input_boolean.redimo_domov_budik_otazka": "on"})
+    d.cakaj(120)
+    assert len(d.povedal) == 1 and d.povedal[0][0].count("budík") == 1 and "Budík nie je" not in d.povedal[0][0]
+    assert d.povedal[0][0].endswith("Zajtra je pracovný deň a budík nie je nastavený. Na koľkú? Povedzte napríklad: "
+                                    "zobuď ma zajtra o pol siedmej.")
 
 
 def test_pripomienka_povie_zajtrajsok_len_raz():
@@ -455,6 +597,8 @@ def test_pripomienka_po_polnoci_hovori_o_dnesku():
     d = pred_pripomienkou(cas(16, 0, 29), {"input_datetime.redimo_domov_rano_vecer_pripomienka_cas": "00:30:00"},
                           udalosti={})
     d._zmen("input_datetime.redimo_domov_rano_vecer_pripomienka_cas", "00:30:00")
+    d._zmen("input_select.redimo_domov_budik_opakovanie_obyvacka", "raz")
+    d._zmen("input_datetime.redimo_domov_budik_najblizsie_obyvacka", "2026-01-16 06:30:00")
     d.cakaj(120)
     assert d.povedal[0][0].startswith("Pripomienka na dnes. Počasie: sneženie")
 
@@ -469,3 +613,94 @@ def test_ai_dostane_popisane_skripty():
     balik = p.vypln(p.bohata(), "rano_vecer")[0]
     for meno in p.nacitane()["rano_vecer"].pre_ai:
         assert balik["script"][meno.split(".")[1]]["description"]
+
+
+# --- chyba, ktorú continue_on_error nezachytí ----------------------------------------------------
+
+POVEDZ = ("script.redimo_domov_povedz", None)
+
+
+def rano_po_budiku():
+    d = plny_den()
+    d.budik_zastaveny()
+    d.cakaj(30)
+    d.casti = {KAL: "Zubár", KAL2: "Odvoz smetí", POCASIE: "stupňov", "": "Dobroslav"}
+    return d
+
+
+def vecerna_pripomienka():
+    d = pred_pripomienkou(udalosti={KAL: [udalost("Zubár", "2026-01-16T09:00:00+01:00")],
+                                    KAL2: [udalost("Odvoz smetí", "2026-01-16")]})
+    d._zmen("input_select.redimo_domov_budik_opakovanie_obyvacka", "raz")
+    d._zmen("input_datetime.redimo_domov_budik_najblizsie_obyvacka", "2026-01-16 06:30:00")
+    d.cakaj(150)
+    d.casti = {KAL: "Zubár", KAL2: "Odvoz smetí", POCASIE: "stupne", "": "Budík zazvoní zajtra o pol siedmej ráno."}
+    return d
+
+
+@pytest.mark.parametrize("dej", [rano_po_budiku, vecerna_pripomienka])
+def test_pokazeny_kalendar_ani_pocasie_nezoberu_ostatne(dej):
+    def slub(d, povel):
+        texty = [t for t, _ in d.povedal]
+        if povel != POVEDZ:
+            chyba = [e for e, cast in d.casti.items() if cast not in "".join(texty)]
+            assert len(texty) == 1 and chyba == ([povel[1]] if povel else []), texty
+    p.kazdy_povel(dej, slub)
+
+
+@pytest.mark.parametrize("dej", [rano_po_budiku, vecerna_pripomienka])
+def test_prehlad_ktory_sa_nezacal_hovorit_pride_o_chvilu_a_raz(dej, monkeypatch):
+    """Za poslaný platí, až keď sa hlásenie naozaj začalo."""
+    pred = Dom.__init__
+
+    def zaciatok(d, *a, **k):
+        pred(d, *a, **k)
+        d.spadne = frozenset({POVEDZ})
+        d.naplanuj(5 if dej is rano_po_budiku else 65, lambda: setattr(d, "spadne", frozenset()))
+    monkeypatch.setattr(Dom, "__init__", zaciatok)
+    d = dej()
+    d.cakaj(300)
+    assert len(d.povedal) == 1 and d.casti[""] in d.povedal[0][0], d.povedal
+
+
+@pytest.mark.parametrize("trva", [0, 200])
+def test_dobra_noc_nezastavi_hlasenie_ktore_prave_znie(trva):
+    """Môže to byť poplach, aj dlhý. Hudba stíchne až po ňom."""
+    d = vecer(moduly=("hlas", "rano_vecer"))
+    d._zmen("script.redimo_domov_povedz", "on")
+    d.noc()
+    d.cakaj(trva)
+    assert d.states(LAMPA) == "off" and d.states(REPRO) == "playing" and d.states(TV) == "on"
+    d.zmen("script.redimo_domov_povedz", "off")
+    d.cakaj(10)
+    assert d.states(REPRO) == "idle" and d.states(TV) == "off"
+
+
+def test_dobre_rano_pride_po_chybe_kalendara_na_druhy_pokus():
+    """Odpoveď na vetu sa sama zopakovať nedá. Druhý raz už pokazený kalendár vynechá a po chvíli ho zase skúsi."""
+    d = plny_den()
+    d.spadne = {("calendar.get_events", KAL)}
+    d._skript("script.redimo_domov_rano_vecer_rano", {})
+    d.cakaj(5)
+    assert d.states(RANO) == "unknown"                                   # nič nezaznelo, ráno sa nepočíta za povedané
+    text = d.rano()
+    assert "Odvoz smetí" in text and "stupne" in text and "Zubár" not in text
+    d.spadne = frozenset()
+    d.cakaj(11 * 60)
+    assert "Zubár" in d.zopakuj()
+
+
+def test_dobra_noc_dokonci_a_povie_pravdu_nech_skonci_chybou_hociktory_povel():
+    def dej():
+        d = vecer({LAMPA2: "on"})
+        d.odpoved = d.noc()
+        return d
+
+    def slub(d, povel):
+        sluzba, komu = povel or ("", None)
+        svieti = [e for e in (LAMPA, LAMPA2) if d.states(e) == "on"]
+        assert svieti == ([komu] if komu in (LAMPA, LAMPA2) else []) and d.states(TICHO) == "on", svieti
+        assert ("zhasnúť jedno svetlo" in d.odpoved) is bool(svieti), d.odpoved
+        assert d.states(REPRO) != "playing", "reproduktor hrá, hoci sa dá vypnúť inak"
+        assert (d.states(TV) == "off") is (komu != TV) and ("vypnúť: Televízor" in d.odpoved) is (komu == TV), d.odpoved
+    p.kazdy_povel(dej, slub)

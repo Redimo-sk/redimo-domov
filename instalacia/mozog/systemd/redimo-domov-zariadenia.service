@@ -1,0 +1,22 @@
+# Redimo Domov: nové zariadenia zapíše do rolí v profile domácnosti a nasadí moduly. Spúšťa ho redimo-domov-zariadenia.path.
+[Unit]
+Description=Nové zariadenia do modulov
+Wants=trezor-kardea.service
+After=network-online.target trezor-kardea.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/kardea/bin/kardea_zariadenia.py zarad
+TimeoutStartSec=900
+MemoryMax=512M
+UMask=0027
+LimitCORE=0
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+# Profil aj s jeho zálohou, stav modulov, návrat zo skúšanej vetvy a oddelený proces, ktorý vypĺňa úpravu modulu.
+ReadWritePaths=/etc/kardea /var/lib/kardea -/var/lib/redimo-vetva /run
+ProtectHome=yes
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

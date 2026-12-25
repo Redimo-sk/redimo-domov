@@ -78,8 +78,13 @@ def telo(druh, **zmeny):
         "preveruje": {"zapis": hexa("zapis")},
         "vydanie": {"vetva": None, "verzia": "2027.1.3", "odtlacok": hexa("vydanie"),
                     "zmeny": ["Budík zvoní jemnejšie."], "podpisy": [podpis]},
+        "nasadenie": {"odtlacok": hexa("vydanie"), "podarilo": False, "kod": "krok.04-ha"},
         "rozhodnutie": {"vec": hexa("zapis"), "uzol": None, "hlasy": [], "vysledok": "prijate",
                         "dovod": None},
+        "trapenie": {"verzia": "2027.1.3", "polozky": [{"druh": "nerozumie", "modul": "hlas", "pasmo": 2}]},
+        "ciele": {"meralo": 40, "ciele": [{"druh": "nerozumie", "modul": "hlas", "podiel": 3000, "pasmo": 2, "splnene": 1500,
+                                           "dolezity": True}]},
+        "praca": {"druh": "nerozumie", "modul": "hlas", "stav": "beriem", "odtlacok": None},
         "preukaz": {"preukaz": vydany("a")},
         "zrusenie": {"dovod": "ukradnuty_kluc", "pokyn": pr.zrusenie(
             par("a-obnovovaci"), uzol=kod("a"), seria=1, od_uzavierky=5)},

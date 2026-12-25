@@ -219,6 +219,16 @@ def test_tvrdenie_bez_nastroja_sa_opyta_raz_a_potom_prizna(ai, text):
     assert ziadost["tools"] == ["t"] and ziadost["model"] == "kardea-auto" and "metadata" not in ziadost
 
 
+@pytest.mark.parametrize("otazka, text", (
+    ("zapamätaj si, že kľúče sú u susedov", "Zapamätala som si to."), ("zapamätaj si to", "Dobre, zapamätám si to."),
+    ("poznačte si, že kotol je z roku 2019", "Už som si to poznačila."), ("pripomeň mi zajtra lekára", "Pripomeniem vám to zajtra ráno.")))
+def test_pamat_a_pripomienka_bez_nastroja_sa_neslubi(ai, otazka, text):
+    ai.dalsie = odpoved(text)
+    assert naraz(tah(otazka), text) == NEUROBILA
+    assert naraz(tah(otazka, [("script__pamat", {"success": True, "result": {}})]), text) == text
+    assert naraz(tah("kde mám kľúče"), "Pamätám si, že kľúče sú u susedov.") == "Pamätám si, že kľúče sú u susedov."
+
+
 def test_druhy_pokus_pouzije_nastroj_alebo_povie_pravdu(ai):
     ai.dalsie = odpoved(None, nastroje=["volanie"])
     o = odpoved("Zapla som svetlo.")

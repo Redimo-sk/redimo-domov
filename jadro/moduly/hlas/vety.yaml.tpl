@@ -1,6 +1,8 @@
 language: sk
 expansion_rules:
+  redimo_domov_hlas_chcem: "[chcem|chceme|nechaj|nechajte|nastav|nastavte|vyber|vyberám|vyberáme|beriem|berieme|dobre] [si] [ten]"
   redimo_domov_kto: "(človek|žena|robot|stroj|počítač|umelá inteligencia)"
+  redimo_domov_nove: "[to|tú|ten|tie|tá] [všetky] (nové|novú|nový|nová) {redimo_domov_nove_ktore:ktore}"
 intents:
   RedimoDomovHlasKtoSom:
     data:
@@ -8,6 +10,21 @@ intents:
           - "[a] [ty] si [ty] [naozaj|skutočne|vôbec] [skutočný|skutočná|živý|živá|ozajstný|ozajstná] <redimo_domov_kto> [(alebo|či) <redimo_domov_kto>]"
           - "[a] s kým [to] (sa [to] rozprávam|hovorím) [to]"
           - "[a] (hovorím|rozprávam sa) [to] s (človekom|robotom|strojom|počítačom|umelou inteligenciou)"
+  RedimoDomovHlasSomHore:
+    data:
+      - sentences:
+          - "[ja|my] [ešte|stále] (som|sme) [ešte|stále] (hore|vzhôru)"
+          - "[ja|my] [ešte|stále] (nespím|nespíme)"
+          - "nechaj [to|svetlo|svetlá|všetko] [ešte] svietiť"
+          - "(nezhasínaj|nezhasni) [mi|nám] [ešte|zatiaľ|teraz] [to|svetlo|svetlá|nič]"
+[# Celý večerný povel má modul rano_vecer. Bez neho dom aspoň vie, že sa ide spať. #]
+[% if not modul("rano_vecer") %]
+  RedimoDomovHlasDobruNoc:
+    data:
+      - sentences:
+          - "dobrú noc [všetkým|dom]"
+          - "[už] (ideme|idem) [už] (spať|do postele)"
+[% endif %]
   RedimoDomovHlasTichoZapni:
     data:
       - sentences:
@@ -35,6 +52,76 @@ intents:
           - "(vrátili sme sa|vrátil som sa|vrátila som sa) z dovolenky"
           - "(sme|som) [už] (späť|naspäť) z dovolenky"
           - "dovolenka (sa skončila|skončila|je za nami)"
+  # Odpoveď na otázku, v ktorej miestnosti je nové zariadenie. Vybavuje ju integrácia redimo_domov, preto v intent_script nie je.
+  RedimoDomovNoveKde:
+    data:
+      - sentences:
+          - "<redimo_domov_nove> (je|sú|patrí|patria|bude|budú|máme|mám) {redimo_domov_nove_kde:izba}"
+          - "<redimo_domov_nove> (som dal|som dala|sme dali) {redimo_domov_nove_kam:izba}"
+          - "(zaraď|daj|pridaj) <redimo_domov_nove> {redimo_domov_nove_kam:izba}"
+      - sentences:
+          - "<redimo_domov_nove> (nepoužívaj|nezaraďuj|nechcem|nechceme)"
+          - "(nepoužívaj|nezaraďuj|nechcem|nechceme) <redimo_domov_nove>"
+        slots: {izba: "-"}
+  # Slovo „nič“ pozná Home Assistant sám.
+  RedimoDomovHlasKoniec:
+    data:
+      - sentences:
+          - "[už] (ticho|stačí|dosť|koniec)"
+          - "to je [už] všetko"
+          - "[už] nič viac"
+          - "nechaj [to] tak"
+          - "(ďakujem|vďaka) (to je [už] všetko|[už] nič [viac]|stačí)"
+  RedimoDomovHlasPocuvanie:
+    data:
+      - sentences:
+          - "(počúvaj|počúvajte) [ma|nás] [ešte] [ďalej] (aj|vždy) po odpovedi"
+          - "po [každej] odpovedi [ma|nás] [ešte] (počúvaj|počúvajte) [ďalej]"
+        slots: {rezim: "vždy"}
+      - sentences:
+          - "(počúvaj|počúvajte) [ma|nás] [ďalej] (len|iba) (po otázke|keď sa (opýtaš|pýtaš|opýtate|pýtate))"
+          - "po odpovedi [ma|nás] [už] (nepočúvaj|nepočúvajte) [ďalej]"
+        slots: {rezim: "po otázke"}
+      - sentences:
+          - "[už] (nepočúvaj|nepočúvajte) [ma|nás] [ďalej] (bez oslovenia|ani po otázke)"
+        slots: {rezim: "nikdy"}
+  RedimoDomovHlasUkazky:
+    data:
+      - sentences:
+          - "(predstav|predstavte|predveď|predveďte|ukáž|ukážte|pusti|pustite) [mi|nám] [všetky|svoje|tri] hlasy"
+          - "(aké|ktoré) (máš|máte) hlasy"
+          - "[chcem|chceme|nastav|nastavte|zapni|zapnite] [ten] (iný|prirodzený|prirodzenejší|krajší) hlas"
+          - "(zmeň|zmeňte) [mi|nám|si] hlas"
+  RedimoDomovHlasVyber:
+    data:
+      - sentences:
+          - "<redimo_domov_hlas_chcem> prvý hlas"
+          - "(hovor|hovorte) [už] prvým hlasom"
+        slots: {ktory: 1}
+      - sentences:
+          - "<redimo_domov_hlas_chcem> druhý hlas"
+          - "(hovor|hovorte) [už] druhým hlasom"
+        slots: {ktory: 2}
+      - sentences:
+          - "<redimo_domov_hlas_chcem> tretí hlas"
+          - "(hovor|hovorte) [už] tretím hlasom"
+        slots: {ktory: 3}
+      - sentences:
+          - "<redimo_domov_hlas_chcem> [naspäť|späť] (miestny|pôvodný) hlas"
+          - "(hovor|hovorte) [už] [zase|zas|znova] (miestnym|pôvodným) hlasom"
+          - "(vypni|vypnite|zruš|zrušte) (prirodzený|prirodzenejší) hlas"
+        slots: {ktory: 0}
+  RedimoDomovHlasDnesZapni:
+    data:
+      - sentences:
+          - "(zapni|povoľ|pridaj) súhrn dňa [(do|v|pre) (rozhovoru|rozhovore|rozhovor)]"
+          - "(zapni|zapnite) rozhovor o dnešku"
+  RedimoDomovHlasDnesVypni:
+    data:
+      - sentences:
+          - "(vypni|zruš|zakáž) súhrn dňa [(do|v|pre) (rozhovoru|rozhovore|rozhovor)]"
+          - "neposielaj súhrn dňa [do rozhovoru]"
+          - "(vypni|vypnite) rozhovor o dnešku"
   # Žiadosť o citlivé zariadenie potvrdzuje človek. Odpoveď dáva integrácia redimo_domov, preto v intent_script nie je.
   # Čo človek povedal pred druhom zariadenia, napríklad „zadnú“, posúdi podľa mien z Home Assistanta tiež integrácia.
   RedimoDomovPoziadaj:
@@ -77,6 +164,21 @@ intents:
 lists:
   redimo_domov_ktore:
     wildcard: true
+  redimo_domov_nove_ktore:
+    values: ["zariadenie", "zariadenia", "svetlo", "svetlá", "lampa", "lampu", "lampy", "zásuvka", "zásuvku", "zásuvky",
+             "vypínač", "vypínače", "snímač", "snímače", "teplomer", "teplomery", "roleta", "roletu", "rolety", "vysávač",
+             "kosačka", "kosačku", "ventilátor", "zvlhčovač", "televízor", "reproduktor", "reproduktory", "prehrávač", "tlačidlo",
+             "tlačidlá", "hlasová jednotka", "hlasovú jednotku"]
+  redimo_domov_nove_kde:
+    values:
+[% for m in profil.miestnosti %]
+      - {in: [[ m.kde | slova | lower | y ]], out: [[ m.id ]]}
+[% endfor %]
+  redimo_domov_nove_kam:
+    values:
+[% for m in profil.miestnosti %]
+      - {in: [[ m.kam | slova | lower | y ]], out: [[ m.id ]]}
+[% endfor %]
   redimo_domov_na_otvorenie:
     values: ["dvere", "bránu", "bránku", "garáž", "vráta", "závoru", "vchod", "zámok", "vodu", "plyn", "prívod vody",
              "prívod plynu", "uzáver vody", "uzáver plynu"]

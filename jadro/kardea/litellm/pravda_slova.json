@@ -4,11 +4,13 @@
   "hotovo": [
     "^(?:(?:ano|dobre|jasne|ok|okej|v poriadku|samozrejme|prosim)[\\s,.!]+)*(?:hotovo|vybavene|spravene|urobene|je to hotove)\\b(?!\\s+(?:bude|by|nie|este))(?!\\s*\\?)",
     "\\b(?:urobila|spravila) som (?:to|vsetko)\\b",
-    "\\bto som (?:uz |prave )?(?:urobila|spravila)\\b"
+    "\\bto som (?:uz |prave )?(?:urobila|spravila)\\b",
+    "\\b(?:zapamatala|poznacila|zapisala) som si\\b", "\\bsom si (?:\\w+ ){0,3}?(?:zapamatala|poznacila|zapisala)\\b",
+    "\\b(?:zapamatam|poznacim|zapisem) si (?:to|ze)\\b", "\\bpripomeniem (?:vam|ti|to)\\b"
   ],
   "neplati_vo_vete": ["\\b(?:keby|aby|ked|ak|ci|ze|kym|nez|hoci|by|akoby)\\b"],
   "davno": ["\\b(?:vcera|predvcerom|predtym|minule|naposledy|vtedy|kedysi|davno|predosle|rano som|vecer som|poobede som|dnes rano|dnes vecer|v noci som)\\b", "\\bpred (?:chvilou|minutou|hodinou|par|\\w+ (?:minutami|hodinami|dnami|tyzdnami))\\b", "\\bo \\w+ (?:rano|vecer) som\\b"],
-  "povel": ["\\b(?:zapn|vypn|zhasn|rozsviet|rozsvi|zasviet|zazn|nastav|stlm|zosiln|stis|zvys|zniz|otvor|zatvor|zavr|zamkn|odomkn|spust|zastav|pust|stiahn|vytiahn|zatiahn|prepn|zrus|zakur|prehraj|urob|sprav)(?:i|ite|it|ut|is|es|ete|te|iet|ies|iete)?\\b"],
+  "povel": ["\\b(?:zapn|vypn|zhasn|rozsviet|rozsvi|zasviet|zazn|nastav|stlm|zosiln|stis|zvys|zniz|otvor|zatvor|zavr|zamkn|odomkn|spust|zastav|pust|stiahn|vytiahn|zatiahn|prepn|zrus|zakur|prehraj|urob|sprav|zapamataj|poznac|zapis|pripomen|zabudn)(?:i|ite|it|ut|is|es|ete|te|iet|ies|iete)?\\b"],
   "suhlas": ["^(?:ano|hej|jasne|dobre|ok|okej|prosim|mozes|mozete|pod|podme|urob|sprav|samozrejme|iste)\\b"],
   "minulost": ["\\b\\w+(?:la|li) (?:si|ste)\\b", "\\b(?:si|ste) (?:\\w+ ){0,5}?\\w+(?:la|li)\\b"],
   "otazka": ["^(?:a |ale )?(?:kto|co|kde|kedy|preco|ako|kolko|aky|aka|ake|ktory|ktora|ktore|je(?! (?:mi|nam)\\b)|su|bol|bola|bolo|boli|svieti|svietia|bezi|hra|ide|hori)\\b"],

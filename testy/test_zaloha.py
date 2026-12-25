@@ -47,6 +47,7 @@ class FalosnyProxmox(Stroj):
             {"name": "sdb", "path": "/dev/sdb", "type": "disk", "children": [
                 {"name": "sdb1", "path": "/dev/sdb1", "type": "part", "fstype": "ext4", "uuid": "u-sdb1"}]}]
         self.ulohy, self.zalohy, self.procesy = [], [], []
+        self.jednotky, self.systemd_robi = {}, ""                 # (otázka, jednotka) -> stav; bežiace úlohy systemd
         self.vie_snimky = True
         self.obnova = {"mariadb": "active", "trezor": "active", "verzia": "1\n", "kluc": True, "subory": ["a"]}
         self.nextid = 104
@@ -81,11 +82,23 @@ class FalosnyProxmox(Stroj):
 
     def zapis(self, cesta, obsah, *, prava=0o600, vlastnik="root:root"):
         self.volania.append(["zapis", cesta])
-        self.subory[cesta] = obsah.encode()
+        self.subory[cesta] = obsah if isinstance(obsah, bytes) else obsah.encode()
 
     # --- príkazy ---
     def _mkdir(self, cmd):
         return 0, "", ""
+
+    def _test(self, cmd):
+        return (0 if cmd[2] in self.subory else 1), "", ""
+
+    def _systemctl(self, cmd):
+        co, meno = cmd[1], cmd[-1]
+        if co == "list-jobs":
+            return 0, self.systemd_robi, ""
+        if co in ("enable", "restart"):
+            assert f"/etc/systemd/system/{meno}" in self.subory
+            self.jednotky["is-enabled" if co == "enable" else "is-active", meno] = "enabled" if co == "enable" else "active"
+        return 0, self.jednotky.get((co, meno), "inactive") + "\n", ""
 
     def _lsblk(self, cmd):
         return 0, json.dumps({"blockdevices": self.strom}), ""
@@ -123,7 +136,10 @@ class FalosnyProxmox(Stroj):
         elif casti[-1] == "content":
             data = self.zalohy
         elif casti[-1] == "tasks":
-            data = self.procesy
+            # Úloha pre viac strojov číslo stroja nemá, pri otázke na jeden stroj ju Proxmox nevypíše.
+            volba = dict(zip(volby[::2], volby[1::2]))
+            data = [u for u in self.procesy if (u.get("type") == volba["--typefilter"] if "--typefilter" in volba
+                                                else str(u.get("id", volba["--vmid"])) == volba["--vmid"])]
         elif casti[-1] == "feature":
             data = {"hasFeature": 1 if self.vie_snimky else 0}
         elif casti[-1] == "snapshot":
@@ -352,6 +368,194 @@ def test_vratenie_po_vypadku_odomkne_len_vlastny_zamok(h):
     h.procesy = [{"upid": "hotova", "endtime": 1}]
     Z.vrat_snimku(k, "rd-x")
     assert ["pct", "unlock", "102"] in h.volania and h.stroje[102]["vratene"] == "rd-x"
+
+
+@pytest.mark.parametrize("zamok, stav, nasilu", [("snapshot", "prepare", ["--force", "1"]), ("snapshot-delete", None, [])])
+def test_po_vypadku_pocas_snimky_sa_stroj_odomkne_a_zapne(h, zamok, stav, nasilu):
+    """Zamknutý stroj Proxmox po štarte počítača nezapne, dom by ostal bez Home Assistanta."""
+    k = kontext(h)
+    Z.snimka(k, "rd-x")
+    s = h.stroje[101]
+    s["conf"]["lock"], s["stav"] = zamok, "stopped"
+    s["snimky"][0].update({"snapstate": stav} if stav else {})
+    h.procesy = [{"upid": "bezi"}]
+    with pytest.raises(Z.ChybaZalohy, match="nepodarilo zmazať na stroji redimo-domov-ha"):      # úloha ešte beží
+        Z.zmaz_snimku(k, "rd-x")
+    assert s["conf"]["lock"] == zamok
+    h.procesy = [{"upid": "hotova", "endtime": 1}]
+    Z.zmaz_snimku(k, "rd-x")
+    assert ["qm", "delsnapshot", "101", "rd-x", *nasilu] in h.volania
+    assert s["stav"] == "running" and "lock" not in s["conf"] and all(mena(h, i) == [] for i in h.stroje)
+
+
+@pytest.mark.parametrize("zamok, snimka", [("backup", {"snapstate": "prepare"}), ("snapshot", {}), ("snapshot-delete", None)])
+def test_cudzi_zamok_sa_pri_mazani_neodomkne(h, zamok, snimka):
+    k = kontext(h)
+    Z.snimka(k, "rd-x")
+    s = h.stroje[101]
+    s["conf"]["lock"] = zamok
+    if snimka is None:
+        s["snimky"].clear()
+    else:
+        s["snimky"][0].update(snimka)
+    if snimka is None:
+        Z.zmaz_snimku(k, "rd-x")
+    else:
+        with pytest.raises(Z.ChybaZalohy):
+            Z.zmaz_snimku(k, "rd-x")
+    assert s["conf"]["lock"] == zamok and ["qm", "unlock", "101"] not in h.volania
+
+
+def test_ked_sa_odomknuty_stroj_nespusti_povie_to(h):
+    k = kontext(h)
+    Z.snimka(k, "rd-x")
+    h.stroje[101]["conf"]["lock"], h.stroje[101]["stav"] = "snapshot-delete", "stopped"
+    h.zlyhaj["qm start 101"] = "nejde"
+    with pytest.raises(Z.ChybaZalohy, match="nespustil redimo-domov-ha"):
+        Z.zmaz_snimku(k, "rd-x")
+
+
+# --- výpadok prúdu alebo reštart uprostred zálohy ----------------------------------------------
+# Zistené na skutočnom počítači: stroj ostal zamknutý, Proxmox ho po štarte nezapol a nevzala ho už ani ďalšia záloha.
+
+VZDUMP = {"upid": "UPID:pve:1:2:3:vzdump::root@pam:", "type": "vzdump", "id": ""}
+
+
+def _vypadok(h, id, zamok="snapshot-delete", snimka=True, **conf):
+    s = h.stroje[id]
+    s["conf"].update({"lock": zamok, "onboot": "1", **conf})
+    s["stav"] = "stopped"
+    if snimka:
+        s["snimky"].append({"name": "vzdump", "description": "vzdump backup snapshot", "snaptime": TERAZ})
+    return s
+
+
+@pytest.mark.parametrize("id", CISLA.values())
+@pytest.mark.parametrize("zamok, snimka", [("backup", True), ("backup", False), ("snapshot", True), ("snapshot-delete", True)])
+def test_dom_sa_po_vypadku_uprostred_zalohy_zdvihne_sam(h, id, zamok, snimka):
+    s, meno = _vypadok(h, id, zamok, snimka), h.stroje[id]["conf"]["hostname"]
+    assert Z.zdvihni(kontext(h)) == ([meno], {})
+    assert s["stav"] == "running" and "lock" not in s["conf"] and mena(h, id) == []
+    assert Z.nacitaj_stav(h)["zdvihnute"]["stroje"] == [meno]
+    h.volania.clear()
+    assert Z.zdvihni(kontext(h)) == ([], {}) and h.zmeny() == []           # druhý raz už nie je čo
+
+
+def test_kym_zaloha_alebo_ina_uloha_bezi_stroj_ostane_zamknuty(h):
+    s = _vypadok(h, 102, "backup")
+    for uloha in (VZDUMP, {"upid": "x", "type": "vzsnapshot", "id": "102"}):
+        h.procesy = [uloha]
+        assert Z.zdvihni(kontext(h)) == ([], {}) and h.zmeny() == [] and s["conf"]["lock"] == "backup"
+        h.procesy = [{**uloha, "endtime": 1}]
+    assert Z.zdvihni(kontext(h)) == (["redimo-domov-mozog"], {})
+
+
+def test_snimka_sa_nemaze_kym_na_stroji_pracuje_zaloha_viacerych_strojov(h):
+    """Takú úlohu Proxmox pri čísle stroja neukáže. Predtým by sa stroj odomkol pod bežiacou zálohou."""
+    k = kontext(h)
+    Z.snimka(k, "rd-x")
+    h.stroje[102]["conf"]["lock"], h.procesy = "snapshot-delete", [VZDUMP]
+    with pytest.raises(Z.ChybaZalohy, match="nepodarilo zmazať na stroji redimo-domov-mozog"):
+        Z.zmaz_snimku(k, "rd-x")
+    assert h.stroje[102]["conf"]["lock"] == "snapshot-delete" and ["pct", "unlock", "102"] not in h.volania
+
+
+@pytest.mark.parametrize("zamok", ["rollback", "migrate", "create", "clone", "disk", "suspended", "mounted", None])
+def test_inych_zamkov_sa_nedotkne(h, zamok):
+    s = _vypadok(h, 102, zamok)
+    if zamok is None:
+        del s["conf"]["lock"]
+    assert Z.zdvihni(kontext(h)) == ([], {}) and h.zmeny() == [] and mena(h, 102) == ["vzdump"]
+
+
+def test_zmaze_len_snimku_proxmoxu_a_cudzi_stroj_necha(h):
+    h.stroje[900] = {**stroj("mozog", 900), "conf": {"hostname": "moj", "lock": "backup", "onboot": "1"}, "stav": "stopped"}
+    s = _vypadok(h, 102)
+    s["snimky"] += [{"name": "rd-x", "description": "redimo-domov\n"}, {"name": "moja", "description": ""}]
+    Z.zdvihni(kontext(h))
+    assert mena(h, 102) == ["rd-x", "moja"] and h.stroje[900]["conf"]["lock"] == "backup" and h.stroje[900]["stav"] == "stopped"
+
+
+def _mazanie_nejde(h, id, aj_nasilu):
+    """Neúspešné mazanie snímky nechá stroj znova zamknutý, tak ako skutočný Proxmox."""
+    povodne = h._vysledok
+
+    def vysledok(cmd):
+        if cmd[1:4] == ["delsnapshot", str(id), "vzdump"] and (aj_nasilu or "--force" not in cmd):
+            h.stroje[id]["conf"]["lock"] = "snapshot-delete"
+            return 1, "", "lvremove: contains a filesystem in use"
+        return povodne(cmd)
+    h._vysledok = vysledok
+
+
+@pytest.mark.parametrize("aj_nasilu", [False, True])
+def test_snimka_ktora_sa_neda_zmazat_dom_nezastavi(h, aj_nasilu):
+    s = _vypadok(h, 102)
+    _mazanie_nejde(h, 102, aj_nasilu)
+    assert Z.zdvihni(kontext(h)) == (["redimo-domov-mozog"], {})
+    assert s["stav"] == "running" and "lock" not in s["conf"] and mena(h, 102) == ["vzdump"] * aj_nasilu
+
+
+def test_stroj_ktory_sa_s_pocitacom_nezapina_len_odomkne(h):
+    s = _vypadok(h, 103, onboot="0")
+    Z.zdvihni(kontext(h))
+    assert s["stav"] == "stopped" and "lock" not in s["conf"]
+
+
+def test_co_sa_nepodari_povie_a_ostatne_zdvihne(h):
+    for id in (102, 103):
+        _vypadok(h, id)
+    h.zlyhaj["pct start 102"] = "nejde"
+    k = kontext(h)
+    Z.zdvihni_potichu(k)                                  # hodinový beh a nočná kontrola to len zapíšu a idú ďalej
+    assert any("redimo-domov-mozog" in v and "nejde" in v for v in k.hlasenia)
+    for id in (102, 103):
+        _vypadok(h, id)
+    hotove, zle = Z.zdvihni(kontext(h))
+    assert hotove == ["redimo-domov-agenti"] and "nejde" in zle["redimo-domov-mozog"]
+    vety = Z.opis_zdvihnutia(hotove, zle)
+    assert "redimo-domov-agenti" in vety[0] and "nepodarilo" in vety[1] and "nejde" in vety[1]
+
+
+def test_stroj_ktory_sa_neda_precitat_ostatne_nezdrzi(h, monkeypatch):
+    s, povodne = _vypadok(h, 103), Z.nastavenie_stroja
+
+    def nastavenie(hostitel, kluc, id):
+        if id == 102:
+            raise Z.ChybaPrikazu("Proxmox neodpovedal")
+        return povodne(hostitel, kluc, id)
+    monkeypatch.setattr(Z, "nastavenie_stroja", nastavenie)
+    assert Z.zdvihni(kontext(h)) == (["redimo-domov-agenti"], {"redimo-domov-mozog": "Proxmox neodpovedal"})
+    assert s["stav"] == "running"
+
+
+def test_plny_disk_zdvihnutie_nezastavi(h, monkeypatch):
+    s = _vypadok(h, 102)
+    monkeypatch.setattr(h, "zapis", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "plno")))
+    assert Z.zdvihni(kontext(h)) == (["redimo-domov-mozog"], {}) and s["stav"] == "running"
+
+
+def test_snimka_aj_navrat_najprv_pockaju_na_zalohu(h, monkeypatch):
+    k, pauzy = kontext(h), []
+
+    def spi(s):
+        pauzy.append(s)
+        assert not any(v[1] in ("snapshot", "rollback") for v in h.zmeny()[zmien:])
+        if len(pauzy) % 3 == 0:
+            h.procesy = [{**VZDUMP, "endtime": 1}]
+    monkeypatch.setattr(Z.time, "sleep", spi)
+    for praca in (Z.snimka, Z.vrat_snimku):
+        h.procesy, zmien = [VZDUMP], len(h.zmeny())
+        praca(k, "rd-x")
+    assert len(pauzy) == 6 and "Počkám" in k.hlasenia[0] and all(s["vratene"] == "rd-x" for s in h.stroje.values())
+
+
+def test_po_hodine_cakania_to_povie_a_nic_nezmeni(h, monkeypatch):
+    monkeypatch.setattr(Z, "CAKANIE_ZALOHY", 0)
+    h.procesy = [VZDUMP]
+    with pytest.raises(Z.ChybaZalohy, match="beží už vyše hodiny"):
+        Z.snimka(kontext(h), "rd-x")
+    assert h.zmeny() == []
 
 
 def test_vratenie_povie_ze_sa_stroj_nespustil(h):

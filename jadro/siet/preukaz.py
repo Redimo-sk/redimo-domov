@@ -24,6 +24,8 @@ from .zapis import ChybaSiete, proto
 
 PREDLZENIE_MESIACOV = 12        # koľko preukaz platí po plati_do, kým centrála mlčí
 TRI_KLUCE = ("podpisovy", "sietovy", "obnovovaci")
+# Kód uzla skúšobnej centrály. Je v poverení, ktoré podpísal jej hlavný kľúč, preto sa nedá odstrániť. Ostré vydanie ho odmietne.
+SKUSOBNY_UZOL = "uzol-skbsnskbsn"
 
 
 def posun_mesiace(den: str, mesiace: int) -> str:
@@ -176,9 +178,18 @@ def over_poverenie(p, hlavny: str) -> None:
 
 
 def pracovny(poverenia, uzavierka: int):
-    """Poverenie, ktoré platilo pri uzávierke, alebo None."""
+    """Poverenie, ktoré platilo pri uzávierke, alebo None. Zvolený nástupca má prednosť pred centrálou, ktorá zmĺkla, nové
+    poverenie podpísané hlavným kľúčom má prednosť pred ním."""
     return max((p for p in poverenia if p["od_uzavierky"] <= uzavierka),
-               key=lambda p: p["seria"], default=None)
+               key=lambda p: (p["seria"], "z_retaze" in p, p["od_uzavierky"]), default=None)
+
+
+def zvoleny(telo: dict, poverenia) -> dict:
+    """Vedenie, ktoré vyplýva z uzávierky rady s poľom `nastupca`. Platí od ďalšej uzávierky a hlavný kľúč ho nepodpísal, preto
+    sa nikdy neposiela ani neukladá medzi poverenia: každý si ho odvodí z overenej reťaze."""
+    p, n = pracovny(poverenia, telo["cislo"]), telo["nastupca"]
+    return {"v": 1, "uzol": n["uzol"], "pracovny": n["pracovny"], "seria": p["seria"] if p else 0,
+            "od_uzavierky": telo["cislo"] + 1, "stare_plati": True, "z_retaze": True}
 
 
 def vydavatel(poverenia, od_uzavierky: int, uzavierka: int):

@@ -1,7 +1,7 @@
 {
   "id": "dohlad",
   "nazov": "Dohľad",
-  "popis": "Upozorní na vodu, dym a plyn, na teplú mrazničku, otvorené okná a dvere a na slabé batérie.",
+  "popis": "Upozorní na vodu, dym a plyn, na teplú mrazničku, slabé batérie a na okná a dvere otvorené dlho alebo na noc.",
   "zavisi": ["hlas"],
   "roly": [
     {"rola": "voda.uzaver", "domena": "valve", "povinna": false, "viac": false,
@@ -13,7 +13,8 @@
     {"rola": "dvere.vchod", "domena": "binary_sensor", "povinna": false, "viac": true,
      "otazka": "Ktorý snímač je na vchodových dverách?"},
     {"rola": "dvere.garaz", "domena": ["binary_sensor", "cover"], "povinna": false, "viac": true,
-     "otazka": "Podľa čoho sa pozná, že je garáž otvorená?"},
+     "otazka": "Podľa čoho sa pozná, že je garáž otvorená?",
+     "nove": {"binary_sensor": ["garage_door"]}},
     {"rola": "pocasie.dazd", "domena": ["binary_sensor", "weather"], "povinna": false, "viac": true,
      "otazka": "Podľa čoho sa pozná, že prší? Dažďový snímač alebo predpoveď počasia."},
     {"rola": "pocasie.teplota", "domena": ["sensor", "weather"], "povinna": false, "viac": true,
@@ -24,6 +25,8 @@
      "otazka": "Čo smie ostať otvorené alebo zapnuté a nechcete o tom počuť?"}
   ],
   "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_dohlad_noc", "predvolene": true, "len_novy_dom": true},
+    {"entita": "input_datetime.redimo_domov_dohlad_noc_cas", "predvolene": "22:00:00"},
     {"entita": "input_datetime.redimo_domov_dohlad_udrzba", "predvolene": "17:00:00"},
     {"entita": "input_number.redimo_domov_dohlad_mraznicka", "predvolene": -10},
     {"entita": "input_number.redimo_domov_dohlad_chladnicka", "predvolene": 8}

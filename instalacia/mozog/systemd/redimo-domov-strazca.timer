@@ -1,0 +1,10 @@
+# Redimo Domov: každých päť minút skúška, či hlas funguje. Nič neopustí dom a nič nestojí.
+[Unit]
+Description=Skúška hlasu domácnosti každých päť minút
+
+[Timer]
+OnCalendar=*:0/5
+RandomizedDelaySec=45
+
+[Install]
+WantedBy=timers.target

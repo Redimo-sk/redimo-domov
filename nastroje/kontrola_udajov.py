@@ -103,7 +103,7 @@ def detekuj_mac(riadok):
 
 # --- kontakty -------------------------------------------------------------
 
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+EMAIL_RE = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}")
 DOVOLENE_EMAIL = {"noreply@redimo.sk", "noreply@anthropic.com"}
 DOVOLENE_DOMENY = {"example.com", "example.org", "example.net"}
 
@@ -136,17 +136,22 @@ TAJOMSTVO_RE = [
     re.compile(r"\bxox[a-z]-[0-9A-Za-z-]{10,}"),
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY"),
     re.compile(r"\beyJ[0-9A-Za-z_\-]{8,}\.[0-9A-Za-z_\-]{8,}\.[0-9A-Za-z_\-]{5,}"),
-    re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@{}<>%$]+:[^\s/@{}<>%$]+@"),
+    re.compile(r"(?<![a-zA-Z0-9+.-])[0-9+.-]*+[a-zA-Z][a-zA-Z0-9+.-]*+://[^\s/:@{}<>%$]++:[^\s/@{}<>%$]++@"),
     re.compile(r"(?i)\b(?:authorization|bearer)" + PRIRADENIE + r"[\"']?(?:bearer\s+)?[A-Za-z0-9._~+/-]{20,}"),
 ]
-_HESLO = r"[A-Za-z0-9_-]*(?:password|passwd|heslo|local_?key|psk)[A-Za-z0-9_-]*"
-_KLUC = r"[A-Za-z0-9_-]*(?:api_?key|secret|token|private_?key)[A-Za-z0-9_-]*"
-HESLO_RE = re.compile(r"(?i)" + _HESLO + PRIRADENIE + r"[\"']([^\"'\s]{8,})[\"']")
+# Vzory čítajú aj cudzie texty zo siete, preto každý prejde text raz: slovo aj hodnotu berie celé a bez vracania (`++`).
+# Inak by jedno dlhé slovo zastavilo uzol na desiatky sekúnd.
+_SLOVO = r"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:%s))[A-Za-z0-9_-]++"
+_HESLO = _SLOVO % "password|passwd|heslo|local_?key|psk"
+_KLUC = _SLOVO % "api_?key|secret|token|private_?key"
+HESLO_RE = re.compile(r"(?i)" + _HESLO + PRIRADENIE + r"[\"']([^\"'\s]{8,}+)[\"']")
 # V nastaveniach a textoch je hodnota aj bez úvodzoviek; v programe je na tom mieste výraz.
-HOLE_HESLO_RE = re.compile(r"(?i)" + _HESLO + r"\s*[:=]\s*([^\s\"'#;,{}<>()\[\]]{8,})\s*(?:$|[#;,}])")
+# Druhá skupina: za hodnotou pokračuje ďalší text, teda to nie je priradenie.
+HOLE_HESLO_RE = re.compile(r"(?i)" + _HESLO + r"\s*+[:=]\s*+([^\s\"'#;,{}<>()\[\]]{8,}+)\s*+(?:$|[#;,}]|(.))")
 KOD = (".py", ".js", ".mjs", ".ts", ".tsx", ".jsx")
-KLUC_RE = re.compile(r"(?i)" + _KLUC + PRIRADENIE + r"[\"']([^\"'\s]{16,})[\"']")
-BEZ_UVODZOVIEK_RE = re.compile(r"(?i)(?:" + _HESLO + "|" + _KLUC + r")\s*[:=]\s*([A-Za-z0-9+/_=~!@#%^&*-]{16,})\s*(?:$|[#;,}])")
+KLUC_RE = re.compile(r"(?i)" + _KLUC + PRIRADENIE + r"[\"']([^\"'\s]{16,}+)[\"']")
+BEZ_UVODZOVIEK_RE = re.compile(r"(?i)" + _SLOVO % "password|passwd|heslo|local_?key|psk|api_?key|secret|token|private_?key"
+                               + r"\s*+[:=]\s*+([A-Za-z0-9+/_=~!@#%^&*-]{16,}+)\s*+(?:$|[;,}]|(.))")
 # Odkaz na premennú, cestu, šablónu alebo názov kľúča v trezore nie je tajomstvo.
 ODKAZ_RE = re.compile(r"^(?:\$\{?\w+|\.{0,2}/[\w.-]+/|~/|\{|<|%[(sd]|@vault:|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$)")
 VYRAZ_RE = re.compile(r"^(?:os|self|[a-z_]\w*)[.(\[]")
@@ -171,23 +176,36 @@ def _je_heslo(hodnota):
     return not (ODKAZ_RE.match(hodnota) or VYPLN_RE.match(hodnota))
 
 
+def _hodnoty(vzor, riadok):
+    od = 0
+    while m := vzor.search(riadok, od):
+        od = m.end()
+        if m[2] is None:
+            yield m[1]
+            continue
+        if "#" in m[1][16:]:                            # poznámka hneď za hodnotou
+            yield m[1][:m[1].rindex("#")]
+        if m[2] in ":=":                                # hodnota je sama názvom ďalšieho priradenia
+            od = m.start(1) + len(re.sub(r"[A-Za-z0-9_-]++$", "", m[1]))
+
+
 def detekuj_tajomstvo(riadok, kod=False):
     if any(rx.search(riadok) for rx in TAJOMSTVO_RE):
         return RADA["tajomstvo"]
     if any(_je_heslo(m.group(1)) for m in HESLO_RE.finditer(riadok)):
         return RADA["tajomstvo"]
-    if not kod and any(_je_heslo(m.group(1)) for m in HOLE_HESLO_RE.finditer(riadok)):
+    if not kod and any(_je_heslo(h) for h in _hodnoty(HOLE_HESLO_RE, riadok)):
         return RADA["tajomstvo"]
     if any(_nahodna(m.group(1)) for m in KLUC_RE.finditer(riadok)):
         return RADA["tajomstvo"]
-    if any(_nahodna(m.group(1)) and not VYRAZ_RE.match(m.group(1)) for m in BEZ_UVODZOVIEK_RE.finditer(riadok)):
+    if any(_nahodna(h) and not VYRAZ_RE.match(h) for h in _hodnoty(BEZ_UVODZOVIEK_RE, riadok)):
         return RADA["tajomstvo"]
     return None
 
 
 # --- poloha a osobné čísla ------------------------------------------------
 
-POLOHA_RE = re.compile(r"(?i)(?:latitude|longitude|\blat|\blon|\blng|\bgps)\w*" + r"[\"']?\s*[:=]?\s*[\"']?(-?\d{1,3}\.\d{3,})")
+POLOHA_RE = re.compile(r"(?i)(?:latitude|longitude|\blat|\blon|\blng|\bgps)\w{0,30}" + r"[\"']?\s*[:=]?\s*[\"']?(-?\d{1,3}\.\d{3,})")
 SURADNICE_RE = re.compile(r"(?<![\d.])(?:4[7-9]|5[01])\.\d{4,}\s*[,;]\s*(?:1[2-9]|2[0-3])\.\d{4,}(?!\d)")
 
 

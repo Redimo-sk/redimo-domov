@@ -1,0 +1,11 @@
+# Redimo Domov: človek založil domácu skupinu, vstúpil do nej alebo z nej odišiel vo formulári Home Assistanta.
+# Služba členov na to práva nemá, len zapíše tento súbor. Čo treba urobiť, si správca stroja zistí sám z databázy.
+[Unit]
+Description=Domáca skupina: zapnúť alebo upratať po zmene
+
+[Path]
+PathChanged=/run/redimo-clenovia/skupina
+Unit=redimo-domov-skupina-zapni.service
+
+[Install]
+WantedBy=multi-user.target

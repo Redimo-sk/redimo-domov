@@ -1,4 +1,6 @@
-"""Žiadosti o citlivé zariadenie: čo sa smie žiadať, ktoré zariadenie to je a kto to smie potvrdiť.
+"""Žiadosti o potvrdenie človekom: čo sa smie žiadať, ktoré zariadenie to je a kto to smie potvrdiť.
+
+Tie isté čakajúce žiadosti používajú citlivé zariadenia aj zmeny členov a domácej skupiny (clenovia.py), každé zvlášť.
 
 Čistá časť bez Home Assistanta. Hodiny a náhoda prichádzajú zvonka, preto sa dá celá odskúšať.
 """
@@ -14,9 +16,15 @@ except ImportError:
 
 S_POTVRDENIM = {"odomkni": "Odomknúť", "otvor": "Otvoriť", "vypni_alarm": "Vypnúť alarm", "zapni_ohrev": "Zapnúť"}
 BEZ_POTVRDENIA = {"zamkni": "Zamknúť", "zapni_alarm": "Zapnúť alarm", "zatvor": "Zatvoriť", "vypni_ohrev": "Vypnúť"}
-AKCIE = {**S_POTVRDENIM, **BEZ_POTVRDENIA}
+# Polievanie potvrdzuje človek tiež. Či sa teraz smie (zima, porucha) a čo presne potečie, vie len modul závlaha. Cieľom žiadosti
+# je preto jeho skript, ktorý si to tesne pred pustením vody overí znova.
+POLEJ = "polej"
+ZAVLAHA_ZIADOST, ZAVLAHA_PUSTI = "redimo_domov_zavlaha_ziadost", "redimo_domov_zavlaha_pusti_vodu"
+# Citlivý povel pripojenej služby (sluzby.py). Či ho služba ešte ponúka, overí tesne pred odoslaním jej časť integrácie.
+SLUZBA = "sluzba"
+AKCIE = {**S_POTVRDENIM, **BEZ_POTVRDENIA, POLEJ: "Poliať záhradu", SLUZBA: "Služba"}
 
-PLATNOST = 60                                   # sekúnd; viac nedovoľujú pravidlá produktu
+PLATNOST = 60                                   # sekúnd; pri zariadeniach viac nedovoľujú pravidlá produktu
 NAJVIAC_CAKA = 3
 NAJVIAC_ZA_OKNO, OKNO = 5, 600
 PREDPONA = "REDIMO_DOMOV_"
@@ -27,10 +35,13 @@ NIKTO = "Nikto nemá telefón ani tlačidlo na potvrdenie, urobte to ručne."
 NEDORUCENA = "Žiadosť sa do telefónu nepodarilo poslať, urobte to, prosím, ručne."
 NEDORUCENA_TLACIDLO = "Žiadosť sa do telefónu nepodarilo poslať, potvrďte ju, prosím, tlačidlom."
 NEPOTVRDENA = "Nikto to nepotvrdil, preto som nič neurobila."
-NEPOVOLENE = "Toto hlasom neovládam. Povoliť to môže vlastník v nastavení domácnosti."
+NEPOVOLENE = "Toto hlasom neovládam. Povoliť to môže správca v nastavení domácnosti."
 KOD = "Pýta si kód, urobte to na ňom."
+NESMIE = "Na toto v tejto domácnosti nemáte právo. Požiadajte jej správcu."
 PLYN = "Plyn sa hlasom otvoriť nedá, urobte to ručne."
 RUCNE = "Toto na diaľku spoľahlivo urobiť neviem, urobte to ručne."
+ZAVLAHA = "Okruh závlahy samostatne neotváram, voda by nemala koniec. Povedzte: polej záhradu."
+ZAVLAHA_NEVIEM = "Neviem, či sa závlaha spustila. Skontrolujte ju, prosím."
 NEISTY_STAV = "Neviem, v akom je to teraz stave, preto to urobte ručne."
 ZMENA = "Zariadenie alebo jeho povolenie sa medzitým zmenilo, preto som nič neurobila."
 NEPOSUDENE = "Teraz neviem posúdiť, čo by sa stalo, preto to urobte ručne."
@@ -97,6 +108,8 @@ class Nastavenie:
     tlacidla: tuple = ()
     zle_tlacidla: tuple = ()                                # iný druh entity, fyzické tlačidlo to byť nemôže
     miestnosti: dict = field(default_factory=dict)          # oblasť v HA → {"id", "nazov", "hovori"}
+    zavlaha: frozenset = frozenset()                        # okruhy závlahy, púšťa ich len jej modul
+    ludia: tuple = ()                                       # všetci z profilu, na prepojenie členov s účtom
 
 
 def urcene_zariadenia(dane) -> dict:
@@ -110,23 +123,25 @@ def urcene_zariadenia(dane) -> dict:
 def nacitaj_nastavenie(dane) -> Nastavenie:
     """Prísne: nejasné nastavenie nesmie nič povoliť, preto je každá odchýlka chyba."""
     # Zoznam „skripty“ číta povolene_skripty(), chyba v ňom nesmie vyradiť žiadosti.
-    polia = {"povolene", "brany_s_ochranou", "osoby", "tlacidla", "miestnosti", "zariadenia", "skripty"}
+    polia = {"povolene", "brany_s_ochranou", "osoby", "ludia", "tlacidla", "miestnosti", "zariadenia", "skripty", "zavlaha"}
     if not isinstance(dane, dict) or set(dane) - polia:
         raise ValueError("nastavenie má iné polia, než poznám")
-    zoznamy = {k: dane.get(k) or [] for k in ("povolene", "brany_s_ochranou", "tlacidla")}
+    zoznamy = {k: dane.get(k) or [] for k in ("povolene", "brany_s_ochranou", "tlacidla", "zavlaha")}
     if any(not isinstance(z, list) or not all(isinstance(x, str) for x in z) for z in zoznamy.values()):
-        raise ValueError("povolene, brany_s_ochranou a tlacidla majú byť zoznamy textov")
+        raise ValueError("povolene, brany_s_ochranou, tlacidla a zavlaha majú byť zoznamy textov")
     if set(zoznamy["povolene"]) - set(DRUHY):
         raise ValueError("neznámy druh v poli povolene")
     urcene = urcene_zariadenia(dane)
     if NEISTE in urcene.values() or len(urcene) != len(dane.get("zariadenia") or {}):
         raise ValueError("neznámy druh v poli zariadenia")
     fyzicke = tuple(t for t in zoznamy["tlacidla"] if t.startswith(("event.", "binary_sensor.")))
-    osoby = tuple(Osoba(o["id"], o["meno"], o["entita"], o["vlastnik"] is True) for o in dane.get("osoby") or [])
+    osoby, ludia = (tuple(Osoba(o["id"], o["meno"], o["entita"], o["vlastnik"] is True) for o in dane.get(kto) or [])
+                    for kto in ("osoby", "ludia"))
     miestnosti = {oblast: {"id": m["id"], "nazov": m["nazov"], "hovori": m["hovori"] is True}
                   for oblast, m in (dane.get("miestnosti") or {}).items()}
     return Nastavenie(frozenset(zoznamy["povolene"]), frozenset(zoznamy["brany_s_ochranou"]), osoby,
-                      fyzicke, tuple(t for t in zoznamy["tlacidla"] if t not in fyzicke), miestnosti)
+                      fyzicke, tuple(t for t in zoznamy["tlacidla"] if t not in fyzicke), miestnosti,
+                      frozenset(zoznamy["zavlaha"]), ludia)
 
 
 # --- čo a ako -------------------------------------------------------------------------------------------
@@ -141,6 +156,7 @@ class Ciel:
     oblast: str
     sluzba: str
     druhy: frozenset
+    udaje: tuple = ()                           # polia skriptu, dvojice meno a hodnota
 
     @property
     def text(self) -> str:
@@ -221,6 +237,8 @@ def posud(akcia: str, eid: str, dom: Dom, stav, nastavenie: Nastavenie) -> Ciel:
         raise Odmietnutie(PLYN)
     if not druhy & DRUH_AKCIE[akcia] or druhy - nastavenie.povolene - {NEISTE}:
         raise Odmietnutie(NEPOVOLENE)
+    if akcia == "otvor" and eid in nastavenie.zavlaha:
+        raise Odmietnutie(ZAVLAHA)
     if akcia == "zatvor" and eid.startswith("cover.") and eid not in nastavenie.brany_s_ochranou:
         raise Odmietnutie("Túto bránu na diaľku nezatváram, nemám potvrdené, že sa pred prekážkou zastaví. "
                           "Zatvorte ju, keď ju vidíte.")
@@ -294,7 +312,9 @@ def _oblast(dom: Dom, eid: str) -> list:
 def najdi(akcia: str, slovo: str, dom: Dom, stavy, nastavenie: Nastavenie) -> Ciel:
     """Jedno zariadenie podľa toho, čo človek povedal. Pri pochybnosti sa radšej opýta."""
     patria = sorted(eid for eid in dom.atributy if dom.bezna(eid) and druhy_zariadenia(dom, eid) & DRUH_AKCIE[akcia])
-    najdene = (_vyber(slovo, [e for e in patria if _priame(dom, e, akcia)], dom)
+    priame = [e for e in patria if _priame(dom, e, akcia)]
+    # „Zatvor vodu“ patrí uzáveru domu. Okruh závlahy sa hľadá, až keď slovu nič iné nevyhovie.
+    najdene = (_vyber(slovo, [e for e in priame if e not in nastavenie.zavlaha], dom) or _vyber(slovo, priame, dom)
                or _vyber(slovo, [e for e in patria if e.partition(".")[0] in NEPRIAME], dom))
     if not najdene:
         raise Nenajdene("Také zariadenie som nenašla.")
@@ -310,6 +330,12 @@ def najdi(akcia: str, slovo: str, dom: Dom, stavy, nastavenie: Nastavenie) -> Ci
         return ciele[0]
     mena = [dom.meno(eid) for eid in najdene]
     raise Odmietnutie(f"Nájdem ich viac: {', '.join(mena[:4])}. Povedzte to ešte raz aj s menom.")
+
+
+def polievanie(co: str, udaje: dict) -> Ciel:
+    """Cieľ žiadosti o polievanie; co je opis od modulu závlaha."""
+    skript = "script." + ZAVLAHA_PUSTI
+    return Ciel(POLEJ, skript, None, co, "", skript, frozenset({"ventily"}), tuple(udaje.items()))
 
 
 # --- čakajúce žiadosti ------------------------------------------------------------------------------------
@@ -330,8 +356,8 @@ class Ziadost:
 class Ziadosti:
     """Čakajúce žiadosti sú len v pamäti: reštart ich zruší a po ňom sa nedá potvrdiť nič staré."""
 
-    def __init__(self, cas, nahoda):
-        self._cas, self._nahoda = cas, nahoda
+    def __init__(self, cas, nahoda, platnost: float = PLATNOST, najviac: int = NAJVIAC_ZA_OKNO):
+        self._cas, self._nahoda, self.platnost, self._najviac = cas, nahoda, platnost, najviac
         self._cakaju: list[Ziadost] = []
         self._prijate: list[float] = []
 
@@ -345,9 +371,10 @@ class Ziadosti:
             raise Odmietnutie("O toto už žiadosť čaká, potvrďte ju alebo počkajte minútu.")
         if len(cakaju) >= NAJVIAC_CAKA:
             raise Odmietnutie("Čakajú už tri žiadosti. Najprv ich potvrďte alebo zamietnite.")
-        if len(self._prijate) >= NAJVIAC_ZA_OKNO:
-            raise Odmietnutie("Za posledných desať minút prišlo päť žiadostí. Skúste to o chvíľu alebo to urobte ručne.")
-        z = Ziadost(ciel, odkial, miestnost, teraz + PLATNOST, "redimo_domov_" + self._nahoda(8))
+        if len(self._prijate) >= self._najviac:
+            pocet = "päť" if self._najviac == NAJVIAC_ZA_OKNO else self._najviac
+            raise Odmietnutie(f"Za posledných desať minút prišlo {pocet} žiadostí. Skúste to o chvíľu alebo to urobte ručne.")
+        z = Ziadost(ciel, odkial, miestnost, teraz + self.platnost, "redimo_domov_" + self._nahoda(8))
         self._cakaju.append(z)
         self._prijate.append(teraz)
         return z

@@ -1,12 +1,16 @@
 """Členstvo ľudí v domácnostiach a domáca skupina: podpísané listiny (docs/CLENOVIA.md).
 
 Domácnosť je reťaz listín od zakladacej. Kto má jej kópiu, overí si práva sám, bez siete aj centrály.
-Listiny podpisuje človek prístupovým kľúčom v zariadení (WebAuthn): výzva je odtlačok listiny. Jediná
-výnimka je obnovovací kód domácnosti. Čisté funkcie bez siete, databázy a hodín, čas dostanú od volajúceho.
+Listiny podpisuje človek prístupovým kľúčom v zariadení (WebAuthn): výzva je odtlačok listiny. Kto prístupový
+kľúč nemá, potvrdí ju v aplikácii Home Assistant a podpíše ju za neho kľúč domu, ktorý drží podpisovač uzla.
+Bez potvrdenia človeka platí len obnovovací kód domácnosti. Čisté funkcie bez siete, databázy a hodín, čas
+dostanú od volajúceho.
 
   dom.novy(druh, kedy, …), vyzva(zaznam, predosla)   čo má človek potvrdiť
   zloz(zaznam, predosla, odpoved)                    hotová listina z odpovede zariadenia
+  verejny_domu(kluc), text_domu(vyzva)               kľúč domu a presné bajty, ktoré podpisuje
   Domacnost(listiny, uzol), dom.prijmi(l, teraz)     overená reťaz a jej ďalšia listina
+  dom.rad(kto, kedy, (druh, polia), …)               viac listín jednej zmeny, preverených pred podpisom
   dom.smie(človek, čo, kde, kedy)                    právo, len na uzle, kde domácnosť beží
   Skupina(číslo, domy, listiny, suhlasy)             domáca skupina
   skupina.smie_vymenit(dom, dom, položka, človek, kedy)
@@ -49,7 +53,7 @@ NIKDY = {
 IZBOVE = frozenset(("ovladat", "vidiet", "kurenie", "kamery", "citlive", "zariadenia"))
 POTVRDIT = frozenset(("citlive",))      # vždy ešte potvrdiť na telefóne
 # Osobitné `kde`; dvojbodka v id miestnosti byť nemôže.
-LUDIA = "udaje:ludia"                   # vidiet: údaje o ľuďoch, technik nikdy
+LUDIA = "udaje:ludia"                   # vidiet: údaje o ľuďoch, hosť a technik nikdy
 OPRAVY = "dom:opravy"                   # dom: jediná časť správy domu, ktorú má technik
 
 # --- položky domácej skupiny ---------------------------------------------------------------------------
@@ -57,7 +61,7 @@ OPRAVY = "dom:opravy"                   # dom: jediná časť správy domu, ktor
 SPOLOCNE = frozenset((
     "stav", "poplachy", "pritomnost", "kamery_udalosti", "merania", "spotreba", "zariadenia", "poruchy",
     "verzie", "stav_zaloh", "zaloha", "rutiny", "automatizacie", "nastavenia", "vety", "pamat",
-    "poucenia", "riesenia"))
+    "poucenia", "riesenia", "spolupraca"))
 OSOBNE = frozenset(("o_cloveku", "oslovenie", "kalendar", "budiky"))
 NEVYMIENA_SA = frozenset(("hesla", "kluce", "obraz"))
 
@@ -99,10 +103,10 @@ def _b64(najviac):
 
 @functools.lru_cache(maxsize=1024)
 def _verejny(spki: str):
-    """Verejný kľúč zariadenia: P-256 (ES256) alebo RSA (RS256, staršie Windows Hello), inak None."""
+    """Verejný kľúč: zariadenia P-256 (ES256) alebo RSA (RS256, staršie Windows Hello), domu Ed25519, inak None."""
     from cryptography.exceptions import UnsupportedAlgorithm
     from cryptography.hazmat.primitives import serialization as s
-    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+    from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
     try:
         der = zapis.z_b64url(spki)
         k = s.load_der_public_key(der)
@@ -111,7 +115,18 @@ def _verejny(spki: str):
         return None
     p256 = isinstance(k, ec.EllipticCurvePublicKey) and isinstance(k.curve, ec.SECP256R1)
     velky = isinstance(k, rsa.RSAPublicKey) and 2048 <= k.key_size <= 4096
-    return k if rovnaky and (p256 or velky) else None
+    return k if rovnaky and (p256 or velky or isinstance(k, ed25519.Ed25519PublicKey)) else None
+
+
+def verejny_domu(kluc) -> str:
+    """Verejná časť kľúča domu (Ed25519) v tvare, v akom je v listine."""
+    from cryptography.hazmat.primitives import serialization as s
+    return proto.b64url(kluc.public_key().public_bytes(s.Encoding.DER, s.PublicFormat.SubjectPublicKeyInfo))
+
+
+def text_domu(vyzva_: bytes) -> bytes:
+    """Čo podpisuje kľúč domu. Predpona oddeľuje potvrdenia ľudí od všetkého ostatného, čo uzol podpisuje."""
+    return b"redimo-domov-kluc-domu/v1\n" + vyzva_
 
 
 _ADRESA_RE = re.compile(r"(?=[^:]{1,253}(?::|$))(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
@@ -131,7 +146,13 @@ CAS = proto._cas
 STAV = _jedno("plati", "zrusene")
 KID = zapis.KLUC
 _SPKI = _b64(800)
-KLUC_ZARIADENIA = proto._objekt(verejny=lambda x: _SPKI(x) and _verejny(x) is not None, adresa=ADRESA)
+_DVOJICA = proto._objekt(verejny=lambda x: _SPKI(x) and _verejny(x) is not None, adresa=_null(ADRESA))
+
+
+def KLUC_ZARIADENIA(x) -> bool:
+    """`{verejny, adresa}`. Prístupový kľúč patrí k adrese, kľúč domu (Ed25519) žiadnu nemá."""
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    return _DVOJICA(x) and isinstance(_verejny(x["verejny"]), ed25519.Ed25519PublicKey) == (x["adresa"] is None)
 
 
 def _prava(x) -> bool:
@@ -146,7 +167,7 @@ def _miestnosti(x) -> bool:
 _CLENSTVO = {
     "domacnost": DOMACNOST, "cislo": zapis.CISLO, "osoba": OSOBA, "uloha": _jedno(*ULOHY),
     "prava": _prava, "miestnosti": _null(_miestnosti), "od": _null(CAS), "do": _null(CAS),
-    "stav": STAV, "kto": OSOBA, "kedy": CAS}
+    "stav": _jedno("plati", "zrusene", "pozastavene"), "kto": OSOBA, "kedy": CAS}
 _OSTATNE = {
     "zalozenie": {"domacnost": _null(DOMACNOST), "cislo": zapis.OD_NULY, "osoba": OSOBA,
                   "kluc": KLUC_ZARIADENIA, "obnova": zapis.KLUC, "uzol": zapis.UZOL, "sol": zapis.SOL},
@@ -157,7 +178,8 @@ _OSTATNE = {
     "kluc": {"domacnost": DOMACNOST, "osoba": OSOBA, "kluc": KLUC_ZARIADENIA, "kod": _null(zapis.SOL)},
     "kluc_koniec": {"domacnost": DOMACNOST, "osoba": OSOBA, "kluc": KID},
     "obnova": {"domacnost": DOMACNOST, "osoba": OSOBA, "kluc": KLUC_ZARIADENIA, "obnova": zapis.KLUC},
-    "umiestnenie": {"domacnost": DOMACNOST, "cislo": zapis.CISLO, "uzol": zapis.UZOL, "adresa": ADRESA},
+    "umiestnenie": {"domacnost": DOMACNOST, "cislo": zapis.CISLO, "uzol": zapis.UZOL,
+                    "adresa": _null(ADRESA)},
     "skupina": {"domacnost": DOMACNOST, "skupina": lambda x: x in (None, "nova") or SKUPINA(x)},
     "polozka": {"domacnost": DOMACNOST, "polozka": _jedno(*sorted(SPOLOCNE | OSOBNE)),
                 "zapnute": _logicke, "osoba": _null(OSOBA)},
@@ -179,7 +201,7 @@ def _over_zaznam(z) -> None:
     if not isinstance(druh, str) or druh not in TVARY or (druh == "clenstvo" and "druh" in z):
         raise ChybaSiete("tvar", "Tento druh listiny program nepozná. Najprv ho aktualizujte.")
     pr._over_tvar(TVARY[druh], z, "listina")
-    if druh == "clenstvo" and z["stav"] == "plati":
+    if druh == "clenstvo" and z["stav"] != "zrusene":
         _over_ulohu(z)
 
 
@@ -255,13 +277,29 @@ def _klient_sedi(klient: bytes, adresa: str, vyzva_: bytes) -> bool:
             and k.get("crossOrigin", False) is False)
 
 
-def over_potvrdenie(verejny: str, adresa: str, vyzva_: bytes, p: dict) -> bool:
+def _podpis_domu_sedi(verejny: str, vyzva_: bytes, p: dict) -> bool:
+    from cryptography.exceptions import InvalidSignature
+    if p["klient"] is not None or p["overovac"] is not None:
+        return False
+    try:
+        _verejny(verejny).verify(zapis.z_b64url(p["sig"]), text_domu(vyzva_))
+        return True
+    except InvalidSignature:
+        return False
+
+
+def over_potvrdenie(verejny: str, adresa, vyzva_: bytes, p: dict) -> bool:
     """Odpoveď WebAuthn patrí kľúču, adrese aj výzve a človek sa pri nej overil odtlačkom, tvárou alebo
-    kódom zariadenia. Počítadlo sa neporovnáva: kľúč zálohovaný medzi telefónmi ho má nulové."""
+    kódom zariadenia. Počítadlo sa neporovnáva: kľúč zálohovaný medzi telefónmi ho má nulové. Kľúč domu
+    adresu nemá a podpíše len výzvu; že ju človek naozaj potvrdil, zaručuje počítač domu."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec, padding
-    if p["klient"] is None or p["overovac"] is None or p["kluc"] != id_kluca(verejny):
+    if p["kluc"] != id_kluca(verejny):
+        return False
+    if adresa is None:
+        return _podpis_domu_sedi(verejny, vyzva_, p)
+    if p["klient"] is None or p["overovac"] is None:
         return False
     klient, overovac, sig = (zapis.z_b64url(p[k]) for k in ("klient", "overovac", "sig"))
     rp = hashlib.sha256(adresa.split(":")[0].encode("ascii")).digest()
@@ -296,7 +334,7 @@ class Clen:
 class Kluc:
     osoba: str
     verejny: str
-    adresa: str
+    adresa: str | None      # None je kľúč domu
     od: str
     od_spravcu: bool = False    # vznikol pozvánkou alebo kódom, hoci človek už kľúč mal
 
@@ -308,7 +346,7 @@ class Stav:
     zakladatel: str
     obnova: str
     uzol: str
-    adresa: str
+    adresa: str | None                              # None: dom nemá vlastnú internetovú adresu
     kedy: str
     cislo: int                                      # posledné číslo členstva
     umiestnenie: int = 1
@@ -317,6 +355,7 @@ class Stav:
     kluce: dict = field(default_factory=dict)       # kid -> Kluc
     pouzite: frozenset = frozenset()                # každý kľúč, ktorý tu kedy bol
     mali_kluc: frozenset = frozenset()              # osoby, ktoré tu už kľúč mali
+    s_pristupovym: frozenset = frozenset()          # osoby, ktorým kľúč domu vráti už len obnovovací kód
     pozvanky: dict = field(default_factory=dict)    # osoba -> (odtlačok kódu, do)
     ponuky: dict = field(default_factory=dict)      # osoba -> id listiny, ktorou má prijať správu
     ponuka_zakladatela: tuple | None = None         # (osoba, id listiny)
@@ -329,12 +368,13 @@ class Stav:
     def uloha(self, osoba: str, kedy: str):
         """Úloha, ktorá v danej chvíli platí, alebo None."""
         c = self.clenovia.get(osoba)
-        if c is None or (c.zaznam["od"] or "") > kedy or (c.zaznam["do"] or "9") <= kedy:
+        if c is None or c.zaznam["stav"] != "plati" or (c.zaznam["od"] or "") > kedy or (c.zaznam["do"] or "9") <= kedy:
             return None
         return "dospely" if c.zaznam["uloha"] == "vlastnik" and not c.prijal else c.zaznam["uloha"]
 
     def spravcovia(self) -> set:
-        return {o for o, c in self.clenovia.items() if c.prijal}
+        """Kto správu prijal a nie je pozastavený."""
+        return {o for o, c in self.clenovia.items() if c.prijal and c.zaznam["stav"] == "plati"}
 
 
 def _bez(slovnik: dict, *kluce) -> dict:
@@ -351,15 +391,14 @@ def _len_vlastnik(s: Stav, kto: str, kedy: str) -> None:
 
 
 def _odoberie_spravu(s: Stav, z: dict) -> bool:
-    """Skontroluje, či sa správa smie odobrať; vráti, či ju listina naozaj odoberá."""
-    c = s.clenovia.get(z["osoba"])
-    if c is None or not c.prijal or (z["stav"] == "plati" and z["uloha"] == "vlastnik"):
+    """Skontroluje, či sa správa smie odobrať alebo pozastaviť; vráti, či to listina naozaj robí."""
+    if z["osoba"] not in s.spravcovia() or (z["stav"] == "plati" and z["uloha"] == "vlastnik"):
         return False
     if s.spravcovia() == {z["osoba"]}:
         raise ChybaSiete("posledny", "Toto je posledný správca. Najprv pridajte ďalšieho a odovzdajte mu "
                          "zakladateľstvo.")
     if z["osoba"] == s.zakladatel:
-        raise ChybaSiete("zakladatel", "Zakladateľa nemôže nikto odobrať ani mu znížiť úlohu. Najprv musí "
+        raise ChybaSiete("zakladatel", "Zakladateľa nemôže nikto odobrať, pozastaviť ani mu znížiť úlohu. Najprv musí "
                          "zakladateľstvo sám odovzdať a nový ho prijať.")
     return True
 
@@ -382,7 +421,7 @@ def _clenstvo(s: Stav, z: dict, kto: str, id: str) -> Stav:
                        bez_pritomnosti=s.bez_pritomnosti - {osoba})
     vlastnik = z["uloha"] == "vlastnik"
     novy = Clen(z, stary.vstup if stary else z["kedy"], vlastnik and bool(stary and stary.prijal))
-    if vlastnik and not novy.prijal:
+    if vlastnik and not novy.prijal and z["stav"] == "plati":
         s = replace(s, ponuky={**s.ponuky, osoba: id})
     return replace(s, clenovia={**s.clenovia, osoba: novy})
 
@@ -434,8 +473,24 @@ def _pridaj_kluc(s: Stav, z: dict, od_spravcu: bool) -> Stav:
     if id_kluca(verejny) in s.pouzite:
         raise ChybaSiete("kluc", "Tento prístup tu už raz bol. Vytvorte na zariadení nový.")
     k = Kluc(osoba, verejny, z["kluc"]["adresa"], z["kedy"], od_spravcu and osoba in s.mali_kluc)
+    if k.adresa is not None:            # prístupový kľúč nahradí kľúč domu, inak by zaň ďalej konal počítač domu
+        s = replace(s, s_pristupovym=s.s_pristupovym | {osoba},
+                    kluce={i: x for i, x in s.kluce.items() if x.osoba != osoba or x.adresa is not None})
     return replace(s, kluce={**s.kluce, id_kluca(verejny): k}, pouzite=s.pouzite | {id_kluca(verejny)},
                    mali_kluc=s.mali_kluc | {osoba})
+
+
+def _kluc_domu(s: Stav, z: dict, kto: str) -> Stav:
+    """Kľúč domu zapíše správca spolu s členstvom, podpisovať ním však smie len potvrdenie samého človeka."""
+    _len_vlastnik(s, kto, z["kedy"])
+    _len_svoje_zakladatel(s, z["osoba"], kto)
+    if z["osoba"] not in s.clenovia or z["kod"] is not None:
+        raise ChybaSiete("clen", "Kľúč domu dostane len člen domácnosti a bez pozvánky. Najprv ho pridajte.")
+    if z["osoba"] in s.s_pristupovym:
+        raise ChybaSiete("kluc", "Tento človek má vlastný prístupový kľúč. Kľúč domu mu vráti len obnovovací kód.")
+    if any(k.osoba == z["osoba"] for k in s.kluce.values()):
+        raise ChybaSiete("kluc", "Tento človek kľúč domu už má.")
+    return _pridaj_kluc(s, z, True)
 
 
 def odtlacok_kodu(kod: str) -> str:
@@ -444,6 +499,8 @@ def odtlacok_kodu(kod: str) -> str:
 
 
 def _kluc(s: Stav, z: dict, kto: str, id: str) -> Stav:
+    if z["kluc"]["adresa"] is None:
+        return _kluc_domu(s, z, kto)
     if z["kluc"]["adresa"] != s.adresa:
         raise ChybaSiete("adresa", "Prístup patrí k inej adrese, než má domácnosť. Otvorte jej novú adresu.")
     if z["kod"] is None:
@@ -476,7 +533,8 @@ def _obnova(s: Stav, z: dict, kto: str, id: str) -> Stav:
     if z["obnova"] == s.obnova:
         raise ChybaSiete("kod", "Použitý kód sa musí vymeniť. Vytvorte nový.")
     s = replace(s, kluce={i: k for i, k in s.kluce.items() if k.osoba != z["osoba"]},
-                pozvanky=_bez(s.pozvanky, z["osoba"]), obnova=z["obnova"], treba_novy_kod=False)
+                pozvanky=_bez(s.pozvanky, z["osoba"]), obnova=z["obnova"], treba_novy_kod=False,
+                s_pristupovym=s.s_pristupovym - {z["osoba"]})
     return _pridaj_kluc(s, z, True)
 
 
@@ -547,7 +605,7 @@ def _kto_podpisal(s: Stav, z: dict, p: dict):
 
 def _zded(s: Stav, z: dict, podpisal: Kluc) -> Stav:
     """Kľúč, ktorý ešte neotvorí osobné veci, to neobíde pridaním ďalšieho: nový čaká rovnako dlho."""
-    if z["kod"] is not None or _vlastny(podpisal, z["kedy"]):
+    if z["kod"] is not None or podpisal.osoba != z["osoba"] or _vlastny(podpisal, z["kedy"]):
         return s
     kid = id_kluca(z["kluc"]["verejny"])
     return replace(s, kluce={**s.kluce, kid: replace(s.kluce[kid], od_spravcu=True, od=podpisal.od)})
@@ -559,8 +617,9 @@ def _zaciatok(s: Stav, osoba: str) -> str:
 
 
 def _adresa_dovoli(s: Stav, z: dict, druh: str, adresa: str) -> bool:
-    """Kľúč starej adresy už len pridá nový, kľúč novej adresy na ňu smie domácnosť presťahovať."""
-    return (adresa == s.adresa or (druh == "umiestnenie" and adresa == z["adresa"])
+    """Kľúč starej adresy už len pridá nový, kľúč novej adresy na ňu smie domácnosť presťahovať. Kľúč domu od
+    adresy nezávisí."""
+    return (adresa in (None, s.adresa) or (druh == "umiestnenie" and adresa == z["adresa"])
             or (druh == "kluc" and z["kedy"] <= posun(s.presun, STARA_ADRESA)))
 
 
@@ -633,6 +692,20 @@ class Domacnost:
         _over_zaznam(z)
         return z
 
+    def rad(self, kto: str, kedy: str, *zmeny) -> list:
+        """Listiny jednej zmeny na podpis, [(záznam, predošlá)], z dvojíc (druh, polia). Každá nadväzuje na predošlú a
+        pravidlá ju posúdia už teraz, aby človek nepotvrdzoval niečo, čo sa potom neprijme."""
+        d, von = self, []
+        for druh, polia in zmeny:
+            z, predosla = d.novy(druh, kedy, **polia), d.hlava
+            if d.stav.uloha(kto, kedy) is None:
+                raise ChybaSiete("pravo", "Toto smie len člen domácnosti s platným prístupom.")
+            _over_cas(z, d.stav.kedy, None)
+            id = vyzva(z, predosla).hex()
+            d = d._s(d._zapisy + ((id, None, replace(_ZMENY[druh](d.stav, z, kto, id), kedy=kedy)),))
+            von.append((z, predosla))
+        return von
+
     def prijmi(self, listina: dict, teraz: str | None = None) -> "Domacnost":
         """Domácnosť s ďalšou listinou, alebo ChybaSiete. Známa listina nič nezmení. `teraz` uvedie uzol
         pri novej listine, pri čítaní uloženej reťaze sa vynechá. Keď zrušenie vytlačilo súbežné
@@ -698,7 +771,7 @@ class Domacnost:
         z = self.stav.clenovia[osoba].zaznam
         if not z["prava"].get(co, co in PREDVOLENE[uloha]):
             return False
-        if uloha == "technik" and (kde == LUDIA or (co == "dom" and kde != OPRAVY)):
+        if uloha in ("host", "technik") and kde == LUDIA or uloha == "technik" and co == "dom" and kde != OPRAVY:
             return False
         miestnosti = z["miestnosti"] or [] if uloha == "dieta" else z["miestnosti"]
         return co not in IZBOVE or miestnosti is None or kde in miestnosti
@@ -706,7 +779,7 @@ class Domacnost:
     def kto_je(self, kid: str, kedy: str):
         """Komu patrí kľúč, ktorým sa zariadenie prihlásilo, alebo None."""
         k = self.stav.kluce.get(kid) if self.bezi_tu() else None
-        return k.osoba if k and k.adresa == self.stav.adresa and self.stav.uloha(k.osoba, kedy) else None
+        return k.osoba if k and k.adresa in (None, self.stav.adresa) and self.stav.uloha(k.osoba, kedy) else None
 
     def vidi_osobne(self, kid: str, osoba: str, kedy: str) -> bool:
         """Osobné veci vidí len človek sám, správca nie. Prístup, ktorý mu nanovo vydal správca alebo kód,
@@ -796,7 +869,7 @@ class Skupina:
         ostatne = [d for d in self._zlozenie(stav_domu) if d != z["domacnost"]]
         s = stav_domu(self.domy[ostatne[0]]) if ostatne else None
         k = s and s.kluce.get(p["kluc"])
-        if not k or k.adresa != s.adresa or s.uloha(k.osoba, z["kedy"]) != "vlastnik":
+        if not k or k.adresa not in (None, s.adresa) or s.uloha(k.osoba, z["kedy"]) != "vlastnik":
             raise ChybaSiete("pravo", "Domy pridáva a odoberá správca domu, ktorý je v skupine najdlhšie. "
                              "Vlastný dom z nej odhlási jeho správca.")
         _over_podpis(k, z, p)

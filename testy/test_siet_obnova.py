@@ -13,7 +13,7 @@ import tarfile
 import pytest
 
 import test_siet_sklad as tss
-from test_krok14 import Mozog, domov, k, stav  # noqa: F401
+from test_krok14 import SIETE, Mozog, domov, k, stav  # noqa: F401
 from test_siet_skupina import POKOJ, SCHEMA, TREZOR, Siet
 from test_siet_zapis import h32
 
@@ -214,4 +214,5 @@ def test_zalozenie_skupiny_zapne_sluzbu_a_bez_siete_sa_nezacne(k, dom, tmp_path)
     stroj.bezi.add(k14.SLUZBA)
     s.teraz += sk.timedelta(days=1)                                         # založenie nikto nepotvrdil
     dom(stroj, "skupina", "pridaj")
-    assert S.SLUZBA not in stroj.bezi and S.JEDNOTKA not in stroj.subory and stroj.pouzivatelia == {k14.POUZIVATEL}
+    assert S.SLUZBA not in stroj.bezi and S.JEDNOTKA not in stroj.subory
+    assert stroj.pouzivatelia == SIETE

@@ -8,15 +8,23 @@
     "ha_files_token": {"kluc": "KARDEA_HA_FILES_TOKEN"},
     "rollback_token": {"kluc": "KARDEA_ROLLBACK_TOKEN"},
     "mqtt_pass": {"kluc": "KARDEA_MQTT_PASS"},
+    "pamat_token": {"sablona": "pamat_token.tpl", "volitelny": true},
     "ha_token": {"kluc": "HA_TOKEN", "volitelny": true},
     "ha_ssh": {"kluc": "KARDEA_HA_SSH", "volitelny": true},
     "mistral.env": {"sablona": "mistral.env.tpl", "volitelny": true},
     "anthropic.env": {"sablona": "anthropic.env.tpl", "volitelny": true},
     "openai.env": {"sablona": "openai.env.tpl", "volitelny": true},
+    "gemini.env": {"sablona": "gemini.env.tpl", "volitelny": true},
     "google_tts.json": {"kluc": "GOOGLE_REC_JSON", "volitelny": true},
     "elevenlabs_key": {"kluc": "ELEVENLABS_API_KEY", "volitelny": true},
+    "kluce_domu": {"kluc": "KARDEA_KLUCE_DOMU", "volitelny": true},
     "siet_sietovy": {"kluc": "KARDEA_SIET_SIETOVY", "volitelny": true},
+    "siet_podpisovy": {"kluc": "KARDEA_SIET_PODPISOVY", "volitelny": true},
     "skupina_ulozenie": {"kluc": "KARDEA_SKUPINA_ULOZENIE", "volitelny": true},
-    "skupina_stary_kod": {"kluc": "KARDEA_STARY_OBNOVOVACI_KOD", "volitelny": true}
+    "skupina_stary_kod": {"kluc": "KARDEA_STARY_OBNOVOVACI_KOD", "volitelny": true},
+    "app_autorita": {"kluc": "KARDEA_APP_AUTORITA", "volitelny": true},
+    "app_kluc": {"kluc": "KARDEA_APP_KLUC", "volitelny": true},
+    "git_zrkadla": {"kluc": "KARDEA_GIT_ZRKADLA", "volitelny": true},
+    "sluzby_kluce": {"kluc": "KARDEA_SLUZBY_KLUCE", "volitelny": true}
   }
 }

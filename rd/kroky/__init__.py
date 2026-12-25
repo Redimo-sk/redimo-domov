@@ -1,16 +1,20 @@
-"""Kroky inštalácie Redima Domov: objavovanie modulov, stav a spúšťanie."""
+"""Kroky inštalácie Redima Domov: objavovanie modulov, stav, spúšťanie a skúška nasucho."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
 import time
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from rd.stroj import LenCitanie, Nasucho
+from rd.stroj import ChybaPrikazu, LenCitanie, Nasucho
 
 STAV_SUBOR = "/var/lib/redimo-domov/instalacia.json"
+CLOVEK, INTERNET = "clovek", "internet"        # na čo zlé zistenie čaká; bez toho ho má opraviť krok alebo agent
+UDRZBA = "/run/redimo-domov-udrzba"            # na stroji mozog: dokedy sa na dome pracuje, číta to kardea_strazca.py
+PRACUJE, DOZNIEVA = 3 * 3600, 900              # sekundy: strop na krok a čas na nábeh služieb po ňom
 
 
 @dataclass(frozen=True)
@@ -18,6 +22,9 @@ class Zistenie:
     ok: bool
     co: str                        # čo sa overilo, vetou pre človeka
     rada: str = ""                 # čo urobiť, keď ok je False
+    caka: str = ""                 # CLOVEK alebo INTERNET, má zmysel, len keď ok je False
+    priznaj: bool = False          # je to v poriadku, ale každá kontrola to má pripomenúť, napríklad odloženú zálohu
+    strazi: bool = False           # píše o tom aj strážca hlasu; čo už povedal on, nočná kontrola nezopakuje
 
 
 @dataclass
@@ -26,13 +33,20 @@ class Kontext:
     nastavenie: dict               # voľby inštalácie (veľkosti, adresy, úložisko)
     profil: object | None          # profil domácnosti z rd/profil.py
     zapis: object                  # funkcia na priebežné hlásenie
+    zistene: dict = field(default_factory=dict)    # krok -> čo o ňom tá istá kontrola už vie; odovzdanie to nezisťuje znova
+
+
+def pozri_zaznam(stroj: str, *jednotky: str) -> str:
+    """Rada, kde hľadať príčinu. Bez mena stroja by ju človek aj agent hľadali na počítači s Proxmoxom, kde nie je."""
+    return f"na stroji {stroj} pozrite " + " a ".join(f"journalctl -u {j}" for j in jednotky)
 
 
 class Krok:
     id: str = ""                   # "00-pripravenost"
     nazov: str = ""
     zavisi: tuple = ()
-    clovek: str = ""               # čo musí urobiť človek, prázdne ak nič
+    posledny: bool = False         # ide až po všetkých ostatných, aj po tých s vyšším číslom
+    clovek: str = ""               # prehľad, čo v kroku robí človek; či naňho naozaj čaká, hovorí Zistenie.caka
 
     def over(self, k: Kontext) -> list[Zistenie]:
         """Len číta; krok je hotový, keď všetky zistenia sú ok."""
@@ -105,9 +119,37 @@ def nacitaj_kroky(extra_cesta=None) -> dict:
     return kroky
 
 
+def poradie(kroky: dict) -> list:
+    """Id krokov tak, aby každý išiel až po tom, od čoho závisí, a odovzdanie celkom posledné. Inak podľa čísla; samotné číslo
+    nestačí, aktualizácia môže priniesť krok 15, na ktorom začne stáť krok 08."""
+    hotove: list = []
+
+    def pridaj(id_):
+        for z in sorted(kroky[id_].zavisi):
+            pridaj(z)
+        if id_ not in hotove:
+            hotove.append(id_)
+    for id_ in sorted(kroky, key=lambda i: (kroky[i].posledny, i)):
+        pridaj(id_)
+    return hotove
+
+
 def _vsetky_ok(zistenia: list) -> bool:
     """Bez jediného zistenia nie je dôkaz, a teda ani hotový krok."""
     return bool(zistenia) and all(z.ok for z in zistenia)
+
+
+def len_internet(zistenia: list) -> bool:
+    """Chýba len internet. Dom bez neho funguje, preto pre jeho výpadok nesmie stáť nič ďalšie."""
+    zle = [z for z in zistenia if not z.ok]
+    return bool(zle) and all(z.caka == INTERNET for z in zle)
+
+
+def kod(zistenia: list) -> int:
+    """Návratový kód: 0 v poriadku, 3 čaká sa už len na človeka, 1 treba niečo opraviť."""
+    if _vsetky_ok(zistenia):
+        return 0
+    return 3 if zistenia and all(z.ok or z.caka == CLOVEK for z in zistenia) else 1
 
 
 def _obal(kontext: Kontext, trieda) -> Kontext:
@@ -120,30 +162,44 @@ def over_krok(krok: Krok, kontext: Kontext) -> list:
     return krok.over(_obal(kontext, LenCitanie))
 
 
-def _hotove(kroky: dict, kontext: Kontext):
-    """Funkcia kluc -> True, keď je hotový krok aj všetko, od čoho závisí."""
-    overene: dict = {}
+def _staci(kroky: dict, kontext: Kontext) -> tuple:
+    """(funkcia kluc -> True, keď na kroku a na všetkom pod ním môže stáť ďalší; zistenia krokov, na ktoré sa už spýtala)"""
+    zistenia: dict = {}
+    kontext = replace(kontext, zistene=zistenia)
 
-    def hotovy(kluc: str) -> bool:
-        if kluc not in overene:
-            krok = kroky[kluc]
-            overene[kluc] = all([hotovy(z) for z in krok.zavisi]) and _vsetky_ok(over_krok(krok, kontext))
-        return overene[kluc]
+    def staci(kluc: str) -> bool:
+        if kluc not in zistenia:
+            zistenia[kluc] = over_krok(kroky[kluc], kontext) if all([staci(z) for z in kroky[kluc].zavisi]) else []
+        return _vsetky_ok(zistenia[kluc]) or len_internet(zistenia[kluc])
 
-    return hotovy
+    return staci, zistenia
+
+
+def prehlad(kontext: Kontext, extra_cesta=None) -> tuple:
+    """(stav každého kroku: 'hotovy', 'nehotovy' alebo 'caka', keď čaká na iný krok; zistenia každého kroku)"""
+    kroky = nacitaj_kroky(extra_cesta)
+    staci, zistenia = _staci(kroky, kontext)
+    vysledok = {}
+    for kluc in poradie(kroky):
+        staci(kluc)
+        if _vsetky_ok(zistenia[kluc]):
+            vysledok[kluc] = "hotovy"
+        else:
+            vysledok[kluc] = "nehotovy" if all(staci(z) for z in kroky[kluc].zavisi) else "caka"
+    return vysledok, zistenia
 
 
 def stav(kontext: Kontext, extra_cesta=None) -> dict:
-    """Pre každý krok vráti 'hotovy', 'nehotovy' alebo 'caka' (čaká na iný krok)."""
-    kroky = nacitaj_kroky(extra_cesta)
-    hotovy = _hotove(kroky, kontext)
-    vysledok = {}
-    for kluc in sorted(kroky):
-        if hotovy(kluc):
-            vysledok[kluc] = "hotovy"
-        else:
-            vysledok[kluc] = "nehotovy" if all(hotovy(z) for z in kroky[kluc].zavisi) else "caka"
-    return vysledok
+    return prehlad(kontext, extra_cesta)[0]
+
+
+def zaznam(kontext: Kontext, krok_id: str) -> dict:
+    """Ako krok dopadol, keď naposledy bežal, {"ok": …, "cas": …}. Prázdny, keď na tomto počítači ešte nebežal."""
+    try:
+        with open(kontext.nastavenie.get("stav_subor", STAV_SUBOR), encoding="utf-8") as f:
+            return dict(json.load(f).get(krok_id) or {})
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
 
 
 def zapis_stav(cesta: str, krok_id: str, zistenia: list) -> None:
@@ -170,6 +226,53 @@ def nasucho(kontext: Kontext) -> Kontext:
     return _obal(kontext, Nasucho)
 
 
+def _na_beh(kroky: dict, hotove: set, pokazene: set, zname: set) -> list:
+    """[(id, musí po nasadení fungovať, je nový)] v poradí. Ide každý hotový krok aj všetko, od čoho závisí, a nový krok, ktorý
+    má na čom stáť. Krok, ktorý domácnosť používa, ale teraz nefunguje, sa tiež skúsi, zdržať však nesmie."""
+    musia = {i for i in hotove if i in kroky}
+    for id_ in reversed(poradie(kroky)):
+        if id_ in musia:
+            musia |= set(kroky[id_].zavisi)
+    pojdu: dict = {}
+    for id_ in poradie(kroky):
+        novy = id_ not in zname
+        if id_ in musia | pokazene or novy and set(kroky[id_].zavisi) <= set(pojdu):
+            pojdu[id_] = (id_, id_ in musia, novy)
+    return list(pojdu.values())
+
+
+def plan(kontext: Kontext, extra_cesta=None, hotove=None, pokazene=(), zname=None) -> list:
+    """Celé nasadenie nasucho: ktoré kroky pôjdu, v akom poradí a čo by každý zmenil. Na strojoch sa nezmení nič.
+
+    hotove    kroky, ktoré fungujú; bez neho tie, ktoré sú hotové práve teraz
+    pokazene  kroky, ktoré domácnosť používa, ale teraz nefungujú
+    zname     kroky, ktoré poznala doterajšia verzia; ostatné sú nové
+
+    Krok, ktorý svoje zmeny povedať nevie, má v poli `chyba` prečo. Nevynechá sa: s takým vydaním sa nezačne.
+    """
+    kroky = nacitaj_kroky(extra_cesta)
+    if hotove is None:
+        hotove = [i for i, s in stav(kontext, extra_cesta).items() if s == "hotovy"]
+    skuska, vysledok = replace(nasucho(kontext), zapis=lambda veta: None), []
+    stroje = {m: s for m, s in skuska.stroje.items() if s is not None}
+    for id_, musi, novy in _na_beh(kroky, set(hotove), set(pokazene), set(kroky if zname is None else zname)):
+        doteraz, chyba = {m: len(s.zaznam) for m, s in stroje.items()}, None
+        try:
+            kroky[id_].sprav(skuska)
+        except Exception as e:                  # aj nečakaná chyba znamená, že krok svoje zmeny nepozná
+            chyba = f"Krok {id_} nevie povedať, čo by zmenil: {e}"
+        vysledok.append({"id": id_, "nazov": kroky[id_].nazov, "musi": musi, "novy": novy, "clovek": kroky[id_].clovek,
+                         "chyba": chyba, "zmeny": [{"stroj": m, **z} for m, s in stroje.items() for z in s.zaznam[doteraz[m]:]]})
+    return vysledok
+
+
+def _pracuje_sa(kontext: Kontext, sekund: int) -> None:
+    """Strážca hlasu dovtedy nič nereštartuje a nikomu nepíše. Súbor je v pamäti stroja, po reštarte zmizne sám."""
+    with contextlib.suppress(ChybaPrikazu, OSError):               # stroj ešte nemusí byť alebo práve nebeží
+        if (mozog := kontext.stroje.get("mozog")) is not None:
+            mozog.zapis(UDRZBA, str(int(time.time()) + sekund), prava=0o644)
+
+
 def sprav(krok_id: str, kontext: Kontext, extra_cesta=None, nanecisto=False) -> list:
     """Vykoná krok, znova ho overí a výsledok zapíše do stavového súboru.
 
@@ -180,9 +283,9 @@ def sprav(krok_id: str, kontext: Kontext, extra_cesta=None, nanecisto=False) -> 
     if krok_id not in kroky:
         raise ChybaKrokov(f"Neznámy krok '{krok_id}'. Známe: {', '.join(sorted(kroky))}.")
     krok = kroky[krok_id]
-    hotovy = _hotove(kroky, kontext)
+    staci, _ = _staci(kroky, kontext)
     for zav in krok.zavisi:
-        if not hotovy(zav):
+        if not staci(zav):
             raise NesplneneZavislosti(
                 f"Krok '{krok_id}' čaká na krok '{zav}', ten ešte nie je hotový."
             )
@@ -190,7 +293,11 @@ def sprav(krok_id: str, kontext: Kontext, extra_cesta=None, nanecisto=False) -> 
         skuska = nasucho(kontext)
         krok.sprav(skuska)
         return [{"stroj": m, **z} for m, s in skuska.stroje.items() if s is not None for z in s.zaznam]
-    krok.sprav(kontext)
-    zistenia = over_krok(krok, kontext)
+    _pracuje_sa(kontext, PRACUJE)
+    try:
+        krok.sprav(kontext)
+        zistenia = over_krok(krok, kontext)
+    finally:
+        _pracuje_sa(kontext, DOZNIEVA)
     zapis_stav(kontext.nastavenie.get("stav_subor", STAV_SUBOR), krok_id, zistenia)
     return zistenia

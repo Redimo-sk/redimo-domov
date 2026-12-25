@@ -505,7 +505,7 @@ CREATE TABLE IF NOT EXISTS `pamat_vektory_mistral` (
 -- Tabulka `pamatove_mapy`
 CREATE TABLE IF NOT EXISTS `pamatove_mapy` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `mapa_kategoria` varchar(60) NOT NULL COMMENT 'topologia, klima_komfort, multimedia, denny_rezim, zvyky_osob, bezpecnost, nastroje_haka',
+  `mapa_kategoria` varchar(60) NOT NULL COMMENT 'topologia, klima_komfort, multimedia, denny_rezim, zvyky_osob, bezpecnost, nastroje',
   `entita_typ` varchar(40) NOT NULL COMMENT 'miestnost, zariadenie, osoba, zvyk, casovy_vzorec, nastroj',
   `multimodalny_typ` enum('text','obraz','zvuk','telemetria','hybrid') NOT NULL DEFAULT 'text',
   `entita_id` varchar(100) NOT NULL,

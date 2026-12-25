@@ -1,0 +1,19 @@
+[
+  {"veta": "aký je tu vzduch", "zamer": "RedimoDomovVzduchStav"},
+  {"veta": "zapni odsávanie", "zamer": "RedimoDomovVzduchOdsavanie", "hodnoty": {"zapnut": "ano"}},
+  {"veta": "stíš čističku", "zamer": "RedimoDomovVzduchCisticka", "hodnoty": {"povel": "ticho"}},
+  {"veta": "nepripomínaj mi vetranie", "zamer": "RedimoDomovVzduchSam", "hodnoty": {"co": "vetranie", "zapnut": "nie"}},
+  {"veta": "aký je vzduch v spálni", "zamer": "RedimoDomovVzduchStav", "hodnoty": {"izba": "spalna"}},
+  {"veta": "aká je v kúpeľni vlhkosť", "zamer": "RedimoDomovVzduchStav", "hodnoty": {"izba": "kupelna"}},
+  {"veta": "aký máme vzduch", "zamer": "RedimoDomovVzduchStav"},
+  {"veta": "treba vyvetrať", "zamer": "RedimoDomovVzduchStav"},
+  {"veta": "vypni odsávanie v kúpeľni", "zamer": "RedimoDomovVzduchOdsavanie", "hodnoty": {"zapnut": "nie", "izba": "kupelna"}},
+  {"veta": "čistička naplno", "zamer": "RedimoDomovVzduchCisticka", "hodnoty": {"povel": "naplno"}},
+  {"veta": "vypni čističku vzduchu", "zamer": "RedimoDomovVzduchCisticka", "hodnoty": {"povel": "vypni"}},
+  {"veta": "nezapínaj ventilátor sama", "zamer": "RedimoDomovVzduchSam", "hodnoty": {"co": "ventilator", "zapnut": "nie"}},
+  {"veta": "riaď čističku", "zamer": "RedimoDomovVzduchSam", "hodnoty": {"co": "cisticka", "zapnut": "ano"}},
+  {"veta": "aké je vonku počasie", "zamer": null},
+  {"veta": "je tu zima", "zamer": null},
+  {"veta": "zapni zásuvku v kúpeľni", "zamer": null},
+  {"veta": "otvor okno v spálni", "zamer": null}
+]

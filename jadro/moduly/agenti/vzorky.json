@@ -1,0 +1,18 @@
+[
+  {"veta": "povedz agentovi nech sa svetlo na chodbe zhasína skôr", "zamer": "RedimoDomovAgentiZelanie"},
+  {"veta": "povedz agentovi že chcem ráno pustiť hudbu v kuchyni", "zamer": "RedimoDomovAgentiZelanie"},
+  {"veta": "zapíš agentovi aby kúrenie v noci kleslo viac", "zamer": "RedimoDomovAgentiZelanie"},
+  {"veta": "zapíš pre agenta nech upozorní na otvorené okno", "zamer": "RedimoDomovAgentiZelanie"},
+  {"veta": "chcem od agenta aby sa rolety zatvárali po západe slnka", "zamer": "RedimoDomovAgentiZelanie"},
+  {"veta": "čo som chcel od agenta", "zamer": "RedimoDomovAgentiZoznam"},
+  {"veta": "čo sme povedali agentovi", "zamer": "RedimoDomovAgentiZoznam"},
+  {"veta": "čo má agent urobiť", "zamer": "RedimoDomovAgentiZoznam"},
+  {"veta": "aké sú želania pre agenta", "zamer": "RedimoDomovAgentiZoznam"},
+  {"veta": "čakajú nejaké návrhy", "zamer": "RedimoDomovAgentiNavrhy"},
+  {"veta": "má agent nejaký návrh", "zamer": "RedimoDomovAgentiNavrhy"},
+  {"veta": "čo navrhol agent", "zamer": "RedimoDomovAgentiNavrhy"},
+  {"veta": "zhasni svetlo na chodbe", "zamer": null},
+  {"veta": "zapíš si že agent príde zajtra", "zamer": null},
+  {"veta": "čo navrhuješ na večeru", "zamer": null},
+  {"veta": "čo mám zajtra v kalendári", "zamer": null}
+]

@@ -526,6 +526,23 @@ def test_ulozene_v_sieti_az_po_troch_potvrdeniach():
     assert a.caka() == {"pocet": 0, "od": None}
 
 
+def test_v_malej_sieti_staci_potvrdenie_vsetkych_ostatnych():
+    """Prvé dva domy by inak po týždni hlásili, že ich zápis nikto neuložil, a nemali by ako pomôcť."""
+    svet = Podpisany("ab")
+    s = Siet(svet, "ab")
+    a = s.uzly["a"]
+    a.sklad.vloz(*svet.zapis("a"))
+    assert a.caka()["pocet"] == 1
+    for _ in range(2):
+        s.hovor("b", "a")
+        s.hovor("a", "b")
+        s.cas += timedelta(minutes=10)
+    assert a.caka() == {"pocet": 0, "od": None} and not a.sklad.ulozene_v_sieti(kod("a"), kod("a"), 1)
+    sam = Siet(Podpisany("a"), "a").uzly["a"]
+    sam.sklad.vloz(*svet.zapis("a"))
+    assert sam.caka() == {"pocet": 0, "od": None}                       # potvrdiť to nemá kto
+
+
 def test_cudzia_potvrdenka_sa_neprijme():
     svet = Podpisany("abc")
     s = Siet(svet, "abc")

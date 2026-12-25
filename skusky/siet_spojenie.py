@@ -168,8 +168,8 @@ class Rele:
 
     def zapni(self, port: int):
         n = self.priecinok / f"{port}.toml"
-        n.write_text(f'enable_relay = true\nhttp_bind_addr = "{self.adresa}:{port}"\nenable_quic_addr_discovery = false\n'
-                     "enable_metrics = false\n", encoding="utf-8")
+        n.write_text(f'enable_relay = true\nrelay_urls = ["http://{self.adresa}:{port}"]\nhttp_bind_addr = "{self.adresa}:{port}"\n'
+                     "enable_quic_addr_discovery = false\nenable_metrics = false\n", encoding="utf-8")
         self.bezi[port] = subprocess.Popen([self.program, "--dev", "--config-path", str(n)], stdout=subprocess.DEVNULL,
                                            stderr=subprocess.DEVNULL)
 

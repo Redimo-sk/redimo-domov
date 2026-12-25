@@ -8,16 +8,22 @@ from __future__ import annotations
 
 import asyncio
 import colorsys
+import importlib
 import importlib.util
 import itertools
 import sys
 import types
 from pathlib import Path
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 KOREN = Path(__file__).resolve().parents[1]
 ZDROJ = KOREN / "jadro" / "homeassistant" / "custom_components" / "redimo_domov"
 ASISTENTI = ("conversation", "cloud.alexa", "cloud.google_assistant")
+_poradie = itertools.count()
+HODINY = {"teraz": "2026-01-02T03:04:05+00:00"}        # skutočný čas, ktorý posúva len test
 
 
 class HomeAssistantError(Exception):
@@ -25,8 +31,8 @@ class HomeAssistantError(Exception):
 
 
 class Kontext:
-    def __init__(self, user_id=None, parent_id=None):
-        self.user_id, self.parent_id = user_id, parent_id
+    def __init__(self, user_id=None, parent_id=None, id=None):
+        self.user_id, self.parent_id, self.id = user_id, parent_id, id or f"kontext-{next(_poradie)}"
 
 
 class Stav:
@@ -51,6 +57,7 @@ class Entita:
     platform = property(lambda self: self.polia["platform"])
     device_id = property(lambda self: self.polia["device_id"])
     entity_category = property(lambda self: self.polia["entity_category"])
+    hidden_by = property(lambda self: self.polia["hidden_by"])
     entity_id = property(lambda self: self.polia["entity_id"])
     id = property(lambda self: self.polia["id"])
 
@@ -83,6 +90,77 @@ class Ponuka:
         self.nove[assistant] = expose_new
 
 
+class Ucet:
+    """User: správca je člen skupiny system-admin, vypnutý účet ním nie je. Povely posudzuje podľa oprávnení skupín."""
+
+    def __init__(self, id, meno=None, skupina="system-users", vlastnik=False):
+        self.id, self.name, self.is_active, self.is_owner, self.system_generated = id, meno or id, True, vlastnik, False
+        self.groups, self.refresh_tokens = [SimpleNamespace(id=skupina, policy=None)], {}
+
+    @property
+    def is_admin(self):
+        return self.is_owner or self.is_active and any(g.id == "system-admin" for g in self.groups)
+
+    def smie(self, eid, co):
+        """check_entity: vlastná skupina má presný zoznam entít, skupina system-read-only len číta."""
+        if self.is_owner:
+            return True
+        return any(g.policy["entities"]["entity_ids"].get(eid, {}).get(co, False) if g.policy else
+                   g.id != "system-read-only" or co == "read" for g in self.groups)
+
+
+class Ucty:
+    """hass.auth: to isté správanie, aké má AuthManager 2026.12 pri vypnutí účtu, zmene skupiny a zrušení prihlásenia."""
+
+    def __init__(self, hass):
+        self.hass, self.zrusene = hass, []
+        self._store = SimpleNamespace(_groups={s: SimpleNamespace(id=s, policy=None) for s in (
+            "system-admin", "system-users", "system-read-only")})
+
+    async def async_get_user(self, id):
+        return self.hass.pouzivatelia.get(id)
+
+    async def async_get_users(self):
+        return list(self.hass.pouzivatelia.values())
+
+    async def async_update_user(self, user, name=None, is_active=None, group_ids=None, local_only=None):
+        if group_ids is not None:
+            user.groups = [self._store._groups[g] for g in group_ids]
+        if is_active is False:
+            if user.is_owner:
+                raise ValueError("Unable to deactivate the owner")
+            for token in list(user.refresh_tokens.values()):
+                self.async_remove_refresh_token(token)
+        user.is_active = user.is_active if is_active is None else is_active
+        self.hass.udalost("user_updated", {"user_id": user.id})
+
+    def async_remove_refresh_token(self, token):
+        for u in self.hass.pouzivatelia.values():
+            if u.refresh_tokens.pop(token.id, None):
+                self.zrusene.append(token.id)
+
+
+class Zaznamy:
+    """hass.config_entries: záznamy telefónov a jediný záznam našej integrácie."""
+
+    def __init__(self, hass):
+        self.hass, self.nase, self.litellm = hass, [], []
+        self.flow = SimpleNamespace(async_init=self._init)
+
+    def async_entries(self, domena):
+        if domena == "mobile_app":
+            return list((self.hass.data.get("mobile_app") or {}).get("config_entries", {}).values())
+        if domena == "litellm":
+            return self.litellm
+        return list(self.nase)
+
+    async def _init(self, domena, context=None, data=None):
+        self.nase.append((domena, context["source"]))
+
+    async def async_remove(self, cislo):
+        del self.hass.data["mobile_app"]["config_entries"][cislo]
+
+
 class Hass:
     def __init__(self):
         self.cas, self.casovace, self.ulohy, self.pocuvaju = 1000.0, [], [], {}
@@ -90,23 +168,27 @@ class Hass:
         self.ponuka = Ponuka()
         self.data = {"exposed_entities": self.ponuka, "script": SimpleNamespace(entities=[]),
                      "automation": SimpleNamespace(entities=[])}
-        self.bus = SimpleNamespace(async_listen=lambda typ, f: self.pocuvaju.setdefault(typ, []).append(f))
+        self.vyslane = []                                                       # udalosti, ktoré poslala integrácia
+        self.bus = SimpleNamespace(async_listen=lambda typ, f: self.pocuvaju.setdefault(typ, []).append(f),
+                                   async_fire=lambda typ, data=None: (self.vyslane.append((typ, data)), self.udalost(typ, data)))
+        self.asistentka = SimpleNamespace(language="sk", conversation_engine="conversation.vzor")
+        self.k_zamerom, self.k_ai = [], []
+        self.miestny_hlas = str.encode                                          # doplnok Piper: veta -> zvuk
+        self.siet = None                                                        # čo vráti HTTP požiadavka integrácie
         self.stavy, self.register, self.zariadenia, self.oblasti = {}, {}, {}, {}
         self.states = SimpleNamespace(get=self.stavy.get, async_all=self._vsetky)
         self.volania, self.povedane, self.oznamy, self.dennik, self.opravy, self.sklad = [], [], [], [], {}, {}
         self.nahlas, self.pokazene, self.push_caka = True, set(), None          # push_caka: Event, na ktorý čaká odoslanie
-        self.services = SimpleNamespace(async_call=self._sluzba, has_service=lambda d, s: (d, s) not in self.pokazene)
-        self.pouzivatelia = {}
-        self.auth = SimpleNamespace(async_get_user=self._pouzivatel)
+        self.sluzby = {}                                                        # služby, ktoré zaregistrovala integrácia
+        self.services = SimpleNamespace(async_call=self._sluzba, has_service=lambda d, s: (d, s) not in self.pokazene,
+                                        async_register=lambda d, s, f, **k: self.sluzby.update({f"{d}.{s}": f}))
+        self.pouzivatelia, self.auth, self.config_entries = {}, Ucty(self), Zaznamy(self)
         self.yaml, self.zamery, self.po_starte, self.prikazy = {}, {}, [], []
 
     # --- domácnosť ---
 
     def _vsetky(self, domena=None):
         return [s for s in self.stavy.values() if domena in (None, s.domain)]
-
-    async def _pouzivatel(self, user_id):
-        return self.pouzivatelia.get(user_id)
 
     def udalost(self, typ, data, kontext=None):
         for f in list(self.pocuvaju.get(typ, ())):
@@ -147,12 +229,24 @@ class Hass:
                                                           area_id=area_id)
         return "satelit-" + area_id
 
+    def ucet(self, user_id, meno=None, skupina="system-users", vlastnik=False, prihlaseni=1):
+        """Účet s bežiacimi prihláseniami, napríklad v prehliadači."""
+        u = self.pouzivatelia[user_id] = Ucet(user_id, meno, skupina, vlastnik)
+        u.refresh_tokens = {f"{user_id}-{i}": SimpleNamespace(id=f"{user_id}-{i}") for i in range(prihlaseni)}
+        return u
+
+    def zariadenie_app(self, meno, user_id, push=True):
+        """Telefón alebo tablet, na ktorom je účet prihlásený v aplikácii."""
+        ma = self.data.setdefault("mobile_app", {"config_entries": {}, "notify": SimpleNamespace(async_send_message=self._push)})
+        ma["config_entries"][meno] = SimpleNamespace(entry_id=meno, data={
+            "user_id": user_id, "push": push, "device_id": "cislo-" + meno, "device_name": meno})
+
     def telefon(self, osoba, user_id, stopa, push=True):
         """Osoba s účtom a telefónom, na ktorom je prihlásená."""
-        self.pouzivatelia[user_id] = SimpleNamespace(is_active=True)
-        self.stav(f"person.{osoba}", "home", user_id=user_id, device_trackers=[stopa])
-        ma = self.data.setdefault("mobile_app", {"config_entries": {}, "notify": SimpleNamespace(async_send_message=self._push)})
-        ma["config_entries"]["telefon-" + osoba] = SimpleNamespace(data={"user_id": user_id, "push": push})
+        if user_id not in self.pouzivatelia:
+            self.ucet(user_id)
+        self.stav(f"person.{osoba}", "home", friendly_name=osoba.capitalize(), user_id=user_id, device_trackers=[stopa])
+        self.zariadenie_app("telefon-" + osoba, user_id, push)
 
     async def _push(self, message, **k):
         if self.push_caka:
@@ -182,6 +276,10 @@ class Hass:
         self.ulohy.append(uloha)
         return uloha
 
+    def async_create_background_task(self, praca, name):
+        """Na túto prácu dokonci() nečaká, napríklad na človeka pred formulárom."""
+        return asyncio.ensure_future(praca)
+
     async def dokonci(self):
         while self.ulohy:
             await self.ulohy.pop(0)
@@ -201,6 +299,94 @@ class Hass:
     def pytaj(self, eid, asistent="conversation"):
         """Otázka, ktorú Home Assistant kladie pred každým povelom."""
         return self.data["exposed_entities"].async_should_expose(asistent, eid)
+
+
+class Tok:
+    """ConfigFlow aj OptionsFlow: každý krok vráti slovník s tým, čo by človek videl."""
+
+    def __init_subclass__(cls, domain=None, **k):
+        super().__init_subclass__(**k)
+
+    def async_show_form(self, **k):
+        return {"type": "form", **k}
+
+    def async_show_menu(self, **k):
+        return {"type": "menu", **k}
+
+    def async_show_progress(self, **k):
+        return {"type": "progress", **k}
+
+    def async_show_progress_done(self, **k):
+        return {"type": "progress_done", **k}
+
+    def async_abort(self, **k):
+        return {"type": "abort", **k}
+
+    def async_create_entry(self, **k):
+        return {"type": "create_entry", **k}
+
+
+ZIADOST_HTTP = ContextVar("current_request", default=None)
+
+
+def hlasova_jednotka():
+    """AssistSatelliteEntity: trieda je pre každú integráciu nová, lebo jej metódu integrácia obalí. Čo dostane jednotka v izbe,
+    ostane v `prislo`."""
+    class Jednotka:
+        def __init__(self, entity_id, supported_features=3):
+            self.entity_id, self.supported_features = entity_id, supported_features
+            self.prislo, self._ask_question_future = [], None
+
+        def _resolve_pipeline(self):
+            return None
+
+        def _internal_on_pipeline_event(self, event):
+            self.prislo.append(event)
+    return Jednotka
+
+
+@dataclass
+class Vysledok:
+    """conversation.ConversationResult"""
+    response: object
+    conversation_id: str | None = None
+    continue_conversation: bool = False
+
+
+async def spustace_viet(hass, user_input, chat_log):
+    """Vety, na ktoré čaká automatizácia. Čo sa sem dostane, ide potom na zámery a k AI."""
+    hass.k_zamerom.append(user_input.text)
+
+
+async def rozhovor(hass, text, conversation_id, context, language=None, agent_id=None, device_id=None, satellite_id=None,
+                   extra_system_prompt=None):
+    hass.k_ai.append((text, extra_system_prompt))
+    return Vysledok(None, conversation_id, True)
+
+
+class PrudHlasu:
+    """ResultStream miestneho hlasu z homeassistant.components.tts."""
+
+    def __init__(self, hass, engine, language, options):
+        assert (engine, language) == ("tts.piper", "sk_SK") and options["preferred_format"] == "wav"
+        self.hass = hass
+
+    def async_set_message(self, text):
+        self.text = text
+
+    async def async_stream_result(self):
+        zvuk = self.hass.miestny_hlas(self.text)
+        yield zvuk[:4]
+        yield zvuk[4:]
+
+
+ROZHOVOR = ContextVar("current_chat_log", default=None)
+
+
+async def rozhranie_assist(hass, api_id, llm_context):
+    """Rozhranie Assist: čo dostane AI pred prvou odpoveďou rozhovoru, tu len od našej integrácie."""
+    nastroje = importlib.import_module(type(hass.data["redimo_domov"]).__module__ + ".llm")
+    return nastroje.async_get_tools(hass, llm_context, api_id)
 
 
 # --- moduly homeassistant.* a probatio ----------------------------------------------------------------------
@@ -240,6 +426,22 @@ def _z_vyberu(hodnoty):
     return over
 
 
+def _naraz(*overenia):
+    def over(x):
+        for f in overenia:
+            x = f(x)
+        return x
+    return over
+
+
+def _rozsah(min, max):
+    def over(x):
+        if not min <= x <= max:
+            raise ValueError(f"{x} je mimo rozsahu")
+        return x
+    return over
+
+
 class Odpoved:
     def __init__(self):
         self.text = self.chyba = None
@@ -274,13 +476,20 @@ def _moduly() -> dict:
         hass.ponuka.ulozene[assistant, entity_id] = ma
 
     def entity(hass):
+        def uprav(eid, area_id):
+            hass.register[eid].polia["area_id"] = area_id
+            hass.udalost("entity_registry_updated", {"action": "update", "entity_id": eid, "changes": {"area_id": None}})
         return SimpleNamespace(
-            entities=hass.register, async_get=hass.register.get,
+            entities=hass.register, async_get=hass.register.get, async_update_entity=uprav,
             async_get_entity_id=lambda domena, platforma, uid: next(
                 (e for e, z in hass.register.items() if (z.polia["platform"], z.polia["unique_id"]) == (platforma, uid)), None))
 
     def zariadenia(hass):
+        def uprav(device_id, area_id):
+            hass.zariadenia[device_id].area_id = area_id
+            hass.udalost("device_registry_updated", {"action": "update", "device_id": device_id, "changes": {"area_id": None}})
         return SimpleNamespace(devices=list(hass.zariadenia.values()), child_devices=[], async_get=hass.zariadenia.get,
+                               async_update_device=uprav,
                                _devices=SimpleNamespace(get_composite_splits=dict))
 
     def oblast_entity(hass, zaznam):
@@ -314,14 +523,25 @@ def _moduly() -> dict:
                     async_list_areas=hass.oblasti.values, async_get_area=hass.oblasti.get),
                     "EVENT_AREA_REGISTRY_UPDATED": "area_registry_updated"}}
     return {
-        "probatio": {"Required": Povinny, "Optional": Kluc, "In": _z_vyberu, "Schema": lambda x: SimpleNamespace(schema=x)},
+        "probatio": {"Required": Povinny, "Optional": Kluc, "In": _z_vyberu, "Schema": lambda x: SimpleNamespace(schema=x),
+                     "All": _naraz, "Coerce": lambda druh: druh, "Range": _rozsah,
+                     "Any": lambda *a: a},
+        ha + "auth": {}, ha + "auth.models": {"Group": lambda name, policy, id: SimpleNamespace(name=name, policy=policy, id=id)},
+        ha + "config_entries": {"ConfigFlow": Tok, "OptionsFlow": Tok}, ha + "components.repairs": {"RepairsFlow": Tok},
+        ha + "helpers.selector": {
+            **{m: lambda x=None: x for m in ("SelectSelector", "DateTimeSelector", "BooleanSelector")},
+            **{m: lambda **k: k for m in ("SelectSelectorConfig", "SelectOptionDict")},
+            "SelectSelectorMode": SimpleNamespace(LIST="list", DROPDOWN="dropdown")},
+        ha + "helpers.http": {"current_request": ZIADOST_HTTP},
         ha + "const": {"EVENT_STATE_CHANGED": "state_changed"},
-        ha + "core": {"callback": lambda f: f},
+        ha + "core": {"callback": lambda f: f, "SupportsResponse": SimpleNamespace(OPTIONAL="optional"),
+                      "Context": Kontext},
         ha + "exceptions": {"HomeAssistantError": HomeAssistantError},
         ha + "util.color": {"color_name_to_rgb": lambda meno: {"red": (255, 0, 0), "blue": (0, 0, 255), "white": (255, 255, 255)}[meno],
                             "color_RGB_to_hs": lambda r, g, b: (lambda h, s, _: (h * 360, s * 100))(
                                 *colorsys.rgb_to_hsv(r / 255, g / 255, b / 255))},
-        ha + "util.dt": {"utcnow": lambda: SimpleNamespace(isoformat=lambda: "2026-01-02T03:04:05+00:00")},
+        ha + "util.dt": {"utcnow": lambda: datetime.fromisoformat(HODINY["teraz"]),
+                         "get_default_time_zone": lambda: timezone.utc},
         ha + "components.homeassistant": {"async_should_expose": should_expose},
         ha + "components.homeassistant.const": {"DATA_EXPOSED_ENTITIES": "exposed_entities"},
         ha + "components.homeassistant.exposed_entities": {"async_expose_entity": expose},
@@ -331,10 +551,22 @@ def _moduly() -> dict:
             {"komu": "obrazovka", "text": text, "titul": title})},
         ha + "components.logbook": {"async_log_entry": lambda hass, *a: hass.dennik.append(a)},
         ha + "components.mobile_app.util": {"supports_push": lambda hass, w: hass.data["mobile_app"]["config_entries"][w].data["push"]},
-        ha + "components.websocket_api": {"require_admin": lambda f: f, "websocket_command": rovnako, "async_response": lambda f: f,
+        ha + "components.websocket_api": {"event_message": lambda id, event: {"id": id, "type": "event", "event": event},
+                                          "require_admin": lambda f: f, "websocket_command": rovnako,
+                                          "async_response": lambda f: f,
                                           "async_register_command": lambda hass, f: hass.prikazy.append(f)},
-        ha + "components.llm": {"LLMTools": lambda tools: SimpleNamespace(tools=tools)},
-        ha + "helpers.llm": {"LLM_API_ASSIST": "assist", "ToolAnnotations": lambda **k: SimpleNamespace(**k),
+        ha + "components.llm": {"LLMTools": lambda tools, prompt=None: SimpleNamespace(tools=tools, prompt=prompt)},
+        ha + "components.conversation.chat_log": {"current_chat_log": ROZHOVOR},
+        ha + "components.assist_pipeline": {"async_get_pipeline": lambda hass, id: hass.asistentka},
+        ha + "components.conversation": {"async_handle_sentence_triggers": spustace_viet, "async_converse": rozhovor,
+                                         "ConversationResult": Vysledok},
+        ha + "components.assist_satellite.entity": {"AssistSatelliteEntity": hlasova_jednotka()},
+        ha + "components.tts": {"TextToSpeechEntity": type("TextToSpeechEntity", (), {}), "async_create_stream": PrudHlasu,
+                                "TTSAudioResponse": lambda extension, data_gen: SimpleNamespace(extension=extension,
+                                                                                               data_gen=data_gen)},
+        ha + "helpers.aiohttp_client": {"async_get_clientsession": lambda hass: hass.siet},
+        ha + "helpers.llm": {"LLM_API_ASSIST": "assist", "async_get_api": rozhranie_assist,
+                             "ToolAnnotations": lambda **k: SimpleNamespace(**k),
                              "IntentTool": lambda meno, zamer, **k: SimpleNamespace(name=meno, description=zamer.description,
                                                                                    parameters=zamer.slot_schema)},
         **{ha + "helpers." + meno: hodnoty for meno, hodnoty in registre.items()},
@@ -347,12 +579,9 @@ def _moduly() -> dict:
         ha + "helpers.reload": {"async_integration_yaml_config": yaml_config},
         ha + "helpers.start": {"async_at_started": lambda hass, f: hass.po_starte.append(f)},
         ha + "helpers.issue_registry": {
-            "IssueSeverity": SimpleNamespace(ERROR="error"),
+            "IssueSeverity": SimpleNamespace(ERROR="error", WARNING="warning"),
             "async_create_issue": lambda hass, domena, id_, **k: hass.opravy.update({id_: k}),
             "async_delete_issue": lambda hass, domena, id_: hass.opravy.pop(id_, None)}}
-
-
-_poradie = itertools.count()
 
 
 def integracia(monkeypatch, **zmeny):

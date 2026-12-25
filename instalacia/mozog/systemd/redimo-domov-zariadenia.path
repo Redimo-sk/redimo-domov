@@ -1,0 +1,12 @@
+# Redimo Domov: človek povedal, v ktorej miestnosti je nové zariadenie. Služba členov na zmenu profilu práva nemá, len zapíše
+# prvý súbor. Druhý píše poistka redimo-domov-ponuka.service, keby prvá cesta zlyhala.
+[Unit]
+Description=Nové zariadenia pre moduly: zaradiť hneď po odpovedi
+
+[Path]
+PathChanged=/run/redimo-clenovia/zariadenia
+PathChanged=/var/lib/kardea/zariadenia-cakaju
+Unit=redimo-domov-zariadenia.service
+
+[Install]
+WantedBy=multi-user.target

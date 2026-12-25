@@ -1,0 +1,44 @@
+# Centrála siete domácností: volania pre portál (docs/CENTRALA.md). V domácnosti sa nikdy nenasadí.
+# Počúva len na vnútornej adrese z nastavenia a odpovie len tomu, kto má súkromný kľúč k portal.crt.
+[Unit]
+Description=Centrála Redimo Domov pre portál
+Wants=redimo-centrala-podpis.service redimo-centrala-kluce.service
+After=network-online.target mariadb.service redimo-centrala-podpis.service redimo-centrala-kluce.service
+StartLimitIntervalSec=0
+
+[Service]
+User=redimo-centrala
+Group=redimo-centrala
+ExecStart=/usr/bin/python3 -I /opt/redimo-centrala/jadro/siet/sluzba_centrala.py portal
+LoadCredential=tls.crt:/etc/redimo-centrala/vnutorny.crt
+LoadCredential=tls.key:/run/redimo-centrala-kluce/vnutorny.key
+LoadCredential=portal.crt:/etc/redimo-centrala/portal.crt
+StateDirectory=redimo-centrala
+StateDirectoryMode=0700
+Restart=always
+RestartSec=30
+MemoryMax=512M
+TasksMax=32
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=multicast
+InaccessiblePaths=-/run/redimo-centrala-kluce
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

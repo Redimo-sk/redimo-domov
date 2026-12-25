@@ -1,0 +1,49 @@
+# Centrála siete domácností: podpisovač (docs/CENTRALA.md). V domácnosti sa nikdy nenasadí.
+# Jediný pozná pracovný kľúč. Nemá sieť a podpíše len to, o čo ho požiada používateľ redimo-centrala.
+[Unit]
+Description=Podpisovač centrály Redimo Domov
+Wants=redimo-centrala-kluce.service
+After=redimo-centrala-kluce.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=redimo-centrala-podpis
+Group=redimo-centrala-podpis
+ExecStart=/usr/bin/python3 -I /opt/redimo-centrala/jadro/siet/sluzba_centrala.py podpis
+LoadCredential=pracovny:/run/redimo-centrala-kluce/pracovny
+LoadCredential=podpisovy:/run/redimo-centrala-kluce/podpisovy
+LoadCredential=sietovy:/run/redimo-centrala-kluce/sietovy
+RuntimeDirectory=redimo-centrala-podpis
+RuntimeDirectoryMode=0755
+# Čo už podpísal. Tento priečinok sa nezálohuje a po obnove databázy zo zálohy sa zmaže.
+StateDirectory=redimo-centrala-podpis
+StateDirectoryMode=0700
+Restart=always
+RestartSec=10
+MemoryMax=128M
+MemorySwapMax=0
+TasksMax=16
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+IPAddressDeny=any
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

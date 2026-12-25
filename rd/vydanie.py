@@ -4,13 +4,19 @@ Súpis aj podpis sa prečítajú raz a overujú sa presne tie bajty, z ktorých 
 Bez platného podpisu sa obsah súpisu nepoužije. Každá chyba je ChybaVydania s vetou pre človeka.
 
 Vydanie platí s podpisom Redima (`over`). Keď centrála siete domácností dlho mlčí, môže platiť aj s rozhodnutím
-rady (`over_radou`), ale vždy len po potvrdení majiteľom. Sú to dve oddelené cesty: jedna druhú nenahrádza.
+rady (`over_radou`), ale vždy len po potvrdení majiteľom. Vydanie vetvy (`over_vetvu`) hlavnú verziu nikdy nenahradí, z neho
+sa berú len súbory, ktoré vetva meniť smie. Sú to oddelené cesty: jedna druhú nenahrádza.
+
+S hlavným vydaním ide `hlavna.bundle`: vetva `main`, v ktorej má každé vydanie jeden zápis Gitu. Je to spoločný základ, nad
+ktorým si domácnosti ponúkajú zmeny, preto musí mať zápis presne tie súbory, ktoré sa nainštalujú. Overí sa to výpočtom,
+program git na počítači s Proxmoxom nie je.
 """
 from __future__ import annotations
 
 import base64
 import calendar
 import glob
+import gzip
 import hashlib
 import json
 import os
@@ -49,11 +55,16 @@ class Vydanie:
     priecinok: str
     suhlas: tuple = ()    # nové toky údajov, poskytovatelia AI a citlivé funkcie; ostávajú vypnuté
     od_rady: bool = False # človek pri ňom vidí OZNACENIE_RADY
+    zapis: str = ""       # zápis vetvy `main` v HLAVNA; vydanie vetvy ho nemá
 
 
 ZAVAZNOSTI = ("bezna", "dolezita", "bezpecnostna")
 KANALY = ("skusobne", "stabilne")
+VYVOJ = "-vyvoj"        # koniec čísla verzie z repozitára, ktorá nemá podpis vydania
 MAX_VELKOST = 500 * 1024 ** 2
+HLAVNA, MAX_HLAVNA = "hlavna.bundle", 64 * 1024 ** 2
+# Skúšobný kľúč spoznáme podľa mena. Platí len na počítači, ktorý správca označil textom „ano“ v tomto súbore.
+SKUSOBNY, SKUSOBNY_POCITAC = "skusobny", "/etc/redimo-domov/skusobny"
 
 
 @dataclass(frozen=True)
@@ -84,6 +95,15 @@ def _cisla(verzia):
     return tuple(int(c) for c in verzia.split("."))
 
 
+def cisla_domu(verzia):
+    """Čísla verzie, ktorá v domácnosti už je, na porovnanie s vydaním. Smie byť aj vývojová, vydanie nikdy: 2027.2.0-vyvoj je
+    tesne pred vydaním 2027.2.0."""
+    if isinstance(verzia, str) and verzia.endswith(VYVOJ):
+        rok, mesiac, poradie = _cisla(verzia.removesuffix(VYVOJ))
+        return rok, mesiac, poradie - 0.5
+    return _cisla(verzia)
+
+
 def _openssl(argumenty):
     return subprocess.run(["openssl", *argumenty], capture_output=True, stdin=subprocess.DEVNULL)
 
@@ -96,9 +116,28 @@ def _precitaj(priecinok, meno):
         raise ChybaVydania("V priečinku vydania chýba súbor '%s'." % meno) from None
 
 
+def skusobny_pocitac() -> bool:
+    """Počítač na skúšanie. V domácnosti ten súbor nie je, preto skúšobné kľúče odmietne."""
+    return (_text_suboru(SKUSOBNY_POCITAC) or "").strip() == "ano"
+
+
+def platne_kluce(kluce) -> list:
+    """Cesty k verejným kľúčom, ktorým táto domácnosť verí."""
+    skusobny = skusobny_pocitac()
+    return [c for c in sorted(glob.glob(os.path.join(kluce, "*.pub")))
+            if skusobny or not os.path.basename(c).startswith(SKUSOBNY)]
+
+
+def _je_kluc(cesta: str) -> bool:
+    """Načíta domácnosť po zapnutí vydania z tejto cesty kľúč? Musí hovoriť to isté čo `platne_kluce`: starý kľúč schovaný pod iným
+    menom by inak vyzeral ako zachovaný a dom by po zapnutí veril už len novému."""
+    meno = re.fullmatch(r"rd/kluce/([^/]+\.pub)", cesta)
+    return bool(meno) and not meno[1].startswith(".") and (skusobny_pocitac() or not meno[1].startswith(SKUSOBNY))
+
+
 def _over_podpis(supis: bytes, podpis: bytes, kluce, co="súpisu") -> None:
     """Overí podpis nad presne týmito bajtmi niektorým verejným kľúčom Redima."""
-    cesty = sorted(glob.glob(os.path.join(kluce, "*.pub")))
+    cesty = platne_kluce(kluce)
     if not cesty:
         raise ChybaVydania(
             "V priečinku kľúčov '%s' nie je žiadny verejný kľúč (*.pub). "
@@ -174,7 +213,7 @@ def _rozbor_supisu(supis: bytes):
     """Overí tvar súpisu. Volá sa až po úspešnom overení podpisu tých istých bajtov."""
     try:
         data = json.loads(supis.decode("utf-8"))
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         raise ChybaVydania("Súpis SUPIS.json sa nedá prečítať: %s" % e) from None
     if not isinstance(data, dict):
         raise ChybaVydania("Súpis SUPIS.json nie je objekt.")
@@ -221,13 +260,86 @@ def over(priecinok, kluce, teraz) -> Vydanie:
     """
     supis = _precitaj(priecinok, "SUPIS.json")
     _over_podpis(supis, _precitaj(priecinok, "SUPIS.sig"), kluce)
-    return _over_obsah(priecinok, supis, teraz)
+    v = _over_obsah(priecinok, supis, teraz)
+    # Nový kľúč prinesie vydanie podpísané starým a jeden doterajší v ňom vždy ostane. Inak by ďalšie nebolo čím overiť.
+    nase = {_odtlacok_suboru(c) for c in platne_kluce(kluce)}
+    if not nase & {z["sha256"] for c, z in v.subory.items() if _je_kluc(c)}:
+        raise ChybaVydania("Vydanie %s neobsahuje žiadny z kľúčov, ktoré domácnosť pozná, ďalšie by už nevedela overiť. "
+                           "Odmieta sa." % v.verzia)
+    return v
 
 
 def _over_obsah(priecinok, supis: bytes, teraz) -> Vydanie:
-    """Odtlačok archívu a okno verzie. Volá sa až po overení, že súpis je pravý."""
+    """Odtlačok archívu a okno verzie hlavnej vetvy. Volá sa až po overení, že súpis je pravý."""
     data, subory, moduly = _rozbor_supisu(supis)
+    if "vetva" in data:
+        raise ChybaVydania("Toto je vydanie vetvy, nie hlavnej verzie. Odmieta sa.")
+    verzia = data["verzia"]
+    _over_archiv(priecinok, data)
 
+    nv, nt, nn = _cisla(verzia), cisla_domu(teraz), _cisla(data["najstarsia"])
+    if not nn <= nt < nv:
+        if nt >= nv:
+            raise ChybaVydania(
+                "Vydanie %s nie je novšie než nainštalovaná verzia %s; "
+                "návrat na staršiu alebo rovnakú verziu nie je povolený." % (verzia, teraz))
+        raise ChybaVydania(
+            "Nainštalovaná verzia %s je staršia než najnižšia podporovaná %s; "
+            "na vydanie %s sa nedá prejsť priamo." % (teraz, data["najstarsia"], verzia))
+    v = _vydanie(priecinok, data, subory, moduly)
+    return replace(v, zapis=over_hlavnu(v, data.get("hlavna_vetva")))
+
+
+# --- hlavná vetva vo vydaní -----------------------------------------------------------------------
+
+
+def _odtlacok_gitu(druh: bytes, data: bytes) -> bytes:
+    return hashlib.sha1(b"%s %d\0" % (druh, len(data)) + data).digest()
+
+
+def strom_gitu(subory) -> str:
+    """Odtlačok stromu, aký by pre tieto súbory [(cesta, obsah, práva)] mal Git."""
+    koren: dict = {}
+    for cesta, data, prava in subory:
+        *priecinky, meno = cesta.split("/")
+        kde = koren
+        for p in priecinky:
+            kde = kde.setdefault(p, {})
+        kde[meno] = (b"100755" if prava & 0o100 else b"100644", _odtlacok_gitu(b"blob", data))
+
+    def odtlacok(priecinok: dict) -> bytes:
+        polozky = []
+        for meno, x in priecinok.items():       # Git radí priečinok, akoby sa jeho meno končilo lomkou
+            meno = meno.encode("utf-8")
+            polozky.append((meno + b"/", b"40000 " + meno, odtlacok(x)) if isinstance(x, dict)
+                           else (meno, x[0] + b" " + meno, x[1]))
+        return _odtlacok_gitu(b"tree", b"".join(zaciatok + b"\0" + o for _, zaciatok, o in sorted(polozky)))
+    return odtlacok(koren).hex()
+
+
+def over_hlavnu(v: Vydanie, h) -> str:
+    """Overí `hlavna_vetva` zo súpisu a vráti zápis. Reťaz je: odtlačok balíka, jeho jediná vetva `main`, jej zápis, strom zápisu
+    a súbory archívu. Obsah balíka skontroluje Git, až keď ho domácnosť prevezme do svojho skladu."""
+    if not (isinstance(h, dict) and _je_hex(h.get("zapis"), 40) and _je_hex(h.get("odtlacok"), 64)
+            and isinstance(h.get("objekt"), str)):
+        raise ChybaVydania("V súpise chýba hlavná vetva, spoločný základ na výmenu zmien medzi domácnosťami. Odmieta sa.")
+    balik, objekt = _precitaj(v.priecinok, HLAVNA), h["objekt"].encode("utf-8", "surrogatepass")
+    if hashlib.sha256(balik).hexdigest() != h["odtlacok"]:
+        raise ChybaVydania("Odtlačok súboru %s nesedí so súpisom; je pozmenený alebo poškodený. Odmieta sa." % HLAVNA)
+    if (not balik.startswith(b"# v2 git bundle\n%s refs/heads/main\n\nPACK" % h["zapis"].encode())
+            or _odtlacok_gitu(b"commit", objekt).hex() != h["zapis"]):
+        raise ChybaVydania("Súbor %s nie je vetva main so zápisom, ktorý uvádza súpis. Odmieta sa." % HLAVNA)
+    if objekt.split(b"\n", 1)[0] != b"tree " + strom_gitu(_cleny(v, _archiv(v))).encode():
+        raise ChybaVydania("Zápis hlavnej vetvy nemá presne tie súbory, ktoré sú v archíve vydania %s. Odmieta sa." % v.verzia)
+    return h["zapis"]
+
+
+def _odtlacok_suboru(cesta) -> str:
+    with open(cesta, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def _over_archiv(priecinok, data) -> None:
     verzia = data["verzia"]
     archiv = os.path.join(priecinok, "redimo-domov-%s.tar.gz" % verzia)
     if not os.path.isfile(archiv):
@@ -241,18 +353,10 @@ def _over_obsah(priecinok, supis: bytes, teraz) -> Vydanie:
             "Odtlačok archívu nesedí so súpisom; archív je pozmenený alebo poškodený. "
             "Vydanie sa odmieta a nič sa nemení.")
 
-    nv, nt, nn = _cisla(verzia), _cisla(teraz), _cisla(data["najstarsia"])
-    if not nn <= nt < nv:
-        if nt >= nv:
-            raise ChybaVydania(
-                "Vydanie %s nie je novšie než nainštalovaná verzia %s; "
-                "návrat na staršiu alebo rovnakú verziu nie je povolený." % (verzia, teraz))
-        raise ChybaVydania(
-            "Nainštalovaná verzia %s je staršia než najnižšia podporovaná %s; "
-            "na vydanie %s sa nedá prejsť priamo." % (teraz, data["najstarsia"], verzia))
 
+def _vydanie(priecinok, data, subory, moduly) -> Vydanie:
     return Vydanie(
-        verzia=verzia,
+        verzia=data["verzia"],
         commit=data["commit"],
         najstarsia=data["najstarsia"],
         zavaznost=str(data["zavaznost"]),
@@ -270,17 +374,25 @@ OZNACENIE_RADY = "Schválila rada domácností, Redimo ho neposúdilo."
 VZDY_SA_MENI = frozenset(("VERZIA", "ZMENY.md"))
 # Čo rada nesmie zmeniť nikdy, ani dvoma tretinami: kľúče Redima a pravidlá, podľa ktorých sama rozhoduje.
 RADA_NESMIE = ("rd/kluce/", "rd/vydanie.py", "jadro/siet/")
-# Údaje modulu. Čokoľvek iné, aj program v priečinku modulu, patrí do pevného základu.
+# Údaje modulu. Čokoľvek iné, aj program v priečinku modulu, patrí do pevného základu. Patria doň aj celé moduly, ktoré
+# strážia dom, tie určuje oblasti.json.
 _SUBOR_MODULU = re.compile(r"jadro/moduly/([a-z0-9_-]+)/[A-Za-z0-9_-]+(?:\.[a-z]+)?\.(?:json|md|tpl)")
 
 
 def _siet():
-    """Pravidlá siete sú na jednom mieste v jadre. Načítajú sa, len keď ide o vydanie rady."""
+    """Pravidlá siete sú na jednom mieste v jadre. Načítajú sa, len keď ide o vydanie rady alebo vetvy."""
     jadro = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "jadro")
     if jadro not in sys.path:
         sys.path.append(jadro)
     from siet import uzavierka
     return uzavierka
+
+
+def _oblasti():
+    """Čo je pevný základ, hovoria oblasti programu, ktorý práve beží, teda hlavnej verzie. Nikdy nie posudzované vydanie."""
+    _siet()
+    from siet.lievik import Oblasti
+    return Oblasti.zo_stromu()
 
 
 def _podpis_sedi(verejny, sig, bajty: bytes) -> bool:
@@ -343,7 +455,7 @@ def _over_rozsah(v: Vydanie, r, strom, teraz, zapnute_moduly) -> None:
         if v.zavaznost != "bezpecnostna" or v.suhlas or nove:
             raise ChybaVydania("Bezpečnostná oprava od rady smie len opraviť, čo už v domácnosti je. Toto vydanie "
                                "pridáva niečo nové; odmieta sa.")
-        if not r.na_zaklad and not all(_SUBOR_MODULU.fullmatch(c) for c in zmenene):
+        if not r.na_zaklad and (_oblasti().zaklad(zmenene) or not all(_SUBOR_MODULU.fullmatch(c) for c in zmenene)):
             raise ChybaVydania("Vydanie rady mení pevný základ, ale súhlasilo menej než dve tretiny rady; odmieta sa.")
         return
     moduly = {c.split("/")[2] for c in doteraz if c.startswith("jadro/moduly/")}
@@ -376,6 +488,161 @@ def over_radou(priecinok, hlavny, teraz, *, strom, zapnute_moduly, stav_siete, p
     return replace(v, od_rady=True)
 
 
+# --- vydanie vetvy ----------------------------------------------------------------------------------
+
+OZNACENIE_VETVY = "Neoverené Redimom."
+MAX_VETVA = 64 * 1024 ** 2              # rozbalený strom; hlavná verzia má niekoľko MB
+MAX_ZMENENYCH, MAX_SUBOR = 200, 2 * 1024 ** 2
+# Čo v priečinku prvej inštalácie leží vedľa hlavnej verzie, a súbory repozitára, ktoré do vydania nejdú.
+VEDLA_STROMU = re.compile(
+    r"aktualna|\.git|\.aktualna\.docasny\.\d+|\.predosla.*|\.(?:overene|odlozene|rozbal|hlavna)-.*|\d{4}\.\d+\.\d+")
+SPUSTITELNE = 0o7111                    # právo na spustenie, setuid, setgid a sticky
+# Skúška inštalácie na čistom počítači vie počítač reštartovať, podpora a centrála siete bežia mimo domácností. V repozitári sú
+# preto, aby ich mohol prevziať nástupca.
+MIMO_VYDANIA = frozenset((
+    "nastroje/skuska_pocitac.py", "nastroje/skuska_pocitac_odpovede.json", "nastroje/skuska_pocitac_dom.yaml",
+    "testy/test_skuska_pocitac.py",
+    "podpora/podpora.py", "podpora/pravidla.json", "podpora/redimo-podpora.service", "podpora/schema.sql",
+    "podpora/instaluj.py", "docs/PODPORA.md", "testy/test_podpora.py", "testy/test_podpora_cesta.py",
+    "testy/test_podpora_instaluj.py",
+    "jadro/siet/centrala.py", "jadro/siet/sluzba_centrala.py", "nastroje/centrala_kluce.py", "docs/CENTRALA.md",
+    "testy/test_siet_centrala.py", "instalacia/centrala/databaza.sql", "instalacia/centrala/redimo-centrala-kolo.service",
+    "instalacia/centrala/redimo-centrala-kolo.timer", "instalacia/centrala/redimo-centrala-kluce.service",
+    "instalacia/centrala/redimo-centrala-podpis.service",
+    "instalacia/centrala/redimo-centrala-portal.service", "instalacia/centrala/redimo-centrala-uzly.service",
+    "instalacia/centrala/redimo-rele.service", "instalacia/centrala/rele.toml", "instalacia/centrala/vstup-nginx.conf"))
+
+
+@dataclass(frozen=True)
+class VydanieVetvy:
+    vydanie: Vydanie
+    vetva: object                       # siet.vetva.Vetva
+    odtlacok: str                       # súpis; toto potvrdzuje majiteľ
+    zmeny: tuple                        # čo o vydaní napísali jej zakladatelia
+    podpisali: tuple
+    zmenene: tuple                      # cesty, ktoré sú iné alebo nové
+    vynechane: tuple
+
+    @property
+    def moduly(self) -> tuple:
+        """Moduly, ktoré vetva mení, pridáva alebo vynecháva."""
+        return tuple(sorted({c.split("/")[2] for c in self.zmenene + self.vynechane if c.startswith("jadro/moduly/")}))
+
+
+def _hlavny_strom(strom) -> dict:
+    return {c: h for c, h in _strom(strom).items() if c not in MIMO_VYDANIA and not VEDLA_STROMU.fullmatch(c.split("/")[0])}
+
+
+def _over_zaklad(subory: dict, strom, teraz) -> tuple:
+    """Pevný základ vetvy musí byť do bajtu hlavná verzia, ktorá v domácnosti beží. Porovnáva sa so stromom na disku a podľa
+    jeho zoznamu, nie podľa toho, čo o sebe tvrdí vydanie. Vráti (zmenené a nové, vynechané) súbory."""
+    if (_text_suboru(os.path.join(strom, "VERZIA")) or "").strip() != teraz:
+        raise ChybaVydania("Nedá sa zistiť, čo vetva mení, lebo chýba strom hlavnej verzie %s. Odmieta sa." % teraz)
+    oblasti, doteraz = _oblasti(), _hlavny_strom(strom)
+    zmenene = []
+    for cesta, z in sorted(subory.items()):
+        if cesta in VZDY_SA_MENI:
+            continue
+        stary = doteraz.get(cesta)
+        rovnake = stary is not None and stary[0] == z["sha256"]
+        if z["prava"] & 0o002 or z["prava"] & SPUSTITELNE != (stary[1] & SPUSTITELNE if rovnake else 0):
+            raise ChybaVydania("Vetva mení práva súboru '%s'. To smie len hlavná verzia; odmieta sa." % cesta)
+        if rovnake:
+            continue
+        if not oblasti.smie_vetva(cesta):
+            raise ChybaVydania("Vetva %s '%s', ktorý patrí do pevného základu. Ten smie meniť len hlavná verzia; odmieta sa."
+                               % ("pridáva súbor" if stary is None else "mení súbor", cesta))
+        if z["velkost"] > MAX_SUBOR:
+            raise ChybaVydania("Súbor '%s' z vetvy je priveľký; odmieta sa." % cesta)
+        zmenene.append(cesta)
+    vynechane = sorted(set(doteraz) - set(subory) - VZDY_SA_MENI)
+    if zle := [c for c in vynechane if not oblasti.smie_vetva(c)]:
+        raise ChybaVydania("Vo vetve chýba súbor '%s' z pevného základu; odmieta sa." % zle[0])
+    if len(zmenene) + len(vynechane) > MAX_ZMENENYCH:
+        raise ChybaVydania("Vetva mení viac než %d súborov; odmieta sa." % MAX_ZMENENYCH)
+    return tuple(zmenene), tuple(vynechane)
+
+
+def over_vetvu(priecinok, hlavny, teraz, *, strom, doklad, stav_siete, cas) -> VydanieVetvy:
+    """Overí vydanie vetvy. Zapnúť sa dá až potom, keď presne tento súpis potvrdí majiteľ (`rozbal_vetvu`).
+
+    hlavny            verejný hlavný kľúč centrály z nainštalovaného vydania
+    teraz, strom      nainštalovaná hlavná verzia a priečinok, v ktorom je rozbalená
+    doklad            podpísané zápisy zo siete, pozri siet.vetva.doklad; odkiaľ sú, nerozhoduje. None je vetva domu, tú
+                      podpíše až súhlas majiteľa
+    stav_siete        čo o vetve vie vlastný uzol, môže len sprísniť
+    """
+    siet = _siet()
+    from siet import vetva
+    v, x, supis = vetva.vetva_domu(), None, _precitaj(priecinok, "SUPIS.json")
+    odtlacok = hashlib.sha256(supis).hexdigest()
+    if doklad is not None:
+        try:
+            v, x = vetva.over_doklad(doklad, hlavny, stav_siete, datetime.fromtimestamp(cas, timezone.utc), _podpis_sedi)
+        except (siet.ChybaSiete, ValueError) as e:
+            raise ChybaVydania("%s" % e) from None
+        if odtlacok != x.odtlacok:
+            raise ChybaVydania("Stiahnuté vydanie nie je to, ktoré podpísali zakladatelia vetvy %s. Odmieta sa." % v.nazov)
+    try:
+        data, subory, moduly = _rozbor_supisu(supis)
+    except (TypeError, OverflowError):
+        raise ChybaVydania("Súpis vydania vetvy nemá správny tvar; odmieta sa.") from None
+    if data.get("vetva") != v.id or x is not None and data["verzia"] != x.verzia:
+        raise ChybaVydania("Súpis nepatrí tomuto vydaniu vetvy %s. Odmieta sa." % v.nazov)
+    if data.get("hlavna") != teraz:
+        raise ChybaVydania("Toto vydanie vetvy vychádza z hlavnej verzie %s, u vás beží %s. Najprv treba mať rovnakú hlavnú "
+                           "verziu (bin/domov aktualizuj, zo zapnutej vetvy sa predtým vráťte: bin/domov vetva hlavna), alebo "
+                           "počkať na ďalšie vydanie vetvy." % (data.get("hlavna"), teraz))
+    if any(not isinstance(c, str) or z["velkost"] < 0 for c, z in subory.items()) or sum(
+            z["velkost"] for z in subory.values()) > MAX_VETVA:
+        raise ChybaVydania("Vydanie vetvy je priveľké alebo má chybný súpis; odmieta sa.")
+    _over_archiv(priecinok, data)
+    zmenene, vynechane = _over_zaklad(subory, strom, teraz)
+    if not zmenene and not vynechane:
+        raise ChybaVydania("Vetva %s sa od hlavnej verzie nelíši ničím." % v.nazov)
+    return VydanieVetvy(_vydanie(priecinok, data, subory, moduly), v, odtlacok, x.zmeny if x else (),
+                        x.podpisali if x else v.spravcovia, zmenene, vynechane)
+
+
+def _obsah_vetvy(v: Vydanie) -> str:
+    """Archív cudzej skupiny sa najprv rozbalí so stropom do dočasného súboru, aby malý balík nezaplnil pamäť ani disk."""
+    strop = MAX_VETVA + 4096 * (len(v.subory) + 1000)
+    fd, cesta = tempfile.mkstemp(prefix=".vetva-", dir=v.priecinok)
+    with os.fdopen(fd, "wb") as von, gzip.open(_archiv(v), "rb") as gz:
+        spolu = 0
+        try:
+            while kus := gz.read(1 << 20):
+                spolu += len(kus)
+                if spolu > strop:
+                    raise ChybaVydania("Archív vetvy je po rozbalení priveľký; odmieta sa.")
+                von.write(kus)
+        except (OSError, EOFError) as e:
+            raise ChybaVydania("Archív vetvy sa nedá rozbaliť (%s); odmieta sa." % type(e).__name__) from None
+    return cesta
+
+
+def rozbal_vetvu(v: VydanieVetvy, ciel, potvrdeny_supis) -> str:
+    """Do priečinka `ciel` zapíše len to, čo vetva meniť smie: každý modul, ktorého sa dotkla, celý bez programov, a rozhovor.
+    Pevný základ sa z jej archívu nikdy nepoužije, ani keď je rovnaký."""
+    if potvrdeny_supis != v.odtlacok:
+        raise ChybaVydania("Vetvu smie zapnúť len majiteľ a musí potvrdiť presne toto vydanie. Nič sa nezmenilo.")
+    if os.path.lexists(ciel):
+        raise ChybaVydania("Priečinok '%s' už existuje; neprepíše sa." % ciel)
+    os.makedirs(os.path.dirname(ciel), mode=0o755, exist_ok=True)
+    docasny, oblasti = tempfile.mkdtemp(prefix=".rozbal-", dir=os.path.dirname(ciel)), _oblasti()
+    try:
+        for cesta, data, _ in _cleny(v.vydanie, _obsah_vetvy(v.vydanie), "r:"):
+            if oblasti.smie_vetva(cesta) and (cesta in v.zmenene or cesta.split("/")[2] in v.moduly):
+                _zapis_novy(os.path.join(docasny, _bezpecna_cesta(cesta)), data, 0o644)
+        os.chmod(docasny, 0o755)
+        _na_disk()
+        os.rename(docasny, ciel)
+    except BaseException:
+        shutil.rmtree(docasny, ignore_errors=True)
+        raise
+    return ciel
+
+
 # --- rozbalenie a prepnutie ------------------------------------------------------------------------
 
 
@@ -386,56 +653,84 @@ def _bezpecna_cesta(meno):
     return os.path.join(*meno.split("/"))
 
 
+def _archiv(v: Vydanie) -> str:
+    return os.path.join(v.priecinok, "redimo-domov-%s.tar.gz" % v.verzia)
+
+
+def _cleny(vydanie: Vydanie, archiv, rezim="r:gz"):
+    """(cesta, obsah, práva) každého súboru archívu. Smie mať len obyčajné súbory a priečinky, žiadne odkazy, a každý súbor
+    musí byť v podpísanom súpise s rovnakým obsahom a naopak."""
+    viden = set()
+    with tarfile.open(archiv, rezim) as tar:
+        for clen in tar:
+            _bezpecna_cesta(clen.name)
+            if clen.isdir():
+                continue
+            if not clen.isreg():
+                raise ChybaVydania(
+                    "Archív obsahuje zakázaný člen '%s' (odkaz, zariadenie alebo rúra); odmieta sa." % clen.name)
+            zaznam = vydanie.subory.get(clen.name)
+            if zaznam is None:
+                raise ChybaVydania(
+                    "Archív obsahuje súbor '%s', ktorý nie je v podpísanom súpise." % clen.name)
+            data = tar.extractfile(clen).read() if clen.size == zaznam["velkost"] else b""
+            if (hashlib.sha256(data).hexdigest(), len(data), clen.mode & 0o7777) != (
+                    zaznam["sha256"], zaznam["velkost"], zaznam["prava"]) or clen.name in viden:
+                raise ChybaVydania(
+                    "Súbor '%s' v archíve nesedí s podpísaným súpisom "
+                    "(odtlačok, veľkosť alebo práva)." % clen.name)
+            viden.add(clen.name)
+            yield clen.name, data, zaznam["prava"]
+    chybajuce = sorted(set(vydanie.subory) - viden)
+    if chybajuce:
+        raise ChybaVydania("V archíve chýbajú súbory zo súpisu: %s." % ", ".join(chybajuce[:5]))
+
+
+def _zapis_novy(cesta, data: bytes, prava: int) -> None:
+    os.makedirs(os.path.dirname(cesta), exist_ok=True)
+    fd = os.open(cesta, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.chmod(cesta, prava)
+
+
+def _na_disk() -> None:
+    """Mená nových súborov sú na disku hneď, obsah až o pol minúty. Po výpadku prúdu by z overeného vydania ostali prázdne súbory
+    a príkaz domov by mlčal, akoby uspel. Preto sa obsah uloží skôr, než vydanie dostane svoje meno."""
+    getattr(os, "sync", lambda: None)()
+
+
 def rozbal(vydanie: Vydanie, koren="/opt/redimo-domov") -> str:
     """Rozbalí overený archív do dočasného priečinka a premenuje ho na koren/<verzia>.
 
-    Archív smie mať len obyčajné súbory a priečinky, žiadne odkazy. Každý súbor musí byť
-    v podpísanom súpise s rovnakým obsahom a naopak. Existujúci priečinok sa neprepíše.
+    Existujúci priečinok sa neprepíše.
     """
     os.makedirs(koren, exist_ok=True)
     _cisla(vydanie.verzia)
     ciel = os.path.join(koren, vydanie.verzia)
     if os.path.lexists(ciel):
         raise ChybaVydania("Priečinok '%s' už existuje; existujúce vydanie sa neprepíše." % ciel)
-    archiv = os.path.join(vydanie.priecinok, "redimo-domov-%s.tar.gz" % vydanie.verzia)
     docasny = tempfile.mkdtemp(prefix=".rozbal-", dir=koren)
     try:
-        viden = set()
-        with tarfile.open(archiv, "r:gz") as tar:
-            for clen in tar.getmembers():
-                cesta = os.path.join(docasny, _bezpecna_cesta(clen.name))
-                if clen.isdir():
-                    os.makedirs(cesta, exist_ok=True)
-                    continue
-                if not clen.isreg():
-                    raise ChybaVydania(
-                        "Archív obsahuje zakázaný člen '%s' (odkaz, zariadenie alebo rúra); odmieta sa." % clen.name)
-                zaznam = vydanie.subory.get(clen.name)
-                if zaznam is None:
-                    raise ChybaVydania(
-                        "Archív obsahuje súbor '%s', ktorý nie je v podpísanom súpise." % clen.name)
-                data = tar.extractfile(clen).read()
-                if (hashlib.sha256(data).hexdigest(), len(data), clen.mode & 0o7777) != (
-                        zaznam["sha256"], zaznam["velkost"], zaznam["prava"]) or clen.name in viden:
-                    raise ChybaVydania(
-                        "Súbor '%s' v archíve nesedí s podpísaným súpisom "
-                        "(odtlačok, veľkosť alebo práva)." % clen.name)
-                viden.add(clen.name)
-                os.makedirs(os.path.dirname(cesta), exist_ok=True)
-                fd = os.open(cesta, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-                with os.fdopen(fd, "wb") as f:
-                    f.write(data)
-                os.chmod(cesta, zaznam["prava"])
-        chybajuce = sorted(set(vydanie.subory) - viden)
-        if chybajuce:
-            raise ChybaVydania("V archíve chýbajú súbory zo súpisu: %s." % ", ".join(chybajuce[:5]))
+        for meno, data, prava in _cleny(vydanie, _archiv(vydanie)):
+            _zapis_novy(os.path.join(docasny, _bezpecna_cesta(meno)), data, prava)
         os.chmod(docasny, 0o755)
+        _na_disk()
         os.rename(docasny, ciel)
     except BaseException:
         shutil.rmtree(docasny, ignore_errors=True)
         raise
     # Až táto značka dovolí verziu zapnúť; priečinok, ktorý neprešiel overením, ju nemá.
     _zapis_text(_znacka(koren, vydanie.verzia), vydanie.commit + "\n")
+    return ciel
+
+
+def uloz_hlavnu(vydanie: Vydanie, koren) -> str:
+    """Hlavná vetva ostane vedľa rozbaleného vydania, odtiaľ si ju prevezme Git domácnosti. Nesie aj všetky predošlé vydania."""
+    ciel = os.path.join(koren, ".hlavna-%s.bundle" % vydanie.verzia)
+    shutil.copyfile(os.path.join(vydanie.priecinok, HLAVNA), ciel + ".docasny")
+    _na_disk()
+    os.replace(ciel + ".docasny", ciel)
     return ciel
 
 
@@ -446,6 +741,8 @@ def _znacka(koren, verzia):
 def _zapis_text(cesta, text):
     with open(cesta + ".docasny", "w", encoding="utf-8") as f:
         f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(cesta + ".docasny", cesta)
 
 

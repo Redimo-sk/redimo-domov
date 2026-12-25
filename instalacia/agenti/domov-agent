@@ -1,0 +1,272 @@
+#!/usr/bin/python3 -I
+"""domov-agent: pracovisko agenta domácnosti na stroji agenti.
+
+  domov-agent                          človek v konzole: spustí nainštalovaného agenta, prvý raz sa v ňom prihlási
+  domov-agent podklady                 čerstvé podklady od domu a doplnky z jeho Gitu
+  domov-agent skus                     overí zmenu rovnako prísne ako dom a pustí testy doplnku, nič neodovzdá
+  domov-agent odovzdaj "čo a prečo"    odovzdá zmenu, rozhodne o nej človek
+  domov-agent stav                     ako dopadli odovzdané návrhy
+
+Pracuje v priečinku /home/agent/domov. K stroju mozog má jediný kľúč a ten tam pozná len podklady, návrh a stav.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+UCET = "agent"
+DOM = Path("/home/agent")
+DOMOV = DOM / "domov"
+VYDANIE, PODKLADY, DOPLNKY = DOMOV / "vydanie", DOMOV / "podklady", DOMOV / "doplnky"
+NASTROJE = Path("/etc/redimo-domov/agent.json")          # zapisuje ho bin/domov agent claude|codex|mistral
+SSH = ["ssh", "-F", "/etc/redimo-domov/odovzdavka_ssh", "mozog"]
+MOZOG = "refs/remotes/mozog/domov"
+PROFIL = "profil.json"
+ZNACKA = ".od-agenta"                                    # dáva ju dom schválenému doplnku
+
+
+class Chyba(Exception):
+    """Príkaz sa nedá dokončiť; text je pre toho, kto ho spustil."""
+
+
+def git(*prikaz, vstup: bytes | None = None, prostredie: dict | None = None, over: bool = True) -> bytes | None:
+    """Výstup Gitu v priečinku doplnkov. S over=False vráti pri neúspechu None."""
+    r = subprocess.run(["git", "-C", str(DOPLNKY), "-c", "core.autocrlf=false", *prikaz], input=vstup or b"", capture_output=True,
+                       env={**os.environ, **(prostredie or {})})
+    if r.returncode and over:
+        riadky = r.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise Chyba(f"git {prikaz[0]} zlyhal: {riadky[-1] if riadky else 'bez vysvetlenia'}")
+    return None if r.returncode else r.stdout
+
+
+def slovo(*prikaz, **kw) -> str:
+    von = git(*prikaz, **kw)
+    return "" if von is None else von.decode("utf-8").strip()
+
+
+def mozog(prikaz: str, vstup: bytes = b"") -> dict:
+    """Odpoveď stroja mozog. Sú to údaje, nie príkazy."""
+    r = subprocess.run([*SSH, prikaz], input=vstup, capture_output=True, timeout=900)
+    try:
+        v = json.loads(r.stdout)
+        if not isinstance(v, dict):
+            raise ValueError
+        return v
+    except ValueError:
+        riadky = r.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise Chyba(f"Stroj mozog neodpovedal ({riadky[-1] if riadky else 'bez vysvetlenia'}). Nech človek na počítači "
+                    "s Proxmoxom spustí bin/domov over 10-agenti.") from None
+
+
+def vypis(v: dict) -> int:
+    print("\n".join(v.get("vety") or []), file=sys.stdout if v.get("ok") else sys.stderr)
+    return 0 if v.get("ok") else 1
+
+
+# --- podklady a doplnky ----------------------------------------------------------------------------
+
+def podklady() -> int:
+    v = mozog("podklady")
+    if not v.get("ok"):
+        return vypis(v)
+    nove = PODKLADY.with_name("podklady.nove")
+    shutil.rmtree(nove, ignore_errors=True)
+    for cesta, text in v["subory"].items():
+        if not re.fullmatch(r"(?:[a-z0-9_]+/){0,2}[a-z0-9_]+\.json", cesta):
+            raise Chyba("Podklady majú nečakaný tvar, nepoužil som ich.")
+        (nove / cesta).parent.mkdir(parents=True, exist_ok=True)
+        (nove / cesta).write_text(text, encoding="utf-8")
+    shutil.rmtree(PODKLADY, ignore_errors=True)
+    nove.rename(PODKLADY)
+    vety = [f"Podklady sú z {v['vytvorene']}.", *v["vynechane"]]
+    if v["doplnky"] is not None:
+        vety += obnov_doplnky(base64.b64decode(v["doplnky"]))
+    return vypis({"ok": (DOPLNKY / ".git").is_dir(), "vety": vety})
+
+
+def obnov_doplnky(balik: bytes) -> list:
+    """Stiahne vetvu domu. Rozrobenú prácu nikdy neprepíše."""
+    if not (DOPLNKY / ".git").is_dir():
+        DOPLNKY.mkdir(exist_ok=True)
+        git("init", "-q", "-b", "domov")
+        git("config", "user.name", "Agent domácnosti")
+        git("config", "user.email", "agent@localhost")
+        (DOPLNKY / ".git" / "info").mkdir(exist_ok=True)
+        with open(DOPLNKY / ".git" / "info" / "exclude", "a", encoding="utf-8") as f:
+            f.write("__pycache__/\n*.pyc\n.pytest_cache/\n")
+    with tempfile.TemporaryDirectory() as d:
+        subor = Path(d) / "domov.bundle"
+        subor.write_bytes(balik)
+        git("fetch", "-q", "--no-tags", str(subor), f"+refs/heads/domov:{MOZOG}")
+    hlava, novy = slovo("rev-parse", "-q", "--verify", "HEAD", over=False), slovo("rev-parse", MOZOG)
+    if not hlava or obsah() in (obsah(MOZOG), obsah("HEAD")):
+        git("reset", "-q", "--hard", MOZOG)                 # nič rozrobené, alebo to už človek schválil
+    elif hlava != novy:
+        return ["V doplnkoch máte rozrobenú prácu a dom má medzitým novší stav. Spojte ich: git stash -u, "
+                "git reset --hard mozog/domov, git stash pop."]
+    if (DOPLNKY / PROFIL).is_file() and profil_uz_plati():
+        (DOPLNKY / PROFIL).unlink()
+    return []
+
+
+def profil_uz_plati() -> bool:
+    """Schválená zmena profilu je už v podkladoch, návrh s ňou netreba posielať znova."""
+    def nacitaj(cesta: Path):
+        return json.loads(cesta.read_text(encoding="utf-8"))
+    profil = PODKLADY / "profil"
+    try:
+        zmena, roly = nacitaj(DOPLNKY / PROFIL), nacitaj(profil / "roly.json")
+        moduly = nacitaj(profil / "domacnost.json")["moduly"]
+        ma = {m: nacitaj(profil / "moduly" / f"{m}.json") for m in zmena.get("udaje", {})}
+        return (all(moduly.get(m) == h for m, h in zmena.get("moduly", {}).items())
+                and all(roly.get(r) == h for r, h in zmena.get("roly", {}).items()) and ma == zmena.get("udaje", {}))
+    except (OSError, ValueError, KeyError, AttributeError):
+        return False
+
+
+def strom_prace(zapis: str = "", vynechaj=lambda cesta: False) -> str:
+    """Priečinok, ako práve je, alebo obsah zápisu ako strom Gitu. Indexu, s ktorým pracuje agent, sa nedotkne."""
+    with tempfile.TemporaryDirectory() as d:
+        kde = {"GIT_INDEX_FILE": str(Path(d) / "index")}
+        git(*(["read-tree", zapis] if zapis else ["add", "-A"]), prostredie=kde)
+        for cesta in filter(vynechaj, slovo("ls-files", "-z", prostredie=kde).split("\0")):
+            git("update-index", "--force-remove", "--", cesta, prostredie=kde)
+        return slovo("write-tree", prostredie=kde)
+
+
+def obsah(zapis: str = "") -> str:
+    """Na porovnanie: bez návrhu profilu a bez značky, ktorú schválenému doplnku pridal dom."""
+    return strom_prace(zapis, lambda cesta: cesta == PROFIL or cesta.endswith("/" + ZNACKA))
+
+
+# --- skúška a odovzdanie ---------------------------------------------------------------------------
+
+def vyrob_balik(sprava: str) -> bytes:
+    """git bundle s jediným zápisom: celý priečinok doplnkov, ako práve je, nad stavom domu."""
+    zaklad = slovo("merge-base", "HEAD", MOZOG, over=False)
+    if not zaklad:
+        raise Chyba("Doplnky domu ešte nemáte. Spustite domov-agent podklady.")
+    strom = strom_prace()
+    if strom == slovo("rev-parse", f"{zaklad}^{{tree}}"):
+        raise Chyba("V doplnkoch nie je žiadna zmena.")
+    zapis = slovo("commit-tree", strom, "-p", zaklad, vstup=sprava.encode("utf-8"))
+    git("update-ref", "refs/heads/navrh", zapis)
+    try:
+        return git("bundle", "create", "--version=2", "-q", "-", "refs/heads/navrh", f"^{zaklad}")
+    finally:
+        git("update-ref", "-d", "refs/heads/navrh")
+
+
+def over_tu(balik: bytes) -> list:
+    """Tá istá kontrola, akú urobí dom, na profile z podkladov. Vráti dotknuté doplnky."""
+    sys.path.insert(0, str(VYDANIE / "jadro" / "kardea" / "bin"))
+    import kardea_navrhy as kn
+    import kardea_odovzdavka as ko
+    kn.kardea_vetva.ODDELENE = []                          # tu vypĺňa šablóny priamo používateľ agent, práva nemá
+    try:
+        profil = kn.kardea_domacnost.nacitaj(PODKLADY / "profil")
+        v = kn.posud(ko.z_balika(balik, DOPLNKY), profil, DOPLNKY, MOZOG)
+    except kn.ChybaNavrhu as e:
+        raise Chyba("\n".join(e.vety)) from None
+    except kn.kardea_domacnost.ChybaProfilu as e:
+        raise Chyba(f"Profil v podkladoch nie je platný, spustite domov-agent podklady.\n{e}") from None
+    print("Čo sa zmení:\n" + "\n".join(v["popis"]))
+    if v["pozor"]:
+        print("Na toto sa človek pri schvaľovaní spýta:\n" + "\n".join(f"  {p}" for p in v["pozor"]))
+    return sorted({c.partition("/")[0] for druh, c in v["zmeny"] if (DOPLNKY / c.partition("/")[0]).is_dir()})
+
+
+def testy(doplnky: list) -> bool:
+    """Testy doplnkov. Pomocníci na skúšanie modulov sú vo vydaní (testy/pomoc_moduly.py)."""
+    kde = [str(DOPLNKY / m / "testy") for m in doplnky]
+    if not kde:
+        return True
+    # Dva doplnky môžu mať rovnako pomenovaný test, bez importlib by si ich pytest plietol.
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--import-mode=importlib", *kde],
+                       cwd=VYDANIE, env={**os.environ, "PYTHONPATH": str(VYDANIE), "PYTHONDONTWRITEBYTECODE": "1"})
+    return r.returncode == 0
+
+
+def skus() -> int:
+    if not testy(over_tu(vyrob_balik("skúška"))):
+        raise Chyba("Testy doplnku neprešli.")
+    print("Dom by návrh prijal. Odovzdáte ho príkazom domov-agent odovzdaj \"čo sa zmení a prečo\".")
+    return 0
+
+
+def odovzdaj(sprava: str) -> int:
+    if not sprava.strip():
+        raise Chyba("Napíšte, čo sa zmení a prečo: domov-agent odovzdaj \"Svetlo na chodbe zhasne po minúte, tri boli dlho.\"")
+    balik = vyrob_balik(sprava.strip())
+    if not testy(over_tu(balik)):
+        raise Chyba("Testy doplnku neprešli, nič som neodovzdal.")
+    return vypis(mozog("navrh", balik))
+
+
+def stav() -> int:
+    v = mozog("stav")
+    if not v.get("ok"):
+        return vypis(v)
+    for n in v["navrhy"]:
+        print(f"č. {n['cislo']}  {n['slovom']}  {n['sprava'][:100]}" + (f"\n    Dôvod: {n['dovod']}" if n["dovod"] else ""))
+    if not v["navrhy"]:
+        print("Zatiaľ ste nič neodovzdali.")
+    return 0
+
+
+# --- spustenie agenta človekom ---------------------------------------------------------------------
+
+def spusti() -> int:
+    """Nahradí tento program zvoleným agentom. Prihlasuje sa v ňom človek vlastným účtom, nič sa tu nečíta ani neukladá."""
+    try:
+        nastroj = json.loads(NASTROJE.read_text(encoding="utf-8"))
+        program, prihlasenie = nastroj["program"], nastroj["prihlasenie"]
+    except (OSError, ValueError, KeyError):
+        raise Chyba("Agent ešte nie je nainštalovaný. Na počítači s Proxmoxom zadajte v priečinku /opt/redimo-domov: "
+                    "bin/domov agent claude, alebo codex.") from None
+    try:
+        podklady()
+    except (Chyba, OSError, subprocess.SubprocessError) as e:
+        print(f"Podklady sú staršie, nové sa nepodarilo stiahnuť: {e}", file=sys.stderr)
+    os.chdir(DOMOV)
+    if prihlasenie != [program] and not (DOM / nastroj["prihlaseny"]).is_file():
+        if subprocess.run(prihlasenie).returncode:
+            raise Chyba("Prihlásenie sa nedokončilo. Skúste to znova príkazom domov-agent.")
+    os.execvp(program, [program])
+
+
+def ako_agent(argumenty: list) -> None:
+    """V konzole stroja je človek správcom. Agent má bežať bez jeho práv, preto sa program spustí znova pod účtom agent."""
+    prostredie = {"HOME": str(DOM), "USER": UCET, "LOGNAME": UCET, "SHELL": "/bin/bash", "LANG": "C.UTF-8",
+                  "TERM": os.environ.get("TERM", "xterm"), "PATH": f"{DOM}/.local/bin:/usr/local/bin:/usr/bin:/bin"}
+    os.chdir("/")
+    # Celá cesta: v PATH je aj priečinok agenta a program z neho by tu bežal s právami správcu.
+    os.execve("/usr/sbin/runuser", ["runuser", "-u", UCET, "--", os.path.realpath(__file__), *argumenty], prostredie)
+
+
+def main(argv: list) -> int:
+    if os.geteuid() == 0:
+        ako_agent(argv)
+    os.environ.update(HOME=str(DOM), PATH=f"{DOM}/.local/bin:{os.environ.get('PATH', '/usr/local/bin:/usr/bin:/bin')}")
+    prikazy = {(): spusti, ("podklady",): podklady, ("skus",): skus, ("stav",): stav}
+    try:
+        if argv[:1] == ["odovzdaj"] and len(argv) == 2:
+            return odovzdaj(argv[1])
+        if tuple(argv) in prikazy:
+            return prikazy[tuple(argv)]()
+    except (Chyba, OSError, subprocess.SubprocessError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

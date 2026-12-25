@@ -1,0 +1,19 @@
+# Vnútorné služby. Bez popisu by Home Assistant hlásil chybu pri každom otvorení nastavení.
+# Vetvy (docs/SIET.md, Vetvy) cez prvú žiadajú o povel, denník domu sa druhou pýta, komu smie povedať o ľuďoch.
+vetva:
+  fields:
+    modul:
+      required: true
+      selector:
+        text:
+    sluzba:
+      required: true
+      selector:
+        text:
+    ciel:
+      selector:
+        object:
+    udaje:
+      selector:
+        object:
+dennik_smie:

@@ -1,4 +1,5 @@
-# Redimo Domov: bezpečné nové zariadenia ponúkne hlasu, o citlivých raz povie. Spúšťa ho redimo-domov-ponuka.timer.
+# Redimo Domov: poistka k integrácii, ktorá ponúka nové zariadenia hlasu, a kontrola citlivých zariadení. Spúšťa ju
+# redimo-domov-ponuka.timer.
 [Unit]
 Description=Nové zariadenia pre hlas
 Wants=trezor-kardea.service

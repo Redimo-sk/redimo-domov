@@ -6,7 +6,7 @@ v kanáli (kardea_kanal_protokol). Chyba pomenuje pole, nikdy nie jeho hodnotu.
   nove_telo(polia), skontroluj_telo(druh, telo)      telo so soľou a jeho presný tvar
   hlavicka(...), podpis_zapis(h, kluc), over_zapis   hlavička, jej podpis a kontrola
   skontroluj_udaje(telo)                             osobné údaje a tajomstvá ako pri odoslaní
-  tep(...), potvrdenka(...), over_spravu(...)        správy sieťovým kľúčom mimo denníka
+  tep, potvrdenka, namietka, over_spravu(...)        správy sieťovým kľúčom mimo denníka
   list_stromu, koren, dokaz, over_dokaz              strom odtlačkov uzávierky
 """
 
@@ -129,6 +129,12 @@ _NALEZ = _objekt(
     subor=_null(proto._vzor(r"[A-Za-z0-9._/-]{1,200}")), riadok=_null(_cislo(1, 1000000)))
 _POZNATOK = {"nadpis": _riadok(120), "modul": proto.MODUL, "text": _text(MAX_TELO),
              "komu_pomoze": _riadok(300)}
+# Čo ľudí trápi (docs/SIET.md, Čo zlepšiť ako prvé). Zoznam je pevný, vlastnými slovami sa doň nič napísať nedá.
+TRAPENIA = ("opakovany_povel", "vratene_clovekom", "nerozumie", "nesplnene_zelanie", "dlha_odpoved", "otravne_upozornenie",
+            "priznany_neuspech", "neozyva_sa")
+PASMO = _cislo(1, 4)
+MAX_TRAPENI, MAX_CIELOV = 8, 5
+_TRAPENIE = {"druh": _jedno(*TRAPENIA), "modul": proto.MODUL}
 _VYSLEDOK_HLASOVANIA = _objekt(
     hlasovanie=ID, navrh=_null(ID), vysledok=_jedno("prijate", "odporucane", "neprijate", "zrusene"),
     za=_cislo(0, MAX_RADA), proti=_cislo(0, MAX_RADA), vaha_za=OD_NULY, vaha_proti=OD_NULY)
@@ -152,7 +158,7 @@ TELA = {
     "navrh": {
         "hlasovanie": _null(ID), "odtlacok": ID, "bezpecnostny": _logicke,
         "vec": _jedno("poznatok", "riesenie", "vetva", "vydanie", "rele", "preukaz", "pozastavenie",
-                      "prevzatie", "centrala")},
+                      "prevzatie", "centrala", "ciele", "ucinok")},
     "hlas": {
         "hlasovanie": ID, "navrh": ID, "uzavierka": ID, "hlas": _jedno("ano", "nie"),
         "dovod": _null(_jedno("bezpecnost", "sukromie", "chyba", "zhorsenie", "licencia",
@@ -167,12 +173,19 @@ TELA = {
     "vydanie": {
         "vetva": _null(ID), "verzia": proto.VERZIA, "odtlacok": ID,
         "zmeny": _zoznam(1, 10, _riadok(300)), "podpisy": PODPISY},
+    "nasadenie": {"odtlacok": ID, "podarilo": _logicke, "kod": _null(proto.KOD)},
     "rozhodnutie": {
         "vec": ID, "uzol": _null(UZOL), "hlasy": _zoznam(0, MAX_RADA, ID),
         "vysledok": _jedno("prijate", "vratene", "skryte", "obnovene", "zrusene", "uznane",
                            "zamietnute", "pozastavene", "vylucene"),
         "dovod": _null(_jedno("bezpecnost", "osobny_udaj", "tajomstvo", "skodlivy_kod", "chyba",
-                              "licencia", "nepravdivy_popis", "zneuzitie", "omyl"))},
+                              "licencia", "nepravdivy_popis", "zneuzitie", "omyl", "pomohlo"))},
+    "trapenie": {"verzia": proto.VERZIA, "polozky": _zoznam(0, MAX_TRAPENI, _objekt(**_TRAPENIE, pasmo=PASMO))},
+    "ciele": {
+        "meralo": CISLO,
+        "ciele": _zoznam(1, MAX_CIELOV, _objekt(**_TRAPENIE, podiel=_cislo(1, 10000), pasmo=PASMO, splnene=_cislo(0, 9999),
+                                                dolezity=_logicke))},
+    "praca": {**_TRAPENIE, "stav": _jedno("beriem", "pustam", "hotovo"), "odtlacok": _null(ID)},
     "preukaz": {"preukaz": _objekt(**TVAR_PREUKAZU)},
     "zrusenie": {
         "pokyn": _objekt(**TVAR_ZRUSENIA),
@@ -185,10 +198,31 @@ TELA = {
         "odchody": _zoznam(0, 200, ID), "podpisy": PODPISY},
 }
 DRUHY = tuple(TELA)
+# Sieť s jediným úsekom toto pole v uzávierke nemá, preto je na bajt rovnaká ako pred delením siete.
+_CISLA_USEKOV = _zoznam(0, 4096, _cislo(0, 65535))
+_USEKY = _objekt(bity=_cislo(0, 16), dalsie=_cislo(0, 16), vynechali=_CISLA_USEKOV, zrusene=_CISLA_USEKOV,
+                 vinnici=_zoznam(0, 200, ID))
+# Nesie ho len uzávierka rady, v ktorej si po roku ticha zvolila, kto povedie sieť.
+_NASTUPCA = _objekt(navrh=ID, uzol=UZOL, pracovny=KLUC)
 
 
 def _rozne(zoznam) -> bool:
     return len(set(zoznam)) == len(zoznam)
+
+
+def _useky_sedia(t) -> bool:
+    if "useky" not in t:
+        return True
+    u = t["useky"]
+    return (0 < u["bity"] + u["dalsie"] and abs(u["bity"] - u["dalsie"]) <= 1
+            and all(x == sorted(set(x)) for x in (u["vynechali"], u["zrusene"], u["vinnici"]))
+            and (u["zrusene"] or not u["vinnici"])
+            and all(x < 1 << u["bity"] for x in u["vynechali"])
+            and (t["hodnotenie"] == t["koren"] if u["bity"] else not u["vynechali"]))
+
+
+def _veci(polozky) -> list:
+    return [(x["druh"], x["modul"]) for x in polozky]
 
 
 # Čo sa nedá povedať o jednom poli: (druh, pole, na ktoré ukáže chyba, podmienka).
@@ -198,9 +232,17 @@ _SUVISLOSTI = (
     ("vetva", "zakladatelia", lambda t: _rozne(t["zakladatelia"])),
     ("vetva", "podpisov", lambda t: t["podpisov"] <= len(t["zakladatelia"])),
     ("vetva", "nazov", lambda t: "redimo domov" not in " ".join(t["nazov"].lower().split())),
+    ("rozhodnutie", "dovod", lambda t: t["dovod"] != "pomohlo" or t["vysledok"] == "prijate"),
+    # Jediné poradie: z poradia položiek by sa inak dalo čítať, čo dom hnevá najviac.
+    ("trapenie", "polozky", lambda t: _veci(t["polozky"]) == sorted(set(_veci(t["polozky"])))),
+    ("ciele", "ciele", lambda t: _rozne(_veci(t["ciele"])) and all(x["splnene"] < x["podiel"] for x in t["ciele"])),
+    ("praca", "odtlacok", lambda t: (t["odtlacok"] is not None) == (t["stav"] == "hotovo")),
     ("uzavierka", "predosla", lambda t: (t["predosla"] is None) == (t["cislo"] == 1)),
     ("uzavierka", "rada", lambda t: _rozne(t["rada"])),
     ("uzavierka", "odchody", lambda t: _rozne(t["odchody"])),
+    ("uzavierka", "useky", _useky_sedia),
+    ("uzavierka", "nastupca", lambda t: "nastupca" not in t or t["vydal"] == "rada" and any(
+        (h["navrh"], h["vysledok"]) == (t["nastupca"]["navrh"], "prijate") for h in t["hlasovania"])),
 )
 
 
@@ -212,7 +254,9 @@ def nove_telo(polia: dict) -> dict:
 def skontroluj_telo(druh: str, telo) -> None:
     if not isinstance(druh, str) or druh not in TELA:
         raise proto.ChybaPola("druh")
-    proto._skontroluj({"sol": SOL, **TELA[druh]}, telo, "telo")
+    navyse = {k: v for k, v in (("useky", _USEKY), ("nastupca", _NASTUPCA))
+              if druh == "uzavierka" and isinstance(telo, dict) and k in telo}
+    proto._skontroluj({"sol": SOL, **TELA[druh], **navyse}, telo, "telo")
     for d, pole, plati in _SUVISLOSTI:
         if d == druh and not plati(telo):
             raise proto.ChybaPola(pole)
@@ -332,21 +376,22 @@ def _na_kontrolu(x, pole=""):
             yield from _na_kontrolu(h, k)
 
 
-@functools.lru_cache(maxsize=1)
-def _kontrola_kanala():
-    """Tá istá kontrola, akou prejde každá správa kanála, bez mien z profilu tejto domácnosti."""
+@functools.lru_cache(maxsize=2)
+def _kontrola_kanala(mena=None):
+    """Tá istá kontrola, akou prejde každá správa kanála. `mena` je vzor mien z profilu domácnosti, ktorá zápis píše; pri cudzom
+    zápise ho niet."""
     import kardea_kanal as kanal
 
     class Kontrola(kanal.Kanal):
         def __init__(self):
-            self._mena = self._modul_kontroly = None
+            self._mena, self._modul_kontroly = mena, None
             self.nastavenie = SimpleNamespace(cesta_kontroly=kanal.Nastavenie.cesta_kontroly)
     return Kontrola(), kanal.ChybaKanala
 
 
-def skontroluj_udaje(telo) -> None:
+def skontroluj_udaje(telo, mena=None) -> None:
     """Nález pomenuje pole, nie hodnotu. Nedostupná kontrola nie je čistý výsledok."""
-    kontrola, chyba = _kontrola_kanala()
+    kontrola, chyba = _kontrola_kanala(mena)
     for pole, text in _na_kontrolu(telo):
         try:
             kontrola.skontroluj_udaje({pole: unicodedata.normalize("NFC", text)})
@@ -363,6 +408,8 @@ _SPOLOCNE = {"v": _cislo(1, 1), "uzol": UZOL, "kid": KLUC, "uzavierka": _uzavier
 TVAR_TEPU = {**_SPOLOCNE, "verzia": proto.VERZIA, "cas": CAS}
 TVAR_POTVRDENKY = {**_SPOLOCNE, "predmet": lambda x: UZOL(x) or ID(x), "cislo": OD_NULY,
                    "id": _null(ID), "vyzva": _null(SOL)}
+TVAR_NAMIETKY = {"v": _cislo(1, 1), "uzol": UZOL, "kid": KLUC, "suhrn": ID,
+                 "namietka": lambda x: isinstance(x, dict), "sig": PODPIS}
 
 
 def _podpisana(nazov, sprava, par):
@@ -379,6 +426,11 @@ def potvrdenka(par, *, uzol, predmet, uzavierka, cislo=0, id=None, vyzva=None) -
     """„Mám“: celý denník uzla `predmet` po `cislo`, alebo balík s odtlačkom `predmet`."""
     return _podpisana("potvrdenka", {"uzol": uzol, "predmet": predmet, "cislo": cislo, "id": id,
                                      "uzavierka": list(uzavierka), "vyzva": vyzva}, par)
+
+
+def namietka(par, *, uzol, suhrn, namietka) -> dict:
+    """Člen úseku namieta súhrn s odtlačkom `suhrn`; obsah pozri useky.posud_namietku."""
+    return _podpisana("namietka", {"uzol": uzol, "suhrn": suhrn, "namietka": namietka}, par)
 
 
 def skontroluj_potvrdenku(p) -> None:

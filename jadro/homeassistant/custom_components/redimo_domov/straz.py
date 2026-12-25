@@ -24,6 +24,10 @@ try:                                            # keď ich nový Home Assistant 
     from homeassistant.components.script.llm import ScriptTool
 except ImportError:
     CallActionTool = ScriptTool = None
+try:
+    from homeassistant.helpers import llm
+except ImportError:
+    llm = None
 
 _LOGGER = logging.getLogger(__name__)
 SKUSKA = "lock.redimo_domov_samokontrola"        # nikdy neexistuje, pýta sa na ňu len samokontrola
@@ -61,6 +65,9 @@ def zostav_dom(hass, skripty: list | None = None, urcene: dict | None = None, po
 
 
 class Strazca:
+    # Kto s asistentom hovorí a či o zariadení smie vedieť; doplnia ich členovia domácnosti (clenovia.py).
+    ziadatel, smie_ziadatel = None, staticmethod(lambda eid: True)
+
     def __init__(self, hass, urcene: dict | None = None, povolene: dict | None = None):
         self.hass, self._dom, self._skripty, self._urcene = hass, None, [], urcene or {}
         self._povolene = povolene or {}                     # skripty modulov pre AI s odtlačkom obsahu
@@ -81,6 +88,12 @@ class Strazca:
         if ScriptTool is not None:
             ScriptTool.async_call = self._obal_nastroja(ScriptTool.async_call, self._smie_skript)
             CallActionTool.async_call = self._obal_nastroja(CallActionTool.async_call, self._smie_akciu)
+        # Nie skôr: zoznam mien, podľa ktorého Home Assistant rozumie vetám, je spoločný pre všetkých a pamätá si ho.
+        for kde, meno, kontext in ((intent, "async_handle", lambda a, k: k.get("context") or a[5]),
+                                   (llm, "async_get_api", lambda a, k: (k.get("llm_context") or a[2]).context),
+                                   (getattr(llm, "APIInstance", None), "async_call_tool", lambda a, k: a[0].llm_context.context)):
+            if hasattr(kde, meno):
+                setattr(kde, meno, self._obal_ziadatela(getattr(kde, meno), kontext))
 
     # --- čo je teraz citlivé ---------------------------------------------------------------------
 
@@ -152,7 +165,7 @@ class Strazca:
                 self._skusky += 1
                 return False
             try:
-                return bool(povodna(assistant, entity_id)) and not self.citliva(entity_id)
+                return bool(povodna(assistant, entity_id)) and not self.citliva(entity_id) and self.smie_ziadatel(entity_id)
             except Exception:
                 if not self._ohlasene:
                     _LOGGER.exception("Strážca nevedel posúdiť zariadenie, hlas ho nedostane")
@@ -168,6 +181,22 @@ class Strazca:
             return await povodny(nastroj, hass, tool_input, llm_context)
         strazeny.strazca = self
         return strazeny
+
+    def _obal_ziadatela(self, povodna, kontext):
+        """Povel z telefónu nesie účet človeka. Kým sa vybavuje, ponuka zariadení sa zúži na to, čo smie vidieť on."""
+        async def so_ziadatelom(*a, **k):
+            if self.ziadatel is None:
+                return await povodna(*a, **k)
+            try:
+                ucet = getattr(kontext(a, k), "user_id", None)
+            except (AttributeError, IndexError):
+                ucet = None
+            znak = self.ziadatel.set(ucet)
+            try:
+                return await povodna(*a, **k)
+            finally:
+                self.ziadatel.reset(znak)
+        return so_ziadatelom
 
     def _smie_skript(self, nastroj, _vstup, llm_context) -> bool:
         kluc = nastroj._action

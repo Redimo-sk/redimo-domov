@@ -5,6 +5,7 @@ vyskúšajú v praxi a do vetvy oblasti ide najlepšie z nich. Čisté funkcie b
 číslach, aby každému vyšlo to isté.
 
   overovatelia, overenie            kto zopakuje testy a čo z toho vyplýva
+  smie_dalej                        zhoda skúšobní spolu s posudkami; jediný výsledok nestačí nikdy
   skupiny, pridel, skore, rebricek  spojenie rovnakých zmien, prax a poradie
   Oblasti, spravcovia, schvalena    komu súbor patrí a kto ho smie podpísať
   miesto, otvorene                  postupné vydanie, ktoré sa pri poruchách zastaví samo
@@ -15,15 +16,19 @@ Centrála má najvyššie právo a lievik nepotrebuje, výsledok je pre ňu odpo
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from math import isqrt
+from pathlib import Path
 
 from .useky import cislo_losu, los
 from .zapis import ChybaSiete, proto
 
 OVEROVATELOV, PRI_SPORE, ZA_PRI_SPORE = 3, 7, 5
+POSUDKOV = 2                            # od rôznych uzlov a z rôznych modelových rodín
 PRAX_DNI = 14
 SPRAVCOV, PODPISOV = 5, 3               # vymieňajú sa po troch mesiacoch
 MAX_OBLASTI = 64
@@ -63,14 +68,20 @@ def overovatelia(balik: str, majak: str, kandidati, vynechaj=(), *, spor: bool =
 
 
 def overenie(vybrani: list, vysledky: dict) -> str:
-    """"presla", "nepresla", "spor" alebo "caka" z {uzol: prešli testy}. Traja sa musia zhodnúť. Jediný nesúhlas nestačí na
-    odmietnutie ani dvaja klamári na prijatie, rozhodne päť zo siedmich. V sieti s menej domami rozhodne centrála."""
-    dali = [vysledky[u] for u in vybrani if u in vysledky]
-    za, proti = sum(dali), len(dali) - sum(dali)
+    """"presla", "nepresla", "na_cloveka", "spor" alebo "caka" z {uzol: `vysledok` jeho skúšobne}. Traja sa musia zhodnúť. Jediný
+    nesúhlas nestačí na odmietnutie ani dvaja klamári na prijatie, rozhodne päť zo siedmich. V sieti s menej domami rozhodne
+    centrála. Kto skúšať nemohol, akoby mlčal. Keď ponuku na človeka pošle čo i len jeden, ide na človeka: podvod sa mohol
+    prezradiť len u neho.
+
+    "presla" znamená, že ponuka nepokazila známe správanie. Zlý úmysel to nevylučuje, preto to samo nestačí (`smie_dalej`)."""
+    dali = [vysledky.get(u) for u in vybrani]
+    za, proti = dali.count("presla"), dali.count("nepresla")
+    if "na_cloveka" in dali:
+        return "na_cloveka"
     if len(vybrani) <= OVEROVATELOV:
         if za and proti:
             return "spor"
-        return "caka" if len(dali) < OVEROVATELOV else "presla" if za else "nepresla"
+        return "caka" if za + proti < OVEROVATELOV else "presla" if za else "nepresla"
     if za >= ZA_PRI_SPORE:
         return "presla"
     return "nepresla" if proti > PRI_SPORE - ZA_PRI_SPORE else "caka"
@@ -78,8 +89,18 @@ def overenie(vybrani: list, vysledky: dict) -> str:
 
 def mylili_sa(vybrani: list, vysledky: dict) -> list:
     """Koho výsledok sa líši od konečného. Ich spoľahlivosť klesne."""
-    konecny = overenie(vybrani, vysledky)
-    return [u for u in vybrani if u in vysledky and konecny in ("presla", "nepresla") and vysledky[u] != (konecny == "presla")]
+    ine = {"presla": "nepresla", "nepresla": "presla"}.get(overenie(vybrani, vysledky))
+    return [u for u in vybrani if ine and vysledky.get(u) == ine]
+
+
+def smie_dalej(overena: str, posudky, autori=()) -> bool:
+    """Smie ponuka do praxe a k podpisu správcov? K výsledku `overenie` treba posledné posudky uzlov [(uzol, rodina, výsledok)],
+    lebo zlý úmysel hľadajú len oni. Aspoň dva uzly a dve modelové rodiny ju prijali a nikto ju nevracia. Vlastnú ponuku si nikto
+    neposúdi."""
+    cudzie = [p for p in posudky if p[0] not in autori]
+    if overena != "presla" or any(vysledok != "prijat" for _, _, vysledok in cudzie):
+        return False
+    return len({uzol for uzol, _, _ in cudzie}) >= POSUDKOV and len({rodina for _, rodina, _ in cudzie}) >= POSUDKOV
 
 
 # --- rovnaké zmeny a riešenia tej istej poruchy ---------------------------------------------------------------------
@@ -129,8 +150,9 @@ class Ohlas:
 
 
 def skore(r: Riesenie, ohlasy, riesenia: dict) -> int:
-    """Ráta sa posledný ohlas domu, ktorému riešenie pridelil los, po štrnástich dňoch a nie od autora."""
-    posledne = {o.uzol: o for o in sorted(ohlasy, key=lambda o: o.dni)}
+    """Ráta sa posledný ohlas domu, ktorému riešenie pridelil los, po štrnástich dňoch a nie od autora. Z dvoch v ten istý deň
+    platí, že nepomohlo, nech prišli v akomkoľvek poradí."""
+    posledne = {o.uzol: o for o in sorted(ohlasy, key=lambda o: (o.dni, not o.pomohlo, -o.vaha))}
     return _podiel((o.vaha, o.pomohlo) for o in posledne.values()
                    if o.dni >= PRAX_DNI and o.uzol not in r.autori and pridel(o.uzol, riesenia) == r.ponuka.id)
 
@@ -147,13 +169,22 @@ def rebricek(skupiny_: dict, skore_: dict, domov: dict) -> list:
 
 
 class Oblasti:
-    """Zoznam z `oblasti.json`. Každý súbor patrí práve do jednej, do prvej, ktorej vzor sedí."""
+    """Zoznam z `oblasti.json`. Každý súbor patrí práve do jednej, do prvej, ktorej vzor sedí. `smie` je zoznam
+    z `vetva_smie.json`; bez neho vetva nesmie zmeniť nič."""
 
-    def __init__(self, zoznam: list):
+    def __init__(self, zoznam: list, smie: list = ()):
         mena = [o["meno"] for o in zoznam]
         if not 0 < len(zoznam) <= MAX_OBLASTI or len(set(mena)) != len(mena) or zoznam[-1]["subory"] != ["*"] or not zoznam[-1]["zaklad"]:
             raise ChybaSiete("oblasti", "Zoznam oblastí je chybný. Posledná musí byť základ a patrí do nej všetko ostatné.")
         self._zoznam = zoznam
+        self._smie = [re.compile(re.escape(v).replace(r"\*", "[a-z0-9_-]+")) for s in smie for v in s["subory"]]
+
+    @classmethod
+    def zo_stromu(cls, priecinok=Path(__file__).parent) -> Oblasti:
+        """`priecinok` je jadro/siet hlavnej verzie, nikdy nie vetvy, ktorá sa posudzuje."""
+        def citaj(meno, kluc):
+            return json.loads((Path(priecinok) / meno).read_text(encoding="utf-8"))[kluc]
+        return cls(citaj("oblasti.json", "oblasti"), citaj("vetva_smie.json", "smie"))
 
     def _najdi(self, cesta):
         return next(o for o in self._zoznam if any(fnmatchcase(cesta, v) for v in o["subory"]))
@@ -165,6 +196,10 @@ class Oblasti:
     def zaklad(self, cesty) -> bool:
         """Taká zmena ide k domom len hlavnou verziou, nikdy rovno z vetvy oblasti."""
         return any(self._najdi(c)["zaklad"] for c in cesty)
+
+    def smie_vetva(self, cesta: str) -> bool:
+        """Smie súbor zmeniť vetva? Čo nie je výslovne dovolené, je pevný základ, aj súbor, ktorý ešte neexistuje."""
+        return any(v.fullmatch(cesta) for v in self._smie) and not self.zaklad([cesta])
 
 
 def spravcovia(oblast: str, prinosy: dict, hodnotenia: dict, predosli=(), majak: str = "") -> list:

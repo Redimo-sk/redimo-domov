@@ -1,0 +1,55 @@
+# Redimo Domov: členovia domácnosti (docs/CLENOVIA.md). Nasadí ju krok 06-domacnost.
+# Sama sa pripojí do Home Assistanta, na žiadnom porte nepočúva. Zmenu, ktorú človek potvrdil v telefóne, dá podpísať
+# podpisovaču a zapíše do reťaze listín. Vlastný používateľ, v databáze len listiny, tabuľky skupiny a prepojenie s účtami.
+[Unit]
+Description=Členovia domácnosti Redimo Domov
+Wants=redimo-domov-podpisovac.service
+After=mariadb.service trezor-kardea.service redimo-domov-podpisovac.service
+StartLimitIntervalSec=0
+
+[Service]
+User=redimo-clenovia
+Group=redimo-clenovia
+# Skupina kardea číta profil domácnosti.
+SupplementaryGroups=kardea
+ExecStart=/usr/bin/python3 -I /opt/redimo-clenovia/jadro/siet/clenovia.py sluzba
+LoadCredential=ha_token:/run/kardea/trezor/ha_token
+LoadCredential=sietovy:/run/kardea/trezor/siet_sietovy
+LoadCredential=ulozenie:/run/kardea/trezor/skupina_ulozenie
+# Dom bez siete domácností ich nemá. Členovia vtedy fungujú, len ďalší dom sa nedá pridať.
+SetCredential=ha_token:nema
+SetCredential=sietovy:nema
+SetCredential=ulozenie:nema
+StateDirectory=redimo-clenovia
+StateDirectoryMode=0750
+RuntimeDirectory=redimo-clenovia
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=30
+MemoryMax=128M
+MemorySwapMax=0
+CPUQuota=50%
+TasksMax=32
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/kardea-trezor -/run/kardea -/var/lib/kardea -/var/log/kardea -/var/lib/redimo-siet
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Z domácej siete potrebuje len Home Assistant.
+IPAddressDeny=any
+IPAddressAllow=localhost 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+
+[Install]
+WantedBy=multi-user.target

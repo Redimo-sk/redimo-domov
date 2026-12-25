@@ -167,6 +167,8 @@ class KniznicaIroh:
         b = i.EndpointBuilder()
         b.apply_minimal()                                       # bez serverov a objavovania výrobcu
         b.relay_mode(i.RelayMode.custom_from_urls([rele]))
+        # Od tejto verzie podpis pri prihlásení na relé platí len preň. Inak by sa ním cudzie relé vydávalo za dom na inom.
+        b.min_relay_protocol_version(i.RelayProtocolVersion.V3)
         b.secret_key(semienko)
         b.alpns([o.encode("ascii") for o in oznacenia])
         for a in ([] if priame else _slucky()):                 # predvolene UDP len na slučke
@@ -237,6 +239,9 @@ class CestaIroh(Cesta):
     """Priama sieť uzlov cez relé. Ktoré relé druhý uzol používa, sa nevie, preto je každé samostatná možnosť."""
 
     def __init__(self, semienko: bytes, rele: list, *, priame=False, kniznica=None):
+        # Meno s koncovkou .invalid podľa RFC 6761 nikdy neexistuje. V zozname drží miesto relé, ktoré ešte nikto neprevádzkuje.
+        # Knižnica by ho hľadala stále dokola, vyše sto otázkami DNS za minútu.
+        rele = [r for r in rele if not r.endswith(".invalid")]
         if not rele:
             raise ChybaSiete("rele", "V podpísanom zozname nie je žiadne relé, ktoré smie uzol použiť. "
                              "Zostane len spojenie s centrálou.")

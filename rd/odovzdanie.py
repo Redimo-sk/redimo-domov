@@ -9,14 +9,21 @@ import html as _html
 import re
 from dataclasses import dataclass
 
+DOKLAD_HTML = "/etc/redimo-domov/odovzdanie.html"      # vznikne odovzdaním; podľa neho sa pozná dom, ktorý už človek má
+ODOVZDANY = "Dom je odovzdaný: záverečná kontrola prešla a cudzí prístup k počítaču nenašla."
+# Rovnakú vetu má docs/NAVOD-CLOVEK.md. Kto bol správcom, vie zmeniť aj kontrolu, viac sa preto sľúbiť nedá.
+HRANICA = ("Kontrola nájde zabudnutý prístup, nie úmyselne skrytý; kto chce istotu, nainštaluje domácnosť s agentom, ktorému "
+           "verí, a po odovzdaní zmení heslo správcu.")
 MAX_VIET = 5
 MAX_POVELOV = 6
-S_PREPISOM = ("Mistral", "OpenAI")          # títo poskytovatelia prepisujú domácnosti aj reč na text
+S_PREPISOM = ("Mistral", "OpenAI", "Google")          # títo poskytovatelia prepisujú domácnosti aj reč na text
 
 # Moduly, ktoré sa dajú zapnúť v profile, ale vydanie k nim ešte nemusí mať balík.
 MENA_MODULOV = {"hudba": "hudba", "budik": "budík", "rano_vecer": "ráno a večer", "kurenie": "kúrenie",
                 "portal": "portál", "pamat": "pamäť", "kamery": "kamery", "tv": "televízor", "zavlaha": "závlaha",
-                "agenti": "agenti domácnosti", "odchod": "odchod a príchod", "dohlad": "dohľad", "siet": "sieť domácností"}
+                "agenti": "agenti domácnosti", "odchod": "odchod a príchod", "dohlad": "dohľad", "siet": "sieť domácností",
+                "samokontrola": "samokontrola", "nakup": "nákupný zoznam", "casovac": "minútky",
+                "spotrebice": "spotrebiče a vysávač", "vzduch": "vzduch a vlhkosť"}
 
 # Druh citlivého zariadenia: čo treba potvrdiť, čo ide hneď a skúšobná veta.
 CITLIVE = {
@@ -29,14 +36,15 @@ CITLIVE = {
 
 ODOBRATIE = (
     "Nechajte agenta dokončiť prácu a zatvorte okno, v ktorom pracoval.",
-    "Otvorte Proxmox v prehliadači, vľavo vyberte svoj počítač a potom Shell.",
+    "Otvorte Proxmox v prehliadači a prihláste sa menom `root` a heslom správcu. Keď to nejde, nič nemažte. Vľavo vyberte svoj "
+    "počítač a potom Shell.",
     "Napíšte `nano /root/.ssh/authorized_keys` a stlačte Enter. Každý riadok je jeden kľúč od vášho počítača.",
-    "Zmažte riadok agenta. Na konci riadka býva meno počítača, z ktorého agent pracoval. Riadok s koncom `root@` a "
-    "menom tohto počítača nechajte, patrí Proxmoxu.",
+    "Zmažte riadok agenta, na konci má `agent-redimo-domov`, a riadky, ktoré nepoznáte. Vlastný kľúč nechajte. Riadok s koncom "
+    "`root@` a menom tohto počítača nechajte tiež, patrí Proxmoxu.",
     "Uložte to klávesmi Ctrl a O, potom Enter. Zatvorte to klávesmi Ctrl a X.",
     "Ak agent pozná aj heslo správcu, napíšte `passwd` a zvoľte nové.",
-    "Napíšte `cd /opt/redimo-domov` a potom `bin/domov over 13-odovzdanie`. Kontrola povie, či v počítači ostal cudzí "
-    "kľúč.",
+    "Napíšte `cd /opt/redimo-domov` a potom `bin/domov over 13-odovzdanie`. Chvíľu to potrvá a posledný riadok má povedať, že "
+    "dom je odovzdaný. Ak na to zabudnete, dom sa skontroluje sám v noci a napíše vám to do Home Assistanta.",
 )
 
 
@@ -54,6 +62,8 @@ class Fakty:
     aktualizacie: dict               # {"nastavene", "bezpecnostne", "funkcne"}
     kanal: str                       # "zapnuty", "vypnuty" alebo "nepripraveny"
     kroky: tuple = ()                # moduly, ktoré obsluhuje vlastný krok inštalácie
+    slova: tuple = ()                # na čo hlasové jednotky naozaj počúvajú
+    odlozena: str = ""               # dátum, keď človek zálohu výslovne odložil
 
 
 # --- pomocné ------------------------------------------------------------------------------
@@ -139,8 +149,10 @@ def _moduly(f: Fakty) -> list:
     if "hlas" in zapnute:
         text = "Povely povedzte alebo napíšte v aplikácii Home Assistant. Otvorte v nej Assist."
         if any(m.get("satelit") for m in f.miestnosti):
-            text += (f" Hlasovú jednotku v izbe najprv oslovte. V nastavení domácnosti je zapísané oslovenie "
-                     f"„{cisty(f.profil['asistentka']['budiace_slovo'])}“.")
+            slova = " alebo ".join(f"„{cisty(s)}“" for s in f.slova)
+            text += " Hlasovú jednotku v izbe najprv oslovte" + (
+                f": {slova}. Iné oslovenie zapnete v Home Assistante na stránke jednotky." if slova else
+                f". V nastavení domácnosti je zapísané oslovenie „{cisty(f.profil['asistentka']['budiace_slovo'])}“.")
         b.append(("p", text))
     for m in zapnute.values():
         navod = f.navody.get(m["id"], "")
@@ -163,7 +175,8 @@ def _vypnute(f: Fakty) -> list:
                                                "povedzte to agentovi.")]
     return [("h2", "Čo je vypnuté a ako to zapnúť"),
             ("ul", tuple(f"{cisty(m['nazov'])}: {cisty(m['popis'])} Zapne to `bin/domov modul zapni {m['id']}` a potom "
-                         f"`bin/domov sprav 09-moduly`." for m in vypnute)),
+                         f"`bin/domov sprav 09-moduly`{' a `bin/domov sprav 10-agenti`' if m['id'] == 'agenti' else ''}."
+                         for m in vypnute)),
             ("p", "Stačí to povedať agentovi, príkazy napíše za vás.")]
 
 
@@ -190,13 +203,18 @@ def _ziadosti(f: Fakty) -> list:
     zakazane = [CITLIVE[d][0] for d in CITLIVE if d not in povolene]
     if zakazane:
         b += [("p", "O toto hlas požiadať nesmie, lebo to nie je povolené:"), ("ul", tuple(zakazane)),
-              ("p", "Povoliť to môže vlastník domácnosti. Povie to agentovi.")]
+              ("p", "Povoliť to môže správca domácnosti. Povie to agentovi.")]
     return b + [("p", "Plyn sa hlasom otvoriť nedá nikdy. Dvere musia ísť zvnútra otvoriť rukou, aj bez telefónu a "
                       "elektriny.")]
 
 
 def _zalohy(f: Fakty) -> list:
     b = [("h2", "Zálohy")]
+    if not f.zalohy and f.odlozena:
+        return b + [("p", f"Zálohu ste {f.odlozena} odložili, domácnosť sa preto nezálohuje. Keby sa pokazil disk alebo počítač, "
+                          "prídete o jej nastavenie, pamäť aj heslá v trezore a domácnosť by ste stavali odznova."),
+                    ("p", "Keď budete mať iný disk, sieťový disk alebo USB disk, povedzte agentovi, kam má zálohy ukladať. "
+                          "Začne príkazom `bin/domov zalohy pokracovat`.")]
     if not f.zalohy:
         return b + [("p", "Domácnosť sa zatiaľ nezálohuje. Povedzte agentovi, kam má zálohy ukladať: na iný disk, na "
                           "sieťový disk alebo na USB disk.")]
@@ -216,12 +234,12 @@ def _zalohy(f: Fakty) -> list:
 
 
 def _mimo_pocitaca(f: Fakty) -> list:
-    veci = ["obnovovací kód trezora, najlepšie vytlačený", "heslo správcu Proxmoxu"]
+    veci = ["obnovovací kód trezora a obnovovací kód domácnosti, najlepšie vytlačené", "heslo správcu Proxmoxu"]
     if f.zalohy:
         veci.append("prihlásenie k miestu, kde sú zálohy")
     veci += ["kópiu súboru `/etc/redimo-domov/instalacia.json`, ak ho váš počítač má", "tento doklad"]
     return [("h2", "Čo mať uložené mimo počítača"), ("ul", tuple(veci)),
-            ("p", "Obnovovací kód nemá nikto okrem vás, ani Redimo. Do tohto dokladu ho nepíšte.")]
+            ("p", "Obnovovacie kódy nemá nikto okrem vás, ani Redimo. Do tohto dokladu ich nepíšte.")]
 
 
 def _aktualizacie(f: Fakty) -> list:
@@ -234,7 +252,8 @@ def _aktualizacie(f: Fakty) -> list:
         b.append(("p", " ".join(stav) + (" O chystanej inštalácii vám dom vopred napíše, ak Home Assistant odpovedá."
                                          if a["bezpecnostne"] or a["funkcne"] else "")))
     return b + [("ul", (
-        "Odložiť o týždeň: `bin/domov aktualizacie odlozit 7`",
+        "Odložiť bežné aktualizácie o týždeň: `bin/domov aktualizacie odlozit 7`",
+        "Odložiť bezpečnostné opravy o týždeň: `bin/domov aktualizacie odlozit 7 bezpecnostne`",
         "Vypnúť bežné aktualizácie: `bin/domov aktualizacie funkcne vypnut`",
         "Vypnúť bezpečnostné opravy: `bin/domov aktualizacie bezpecnostne vypnut`",
         "Vrátiť sa na predošlú verziu: `bin/domov vrat`")),
@@ -263,8 +282,14 @@ def doklad(f: Fakty) -> list:
             ("p", f"{cisty(f.profil['nazov'])}. Verzia Redimo Domov {cisty(f.verzia)}."),
             *_uvod(f), *_moduly(f), *_vypnute(f), *_ziadosti(f), *_zalohy(f), *_mimo_pocitaca(f), *_aktualizacie(f),
             ("h2", "Keď agent skončí, odoberte mu prístup"),
-            ("p", "Agent, ktorý domácnosť inštaloval, má od vášho počítača kľúč. Keď ho už nepotrebuje, zoberte mu ho:"),
-            ("ol", ODOBRATIE), *_pomoc(f)]
+            ("p", "Agent, ktorý domácnosť inštaloval, má od vášho počítača kľúč. Kým ho má, dom nie je odovzdaný. Zoberte mu "
+                  "ho:"),
+            ("ol", ODOBRATIE),
+            ("p", "Ak sa na počítač prihlasujete vlastným kľúčom, jeho riadok nechajte. `bin/domov pristup` ukáže, kto má "
+                  "prístup, a `bin/domov pristup moj` s odtlačkom kľúča potvrdí, že je váš."),
+            ("p", "Kontrola pozná kľúče, účty s právami správcu a tokeny Proxmoxu. Nevidí, kto pozná heslo správcu, ani program "
+                  "na ovládanie počítača na diaľku. Ak ste taký program pri inštalácii dovolili alebo ste v routeri otvorili "
+                  f"port k počítaču, zrušte to sami. {HRANICA}"), *_pomoc(f)]
 
 
 # --- výstup -------------------------------------------------------------------------------

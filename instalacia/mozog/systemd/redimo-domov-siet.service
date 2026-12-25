@@ -3,9 +3,9 @@
 # Kam smie po sieti, určuje redimo-domov-siet-ochrana.service. Bez nej sa táto služba nespustí.
 [Unit]
 Description=Sieť domácností Redimo Domov
-Wants=network-online.target
+Wants=network-online.target redimo-domov-siet-pero.service
 Requires=redimo-domov-siet-ochrana.service
-After=network-online.target mariadb.service trezor-kardea.service redimo-domov-siet-ochrana.service
+After=network-online.target mariadb.service trezor-kardea.service redimo-domov-siet-ochrana.service redimo-domov-siet-pero.service
 ConditionPathExists=/etc/redimo-domov/siet/suhlas.json
 StartLimitIntervalSec=0
 
@@ -16,6 +16,9 @@ ExecStart=/opt/redimo-siet/venv/bin/python -I /opt/redimo-siet/jadro/siet/sluzba
 LoadCredential=sietovy:/run/kardea/trezor/siet_sietovy
 StateDirectory=redimo-siet
 StateDirectoryMode=0750
+# Kde končí denník domu. Reštart služby to prežije, obnova počítača zo zálohy nie, vtedy sa treba opýtať iných uzlov.
+RuntimeDirectory=redimo-siet
+RuntimeDirectoryPreserve=yes
 Restart=always
 RestartSec=60
 # Nikdy nesmie spomaliť hlas ani svetlá.

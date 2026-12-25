@@ -1,0 +1,14 @@
+# Redimo Domov: cez túto zásuvku sa odovzdávka od agenta pýta programu s právami správcu. Otvoriť ju smie len skupina odovzdavka.
+[Unit]
+Description=Odovzdávka agenta domácnosti
+
+[Socket]
+ListenStream=/run/redimo-navrhy.sock
+SocketUser=root
+SocketGroup=odovzdavka
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

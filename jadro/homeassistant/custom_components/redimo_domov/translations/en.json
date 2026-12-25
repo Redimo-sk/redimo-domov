@@ -1,8 +1,138 @@
 {
+  "config": {
+    "abort": {
+      "already_configured": "Redimo Domov je už nastavené.",
+      "single_instance_allowed": "Redimo Domov je už nastavené."
+    }
+  },
+  "options": {
+    "abort": {
+      "koniec": "{veta}"
+    },
+    "error": {
+      "chyba": "{chyba}"
+    },
+    "progress": {
+      "potvrdenie": "{veta}\n\nŽiadosť je vo vašom telefóne. Potvrďte ju do 5 minút, dovtedy sa nič nemení."
+    },
+    "step": {
+      "init": {
+        "title": "Redimo Domov",
+        "description": "Každá zmena začne platiť, až keď ju potvrdíte vo svojom telefóne.",
+        "menu_options": {
+          "clenovia": "Členovia",
+          "telefon": "Môj telefón na potvrdzovanie",
+          "skupina": "Domáca skupina",
+          "kod": "Nový obnovovací kód domácnosti"
+        }
+      },
+      "clenovia": {
+        "title": "Členovia",
+        "description": "Koho chcete pridať alebo zmeniť?",
+        "data": {
+          "clen": "Člen"
+        }
+      },
+      "pridat": {
+        "title": "Pridať člena",
+        "description": "Nového človeka najprv založte v Home Assistante v časti Nastavenia, Ľudia, a dovoľte mu prihlásiť sa. Tu mu určíte, čo v domácnosti smie.",
+        "data": {
+          "kto": "Kto",
+          "uloha": "Úloha",
+          "miestnosti": "Miestnosti",
+          "do": "Platí do"
+        },
+        "data_description": {
+          "miestnosti": "Bez výberu sú to všetky miestnosti, pri dieťati žiadne.",
+          "do": "Hosť a technik musia mať koniec, ostatní nemusia."
+        }
+      },
+      "clen": {
+        "title": "{meno}",
+        "description": "Úloha: {uloha}\nMiestnosti: {miestnosti}\nPlatí do: {do}\nÚčet v Home Assistante: {ucet}\nTelefón na potvrdzovanie: {telefon}",
+        "menu_options": {
+          "upravit": "Zmeniť úlohu, miestnosti alebo koniec",
+          "pozastavit": "Pozastaviť",
+          "vratit": "Vrátiť pozastaveného",
+          "odobrat": "Odobrať z domácnosti",
+          "zmenit_ucet": "Zmeniť účet v Home Assistante",
+          "zabudnut_telefon": "Zabudnúť jeho telefón (stratil ho alebo má nový)",
+          "odovzdat": "Odovzdať zakladateľstvo"
+        }
+      },
+      "upravit": {
+        "title": "{meno}",
+        "description": "Po zmene úlohy alebo práv sa všetky jeho prihlásenia hneď skončia a prihlási sa znova.",
+        "data": {
+          "uloha": "Úloha",
+          "miestnosti": "Miestnosti",
+          "do": "Platí do"
+        },
+        "data_description": {
+          "miestnosti": "Bez výberu sú to všetky miestnosti, pri dieťati žiadne.",
+          "do": "Hosť a technik musia mať koniec, ostatní nemusia."
+        }
+      },
+      "telefon": {
+        "title": "Môj telefón na potvrdzovanie",
+        "description": "Vyberte zariadenia, na ktorých budete potvrdzovať zmeny. Spoločný tablet medzi ne nepatrí: potvrdil by na ňom ktokoľvek, kto ho má v ruke. Ďalší telefón potvrdíte na tom doterajšom.",
+        "data": {
+          "telefony": "Zariadenia"
+        }
+      },
+      "skupina": {
+        "title": "Domáca skupina",
+        "description": "{stav}",
+        "menu_options": {
+          "zalozit": "Založiť domácu skupinu",
+          "zadat_kod": "Zadať kód z iného domu",
+          "vydat_kod": "Pridať ďalší dom",
+          "zdielanie": "Čo sa zdieľa",
+          "odist": "Odísť zo skupiny",
+          "cakaju": "Čaká na potvrdenie"
+        }
+      },
+      "zadat_kod": {
+        "title": "Zadať kód z iného domu",
+        "description": "Kód vám ukáže dom, ktorý už v skupine je. Má 12 znakov v troch skupinách.",
+        "data": {
+          "kod": "Kód"
+        }
+      },
+      "zdielanie": {
+        "title": "Čo sa zdieľa",
+        "description": "Heslá, kľúče a obraz z kamier sa nezdieľajú nikdy.",
+        "data": {
+          "zdielat": "Zdieľať s domami skupiny"
+        }
+      },
+      "cakaju": {
+        "title": "Čaká na potvrdenie",
+        "description": "Vyberte žiadosť, pošlem vám ju do telefónu znova.",
+        "data": {
+          "ziadost": "Žiadosť"
+        }
+      },
+      "kod": {
+        "title": "Nový obnovovací kód domácnosti",
+        "description": "Odpíšte si ho a odložte mimo domu, znova sa neukáže:\n\n{kod}\n\nVráti prístup správcovi, keď príde o telefón alebo sa zničí počítač. Začne platiť, až keď prepíšete jeho poslednú skupinu a potvrdíte to v telefóne.",
+        "data": {
+          "koniec": "Posledná skupina znakov"
+        }
+      },
+      "zmenit_ucet": {
+        "title": "{meno}",
+        "description": "Vyberte účet, ktorým sa bude hlásiť. Telefón na potvrdzovanie si dom zapamätá nanovo.",
+        "data": {
+          "ucet": "Účet"
+        }
+      }
+    }
+  },
   "issues": {
     "straz": {
       "title": "Strážca citlivých zariadení nebeží",
-      "description": "Home Assistant sa pravdepodobne zmenil aktualizáciou a strážca v ňom prestal platiť. Zámky, brány, alarm, uzávery a ohrev som preto stiahla z ponuky pre hlas a AI. Nové ani premenované zariadenia sa teraz posudzujú len raz za desať minút. Povedzte svojmu agentovi, aby aktualizoval Redimo Domov a spustil krok 08-hlas."
+      "description": "Home Assistant sa pravdepodobne zmenil aktualizáciou a strážca v ňom prestal platiť. Zámky, brány, alarm, uzávery a ohrev som preto stiahla z ponuky pre hlas a AI. Nové ani premenované zariadenia sa teraz posudzujú len raz za päť minút. Povedzte svojmu agentovi, aby aktualizoval Redimo Domov a spustil krok 08-hlas."
     },
     "obchadzka": {
       "title": "Vlastná veta obchádza potvrdenie človekom",
@@ -15,6 +145,76 @@
     "ziadosti": {
       "title": "Žiadosti o potvrdenie nefungujú",
       "description": "Nastavenie strážcu sa nedá použiť alebo sa žiadosti nepodarilo spustiť. Citlivé zariadenia ostávajú mimo dosahu hlasu a AI, ovládajte ich zatiaľ ručne. Povedzte svojmu agentovi, aby znova spustil krok 08-hlas."
+    },
+    "spravca_navyse": {
+      "title": "Správca Home Assistanta navyše",
+      "description": "Tieto účty sú v Home Assistante správcom, hoci v domácnosti správcami nie sú: {mena}.\n\nMôžu obísť všetko, čo im členstvo nedovoľuje. V časti Nastavenia, Ľudia, im vypnite voľbu Správca, alebo ich úlohu zmeňte v nastaveniach Redimo Domov."
+    },
+    "ucet_ostal": {
+      "title": "Účet sa nepodarilo obmedziť",
+      "description": "Tieto účty nemajú v domácnosti právo, ktoré im Home Assistant stále dáva: {mena}.\n\nUrčite je to účet, ktorý Home Assistant založil ako prvý, alebo ten, ktorým sa hlási stroj mozog. Vypnúť sa nedá. Povedzte agentovi, nech domu vytvorí nový účet a token, a tomuto zmeňte heslo."
+    },
+    "ciastocne": {
+      "title": "Práva členov platia len čiastočne",
+      "description": "Home Assistant sa zmenil a vlastné oprávnenia sa v ňom nedajú založiť. Títo členovia preto zatiaľ v aplikácii nič neovládajú, ale vidia celý dom: {mena}.\n\nPovedzte agentovi, nech aktualizuje Redimo Domov."
+    },
+    "novy_kod": {
+      "title": "Vymeňte obnovovací kód domácnosti",
+      "description": "Doterajší mohol poznať aj ten, kto už správcom nie je. Vymeniť ho vie len zakladateľ: {mena}.\n\nOtvorte Nastavenia, Zariadenia a služby, Redimo Domov, Nastaviť, Nový obnovovací kód domácnosti."
+    },
+    "nove_zariadenia": {
+      "title": "Nové zariadenie: v ktorej miestnosti je?",
+      "fix_flow": {
+        "step": {
+          "vsetky": {
+            "title": "Nové zariadenia",
+            "description": "Pribudlo: {co}.\n\nAk sú všetky v jednej miestnosti, vyberte ju. Hlas ich potom ovláda aj podľa miestnosti a zaradia sa do modulov.",
+            "data": {
+              "izba": "Miestnosť"
+            }
+          },
+          "jedno": {
+            "title": "{co}",
+            "description": "Hlas a moduly ho začnú používať hneď po odpovedi. Zámok, bránu, alarm, kameru, uzáver ani ohrev hlas sám neovládne: o čo smie požiadať, určí správca v profile domácnosti.",
+            "data": {
+              "izba": "Miestnosť",
+              "ucel": "Čo ovláda",
+              "svieti": "Rozsvecovať svetlo, keď niekto vojde"
+            },
+            "data_description": {
+              "ucel": "Ak otvára dom, púšťa vodu alebo zapína ohrev, zvoľte Niečo iné a povedzte to agentovi."
+            }
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "vetva": {
+      "name": "Povel z vetvy",
+      "description": "Vnútorná služba. Automatizácia z vetvy cez ňu požiada o povel a strážca citlivých zariadení rozhodne, či sa vykoná. Ručne ju nepoužívajte.",
+      "fields": {
+        "modul": {
+          "name": "Modul",
+          "description": "Modul vetvy, ktorý o povel žiada."
+        },
+        "sluzba": {
+          "name": "Povel",
+          "description": "Služba Home Assistanta, napríklad light.turn_on."
+        },
+        "ciel": {
+          "name": "Zariadenia",
+          "description": "Zariadenia, ktorých sa povel týka."
+        },
+        "udaje": {
+          "name": "Údaje",
+          "description": "Ďalšie údaje povelu."
+        }
+      }
+    },
+    "dennik_smie": {
+      "name": "Kto smie vedieť o ľuďoch",
+      "description": "Vnútorná služba. Denník domu sa ňou opýta, či ten, kto sa práve pýta, smie vedieť, kto bol doma. Ručne ju nepoužívajte."
     }
   }
 }

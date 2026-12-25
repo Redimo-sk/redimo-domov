@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Ochrana brány modelov v sieti: port 4000 je len pre tento stroj a pre Home Assistant.
+"""Ochrana brány modelov a pamäte v sieti: porty 4000 a 4010 sú len pre tento stroj a pre Home Assistant.
 
   kardea_brana_siet.py over    nič nemení; 0 = ochrana naozaj platí, 1 = neplatí
   kardea_brana_siet.py nastav  zapíše pravidlá, a keď neplatia, hneď ich načíta; dá sa opakovať
 
-Pravidlá sú vo vlastnej tabuľke nftables, cudzie tabuľky a iné porty nemenia. Po štarte stroja ich pred bránou
-načíta jednotka redimo-domov-brana.service. Kým domácnosť nemá profil, na bránu sa dostane len tento stroj.
+Pravidlá sú vo vlastnej tabuľke nftables, cudzie tabuľky a iné porty nemenia. Po štarte stroja ich pred bránou aj
+pamäťou načíta jednotka redimo-domov-brana.service. Kým domácnosť nemá profil, dostane sa k nim len tento stroj.
 
 Výstup je JSON zoznam {"id", "ok", "co", "rada"}. Kód 0 = v poriadku, 1 = ochrana neplatí, 3 = nedá sa použiť.
 """
@@ -24,7 +24,8 @@ import kardea_domacnost
 
 SUBOR = Path("/etc/redimo-domov/brana.nft")
 NFT = "/usr/sbin/nft"
-RODINA, TABULKA, RETAZ, PORT = "inet", "redimo_domov", "vstup", 4000
+RODINA, TABULKA, RETAZ = "inet", "redimo_domov", "vstup"
+PORTY = (4000, 4010)                            # brána modelov a pamäť (kardea_pamat.py)
 RADA = "Spustite krok 05-ucty znova."
 
 
@@ -65,9 +66,10 @@ def text_pravidiel(ha) -> str:
         f"table {RODINA} {TABULKA} " + "{",
         f"  chain {RETAZ} " + "{",
         "    type filter hook input priority 0; policy accept;",
-        f'    iifname "lo" tcp dport {PORT} accept',
-        *([f"    {_zdroj(ha)} {ha} tcp dport {PORT} accept"] if ha else []),
-        f"    tcp dport {PORT} drop",
+        *(r for port in PORTY for r in (
+            f'    iifname "lo" tcp dport {port} accept',
+            *([f"    {_zdroj(ha)} {ha} tcp dport {port} accept"] if ha else []),
+            f"    tcp dport {port} drop")),
         "  }",
         "}",
     ]
@@ -76,9 +78,11 @@ def text_pravidiel(ha) -> str:
 
 def ocakavane(ha) -> list:
     """Tie isté pravidlá v tvare, v akom ich vráti `rozbor`."""
-    port = ("tcp dport", PORT)
-    vynimka = [{(_zdroj(ha), str(ha)), port, "accept"}] if ha else []
-    return [{("iifname", "lo"), port, "accept"}, *vynimka, {port, "drop"}]
+    vysledok = []
+    for port in (("tcp dport", p) for p in PORTY):
+        vynimka = [{(_zdroj(ha), str(ha)), port, "accept"}] if ha else []
+        vysledok += [{("iifname", "lo"), port, "accept"}, *vynimka, {port, "drop"}]
+    return vysledok
 
 
 def _pravidlo(vyrazy: list) -> set:
@@ -168,11 +172,11 @@ def zisti(ha) -> dict:
     s_ha = ha is not None and plati == ocakavane(ha)
     ok = (s_ha or plati == ocakavane(None)) and ulozene() in (text_pravidiel(None), text_pravidiel(ha))
     if ok:
-        co = "Na bránu modelov sa dostane len tento stroj" + (" a Home Assistant." if s_ha else ".")
+        co = "Na bránu modelov a do pamäte domácnosti sa dostane len tento stroj" + (" a Home Assistant." if s_ha else ".")
     elif plati is None:
-        co = "Ochrana portu brány modelov nie je zapnutá."
+        co = "Ochrana brány modelov a pamäte nie je zapnutá."
     else:
-        co = "Ochrana portu brány modelov nezodpovedá profilu domácnosti."
+        co = "Ochrana brány modelov a pamäte nezodpovedá profilu domácnosti."
     return {"id": "ochrana", "ok": ok, "co": co, "rada": "" if ok else RADA}
 
 

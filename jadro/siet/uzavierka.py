@@ -11,7 +11,9 @@ Reťaz si overí ktokoľvek len z uzávierok a z hlavného kľúča centrály. K
   rozhodnutie_rady(…)                    či rada vec naozaj a právom prijala
   odovzdavacia(…), stav_rozhodnuti(…)    čo z rozhodnutí rady centrála potvrdila a čo zrušila
   clenstvo, over_clenstvo                väzba týždenného kľúča na uzol
+  ponuka, over_ponuku                    uzol sa ponúka viesť sieť po roku ticha centrály
   Podpisovac, PodpisovacCentraly         jedno číslo, jeden podpis, aj po reštarte
+  over_kandidata(…)                      súhrn úseku pred zaradením: tvar, výbor a štyri podpisy
   over_balik(…)                          celý doklad k vydaniu rady, ako ho dostane domácnosť
 
 `sedi(kľúč, podpis, bajty)` overuje podpis. Kto nemá knižnicu cryptography, dá vlastnú, napríklad cez openssl.
@@ -24,11 +26,12 @@ import json
 import os
 import secrets
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 
 from . import preukaz as pr
 from . import rada as ra
+from . import useky as us
 from . import zapis
 from .zapis import ChybaSiete, id_uzavierky, proto
 
@@ -48,15 +51,28 @@ def _dni(od: str, po: str) -> int:
 # --- obsah a podpis -------------------------------------------------------------------------------------
 
 
-def vytvor(p: Clanok | None, *, den, vydal, seria=0, stvorice, hodnotenie, verzia_hodnotenia, rada,
-           hlasovania=(), odchody=(), sol=None) -> dict:
-    """Uzávierka po `p` bez podpisov. `rada` sú týždenné kľúče budúcej rady, zoradené, aby poradie nič neprezradilo."""
+def vytvor(p: Clanok | None, *, den, vydal, seria=0, stvorice=(), hodnotenie=None, verzia_hodnotenia, rada,
+           hlasovania=(), odchody=(), sol=None, suhrny=None, zrusene=(), vinnici=(), hlasuje_sa=False,
+           nastupca=None) -> dict:
+    """Uzávierka po `p` bez podpisov. `rada` sú týždenné kľúče budúcej rady, zoradené, aby poradie nič neprezradilo.
+
+    Keď má sieť viac úsekov, namiesto `stvorice` a `hodnotenie` sa zadajú `suhrny`, teda {úsek: súhrn}, ktoré prešli
+    `over_kandidata`, a `zrusene`, úseky, ktorých súhrn v `p` zvrátila námietka; `vinnici` sú kľúče, ktoré ho podpísali.
+    Kým sa hlasuje, delenie sa nemení."""
     listy = [zapis.list_stromu(*s) for s in stvorice]
+    b, cislo = us.delenie(p.telo)["dalsie"] if p else 0, p.telo["cislo"] + 1 if p else 1
+    koren, listov = (us.koren_siete(suhrny, b), us.odhad_domov(suhrny, b)) if b else (zapis.koren(listy), len(set(listy)))
     telo = zapis.nove_telo({
-        "cislo": p.telo["cislo"] + 1 if p else 1, "epocha": _epocha(p, vydal, seria), "den": den,
-        "predosla": p and p.id, "vydal": vydal, "koren": zapis.koren(listy), "listov": len(set(listy)),
-        "hodnotenie": hodnotenie, "verzia_hodnotenia": verzia_hodnotenia, "hlasovania": list(hlasovania),
-        "rada": sorted(rada), "odchody": sorted(odchody), "podpisy": []})
+        "cislo": cislo, "epocha": _epocha(p, vydal, seria), "den": den,
+        "predosla": p and p.id, "vydal": vydal, "koren": koren, "listov": listov,
+        "hodnotenie": koren if b else hodnotenie, "verzia_hodnotenia": verzia_hodnotenia, "hlasovania": list(hlasovania),
+        "rada": sorted(rada), "odchody": sorted(odchody), "podpisy": [], **({"nastupca": nastupca} if nastupca else {})})
+    dalsie = b if vydal == "rada" or hlasuje_sa else us.bity(listov, b)
+    if b or dalsie:
+        vynechali = [u for u in range(1 << b) if u not in suhrny] if b else []
+        return {**telo, "sol": us.sol_uzavierky(cislo, telo["predosla"], koren),
+                "useky": {"bity": b, "dalsie": dalsie, "vynechali": vynechali, "zrusene": sorted(zrusene),
+                          "vinnici": sorted({us.vinnik(zapis.kid(k), p.telo["predosla"]) for k in vinnici})}}
     return {**telo, "sol": sol} if sol else telo
 
 
@@ -94,6 +110,7 @@ class Clanok:
     rada_od: str                # deň zloženia v `rada`, najskôr deň poslednej uzávierky centrály
     prva_rady: str | None       # deň prvej uzávierky rady v tomto tichu, None keď centrála nemlčí
     clenov: int                 # veľkosť rady, ktorá ju smela podpísať
+    zvoleni: tuple = ()         # vedenia, ktoré doteraz zvolila rada (preukaz.zvoleny)
 
     @property
     def cislo(self) -> int:
@@ -134,6 +151,8 @@ def _tvar(telo):
         _chyba("tvar", f"Uzávierka nemá správny tvar: {e}.")
     if telo["rada"] != sorted(telo["rada"]):
         _chyba("tvar", "Kľúče rady v uzávierke nie sú zoradené. Neprijala sa.")
+    if "useky" in telo and telo["sol"] != us.sol_uzavierky(telo["cislo"], telo["predosla"], telo["koren"]):
+        _chyba("useky", "Soľ uzávierky s úsekmi musí vyjsť z jej obsahu, nikto si ju nevolí. Neprijala sa.")
 
 
 def _podpisali(telo, kluce, dvojite, sedi) -> frozenset:
@@ -165,18 +184,36 @@ def over_dalsiu(p: Clanok, telo, poverenia, *, dvojite=frozenset(), sedi=zapis.p
     _tvar(telo)
     if (telo["cislo"], telo["predosla"]) != (p.cislo + 1, p.id) or telo["den"] < p.telo["den"]:
         _chyba("retaz", "Uzávierka nenadväzuje na predošlú. Neprijala sa.")
+    _over_useky(p.telo, telo)
     if telo["vydal"] == "centrala":
-        seria, podpisali = _podpis_centraly(telo, poverenia, dvojite, sedi)
-        clanok = Clanok(telo, id_uzavierky(telo), podpisali, seria, telo["den"], None, 0)
+        seria, podpisali = _podpis_centraly(telo, (*poverenia, *p.zvoleni), dvojite, sedi)
+        clanok = Clanok(telo, id_uzavierky(telo), podpisali, seria, telo["den"], None, 0, p.zvoleni)
     else:
         podpisali = _podpisali(telo, p.telo["rada"], dvojite, sedi)
         _over_radu(p, telo, podpisali)
         zlozenie = p.rada_od if telo["rada"] == p.telo["rada"] else telo["den"]
         clanok = Clanok(telo, id_uzavierky(telo), podpisali, 0, zlozenie, p.prva_rady or telo["den"],
-                        len(p.telo["rada"]))
+                        len(p.telo["rada"]), p.zvoleni)
+        if "nastupca" in telo:
+            if not ra.smie("centrala", clanok.ticho_dni):
+                _chyba("ticho", f"Centrála mlčala {clanok.ticho_dni} dní, nástupcu smie rada zvoliť až po roku.")
+            clanok = replace(clanok, zvoleni=(*p.zvoleni, pr.zvoleny(telo, (*poverenia, *p.zvoleni))))
     if telo["epocha"] != _epocha(p, telo["vydal"], clanok.seria):
         _chyba("epocha", "Uzávierka má nesprávnu epochu. Neprijala sa.")
     return clanok
+
+
+def _over_useky(pred: dict, telo: dict) -> None:
+    """Delenie ohlási vždy predošlá uzávierka, aby každý vopred vedel, pre ktorý úsek súhrn počíta. O krok sa zmení len
+    podľa počtu domov a počas ticha centrály nikdy. Úsek, ktorému námietka zrušila súhrn, dnes nový nemá: staval by na zlom."""
+    u, bolo = us.delenie(telo), us.delenie(pred)
+    smie = {u["bity"]} | ({us.bity(telo["listov"], u["bity"])} if telo["vydal"] == "centrala" else set())
+    if u["bity"] != bolo["dalsie"] or u["dalsie"] not in smie:
+        _chyba("useky", "Sieť sa v uzávierke delí inak, než dovoľujú pravidlá. Neprijala sa.")
+    for x in u["zrusene"]:
+        stoja = us.nastupcovia(x, bolo["bity"], u["bity"])
+        if x >> bolo["bity"] or not bolo["bity"] or x in bolo["vynechali"] or not set(stoja) <= set(u["vynechali"]):
+            _chyba("useky", "Uzávierka ruší súhrn, ktorý nebol, alebo hneď prijíma nový. Neprijala sa.")
 
 
 def _over_radu(p, telo, podpisali):
@@ -201,6 +238,24 @@ def over_retaz(uzavierky, poverenia, *, dvojite=frozenset(), sedi=zapis.podpis_s
     for telo in uzavierky[1:]:
         retaz.append(over_dalsiu(retaz[-1], telo, poverenia, dvojite=dvojite, sedi=sedi))
     return retaz
+
+
+def over_kandidata(p: dict, s: dict, podpisy, predosle, kluce: dict, *, zrusene=frozenset(), sedi=zapis.podpis_sedi) -> frozenset:
+    """Smie súhrn úseku ísť do uzávierky po `p`? Zistí to aj ten, kto úsek nedrží. Vráti kľúče, ktoré ho podpísali.
+
+    predosle   [(súhrn, kandidáti)]: všetky posledné konečné súhrny, ktoré úsek pokrývajú, teda jeho vlastný, po delení
+               starý, po spojení oba. Pri prvom delení siete je súhrn None a kandidáti sú z jej poslednej tabuľky
+    kluce      {uzol: podpisový kľúč} z platných preukazov
+    zrusene    kľúče, ktoré podpísali dva rôzne súhrny (`us.dvojite`)"""
+    b, majak = us.delenie(p)["dalsie"], zapis.id_uzavierky(p)
+    us._over_tvar(s)
+    if (s["bity"], s["uzavierka"], s["predosla"]) != (b, p["cislo"] + 1, majak):
+        _chyba("useky", "Súhrn nepatrí do ďalšej uzávierky alebo delí sieť inak. Neprijal sa.")
+    if not predosle or any(x and (s["usek"] not in us.nastupcovia(x["usek"], x["bity"], b)
+                                  or x["vybor"] != us.odtlacok_zoznamu(k)) for x, k in predosle):
+        _chyba("vybor", "Kandidáti výboru nesedia s posledným konečným súhrnom úseku. Vyžiadajte ich znova.")
+    vybor = us.vybor([k for _, zoznam in predosle for k in zoznam], majak, s["usek"], b)
+    return us.over_suhrn(s, podpisy, [kluce[u] for u in vybor if u in kluce], zrusene=zrusene, sedi=sedi)
 
 
 def konecna(telo: dict, teraz: datetime) -> bool:
@@ -264,11 +319,18 @@ def vyvracia(vetva, tep) -> bool:
             and tep["uzavierka"][1] not in {c.id for c in vetva[prva:]})
 
 
+def _vedie_nastupca(c: Clanok) -> bool:
+    """Podpísal uzávierku nástupca, ktorého rada zvolila v tejto reťazi? Poverenie hlavným kľúčom má inú sériu."""
+    return any(z["seria"] == c.seria and z["pracovny"] in c.podpisali for z in c.zvoleni)
+
+
 def vyber(a: list, b: list, tep=None) -> tuple:
     """(platná reťaz, zadržané vetvy). Obe sú overené a majú spoločný začiatok.
 
-    Platí vyššia epocha, pri rovnakej centrála. Keď sa nedá rozhodnúť, platí len spoločná časť a obe vetvy sa
-    zadržia mimo hlavnej vetvy. Obsah zadržaných sa nestráca, ostáva ako vetva."""
+    Platí vyššia epocha, pri rovnakej centrála. Keď končia centrálou obe a práve jednu vedie nástupca zvolený radou, platí
+    jeho, lebo druhá časť siete voľbu nevidela; predbehne ho len poverenie hlavným kľúčom s vyššou sériou. Rozhodujú len
+    samotné reťaze, preto to vyjde na každom uzle rovnako, nech sa spojí hocikedy. Keď sa nedá rozhodnúť, platí len
+    spoločná časť a obe vetvy sa zadržia mimo hlavnej vetvy. Obsah zadržaných sa nestráca, ostáva ako vetva."""
     k = next((i for i, (x, y) in enumerate(zip(a, b)) if x.id != y.id), min(len(a), len(b)))
     if k == 0:
         _chyba("retaz", "Reťaze uzávierok nemajú spoločný začiatok. Vyžiadajte si dlhšie.")
@@ -277,8 +339,12 @@ def vyber(a: list, b: list, tep=None) -> tuple:
         return max(a, b, key=len), ()
     dobre = [v for v in vetvy if not vyvracia(v, tep)]
     if len(dobre) == 2:
+        nastupca = [_vedie_nastupca(v[-1]) for v in vetvy]
+
         def sila(v):
-            return v[-1].telo["epocha"], v[-1].telo["vydal"] == "centrala"
+            c = v[-1]
+            navyse = (c.seria, _vedie_nastupca(c)) if nastupca[0] != nastupca[1] else ()
+            return (c.telo["epocha"], c.telo["vydal"] == "centrala", *navyse)
         dobre = [v for v in vetvy if sila(v) > min(map(sila, vetvy))]
     platna = dobre[0] if len(dobre) == 1 else []
     return a[:k] + platna, tuple(v for v in vetvy if v is not platna)
@@ -388,6 +454,25 @@ def over_clenstvo(c, podpisovy: str, uzavierka) -> bool:
 
 def vazba_uplynula(den_vazby: str, den: str) -> bool:
     return _dni(den_vazby, den) >= VAZBA_DNI
+
+
+# --- nástupca centrály ---------------------------------------------------------------------------------------------------
+
+TVAR_PONUKY = {"v": proto._cislo(1, 1), "uzol": zapis.UZOL, "kid": zapis.KLUC, "pracovny": zapis.KLUC, "sig": zapis.PODPIS,
+               "sig_pracovny": zapis.PODPIS}
+
+
+def ponuka(uzol: str, podpisovy: proto.ParKlucov, pracovny: proto.ParKlucov) -> dict:
+    """Uzol sa ponúka viesť sieť. Odtlačok ponuky je `odtlacok` v návrhu s vecou `centrala`."""
+    x = {"v": 1, "uzol": uzol, "kid": podpisovy.kid, "pracovny": pracovny.jwk["x"]}
+    bajty = zapis.vstup("nastupca", x)
+    return {**x, "sig": zapis.podpis(podpisovy, bajty), "sig_pracovny": zapis.podpis(pracovny, bajty)}
+
+
+def over_ponuku(x: dict, podpisovy: str) -> bool:
+    bajty = zapis.vstup("nastupca", x, ("sig", "sig_pracovny"))
+    return (x["kid"] == zapis.kid(podpisovy) and zapis.podpis_sedi(podpisovy, x["sig"], bajty)
+            and zapis.podpis_sedi(x["pracovny"], x["sig_pracovny"], bajty))
 
 
 # --- podpisovanie --------------------------------------------------------------------------------------------------------

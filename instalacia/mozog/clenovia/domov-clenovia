@@ -1,0 +1,4 @@
+#!/bin/sh
+# Redimo Domov - mozog: členovia domácnosti, príkazy pre človeka v konzole (len root): zaloz, obnov, stav.
+# Beží pod používateľom služby členov. Podpisovač iného neprijme, ani správcu stroja.
+exec runuser -u redimo-clenovia -- /usr/bin/python3 -I /opt/redimo-clenovia/jadro/siet/clenovia.py "$@"

@@ -1,0 +1,11 @@
+# Redimo Domov: certifikát sa obnoví mesiac pred koncom a hneď, ako stroj dostane inú adresu.
+[Unit]
+Description=Kontrola certifikátu domácnosti každých 15 minút
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

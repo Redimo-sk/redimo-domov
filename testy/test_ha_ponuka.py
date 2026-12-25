@@ -240,6 +240,16 @@ def test_premenovana_entita_nie_je_nova():
     assert beh_nove(ha)[0] == 0 and ha.zmeny == []
 
 
+def test_vec_modulu_sama_neponukne():
+    """Pripomienky patria skriptom modulu. Cez zoznam úloh by AI pridala pripomienku bez času a tá by nikdy nezaznela."""
+    ha = FalosnyHa()
+    beh_nove(ha)
+    ha.pridaj("todo.redimo_domov_pamat_pripomienky", "Pripomienky domu")
+    ha.pridaj("todo.vzor_nakup", "Nákup")
+    beh_nove(ha)
+    assert "todo.vzor_nakup" in ha.ponuknute() and "todo.redimo_domov_pamat_pripomienky" not in ha.ponuknute()
+
+
 def test_citlive_bez_povolenia_vlastnika_sa_stiahne_aj_ked_nie_je_nove():
     ha = po_prvom_behu()
     ha.pridaj("lock.vzor_stary", "Starý zámok")
@@ -309,6 +319,22 @@ def test_co_sa_nepodarilo_skusi_dalsi_beh(zle, ticho, kod):
     ha.zle = None
     assert beh_nove(ha)[0] == 0 and ha.ponuknute() == {"light.vzor_stare", "light.vzor_nove"}
     assert len(ha.upozornenia) == 1
+
+
+def test_co_vybavila_integracia_uz_program_neponuka_a_ostatne_ano(tmp_path, monkeypatch):
+    monkeypatch.setattr(p, "CAKAJU", tmp_path / "cakaju")
+    ha = po_prvom_behu()
+    ha.jej = {"vybavene": ["cislo-light-vzor_nove", "cislo-lock-vzor_novy", "cislo-switch-vzor_1"], "zaradit": []}
+    ha.pridaj("light.vzor_nove", "Nové svetlo")                                         # človek ho v otázke odmietol
+    ha.pridaj("lock.vzor_novy", "Nový zámok")
+    ha.pridaj("switch.vzor_1", "Kanál 1")
+    ha.pridaj("todo.vzor_nakup", "Nákup")                                               # o toto sa integrácia nestará
+    assert beh_nove(ha)[0] == 0 and ha.ponuknute() == {"light.vzor_stare", "todo.vzor_nakup"} and ha.upozornenia == []
+    assert ha.volania.index("redimo_domov/nove") < ha.volania.index("get_states") and not p.CAKAJU.exists()
+    ha.jej["zaradit"] = [{"entita": "light.vzor_nove"}]
+    assert beh_nove(ha)[0] == 0 and p.CAKAJU.read_text(encoding="ascii") == "1\n"        # moduly ho dostanú aj touto cestou
+    ha.ponukni("lock.vzor_novy")                                                        # citlivé stráži program ďalej
+    assert beh_nove(ha)[0] == 0 and "lock.vzor_novy" not in ha.ponuknute() and len(ha.upozornenia) == 1
 
 
 # --- vypínače, o ktorých nič nevieme ---------------------------------------------------------------------------
@@ -389,15 +415,23 @@ def test_poskodeny_alebo_nezapisatelny_zoznam_nic_nezmeni(zoznam, monkeypatch):
 
 def test_jednotky_casovaca():
     def jednotka(meno):
-        c = configparser.ConfigParser(interpolation=None)
+        c = configparser.ConfigParser(interpolation=None, strict=False)                 # PathChanged smie byť viackrát
         c.optionxform = str
         assert c.read(KOREN / "instalacia" / "mozog" / "systemd" / meno, encoding="utf-8")
         return c
-    sluzba, casovac = (jednotka(m) for m in k08.JEDNOTKY)
+    sluzba, casovac, zarad, spustac = (jednotka(m) for m in k08.JEDNOTKY)
     s = sluzba["Service"]
     assert s["ExecStart"] == k08.POISTKY + " nove" and s["Type"] == "oneshot"
     assert s["MemoryMax"] == "256M" and s["TimeoutStartSec"] == "300" and s["ReadWritePaths"] == "/var/lib/kardea"
-    # Sľubujeme desať minút: rozstup, posun aj čas behu sa doň musia zmestiť.
+    # Sľubujeme päť minút, aj keby integrácia udalosť zmeškala: rozstup, posun aj čas behu sa do nich musia zmestiť.
     rozstup, posun = int(casovac["Timer"]["OnCalendar"].removeprefix("*:0/")), int(casovac["Timer"]["RandomizedDelaySec"])
-    assert posun > 0 and rozstup * 60 + posun + 60 <= 600
+    assert posun > 0 and rozstup * 60 + posun + 40 <= 300
     assert casovac["Install"]["WantedBy"] == "timers.target"
+    z = zarad["Service"]
+    assert z["ExecStart"].split() == ["/opt/kardea/bin/kardea_zariadenia.py", "zarad"] and z["Type"] == "oneshot"
+    assert z["ReadWritePaths"].split() == ["/etc/kardea", "/var/lib/kardea", "-/var/lib/redimo-vetva", "/run"]
+    assert z["MemoryMax"] == "512M"
+    text = (KOREN / "instalacia/mozog/systemd" / k08.SPUSTAC).read_text(encoding="utf-8")
+    assert {r.partition("=")[2] for r in text.splitlines() if r.startswith("PathChanged=")} == {
+        str(p.CAKAJU).replace("\\", "/"), "/run/redimo-clenovia/zariadenia"}
+    assert spustac["Path"]["Unit"] == k08.JEDNOTKY[2] and spustac["Install"]["WantedBy"] == "multi-user.target"

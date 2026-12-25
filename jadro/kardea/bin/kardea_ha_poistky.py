@@ -3,7 +3,8 @@
 
   kardea_ha_poistky.py over    nič nemení, vymenuje, čo je hlasu ešte ponúknuté a nemá byť, a či beží strážca
   kardea_ha_poistky.py nastav  stiahne to z ponuky a nahrá strážcu do Home Assistanta; dá sa opakovať
-  kardea_ha_poistky.py nove    bezpečné nové zariadenia hlasu ponúkne, citlivé stiahne a povie to; spúšťa ho časovač
+  kardea_ha_poistky.py nove    poistka k integrácii, ktorá nové zariadenia ponúka hneď: zobudí ju, citlivé stiahne z ponuky a čo
+                               integrácia nevybavila, ponúkne sám; spúšťa ho časovač
 
 Vrstvy sú dve. Strážca (integrácia redimo_domov) odpovedá Home Assistantu pri každom povele. Tento program mu stráži
 ponuku zvonka, preto dom ostane chránený, aj keby strážca po aktualizácii Home Assistanta prestal platiť. Povolenie
@@ -18,6 +19,7 @@ Výstup je JSON zoznam {"id", "ok", "co", "rada"}. Kód 0 = v poriadku, 1 = nie�
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import importlib
 import json
@@ -28,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kardea_domacnost
+from kardea_ha_povely import HLAS, PREPIS
 from kardea_ha_priprava import ETC, ChybaHa, Ha, zistenie
 
 # Triedenie je jedna kópia pre strážcu v Home Assistante aj pre tento program. Kroky 08 a 09 ju nahrajú vedľa programu,
@@ -38,12 +41,15 @@ if not INTEGRACIA.is_dir():
     INTEGRACIA = _TU.parents[2] / "homeassistant" / "custom_components" / "redimo_domov"
 if not (_TU.parent / "triedenie.py").is_file():
     sys.path.insert(1, str(INTEGRACIA))
-from triedenie import ASISTENTI, BEZNE, DRUHY, NEISTE, PODLA_NAZVU, Dom, _norm, podla_nazvu, povolene_skripty
+from triedenie import ASISTENTI, BEZNE, DRUHY, JADRO, NEISTE, PODLA_NAZVU, Dom, _norm, podla_nazvu, povolene_skripty
 
 PONUKA = Path("/var/lib/kardea/ponuka.json")
+CAKAJU = Path("/var/lib/kardea/zariadenia-cakaju")   # nové zariadenia pre moduly, stráži ho redimo-domov-zariadenia.path
 MODULY = Path("/var/lib/kardea/moduly.json")         # zapisuje ho kardea_moduly.py
-SUBORY_INTEGRACIE = ("__init__.py", "llm.py", "manifest.json", "pravda.py", "straz.py", "triedenie.py", "translations/en.json",
-                     "translations/sk.json", "vybavenie.py", "ziadosti.py")
+SUBORY_INTEGRACIE = ("__init__.py", "aplikacia.py", "binary_sensor.py", "clenovia.py", "config_flow.py", "dennik.py", "dnes.py",
+                     "llm.py", "manifest.json", "nove.py", "pocuvanie.py", "pravda.py", "repairs.py", "sensor.py",
+                     "services.yaml", "sluzba_popis.py", "sluzby.py", "straz.py", "sviatky.py", "triedenie.py",
+                     "translations/en.json", "translations/sk.json", "tts.py", "vetva.py", "vybavenie.py", "ziadosti.py")
 KAM = "custom_components/redimo_domov"
 BALIK = "packages/redimo_domov_straz.yaml"
 BALIK_SKRIPTOV = "packages/redimo_domov_straz_skripty.yaml"
@@ -96,7 +102,7 @@ async def nove_zariadenia(ha, menit: bool) -> dict:
             zapnute.append(asistent)
     ok = menit or not zapnute
     return zistenie("nove", ok, "Home Assistant nové zariadenia hlasu sám neponúka. Bezpečné ponúkne Redimo Domov, "
-                    "o citlivých rozhodne vlastník." if ok
+                    "o citlivých rozhodne správca domácnosti." if ok
                     else "Nové zariadenia sa hlasu ponúkajú samy, ponúkla by sa aj nová brána.",
                     "Spustite krok 08-hlas znova.")
 
@@ -159,11 +165,11 @@ def zhrnutie(dom: Dom, zakazane: dict, ponuka: dict, povolene: set) -> list:
         kurenie = [eid for eid in zakazane if druh == "ohrev" and eid.startswith("climate.") and dom.bezna(eid)]
         dobre = f"{nazov}: hlasu ani AI nie sú ponúknuté" + (f", patrí sem aj {dom.mena(kurenie)}." if kurenie else ".")
         if druh in povolene:
-            dobre += (" Vlastník povolil o ne hlasom požiadať, urobí sa to po potvrdení človekom." if druh != "kamery"
+            dobre += (" Správca povolil o ne hlasom požiadať, urobí sa to po potvrdení človekom." if druh != "kamery"
                       else " Povolenie v profile na tom nič nemení, hlasové žiadosti pre kamery nie sú.")
         z.append(zistenie(druh, not ponuknute, dobre if not ponuknute
                           else f"{nazov}: hlasu alebo AI je ešte ponúknuté: {dom.mena(ponuknute)}.",
-                          "Spustite krok 08-hlas, z ponuky ich stiahne. Ak má hlas o ne smieť požiadať, vlastník to "
+                          "Spustite krok 08-hlas, z ponuky ich stiahne. Ak má hlas o ne smieť požiadať, správca to "
                           f"povolí v profile domácnosti v poli citlive.{druh}."))
     skripty = [eid for eid, druhy in zakazane.items() if eid.startswith("script.") or NEISTE in druhy]
     z += _skripty(dom, zakazane, skripty, ponuka)
@@ -278,7 +284,7 @@ async def _upozorni(ha, dom: Dom, idcka: list, zvysok: set, zname: bool = False)
         return []
     zaciatok = ("Hlas už neovláda tieto zariadenia, lebo sú alebo môžu byť citlivé" if zname
                 else "Nové zariadenia, ktoré sú alebo môžu byť citlivé, hlasu neponúkam")
-    veta = (f"{zaciatok}: {dom.mena(idcka)}; či smie hlas o ne požiadať, rozhodne vlastník v profile domácnosti a každú "
+    veta = (f"{zaciatok}: {dom.mena(idcka)}; či smie hlas o ne požiadať, rozhodne správca v profile domácnosti a každú "
             "žiadosť potvrdí človek.")
     await _oznam(ha, "stiahnute" if zname else "ponuka", idcka, veta)
     zvysok.difference_update(idcka)
@@ -291,9 +297,9 @@ async def _oznam(ha, druh: str, idcka: list, veta: str) -> None:
         "notification_id": f"redimo_domov_{druh}_{odtlacok}", "title": "Citlivé zariadenia a hlas", "message": veta})
 
 
-async def _povedz_nezname(ha, dom: Dom, ponuka: dict, povedane: set, znacky) -> list:
+async def _povedz_nezname(ha, dom: Dom, ponuka: dict, povedane: set, znacky, okrem=frozenset()) -> list:
     """O každom vypínači, pri ktorom nevedno, čo ovláda, sa človek dozvie raz, všetky naraz jednou správou."""
-    idcka = sorted(eid for eid in dom.nezname() if not znacky([eid]) & povedane)
+    idcka = sorted(eid for eid in dom.nezname() if not znacky([eid]) & {*povedane, *okrem})
     if not idcka:
         return []
     veta = _vety_o_neznamych(dom, idcka, ponuka)
@@ -302,11 +308,25 @@ async def _povedz_nezname(ha, dom: Dom, ponuka: dict, povedane: set, znacky) -> 
     return [zistenie("nezname", True, veta)]
 
 
+async def _od_integracie(ha) -> set:
+    """Integrácia si nové zariadenia všíma sama, hneď ako pribudnú, a pýta sa pri nich aj na miestnosť. Tu sa zobudí pre istotu,
+    keby udalosť zmeškala. Vráti čísla toho, čo vybavila. Staršia integrácia príkaz nepozná, vtedy všetko ponúkne program."""
+    try:
+        jej = await ha.zavolaj("redimo_domov/nove")
+    except ChybaHa:
+        return set()
+    if jej["zaradit"]:                                     # spustí redimo-domov-zariadenia.path
+        with contextlib.suppress(OSError):
+            CAKAJU.write_text(f"{len(jej['zaradit'])}\n", encoding="ascii")
+    return set(jej["vybavene"])
+
+
 async def nove(ha, urcene: dict) -> list:
-    """Nové bezpečné zariadenia ponúkne, o citlivých a neistých raz povie. Z toho, čo už pozná, mení len dve veci: citlivé
-    stiahne, aj keď sa citlivým stalo až premenovaním alebo zmenou skriptu, a neznámy vypínač ponúkne, keď sa ukáže, že je
-    bežný."""
+    """Nové bezpečné zariadenia, o ktoré sa nepostarala integrácia, ponúkne a o citlivých a neistých raz povie. Z toho, čo už
+    pozná, mení len dve veci: citlivé stiahne, aj keď sa citlivým stalo až premenovaním alebo zmenou skriptu, a neznámy vypínač
+    ponúkne, keď sa ukáže, že je bežný."""
     await nove_zariadenia(ha, True)
+    jej = await _od_integracie(ha)
     videne, povedane = nacitaj_videne()
     register = {e["entity_id"]: e.get("id") for e in await ha.zavolaj("config/entity_registry/list")}
     stavy = {s["entity_id"] for s in await ha.zavolaj("get_states")}
@@ -322,7 +342,7 @@ async def nove(ha, urcene: dict) -> list:
             zapis_videne(videne, povedane)
         return [zistenie("ponuka", True, "Dnešné zariadenia si pamätám a ich ponuku pre hlas nemením. Sledujem nové."), *z]
     # Entita bez stavu je vypnutá alebo sa ešte len pridáva; posúdi sa, keď o nej bude niečo známe.
-    nezname = {eid for eid in stavy if not znacky([eid]) & videne}
+    nezname = {eid for eid in stavy if not znacky([eid]) & (videne | jej)}
     vsetky = videne | znacky(stavy)
     pred = await _ponuka(ha)
     dom, zakazane, ponuka = await stiahni_citlive(ha, True, urcene)
@@ -334,7 +354,9 @@ async def nove(ha, urcene: dict) -> list:
         return any(kde.get(eid, {}).values())
     ostali = sorted(eid for eid in zakazane if ponuknuta(ponuka, eid))
     stiahnute = sorted(eid for eid in zakazane.keys() - nezname if ponuknuta(pred, eid) and not ponuknuta(ponuka, eid))
-    bezpecne = sorted(eid for eid in (nezname | vyjasnene) - nejasne if not dom.druhy.get(eid)
+    # Čo patrí modulu, ponúka modul sám svojimi skriptmi, napríklad pripomienky.
+    bezpecne = sorted(eid for eid in (nezname | vyjasnene) - nejasne
+                      if not dom.druhy.get(eid) and not eid.partition(".")[2].startswith(JADRO)
                       and (dom.predvolena(eid) or urcene.get(eid) == BEZNE and dom.bezna(eid))
                       and not ponuka.get(eid, {}).get("conversation"))
     citlive = sorted(eid for eid in nezname if dom.druhy.get(eid) and dom.bezna(eid) and not ponuknuta(ponuka, eid))
@@ -347,7 +369,7 @@ async def nove(ha, urcene: dict) -> list:
                   "Ďalší beh to skúsi znova. Keď to nepomôže, spustite krok 08-hlas.")] if ostali else []
     try:
         z += [*await _upozorni(ha, dom, stiahnute, zvysok, zname=True), *await _ponukni(ha, dom, bezpecne, zvysok),
-              *await _upozorni(ha, dom, citlive, zvysok), *await _povedz_nezname(ha, dom, ponuka, povedane, znacky)]
+              *await _upozorni(ha, dom, citlive, zvysok), *await _povedz_nezname(ha, dom, ponuka, povedane, znacky, jej)]
     finally:
         if zvysok or len(povedane) != zapisane:            # čo sa nestihlo, skúsi ďalší beh
             zapis_videne(vsetky - znacky(zvysok), povedane)
@@ -360,17 +382,24 @@ async def nove(ha, urcene: dict) -> list:
 def nastavenie_strazcu(profil) -> str:
     """Balík s nastavením integrácie. JSON je platný YAML, preto sa v ňom žiadne meno nedá pochopiť inak."""
     hovori = profil.modul("hlas")
+
+    def ludia(osoby) -> list:
+        return [{"id": o.id, "meno": o.meno, "entita": o.pritomnost or "", "vlastnik": o.rola == "vlastnik"} for o in osoby]
     udaje = {
         "povolene": sorted(_povolene(profil)),
         "brany_s_ochranou": sorted(profil.brany_s_ochranou),
-        "osoby": [{"id": o.id, "meno": o.meno, "entita": o.pritomnost or "", "vlastnik": o.rola == "vlastnik"}
-                  for o in profil.potvrdzovatelia()],
+        "osoby": ludia(profil.potvrdzovatelia()),
+        "ludia": ludia(profil.osoby),
         "tlacidla": list(profil.roly_zoznam("potvrdenie.tlacidlo")),
         "zariadenia": profil.urcene_zariadenia(),
+        "zavlaha": list(profil.roly_zoznam("zavlaha.okruhy")),
         "miestnosti": {m.oblast_ha: {"id": m.id, "nazov": m.nazov, "hovori": hovori and bool(m.satelit or m.reproduktor)}
                        for m in profil.miestnosti}}
+    balik = {"redimo_domov": udaje}
+    if hovori and profil.modul("samokontrola"):     # skúša ich každých päť minút a v aktivite domu by nebolo vidno nič iné
+        balik["logbook"] = {"exclude": {"entities": [PREPIS[3], HLAS[3]]}}
     return ("# Strážca citlivých zariadení, vznikol z profilu domácnosti. Ručné zmeny sa prepíšu.\n"
-            + json.dumps({"redimo_domov": udaje}, ensure_ascii=False, indent=2) + "\n")
+            + json.dumps(balik, ensure_ascii=False, indent=2) + "\n")
 
 
 def zoznam_skriptov(skripty: dict) -> str | None:
@@ -400,6 +429,24 @@ STAV_VETY = {
     "spustace_neiste": "Pri týchto prepínačoch nevidím, čo všetko spustia, preto ich hlas nedostane: {}."}
 
 
+def _clenovia(c: dict) -> list:
+    """Len upozornenia: po reštarte sa mozog k Home Assistantu pripojí až o chvíľu a práva platia aj bez neho."""
+    vety = []
+    if c.get("zalozena") and not c["spojeny"]:
+        vety.append("Pozor, Home Assistant teraz nie je spojený so službou členov, členov ani domácu skupinu preto zmeniť nejde. "
+                    "Ak to trvá dlhšie, na stroji mozog pozrite journalctl -u redimo-domov-clenovia.service.")
+    elif c.get("zalozena") and not c["ucet"]:
+        vety.append("Pozor, neviem, ktorý účet v Home Assistante patrí zakladateľovi domácnosti, zmeny členov preto nemá kto "
+                    "potvrdiť. V profile mu do poľa pritomnost zapíšte jeho osobu z Home Assistanta.")
+    elif c.get("zalozena") and not c["potvrdi"]:
+        vety.append("Pozor, zakladateľ domácnosti nemá čím potvrdzovať zmeny. Nech sa svojím účtom prihlási do aplikácie Home "
+                    "Assistant v telefóne a povolí upozornenia.")
+    if c.get("spravcovia_navyse"):
+        vety.append(f"Pozor, správcom Home Assistanta je aj ten, kto nie je správcom domácnosti: "
+                    f"{', '.join(c['spravcovia_navyse'])}. Obíde tým všetko, čo mu členstvo nedovoľuje.")
+    return [zistenie("clenovia", True, " ".join(vety))] if vety else []
+
+
 async def stav_strazcu(ha, povolene: set) -> list:
     try:
         s = await ha.zavolaj("redimo_domov/stav")
@@ -409,6 +456,7 @@ async def stav_strazcu(ha, povolene: set) -> list:
     z = [zistenie("straz", s["straz"], "Strážca v Home Assistante overuje každý povel hlasu a AI." if s["straz"]
                   else "Strážca po zmene v Home Assistante neplatí. Citlivé zariadenia stiahol z ponuky pre hlas.",
                   "Aktualizujte Redimo Domov a spustite krok 08-hlas.")]
+    z += _clenovia(s.get("clenovia") or {})
     if not s["ziadosti"]:
         z.append(zistenie("ziadosti", False, "Žiadosti o potvrdenie človekom v Home Assistante nefungujú.",
                           "Spustite krok 08-hlas. Keď to nepomôže, pozrite denník Home Assistanta."))
@@ -417,7 +465,7 @@ async def stav_strazcu(ha, povolene: set) -> list:
                           "Pozrite denník Home Assistanta a zopakujte kontrolu."))
     elif s["obchadzky"]:
         z.append(zistenie("obchadzky", True, "Pozor, tieto vlastné vety ovládajú alebo môžu ovládať citlivé zariadenie bez "
-                          f"potvrdenia človekom: {', '.join(s['obchadzky'])}. Nič sa na nich nezmenilo, rozhodne vlastník."))
+                          f"potvrdenia človekom: {', '.join(s['obchadzky'])}. Nič sa na nich nezmenilo, rozhodne správca."))
     for kluc, veta in STAV_VETY.items():
         if s.get(kluc):                                    # starší strážca ich ešte nehlási
             z.append(zistenie(kluc, True, veta.format(", ".join(s[kluc]))))

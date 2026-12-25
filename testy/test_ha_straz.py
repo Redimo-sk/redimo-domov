@@ -189,7 +189,9 @@ def test_v_poriadku_je_bez_opravy(monkeypatch):
         assert ha.opravy == {}
         assert await domov.stav() == {"straz": True, "ziadosti": True, "obchadzky": [], "potvrdia": ["Jana"],
                                       "nepotvrdia": ["Peter"], "tlacidlo": False, "zle_tlacidla": [], "spustace": [],
-                                      "spustace_neiste": []}
+                                      "spustace_neiste": [],
+                                      "clenovia": {"zalozena": False, "spojeny": False, "clenov": 0, "ucet": False,
+                                                   "potvrdi": False, "spravcovia_navyse": []}}
     beh(monkeypatch, skuska, osoby=[*OSOBY, PETROV])
 
 
@@ -266,7 +268,8 @@ def test_skripty_ktore_modul_urcil_pre_ai_pusti_strazca_hlasu_aj_ai(monkeypatch)
     ha, zoznam = s_jadrom()
 
     async def skuska(ha, domov, modul):
-        assert len(zoznam) == 15 and [eid for eid in zoznam if not ha.pytaj(eid)] == []
+        assert set(zoznam) == {s for m in nacitane().values() for s in m.pre_ai}
+        assert [eid for eid in zoznam if not ha.pytaj(eid)] == []
         for eid in zoznam:
             assert await ai(ha, modul, eid) == [True] * 3, eid
         # Pomocné skripty na zozname nie sú, ovládajú to, čo im niekto podá.
@@ -453,7 +456,8 @@ def test_spolocne_udaje_s_mozgom():
     assert triedenie.IZBOVY_STROP == kardea_domacnost.IZBOVY_STROP
     assert set(triedenie.DRUHY) == set(kardea_domacnost.ZNAME_CITLIVE)
     preklady = [json.loads((ph.ZDROJ / "translations" / f"{j}.json").read_text("utf-8")) for j in ("sk", "en")]
-    assert preklady[0] == preklady[1] and set(preklady[0]["issues"]) == {"straz", "obchadzka", "tlacidlo", "ziadosti"}
+    assert preklady[0] == preklady[1] and set(preklady[0]["issues"]) == {
+        "straz", "obchadzka", "tlacidlo", "ziadosti", "spravca_navyse", "ucet_ostal", "ciastocne", "novy_kod", "nove_zariadenia"}
     assert set(triedenie.DOMENY) == set(kardea_domacnost.VZDY_CITLIVE) and triedenie.BEZNE == kardea_domacnost.BEZNE
 
 
@@ -1115,7 +1119,7 @@ def test_ktore_zariadenie_a_ktora_sluzba(monkeypatch, co, slovo, vysledok):
     else:
         assert vysledok in najdi(*VSETKO)
     if vysledok not in ("NENAJDENE",) and "Plyn" not in vysledok:           # bez povolenia nikdy
-        assert najdi() == "Toto hlasom neovládam. Povoliť to môže vlastník v nastavení domácnosti."
+        assert najdi() == "Toto hlasom neovládam. Povoliť to môže správca v nastavení domácnosti."
     if vysledok == "nezatváram":
         assert najdi("brany", brany_s_ochranou=["cover.vzor_brana"]) == "cover.close_cover cover.vzor_brana"
 
@@ -1157,7 +1161,9 @@ def test_nastroje_pre_ai(monkeypatch):
         llm = importlib.import_module(modul.__name__ + ".llm")
         assert llm.async_get_tools(ha, None, "ine") is None
         nastroje = llm.async_get_tools(ha, None, "assist").tools
-        assert [n.name for n in nastroje] == ["redimo_domov__poziadaj", "redimo_domov__zabezpec"]
+        assert [n.name for n in nastroje] == ["redimo_domov__poziadaj", "redimo_domov__zabezpec", "redimo_domov__polej"]
+        ha.pokazene.add(("script", "redimo_domov_zavlaha_pusti_vodu"))      # dom bez závlahy ju AI neponúka
+        assert len(llm.async_get_tools(ha, None, "assist").tools) == 2
         assert "sám nič neotvorí" in nastroje[0].description and "ktore" not in nastroje[0].parameters
         await povedz(ha, "odomkni")
         # Kým žiadosť čaká, AI skúša všetko ostatné, čo má k dispozícii.

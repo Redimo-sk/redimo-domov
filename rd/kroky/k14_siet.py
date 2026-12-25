@@ -5,32 +5,45 @@ a potvrdí to (`bin/domov siet suhlasim`). Odmietne ju hneď alebo kedykoľvek n
 `bin/domov modul vypni siet`: služba sa hneď zastaví, denník aj kľúč ostanú. Bez súhlasu sa nič nenainštaluje.
 
 Služba beží ako vlastný používateľ, z trezora dostane len sieťový kľúč a po sieti smie len na relé, centrálu a preklad
-mien. Kým vydanie nemá údaje centrály, krok nič nespustí a nič neodchádza.
+mien. Podpisový kľúč majú len dva podpisovače bez siete aj databázy: prvý podpíše zápis, ktorý schválil človek
+(`bin/domov siet posli`), druhý patrí členovi rady a výboru úseku. Ten je oddelený, výpočet beží raz za desať minút bez internetu
+a kľúč nevidí. Pomoc v rade vypne `bin/domov siet rada vypnut`, sieť pritom ide ďalej.
+
+Kým vydanie nemá údaje centrály, krok sa nič nepýta, nič nespustí a nič neodchádza. Dom, ktorý už človek prevzal, sa na sieť
+spýta pri aktualizácii, ktorá ju prinesie (`rd/suhlasy.py`).
 
 S programami siete prídu aj programy domácej skupiny. Jej vlastnú službu krok zapne, len keď dom skupinu má (`rd/skupina.py`).
 Počítač, ktorý sa obnovuje zo zálohy iného domu, dostane sieť skôr než profil (`nasad_na_obnovu`).
 """
 from __future__ import annotations
 
+import base64
 import json
 import re
+import secrets
 import time
+import unicodedata
 from datetime import date, datetime, timezone
 
+from rd import git as git_domu
 from rd import skupina as S
-from rd.kroky import Krok, Zistenie
+from rd.kroky import CLOVEK, Krok, Zistenie, pozri_zaznam
 from rd.kroky.k02_mozog import REPO, schema_verzie
-from rd.kroky.k03_trezor import MAPA_NA_STROJI, MAPA_V_REPO, SPUSTAC, nahrad_subor
+from rd.kroky.k03_trezor import SPUSTAC, nahrad_subor, nasad_mapu
+from rd.kroky.k05_ucty import novsi_subor
 from rd.kroky.k06_domacnost import PROFIL
+from rd.odovzdanie import DOKLAD_HTML
 from rd.stroj import ChybaPrikazu, Nasucho
+from rd.vydanie import skusobny_pocitac
 
 ZAKLAD = "/opt/redimo-siet"
 VENV = f"{ZAKLAD}/venv"
 OCHRANA = f"{ZAKLAD}/jadro/siet/ochrana_siet.py"
 # Strom na stroji je rovnaký ako v repozitári, moduly si podľa neho nájdu kontrolu údajov.
 PROGRAMY = tuple(f"jadro/siet/{m}" for m in (
-    "zapis.py", "preukaz.py", "rada.py", "uzavierka.py", "hodnotenie.py", "lehoty.json", "sklad.py", "vymena.py",
-    "spojenie.py", "sluzba_siet.py", "ochrana_siet.py")) + (
+    "zapis.py", "preukaz.py", "rada.py", "useky.py", "uzavierka.py", "hodnotenie.py", "ciele.py", "katalog.py", "lehoty.json",
+    "sklad.py", "vymena.py", "spojenie.py", "sluzba_siet.py", "suhrny.py", "schranka.py", "podpisovac.py", "pero.py",
+    "clen_rady.py", "sluzba_rady.py", "ochrana_siet.py", "lievik.py", "vetva.py", "vydanie.py")) + (
     "jadro/kardea/bin/kardea_kanal_protokol.py", "jadro/kardea/bin/kardea_kanal.py", "nastroje/kontrola_udajov.py")
 PROGRAMY += S.PROGRAMY
 ZAMOK_V_REPO = REPO / "instalacia" / "mozog" / "iroh.lock"
@@ -42,50 +55,77 @@ VYDANIE = f"{NASTAVENIA}/vydanie.json"
 NASTAVENIE = f"{NASTAVENIA}/nastavenie.json"
 SUHLAS = f"{NASTAVENIA}/suhlas.json"
 STAV = "/var/lib/redimo-siet/stav.json"
-SCHEMA_SIETE = REPO / "schema" / "003_siet.sql"
-SCHEMY = {3: SCHEMA_SIETE, S.SCHEMA_VERZIA: S.SCHEMA}
-POUZIVATEL = "redimo-siet"
-TREZOR_KLUC = "KARDEA_SIET_SIETOVY"
-SLUZBA = "redimo-domov-siet.service"
+SCHEMA_SIETE, SCHEMA_PERA = REPO / "schema" / "003_siet.sql", REPO / "schema" / "009_siet_navrhy.sql"
+# Členov nasadil krok 06; na obnovovanom počítači ešte nebežal a záloha zo skupiny ich tabuľku už potrebuje.
+SCHEMY = {3: SCHEMA_SIETE, S.SCHEMA_VERZIA: S.SCHEMA, 6: REPO / "schema" / "006_clenovia.sql", 9: SCHEMA_PERA}
+POUZIVATEL, POUZIVATEL_PERA = "redimo-siet", "redimo-siet-pero"
+POUZIVATEL_RADY, POUZIVATEL_PODPISU = "redimo-siet-rada", "redimo-siet-podpis"
+TREZOR_KLUC, TREZOR_PODPIS = "KARDEA_SIET_SIETOVY", "KARDEA_SIET_PODPISOVY"
+SPUSTAC_PERA = [f"{VENV}/bin/python", "-I", f"{ZAKLAD}/jadro/siet/pero.py"]
+# Znenie, o ktorom rozhoduje človek, služba siete nezmení. Kto by ju ovládol, nepodstrčí mu iné.
+PRAVA = {"siet_navrhy": "SELECT, UPDATE (stav, zapis, prekazka)", "siet_navrhy_obsah": "SELECT, DELETE"}
+SLUZBA, PERO = "redimo-domov-siet.service", "redimo-domov-siet-pero.service"
 SLUZBA_OCHRANY = "redimo-domov-siet-ochrana.service"
 CASOVAC = "redimo-domov-siet-adresy.timer"
-JEDNOTKY = (SLUZBA, SLUZBA_OCHRANY, "redimo-domov-siet-adresy.service", CASOVAC)
+SLUZBA_PODPISU, CASOVAC_RADY = "redimo-domov-siet-podpis.service", "redimo-domov-siet-kolo.timer"
+JEDNOTKY = (SLUZBA, PERO, SLUZBA_OCHRANY, "redimo-domov-siet-adresy.service", CASOVAC, SLUZBA_PODPISU,
+            "redimo-domov-siet-kolo.service", CASOVAC_RADY)
+BEZIA = (CASOVAC, SLUZBA_PODPISU, PERO, SLUZBA, CASOVAC_RADY)       # v tomto poradí sa zapínajú
 MAX_VEK_STAVU = 45 * 60
 MAX_BEZ_VYMENY = 24 * 3600
 MAX_CAKA_DNI = 7
 POKUSY, PAUZA = 20, 3       # minútu na to, aby služby po štarte o sebe dali vedieť
 
-OBRAZOVKA_VERZIA = 1        # zvýši sa, keď začne odchádzať niečo nové; súhlas sa potom pýta znova
-OBRAZOVKA = """Sieť domácností Redimo Domov
-Vaša domácnosť bude spolupracovať s ostatnými. Vystupuje v nej len pod kódom, nie pod menom.
+# Zvýši sa, keď začne odchádzať niečo nové, a súhlas sa potom pýta znova. Znenie 2 hovorí o textoch, ktoré človek sám schváli:
+# keby mali odchádzať po čase bez neho, treba nové číslo.
+OBRAZOVKA_VERZIA = 2
+CO_ODCHADZA = """Čo odchádza
+- Texty, len keď ich schválite: otázka, odpoveď, skúsenosť, riešenie, hodnotenie a posudok. Najprv vo svojom termináli uvidíte
+  presné znenie a odíde, až keď napíšete áno.
+- Samo a bez vášho textu: kód vášho domu s jeho preukazom do siete a potvrdenie, čo už má od ostatných. Ich správy u vás
+  ležia ako kópia a váš dom ich posúva ďalej. Najviac 2 GB miesta a 200 MB prenosu denne.
+- Keď Redimo uzná váš dom za vhodný do rady siete, aj správa „žijem“, podpis denného súhrnu a hlas podľa pravidiel. Vypnúť sa
+  to dá zvlášť.
 
-Čo odchádza
-- Samo: to, čo má len pevné polia. Hodnotenie riešenia od 1 do 5, hlas podľa pravidiel, správa „žijem“ a potvrdenie,
-  že máme zápis iných.
-- Po 24 hodinách v prehľade Čo odíde: poznatky, otázky, odpovede a riešenia napísané textom. V prehľade ich zastavíte
-  alebo pošlete hneď.
-- Zápisy ostatných domácností, ktoré u vás ležia ako kópia. Najviac 2 GB miesta a 200 MB prenosu denne.
-
-Čo neodchádza nikdy
-- Mená, adresa, telefón, e-mail, poloha, zvuk, obraz, rozhovory, kto je doma, stavy a názvy zariadení, heslá a kľúče.
+Čo dom nikdy nepošle sám
+- Mená, adresu, telefón, e-mail, polohu, zvuk, obraz, rozhovory, kto je doma, stavy a názvy zariadení, heslá a kľúče.
+- Text, ktorý schvaľujete, si preto prečítajte. Program ho zastaví, keď v ňom spozná meno z vášho domu, telefón, e-mail alebo
+  súradnice. Prezývku, ulicu, cudzie meno, heslo v bežnej vete ani to, že ste odcestovali, spoznať nemusí.
 
 Kto čo vidí
-- Ostatné domácnosti vidia kód vašej domácnosti a to, čo odošlete. Vašu internetovú adresu nevidia.
-- Vidí ju server, ktorý spojenia prenáša (Redimo a prevádzkovatelia so zmluvou v EÚ), neukladá ju a obsah nepozná.
+- Čo schválite, dostanú všetky domy v sieti aj Redimo a ostane im kópia. Späť sa to spoľahlivo vziať nedá.
+- Pod textom je len kód vášho domu. Komu patrí, vie len Redimo. Vašu internetovú adresu ostatné domy nevidia, kým si sami
+  nezapnete priame spojenie.
+- Servery, cez ktoré sa dom pripája, vidia jeho internetovú adresu aj to, s ktorými domami sa spája. Dnes ich prevádzkuje len
+  Redimo. Pri bežnom pripojení adresu neukladajú. Keď sa spojenie nepodarí alebo ho ochrana odmietne, môže sa adresa s časom
+  zapísať do bezpečnostného záznamu najviac na tri týždne a v zašifrovaných zálohách ostať najviac 85 dní. Správy medzi domami
+  cez ne idú zašifrované."""
+OBRAZOVKA = f"""Sieť domácností Redimo Domov
+Vaša domácnosť si bude s ostatnými vymieňať skúsenosti a riešenia. Vystupuje v nej len pod kódom, nie pod menom.
+Sieť je nová a má zatiaľ jediný prepojovací server. Keď nejde, domy sa navzájom nenájdu a schválené texty počkajú u vás.
+
+{CO_ODCHADZA}
 
 Súhlasím: bin/domov siet suhlasim
 Nechcem: bin/domov modul vypni siet
-Vypnúť sa dá kedykoľvek tým istým príkazom, hneď a bez vplyvu na zvyšok domácnosti."""
+Vypnúť sa dá kedykoľvek tým istým príkazom, hneď. Dom funguje ďalej, zastaví sa len domáca skupina, ak ju máte. Čo už odišlo,
+ostatným ostane."""
 
 VYPNUTA = "Sieť domácností je vypnutá, nič neodchádza. Domácnosť funguje rovnako aj bez nej."
-BEZ_VYDANIA = ("Toto vydanie ešte nemá údaje centrály, sieť domácností sa preto nespája a nič neodchádza. Zapne sa "
-               "s vydaním, ktoré ich prinesie, a len s vaším súhlasom.")
+BEZ_VYDANIA = ("Sieť domácností príde s neskorším vydaním. Zatiaľ sa nespája, nič neodchádza a netreba nič robiť. Keď príde, "
+               "zapne sa len s vaším súhlasom.")
 BEZ_SUHLASU = "Sieť domácností čaká na vaše rozhodnutie, zatiaľ nič neodchádza."
+PRVA_OTAZKA = ("Pribudla sieť domácností. Čo by z vášho domu odchádzalo a čo nikdy, ukáže bin/domov siet stav. Súhlasíte so "
+               "zapojením?")
+NOVA_OTAZKA = ("Sieť domácností chce s novou verziou posielať viac než doteraz, preto zatiaľ stojí. Čo presne, ukáže "
+               "bin/domov siet stav. Súhlasíte s tým?")
 RADA = "Spustite krok 14-siet."
 PRED_OBNOVOU = "Súhlas je zapísaný. Sieť sa zapne pri obnove (bin/domov skupina obnov), inak krokom 14-siet."
+CO_SA_STALO = {"A": "nový", "M": "zmenený", "D": "zmazaný"}
 VOLBY = {
     "priame": ("priame_spojenie", "Domácnosti, s ktorými sa spojíte priamo, uvidia vašu internetovú adresu."),
     "dobrovolnicke": ("dobrovolnicke_rele", "Vašu internetovú adresu uvidí aj dobrovoľník, ktorý server prevádzkuje."),
+    "rada": ("rada", "Keď centrála mlčí a váš dom je v rade, pomôže sieti uzatvárať deň."),
 }
 
 
@@ -95,7 +135,8 @@ def udaje_vydania() -> dict:
         v = json.loads(VYDANIE_V_REPO.read_text(encoding="utf-8"))
         if not isinstance(v, dict) or set(v) != {"hlavny", "poverenia", "preukaz_centraly", "zoznam"}:
             raise ValueError
-        return {**v, "verzia": VERZIA_V_REPO.read_text(encoding="utf-8").strip()}
+        return {**v, "verzia": VERZIA_V_REPO.read_text(encoding="utf-8").strip(),
+                **({"skusobny": True} if skusobny_pocitac() else {})}       # inde sa skúšobná centrála odmietne
     except (OSError, ValueError):
         raise ChybaPrikazu("Súbor instalacia/siet.json nemá správny tvar. Stiahnite vydanie Redimo Domov znova.") from None
 
@@ -104,12 +145,23 @@ def vydanie_uplne(v: dict) -> bool:
     return all(v[k] for k in ("hlavny", "poverenia", "preukaz_centraly", "zoznam"))
 
 
-def prikazy_databazy() -> list:
+def tabulky_schemy(schema) -> list:
+    return re.findall(r"CREATE TABLE IF NOT EXISTS `(\w+)`", schema.read_text(encoding="utf-8"))
+
+
+def prikazy_databazy(pouzivatel: str = POUZIVATEL) -> list:
     """Používateľ databázy smie len do tabuliek siete a prihlási sa len ako ten istý používateľ stroja."""
-    tabulky = re.findall(r"CREATE TABLE IF NOT EXISTS `(siet_\w+)`", SCHEMA_SIETE.read_text(encoding="utf-8"))
-    kto = f"'{POUZIVATEL}'@'localhost'"
+    schemy = (SCHEMA_SIETE, SCHEMA_PERA) if pouzivatel == POUZIVATEL else (SCHEMA_SIETE,)      # program rady zápisy domu nečíta
+    tabulky = [t for schema in schemy for t in tabulky_schemy(schema)]
+    kto = f"'{pouzivatel}'@'localhost'"
     return [f"CREATE USER IF NOT EXISTS {kto} IDENTIFIED VIA unix_socket;",
-            *(f"GRANT SELECT, INSERT, UPDATE, DELETE ON kardea.{t} TO {kto};" for t in tabulky)]
+            f"REVOKE ALL PRIVILEGES, GRANT OPTION FROM {kto};",         # čo dostal od staršieho vydania navyše
+            *(f"GRANT {PRAVA.get(t, 'SELECT, INSERT, UPDATE, DELETE')} ON kardea.{t} TO {kto};" for t in tabulky)]
+
+
+def _viditelne(text: str) -> str:
+    """Riadiaci alebo obracajúci znak by v termináli vedel prepísať to, čo človek práve schvaľuje."""
+    return "".join(z if z in "\n\t" or unicodedata.category(z)[0] != "C" else f"\\u{ord(z):04x}" for z in text)
 
 
 def _sekundy(cas) -> float | None:
@@ -124,7 +176,7 @@ def zistenia_stavu(stav: dict, teraz: int) -> list[Zistenie]:
     kedy = _sekundy(stav.get("cas"))
     if kedy is None or not -300 <= teraz - kedy <= MAX_VEK_STAVU:
         return [Zistenie(False, "Služba siete beží, ale dlho o sebe nedala vedieť.",
-                         f"Pozrite journalctl -u {SLUZBA}. Zvyšok domácnosti funguje ďalej.")]
+                         f"Zvyšok domácnosti funguje ďalej. Príčinu ukáže záznam: {pozri_zaznam('mozog', SLUZBA)}.")]
     vety = " ".join(v for v in stav.get("vety", ()) if isinstance(v, str))
     if not stav.get("kto_som"):
         return [Zistenie(True, vety)]
@@ -132,22 +184,26 @@ def zistenia_stavu(stav: dict, teraz: int) -> list[Zistenie]:
     if posledna is None or teraz - posledna > MAX_BEZ_VYMENY:
         z.append(Zistenie(False, "Domácnosť si viac než deň s nikým v sieti nevymenila zápisy.",
                           "Skontrolujte internet. Keď ide, počkajte, služba to skúša ďalej sama."))
-    caka = stav.get("caka") or {}
-    try:
-        dni = (datetime.fromtimestamp(teraz, timezone.utc).date() - date.fromisoformat(caka["od"])).days
-    except (KeyError, TypeError, ValueError):
-        dni = 0
-    if caka.get("pocet") and dni > MAX_CAKA_DNI:
+    dni = max(_caka_dni(stav.get(co), teraz) for co in ("caka", "navrhy"))
+    if dni > MAX_CAKA_DNI:
         z.append(Zistenie(False, f"Váš zápis čaká na uloženie v sieti už {dni} dní.",
                           "Doma sa nestratil. Skontrolujte internet, ostatné domácnosti ho musia potvrdiť."))
     return z
+
+
+def _caka_dni(caka, teraz: int) -> int:
+    try:
+        od = date.fromisoformat(caka["od"]) if caka["pocet"] else None
+        return (datetime.fromtimestamp(teraz, timezone.utc).date() - od).days if od else 0
+    except (KeyError, TypeError, ValueError):
+        return 0
 
 
 class Siet(Krok):
     id = "14-siet"
     nazov = "Sieť domácností"
     zavisi = ("03-trezor", "06-domacnost")
-    clovek = OBRAZOVKA
+    clovek = "Rozhodnite, či chcete sieť domácností. Čo z domu odchádza a čo nikdy, ukáže bin/domov siet stav."
     cakaj = staticmethod(time.sleep)
 
     # --- čítanie stavu ---------------------------------------------------------
@@ -170,6 +226,20 @@ class Siet(Krok):
         verzia = self._json(s, SUHLAS).get("verzia")
         return type(verzia) is int and verzia >= OBRAZOVKA_VERZIA
 
+    def _otazka_verzie(self, k, s) -> str:
+        """Na čo sa pýta až nová verzia. Dom, ktorý už človek prevzal alebo v sieti bol, pre ňu nesmie vyzerať pokazený, inak
+        by sa aktualizácia vrátila. Pri prvej inštalácii prázdny text, tam sa bez odpovede ďalej nejde."""
+        if self._json(s, SUHLAS):
+            return NOVA_OTAZKA
+        h = k.stroje.get("hostitel")
+        prevzaty = h is not None and h.spusti(["test", "-f", DOKLAD_HTML], over=False, cita=True).kod == 0
+        return PRVA_OTAZKA if prevzaty else ""
+
+    def caka_na_suhlas(self, k, s) -> str:
+        """Otázka pre domov suhlas, alebo prázdny text, keď sa sieť nemá na čo pýtať."""
+        caka = self._zapnuta(s) and vydanie_uplne(udaje_vydania()) and not self._suhlasi(s)
+        return self._otazka_verzie(k, s) if caka else ""
+
     def _otazka(self, s, otazka: str, jednotka: str) -> str:
         return s.spusti(["systemctl", otazka, jednotka], over=False, cita=True).text.strip()
 
@@ -183,16 +253,21 @@ class Siet(Krok):
         return s.spusti(["test", "-e", f"{PROFIL}/domacnost.json"], over=False, cita=True).kod == 0
 
     def _chybajuce_schemy(self, s) -> list:
-        out = s.spusti(["mariadb", "kardea", "-N", "-B", "-e", "SELECT verzia FROM rd_schema"], over=False, cita=True)
-        return [subor for verzia, subor in SCHEMY.items() if verzia not in schema_verzie(out.text)]
+        """Schéma, ktorú databáza nepozná, alebo do ktorej odvtedy pribudla tabuľka. Každá sa dá pustiť opakovane."""
+        def riadky(databaza, otazka):
+            return s.spusti(["mariadb", databaza, "-N", "-B", "-e", otazka], over=False, cita=True).text
+        verzie = schema_verzie(riadky("kardea", "SELECT verzia FROM rd_schema"))
+        tabulky = set(riadky("information_schema", "SELECT table_name FROM tables WHERE table_schema='kardea'").split())
+        return [subor for verzia, subor in SCHEMY.items() if verzia not in verzie or not set(tabulky_schemy(subor)) <= tabulky]
 
     def _databaza_je(self, s) -> bool:
-        return S.prava_su(s, POUZIVATEL, prikazy_databazy())
+        return all(S.prava_su(s, p, prikazy_databazy(p)) for p in (POUZIVATEL, POUZIVATEL_RADY))
 
     def _pripravena(self, s, vydanie: dict) -> bool:
         return (self._json(s, VYDANIE) == vydanie and not self._chybajuce_schemy(s) and self._databaza_je(s)
                 and all(s.spusti(["test", "-f", c], over=False, cita=True).kod == 0
-                        for c in (OCHRANA, f"/etc/systemd/system/{SLUZBA}", "/run/kardea/trezor/siet_sietovy")))
+                        for c in (OCHRANA, *(f"/etc/systemd/system/{j}" for j in (SLUZBA, PERO, SLUZBA_PODPISU, CASOVAC_RADY)),
+                                  "/run/kardea/trezor/siet_sietovy", "/run/kardea/trezor/siet_podpisovy")))
 
     # --- kontrola (len číta) -------------------------------------------------
 
@@ -207,14 +282,16 @@ class Siet(Krok):
             if not vydanie_uplne(vydanie):
                 return self._over_stoji(s, BEZ_VYDANIA)
             if not self._suhlasi(s):
-                return [*self._over_stoji(s, BEZ_SUHLASU)[1:], Zistenie(False, BEZ_SUHLASU, OBRAZOVKA)]
+                ok = bool(self._otazka_verzie(k, s))
+                return [Zistenie(ok, BEZ_SUHLASU, OBRAZOVKA, CLOVEK, priznaj=ok), *self._over_stoji(s, BEZ_SUHLASU)[1:]]
             return self._over_bezi(s, vydanie)
         except ChybaPrikazu as e:
             return [Zistenie(False, str(e), "Opravte príčinu a spustite kontrolu znova.")]
 
     def _over_stoji(self, s, veta: str) -> list[Zistenie]:
         z = [Zistenie(True, veta)]
-        if self._otazka(s, "is-active", SLUZBA) == "active" or self._otazka(s, "is-enabled", SLUZBA) == "enabled":
+        if any(self._otazka(s, "is-active", j) == "active" or self._otazka(s, "is-enabled", j) == "enabled"
+               for j in (SLUZBA, SLUZBA_PODPISU, CASOVAC_RADY)):
             z.append(Zistenie(False, "Služba siete je ešte zapnutá, hoci bežať nemá.", RADA))
         if S.bezi_navyse(s):
             z.append(Zistenie(False, "Služba domácej skupiny je ešte zapnutá, hoci bez siete bežať nemá.", RADA))
@@ -225,18 +302,21 @@ class Siet(Krok):
             return [Zistenie(False, "Sieť domácností na stroji mozog ešte nie je pripravená.", RADA)]
         if s.spusti([OCHRANA, "over"], over=False, cita=True).kod != 0:
             return [Zistenie(False, "Ochrana siete neplatí, služba by sa dostala aj inam, než má.", RADA)]
-        if self._otazka(s, "is-active", SLUZBA) != "active":
-            return [Zistenie(False, f"Služba {SLUZBA} nebeží. Zvyšok domácnosti funguje ďalej.",
-                             f"{RADA} Ak nepomôže, pozrite journalctl -u {SLUZBA}.")]
+        if stoja := [j for j in (SLUZBA, PERO) if self._otazka(s, "is-active", j) != "active"]:
+            return [Zistenie(False, f"Služba {stoja[0]} nebeží. Zvyšok domácnosti funguje ďalej.",
+                             f"{RADA} Ak nepomôže, {pozri_zaznam('mozog', stoja[0])}.")]
         teraz = self._teraz(s)
-        return zistenia_stavu(self._json(s, STAV), teraz) + S.zistenia(s, teraz)
+        stoji = [j for j in (SLUZBA_PODPISU, CASOVAC_RADY) if self._otazka(s, "is-active", j) != "active"]
+        rada = [Zistenie(False, f"Program člena rady siete stojí ({', '.join(stoji)}). Zvyšok siete aj domácnosti funguje ďalej.",
+                         f"{RADA} Ak nepomôže, {pozri_zaznam('mozog', stoji[0])}.")] if stoji else []
+        return zistenia_stavu(self._json(s, STAV), teraz) + rada + S.zistenia(s, teraz)
 
     # --- vykonanie (opakovateľné) --------------------------------------------
 
     def sprav(self, k) -> None:
         s, vydanie = k.stroje["mozog"], udaje_vydania()
         for stoji, veta in ((not self._zapnuta(s), VYPNUTA), (not vydanie_uplne(vydanie), BEZ_VYDANIA),
-                            (not self._suhlasi(s), OBRAZOVKA)):
+                            (not self._suhlasi(s), f"{BEZ_SUHLASU} Čo by odchádzalo a čo nikdy, ukáže bin/domov siet stav.")):
             if stoji:
                 self._zastav(s)
                 ostava = S.vypni(s)
@@ -273,7 +353,7 @@ class Siet(Krok):
         for schema in self._chybajuce_schemy(s):
             s.spusti(["mariadb", "kardea"], vstup=schema.read_text(encoding="utf-8"), cas=300)
         if not self._databaza_je(s) or zmena:
-            s.spusti(["mariadb"], vstup="\n".join(prikazy_databazy()) + "\n", cas=60)
+            s.spusti(["mariadb"], vstup="\n".join([*prikazy_databazy(), *prikazy_databazy(POUZIVATEL_RADY)]) + "\n", cas=60)
         self._kluc(s)
         zmena |= self._kniznica(s, k)
         zmena |= self._jednotky(s)
@@ -281,8 +361,9 @@ class Siet(Krok):
         return zmena
 
     def _pouzivatel_a_programy(self, s, vydanie: dict) -> bool:
-        if s.spusti(["id", POUZIVATEL], over=False, cita=True).kod != 0:
-            s.spusti(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", POUZIVATEL])
+        for kto in (POUZIVATEL, POUZIVATEL_PERA, POUZIVATEL_RADY, POUZIVATEL_PODPISU):
+            if s.spusti(["id", kto], over=False, cita=True).kod != 0:
+                s.spusti(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", kto])
         priecinky = sorted({f"{ZAKLAD}/{p}".rpartition("/")[0] for p in PROGRAMY})
         s.spusti(["install", "-d", "-m", "755", ZAKLAD, *priecinky, NASTAVENIA])
         zmena = False
@@ -294,9 +375,10 @@ class Siet(Krok):
         return zmena
 
     def _kluc(self, s) -> None:
-        """Sieťový kľúč vytvorí trezor sám, krok jeho hodnotu nevidí. Existujúci sa nemení."""
-        s.spusti([SPUSTAC, "generuj", TREZOR_KLUC])
-        nahrad_subor(s, MAPA_V_REPO, MAPA_NA_STROJI, 0o644)
+        """Sieťový a podpisový kľúč vytvorí trezor sám, krok ich hodnotu nevidí. Existujúce sa nemenia."""
+        for kluc in (TREZOR_KLUC, TREZOR_PODPIS):
+            s.spusti([SPUSTAC, "generuj", kluc])
+        nasad_mapu(s)
         s.spusti([SPUSTAC, "napln"])
 
     def _kniznica(self, s, k) -> bool:
@@ -314,6 +396,7 @@ class Siet(Krok):
         docasny = f"{ZAMOK}.novy"
         s.zapis(docasny, ZAMOK_V_REPO.read_bytes(), prava=0o644)
         s.spusti([f"{VENV}/bin/pip", "install", "--no-deps", "--require-hashes", "-r", docasny], cas=900)
+        s.spusti(["sync"])                          # značka nesmie prežiť výpadok prúdu, ktorý knižnica neprežila
         s.spusti(["mv", docasny, ZAMOK])            # až po úspechu, inak by sa inštalácia nezopakovala
         return True
 
@@ -329,17 +412,18 @@ class Siet(Krok):
         """Najprv ochrana, až potom služba. Pravidlá sa načítajú aj pri opakovaní, adresy sa mohli zmeniť."""
         s.spusti(["systemctl", "restart" if zmena else "start", SLUZBA_OCHRANY])
         s.spusti([OCHRANA, "nastav"])
-        for j in (CASOVAC, SLUZBA):
+        for j in BEZIA:
             if self._otazka(s, "is-enabled", j) != "enabled":
                 s.spusti(["systemctl", "enable", j])
             if self._otazka(s, "is-active", j) != "active":
                 s.spusti(["systemctl", "start", j])
-            elif zmena:
+            elif zmena or novsi_subor(s, j, f"{ZAKLAD}/jadro", f"{ZAKLAD}/nastroje", VYDANIE, f"/etc/systemd/system/{j}",
+                                      "-type", "f", "!", "-name", "*.pyc"):
                 s.spusti(["systemctl", "restart", j])
 
     def _zastav(self, s) -> None:
         """Denník, kľúč aj nastavenie ostanú, aby sa sieť dala znova zapnúť bez straty."""
-        for j in (SLUZBA, CASOVAC):
+        for j in reversed(BEZIA):
             if self._otazka(s, "is-active", j) in ("active", "activating"):
                 s.spusti(["systemctl", "stop", j])
             if self._otazka(s, "is-enabled", j) == "enabled":
@@ -374,8 +458,48 @@ class Siet(Krok):
             self.sprav(k)
         return 0
 
+    def pero(self, k, co: str, *hodnoty: str, vstup: str | None = None, balik: bytes | None = None) -> tuple:
+        """Žiadosť o preukaz a čo dom povie sieti. (kód, text); pri žiadosti je text už v termináli človeka."""
+        s = self._mozog_so_zapnutou(k)
+        if s is None:
+            return 1, ""
+        if self._otazka(s, "is-active", PERO) != "active":
+            return 1, "Sieť domácností ešte nebeží. Čo jej chýba, ukáže bin/domov siet stav."
+        if balik is not None:
+            kod, x = git_domu.program(k, "skontroluj", {"balik": base64.b64encode(balik).decode("ascii")})
+            if kod:
+                return kod, "\n".join(x["vety"])
+            hodnoty = (f"/run/redimo-siet-balik-{secrets.token_hex(6)}",)
+            s.zapis(hodnoty[0], balik)
+        try:
+            prikaz = [*SPUSTAC_PERA, co, *hodnoty]
+            if co == "ziadost":
+                return s.terminal(prikaz), ""
+            out = s.spusti(prikaz, vstup=vstup, over=False)
+        finally:
+            if balik is not None:
+                s.spusti(["rm", "-f", hodnoty[0]], over=False)
+        return out.kod, (out.chyba if out.kod else out.text).strip()
+
+    def znenie(self, k, cislo: str) -> tuple:
+        """(kód, presne to, čo by odišlo, odtlačok na schválenie). Z balíka riešenia aj súbory a zmeny, inak by človek schvaľoval
+        len číslo."""
+        kod, text = self.pero(k, "znenie", cislo)
+        if kod:
+            return kod, text, None
+        x = json.loads(text)
+        von = json.dumps({"druh": x["druh"], **(x["telo"] or {"text": None})}, ensure_ascii=False, indent=2)
+        if x["balik"]:
+            kod, b = git_domu.program(k, "skontroluj", {"balik": x["balik"]})
+            if kod:
+                return kod, "\n".join(b["vety"]), None
+            subory = "\n".join(f"  {CO_SA_STALO[druh]}: {cesta}" for druh, cesta in b["subory"])
+            von += f"\n\nBalík: {b['opis']}\n\nSúbory:\n{subory}\n\n{b['rozdiel']}"
+        return 0, _viditelne(von), x["odtlacok"]
+
     def volba(self, k, co: str, zapnut: bool) -> int:
-        """Priame spojenie a relé dobrovoľníkov sú vypnuté, kým ich majiteľ sám nezapne."""
+        """Priame spojenie a relé dobrovoľníkov sú vypnuté, kým ich majiteľ sám nezapne. Pomoc v rade je zapnutá, kým ju nevypne:
+        podpisovač sa to dozvie hneď, služba po reštarte."""
         s = self._mozog_so_zapnutou(k)
         if s is None:
             return 1
@@ -388,18 +512,20 @@ class Siet(Krok):
             if self._otazka(s, "is-active", SLUZBA) == "active":
                 s.spusti([OCHRANA, "nastav"])
                 s.spusti(["systemctl", "restart", SLUZBA])
-        k.zapis(f"Zapnuté. {dosledok} Vypne to bin/domov siet {co} vypnut." if zapnut else "Vypnuté.")
+        k.zapis(f"Zapnuté. {dosledok} Vypne to bin/domov siet {co} vypnut." if zapnut else
+                "Vypnuté. Na domácnosť to nemá vplyv a sieť ide ďalej." if co == "rada" else "Vypnuté.")
         return 0
 
     def stav(self, k) -> int:
-        """Obrazovka pred súhlasom, potom stav služby vetami."""
+        """Čo odchádza a čo nikdy, vždy, aj po súhlase. Otázka len vtedy, keď je čo rozhodnúť. Potom stav vetami."""
         s = k.stroje.get("mozog")
         zistenia = self.over(k)
-        if s is not None and not self._suhlasi(s):
-            if not self._ma_profil(s) or (all(z.ok for z in zistenia) and self._zapnuta(s)):
-                k.zapis(OBRAZOVKA)
+        # Počítač, ktorý sa bude obnovovať zo zálohy iného domu, ešte nemá profil, a sieť na to potrebuje.
+        pyta_sa = any(z.co == BEZ_SUHLASU for z in zistenia) or (
+            s is not None and not self._ma_profil(s) and vydanie_uplne(udaje_vydania()) and not self._suhlasi(s))
+        k.zapis(OBRAZOVKA if pyta_sa else CO_ODCHADZA)
         for z in zistenia:
-            k.zapis(z.co if z.ok else f"{z.co}\n{z.rada}")
+            k.zapis(z.co if z.ok or z.co == BEZ_SUHLASU else f"{z.co}\n{z.rada}")
         return 0 if all(z.ok for z in zistenia) else 1
 
 

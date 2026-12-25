@@ -873,6 +873,10 @@ def test_budik_ide_len_s_clovekom_ktoremu_patri(profil):
     p = dataclasses.replace(profil, miestnosti=tuple(izby))
     jana = osoby["jana"]
     assert sk._budiky_z_ha(stavy, p, osoby) == {("spalna", jana): {"cas": "00:15", "popis": "v spálni, raz", "aktivny": True}}
+    druhy = {f"{sk.BUDIK}spalna_druhy": {"state": "raz"}, "input_datetime.redimo_domov_budik_cas_spalna_druhy": {"state": "07:00:00"}}
+    for meno, komu in (("Peter", "peter"), ("babka", None)):                # meno pri budíku je istejšie než názov izby
+        b = sk._budiky_z_ha({**stavy, **druhy, "input_text.redimo_domov_budik_pre_spalna_druhy": {"state": meno}}, p, osoby)
+        assert [k[1] for k in b if k[0] == "spalna_druhy"] == ([osoby[komu]] if komu else [])
     p = dataclasses.replace(profil, osoby=profil.osoby[:1])
     stavy[f"{sk.BUDIK}detska"]["state"] = "vypnutý"
     b = sk._budiky_z_ha(stavy, p, osoby)
@@ -1030,7 +1034,7 @@ def test_zaloha_na_mozogu_bez_hesiel_a_po_sebe_uprace():
     assert Z.zaloha_do_skupiny(kontext(s)) == (0, "Hotovo.")
     assert s.prikazy() == ["mktemp", "mkdir", "mariadb-dump", "cp", "tar", "zaloha-uloz", "rm"]
     dump = next(p for p in s.volania if p[0] == "mariadb-dump")
-    for tabulka in ("trezor_haka", "portal_ucty", "hlasove_body", "siet_zapisy", "skupina_nastavenie", "skupina_kusky"):
+    for tabulka in ("trezor_domov", "portal_ucty", "hlasove_body", "siet_zapisy", "skupina_nastavenie", "skupina_kusky"):
         assert f"--ignore-table=kardea.{tabulka}" in dump
     assert "--ignore-table=kardea.skupina_listiny" not in dump
     s = Mozog(zlyha="tar")

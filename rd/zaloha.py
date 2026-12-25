@@ -1,17 +1,21 @@
-"""Snímky všetkých troch strojov pre aktualizácie a záloha domácnosti v domácej skupine.
+"""Snímky všetkých troch strojov pre aktualizácie, stroje zamknuté po prerušenej zálohe a záloha domácnosti v domácej skupine.
 
 Pracuje len so strojmi zo stroje.json, ktoré majú našu značku, a len so snímkami s naším popisom.
 Pred každou zmenou sa najprv overia všetky tri stroje, aby domácnosť nezostala napoly vrátená.
 
+  zdvihni(k)               odomkne a zapne stroje, ktoré výpadok prúdu nechal zamknuté uprostred zálohy
+  pockaj_na_zalohu(k)      kým beží záloha, snímka ani reštart počítača nesmú začať
   zaloha_do_skupiny(k)     zašifrovaná databáza a profil pre dva iné domy skupiny, hneď skúšobne prečítaná
   zacni_obnovu(k, kod)     nový počítač po kroku 04-ha: zapne sieť, zadá kód a začne takú zálohu sťahovať
   obnov_zo_skupiny(k)      obnoví z nej domácnosť, bez centrály; existujúcu neprepíše
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import time
 
 from rd import skupina as S
 from rd.kroky import k01_stroje as k01
@@ -30,6 +34,9 @@ CESTA_API = {"ha": "qemu", "mozog": "lxc", "agenti": "lxc"}
 DISK_VM = re.compile(r"(?:scsi|sata|virtio|ide|efidisk|tpmstate)\d+")
 DISK_CT = re.compile(r"rootfs|mp\d+")
 CAS_SNIMKY = 1800
+SNIMKA_PROXMOXU = "vzdump"                   # dočasná snímka nočnej zálohy, volá ju tak sám Proxmox
+CAKANIE_ZALOHY, PAUZA_ZALOHY = 3600, 30     # sekundy: najviac hodinu, potom to treba povedať človeku
+CAKANIE_RESTARTU = 1500                     # po polhodine systém reštart vynúti (JobTimeoutSec v reboot.target)
 
 
 class ChybaZalohy(ChybaPrikazu):
@@ -140,6 +147,39 @@ def _over_vlastnictvo(snimky: dict, meno: str) -> None:
         raise ChybaZalohy(f"Snímku {meno} na stroji {', '.join(cudzie)} nevytvorilo Redimo Domov. Nič sa nezmenilo.")
 
 
+def _bezi(h: Stroj, *volby: str) -> bool:
+    return any(not u.get("endtime") for u in pvesh_zoznam(h, "/nodes/localhost/tasks", *volby, "--source", "active"))
+
+
+def bezi_zaloha(h: Stroj) -> bool:
+    return _bezi(h, "--typefilter", "vzdump")
+
+
+def _bezi_uloha(h: Stroj, id: int) -> bool:
+    """Jedna úloha zálohuje viac strojov, preto ju Proxmox pri čísle stroja neukáže a treba sa na ňu pýtať zvlášť."""
+    return _bezi(h, "--vmid", str(id)) or bezi_zaloha(h)
+
+
+def pockaj_na_zalohu(k, najviac: int | None = None) -> bool:
+    """Kým beží záloha, stroje sú zamknuté a reštart by ich zamknuté nechal. False znamená, že beží aj po čakaní."""
+    h, najviac = k.stroje["hostitel"], CAKANIE_ZALOHY if najviac is None else najviac
+    koniec = time.monotonic() + najviac
+    if not bezi_zaloha(h):
+        return True
+    k.zapis(f"Beží záloha strojov. Počkám, kým skončí, najviac {najviac // 60} minút.")
+    while time.monotonic() < koniec:
+        time.sleep(PAUZA_ZALOHY)
+        if not bezi_zaloha(h):
+            return True
+    return False
+
+
+def _pred_zmenou(k) -> None:
+    if not pockaj_na_zalohu(k):
+        raise ChybaZalohy("Záloha strojov beží už vyše hodiny, preto sa nič nezmenilo. Pozrite ju v Proxmoxe, a keď skončí, "
+                          "zopakujte to.")
+
+
 def _over_zamky(h: Stroj, stroje: dict, vratenie: str | None = None) -> list:
     """Vráti stroje, ktoré ostali zamknuté po našom prerušenom vrátení. Iný zámok je chyba."""
     nase = []
@@ -147,9 +187,7 @@ def _over_zamky(h: Stroj, stroje: dict, vratenie: str | None = None) -> list:
         zamok = nastavenie_stroja(h, kluc, id).get("lock")
         if not zamok:
             continue
-        bezi = [u for u in pvesh_zoznam(h, "/nodes/localhost/tasks", "--vmid", str(id), "--source", "active")
-                if not u.get("endtime")]
-        if zamok == "rollback" and not bezi and vratenie and nacitaj_stav(h).get("vratenie") == vratenie:
+        if zamok == "rollback" and not _bezi_uloha(h, id) and vratenie and nacitaj_stav(h).get("vratenie") == vratenie:
             nase.append(kluc)
             continue
         raise ChybaZalohy(
@@ -205,7 +243,9 @@ def _odstran(h: Stroj, stroje: dict, meno: str) -> list:
         try:
             s = _snimky(h, kluc, id).get(meno)
             if s is not None and _je_nasa(s):
-                h.spusti([NASTROJ[kluc], "delsnapshot", str(id), meno], cas=CAS_SNIMKY)
+                # Nedokončená snímka nemusí byť na všetkých diskoch. Bez --force by sa záznam o nej zmazať nedal.
+                nasilu = ["--force", "1"] if s.get("snapstate") else []
+                h.spusti([NASTROJ[kluc], "delsnapshot", str(id), meno, *nasilu], cas=CAS_SNIMKY)
         except ChybaPrikazu:
             zostalo.append(k01.MENA[kluc])
     return zostalo
@@ -228,6 +268,7 @@ def snimka(k, meno: str) -> None:
     h, stroje = _priprav(k, meno)
     if any(meno in _snimky(h, kluc, id) for kluc, id in stroje.items()):
         raise ChybaZalohy(f"Snímka {meno} už existuje. Nič sa nezmenilo. Zvoľte iné meno, alebo ju najprv zmažte.")
+    _pred_zmenou(k)
     _over_zamky(h, stroje)
     _over_uloziska(h, stroje)
     skusane = {}
@@ -255,6 +296,7 @@ def vrat_snimku(k, meno: str) -> None:
         raise ChybaZalohy(f"Snímka {meno} na stroji {', '.join(chyba)} chýba alebo nie je celá. Nič sa nezmenilo.")
     _over_vlastnictvo(snimky, meno)
     _over_najnovsiu(h, stroje, snimky, meno)
+    _pred_zmenou(k)
     zamknute = _over_zamky(h, stroje, vratenie=meno)
     zapis_stav(h, vratenie=meno)
     try:
@@ -273,14 +315,93 @@ def vrat_snimku(k, meno: str) -> None:
     zapis_stav(h, vratenie=None)
 
 
+def _odomkni_prerusene(h: Stroj, stroje: dict, snimky: dict, meno: str) -> dict:
+    """Výpadok prúdu uprostred snímky alebo jej mazania nechá stroj zamknutý a Proxmox ho po štarte počítača nezapne. Odomkne len
+    stroj, na ktorom je rozrobená práve táto naša snímka a žiadna úloha nebeží. Vráti odomknuté stroje."""
+    odomknute = {}
+    for kluc, id in stroje.items():
+        nasa, zamok = snimky[kluc].get(meno), nastavenie_stroja(h, kluc, id).get("lock")
+        if nasa is None or not (zamok == "snapshot-delete" or zamok == "snapshot" and nasa.get("snapstate")):
+            continue
+        if not _bezi_uloha(h, id):
+            h.spusti([NASTROJ[kluc], "unlock", str(id)])
+            odomknute[kluc] = id
+    return odomknute
+
+
 def zmaz_snimku(k, meno: str) -> None:
-    """Zmaže našu snímku zo všetkých troch strojov; kde už nie je, tam je hotovo."""
+    """Zmaže našu snímku zo všetkých troch strojov; kde už nie je, tam je hotovo. Stroj, ktorý výpadok prúdu nechal pri snímke
+    zamknutý, odomkne a zapne."""
     h, stroje = _priprav(k, meno)
-    _over_vlastnictvo({kluc: _snimky(h, kluc, id) for kluc, id in stroje.items()}, meno)
+    snimky = {kluc: _snimky(h, kluc, id) for kluc, id in stroje.items()}
+    _over_vlastnictvo(snimky, meno)
+    odomknute = _odomkni_prerusene(h, stroje, snimky, meno)
     zostalo = _odstran(h, stroje, meno)
+    if nebezia := _spusti_stroje(h, odomknute):
+        raise ChybaZalohy(f"Po prerušenej snímke {meno} sa nespustil {', '.join(nebezia)}. Spustite ho v Proxmoxe.")
     if zostalo:
         raise ChybaZalohy(f"Snímku {meno} sa nepodarilo zmazať na stroji {', '.join(zostalo)}. Zopakujte to; ak to "
                           f"nepomôže, zmažte ju v Proxmoxe v záložke Snapshots.")
+
+
+# --- stroje, ktoré výpadok prúdu nechal zamknuté ----------------------------------
+# Keď sa počítač vypne uprostred zálohy, zámok na stroji ostane. Proxmox ho potom po štarte nezapne a nevezme ho ani ďalšia
+# záloha, dom by teda stál, kým by niekto nevedel, čo zadať.
+
+def _uvolni(h: Stroj, kluc: str, id: int) -> None:
+    """Uvoľní zámok a zmaže dočasnú snímku Proxmoxu. Prerušená snímka nemusí byť na všetkých diskoch, vtedy sa zmaže aspoň záznam
+    o nej. Keď nejde ani to, ostane: ďalšia záloha si ju odstráni sama a dom na ňu čakať nemá."""
+    je = SNIMKA_PROXMOXU in _snimky(h, kluc, id)
+    h.spusti([NASTROJ[kluc], "unlock", str(id)])
+    for nasilu in ([], ["--force", "1"]) if je else ():
+        if h.spusti([NASTROJ[kluc], "delsnapshot", str(id), SNIMKA_PROXMOXU, *nasilu], cas=CAS_SNIMKY, over=False).kod == 0:
+            return
+        h.spusti([NASTROJ[kluc], "unlock", str(id)], over=False)         # neúspešné mazanie stroj zamkne znova
+
+
+def zdvihni(k) -> tuple[list, dict]:
+    """Stroj zamknutý po prerušenej zálohe alebo snímke odomkne, a keď sa má zapínať s počítačom, zapne ho. Len keď na ňom nebeží
+    žiadna práca. Našich snímok (tie uprace aktualizácia), vrátenia na snímku, presunu ani iných zámkov sa nedotkne.
+
+    Vráti mená zdvihnutých strojov a {meno: prečo sa to nepodarilo}. Nočná kontrola to potom raz povie človeku."""
+    h, hotove, zle = k.stroje["hostitel"], [], {}
+    for kluc, id in nase_stroje(h).items():
+        try:                                               # porucha jedného stroja nesmie nechať zamknuté ostatné
+            nastavenie = nastavenie_stroja(h, kluc, id)
+            # Poradie je dôležité: úloha je v zozname skôr, než stroj zamkne.
+            if nastavenie.get("lock") not in k01.PRERUSENE_ZAMKY or _bezi_uloha(h, id):
+                continue
+            _uvolni(h, kluc, id)
+            if nastavenie.get("onboot") == "1" and "running" not in h.spusti([NASTROJ[kluc], "status", str(id)], cita=True).text:
+                zapni(h, NASTROJ[kluc], id)
+            hotove.append(k01.MENA[kluc])
+        except ChybaPrikazu as e:
+            zle[k01.MENA[kluc]] = str(e)
+    with contextlib.suppress(ChybaPrikazu, OSError):       # stroje bežia, aj keď sa to napríklad na plnom disku nedá zapísať
+        if hotove:
+            skor = (nacitaj_stav(h).get("zdvihnute") or {}).get("stroje", [])
+            zapis_stav(h, zdvihnute={"cas": int(time.time()), "stroje": sorted({*skor, *hotove})})
+    return hotove, zle
+
+
+def opis_zdvihnutia(hotove: list, zle: dict) -> list:
+    """Vety pre toho, kto príkaz spustil. Čo treba urobiť ručne, povie kontrola kroku 01-stroje."""
+    vety = [f"Stroj {meno} ostal zamknutý po prerušenej zálohe. Je odomknutý." for meno in hotove]
+    return vety + [f"Stroj {meno} sa po výpadku nepodarilo skontrolovať, odomknúť alebo zapnúť: {preco}" for meno, preco in zle.items()]
+
+
+def zdvihni_potichu(k) -> None:
+    """Pre hodinový beh a nočnú kontrolu. Po štarte to robí jednotka z kroku 12, no kým beží jeden z nich, čaká na ňu ona a dom,
+    ktorý zálohu odložil, ju nemá vôbec."""
+    with contextlib.suppress(ChybaPrikazu, OSError):
+        for veta in opis_zdvihnutia(*zdvihni(k)):
+            k.zapis(veta)
+
+
+def restartuje_sa(h: Stroj) -> bool:
+    """Reštartuje sa práve celý počítač? Pri vypnutí nie: ten už môže bežať z batérie a hodinu čakať nesmie."""
+    ulohy = h.spusti(["systemctl", "list-jobs", "--no-legend", "--no-pager"], over=False).text.split()
+    return bool({"reboot.target", "kexec.target", "soft-reboot.target"} & set(ulohy))
 
 
 # --- záloha domácnosti v domácej skupine ----------------------------------------
@@ -290,9 +411,10 @@ OBNOVA_ZACATA = "/var/lib/redimo-domov/obnova-zo-skupiny"
 STARY_KOD = "KARDEA_STARY_OBNOVOVACI_KOD"        # papierový kód starého počítača, vloží ho človek v konzole stroja mozog
 DOCASNY = re.compile(r"/var/tmp/redimo-zaloha\.[A-Za-z0-9]{10}")
 # Heslá, prihlásenia a kľúče do zálohy nepatria ani zašifrované. Kópie iných domov a verejná sieť sa stiahnu znova.
-BEZ_TABULIEK = ("trezor_haka", "trezor_haka_historia", "trezor_haka_audit", "portal_ucty", "portal_stare_tokeny",
+BEZ_TABULIEK = ("trezor_domov", "trezor_domov_historia", "trezor_domov_audit", "portal_ucty", "portal_stare_tokeny",
                 "portal_zariadenia", "hlasove_body", "skupina_nastavenie", "skupina_cudzie", "skupina_dorucene",
-                "skupina_zalohy", "skupina_kusky", "skupina_ziadosti", "rd_schema")
+                "skupina_zalohy", "skupina_kusky", "skupina_ziadosti", "rd_schema", "aplikacia_zariadenia",
+                "aplikacia_pozvanky", "aplikacia_listiny", "aplikacia_ludia")
 SAMA = "Domácnosť je sama, nie je v domácej skupine a nič navyše preto nebeží."
 ZACINA = ("zaloz", "zadaj-kod", "obnov")             # po nich má služba skupiny čo robiť
 CEZ_SIET = (*ZACINA, "pridaj", "odid", "vydaj-zalohu")

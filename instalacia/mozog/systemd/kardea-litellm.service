@@ -15,12 +15,16 @@ EnvironmentFile=/etc/kardea/litellm.env
 EnvironmentFile=-/etc/kardea/mistral.env
 EnvironmentFile=-/etc/kardea/anthropic.env
 EnvironmentFile=-/etc/kardea/openai.env
+EnvironmentFile=-/etc/kardea/gemini.env
 ExecStart=/opt/litellm-kardea/bin/litellm --config /opt/kardea/litellm/config.yaml --host 0.0.0.0 --port 4000
 Restart=on-failure
 RestartSec=5
 MemoryMax=1200M
 Environment=HOME=/tmp
 Environment=LITELLM_LOCAL_MODEL_COST_MAP=True
+# Koľko AI stála: deň, druh práce, počet a suma, bez textu rozhovorov (kardea_brana_strop.py).
+StateDirectory=kardea-brana
+StateDirectoryMode=0750
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

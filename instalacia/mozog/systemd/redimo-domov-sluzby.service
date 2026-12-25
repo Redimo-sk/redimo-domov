@@ -1,0 +1,52 @@
+# Redimo Domov: pripojené služby v domácej sieti (docs/SLUZBY.md). Nasadí ju krok 17-sluzby, beží, len keď je nejaká pripojená.
+# Služba má vlastného používateľa a hovorí len s domácou sieťou. Keď správca odoberie poslednú službu, povie to Home Assistantu a
+# skončí sama.
+[Unit]
+Description=Pripojené služby Redimo Domov
+Wants=trezor-kardea.service network-online.target
+After=trezor-kardea.service network-online.target
+ConditionPathExists=/etc/kardea/sluzby.json
+StartLimitIntervalSec=0
+
+[Service]
+User=redimo-sluzby
+Group=redimo-sluzby
+# Skupina kardea číta profil domácnosti, v ktorom je adresa Home Assistanta.
+SupplementaryGroups=kardea
+ExecStart=/usr/bin/python3 -I /opt/redimo-sluzby/jadro/kardea/bin/kardea_sluzby.py sluzba
+LoadCredential=ha_token:/run/kardea/trezor/ha_token
+LoadCredential=kluce:/run/kardea/trezor/sluzby_kluce
+# Čo správca schválil. Služba si to sama rozšíriť nemôže.
+LoadCredential=sluzby:/etc/kardea/sluzby.json
+StateDirectory=redimo-sluzby
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+MemoryMax=128M
+MemorySwapMax=0
+CPUQuota=50%
+TasksMax=64
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/kardea-trezor -/run/kardea -/run/mysqld -/var/lib/kardea -/var/log/kardea
+InaccessiblePaths=-/var/lib/redimo-siet -/var/lib/redimo-clenovia -/var/lib/redimo-app -/var/lib/redimo-git
+RestrictAddressFamilies=AF_UNIX AF_INET
+# Domáca sieť a hľadanie služby, ktorá dostala inú adresu. Multicast ďalej než do nej nejde.
+IPAddressDeny=any
+IPAddressAllow=localhost multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+
+[Install]
+WantedBy=multi-user.target

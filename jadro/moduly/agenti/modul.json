@@ -1,0 +1,9 @@
+{
+  "id": "agenti",
+  "nazov": "Agent domácnosti",
+  "popis": "Zapíše, čo chcete v domácnosti zlepšiť, a povie, či vám agent niečo navrhol.",
+  "zavisi": ["hlas"],
+  "roly": [],
+  "nastavenia": [],
+  "pre_ai": ["script.redimo_domov_agenti_zapis", "script.redimo_domov_agenti_zelania"]
+}

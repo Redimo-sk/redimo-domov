@@ -1,0 +1,13 @@
+{
+  "id": "nakup",
+  "nazov": "Nákupný zoznam",
+  "popis": "Zapíše, čo treba kúpiť, prečíta zoznam a odškrtne, čo už máte.",
+  "zavisi": ["hlas"],
+  "roly": [],
+  "nastavenia": [],
+  "pre_ai": [
+    "script.redimo_domov_nakup_pridaj",
+    "script.redimo_domov_nakup_zoznam",
+    "script.redimo_domov_nakup_kupene"
+  ]
+}

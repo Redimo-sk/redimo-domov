@@ -1,0 +1,11 @@
+# Redimo Domov: každú štvrťhodinu sa pozrie, či má niektorý hostiteľ dostať zmenu. Čo naposledy nešlo, skúša čoraz zriedkavejšie.
+[Unit]
+Description=Git domu: posielanie zmien každých 15 minút
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

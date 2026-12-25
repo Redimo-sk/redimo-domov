@@ -3,14 +3,18 @@
 ## Čo to robí
 - Rozumie vetám o všetkých svetlách naraz, o poschodí a o tom, čo ešte svieti.
 - Keď všetci odídu, po desiatich minútach zhasne, čo ostalo svietiť. Čo sa zapne až po odchode, nechá svietiť.
-- Keď chcete, raz za noc zhasne zabudnuté svetlá: tie, čo svietia dlhšie než pol hodiny v izbe, kde sa nikto nehýbe.
+- V noci zhasne zabudnuté svetlá, najskôr v čase, ktorý nastavíte, a až keď už nikto nie je hore. Kým pozeráte film alebo
+  chodíte po dome, počká. V izbe bez snímača pohybu sa raz za noc spýta správou do telefónu, počká štvrť hodiny a zhasne, len
+  keď sa nikto neozve. Odpovedať môžete tlačidlom pod správou, hlasom alebo hociktorým vypínačom. Čo si potom zažnete znova,
+  to tú noc nechá svietiť.
 - V izbe so snímačom pohybu rozsvieti, keď je tma, a po chvíli bez pohybu zhasne. Čo zapnete sami, svieti aspoň dvakrát
-  tak dlho. Čo sami zhasnete, samo znova nerozsvieti, kým izba nebude chvíľu prázdna.
+  tak dlho a kým v izbe ide televízor, nezhasne. Čo sami zhasnete, samo znova nerozsvieti, kým izba nebude chvíľu prázdna.
 
-Svetlo sa nezhasne, keď dom nevie, či ste doma, alebo keď snímač pohybu neodpovedá.
+Prázdny dom sa nezhasína, keď dom nevie, či ste doma, a izba s pohybom, keď jej snímač neodpovedá.
 
 ## Čo povedať
 „Zhasni všetky svetlá.“ „Zhasni všetko.“ „Zapni svetlá na prízemí.“ „Je zapnuté svetlo v spálni?“ „Ktoré svetlá svietia?“
+Keď sa chystá zhasínať a vy ste ešte hore: „Nechaj svietiť.“ „Ešte som hore.“
 
 „Zhasni všetko“ znamená len svetlá. Televízor ani iné zariadenia to nevypne.
 
@@ -21,8 +25,8 @@ Svetlo sa nezhasne, keď dom nevie, či ste doma, alebo keď snímač pohybu neo
 | Zhasnúť po minútach bez pohybu | ako dlho svieti bez pohybu | 3 minúty |
 | Rozsvecovať, keď je jas pod | len pri snímači jasu; bez neho rozhoduje západ slnka | 50 lx |
 | Zhasnúť, keď nikto nie je doma | prázdny dom | zapnuté |
-| Zhasnúť zabudnuté svetlá v noci | raz za noc | vypnuté |
-| Zabudnuté svetlá zhasnúť o | kedy to má byť | jedna v noci |
+| Zhasnúť zabudnuté svetlá v noci | keď už všetci spia | zapnuté |
+| Zabudnuté svetlá zhasnúť najskôr o | skôr nezhasne nič, neskôr áno, kým je niekto hore | jedna v noci |
 
 Tieto veci povedzte svojmu agentovi, zapíše ich do `roly.json` v profile domácnosti:
 
@@ -32,6 +36,7 @@ Tieto veci povedzte svojmu agentovi, zapíše ich do `roly.json` v profile domá
 | `svetla.pohyb_kuchyna` | snímač pohybu, ktorý má v izbe rozsvecovať |
 | `svetla.jas_kuchyna` | snímač jasu v izbe |
 | `svetla.nezhasinat` | čo má svietiť, aj keď sa zhasína celý dom, napríklad akvárium |
+| `svetla.nocne` | nočné svetielko, ktoré má svietiť do rána |
 
 - Poschodia sa nastavujú v Home Assistante: Nastavenia, Oblasti. Volajte ich Prízemie, Poschodie alebo Podkrovie.
 - Prázdny dom sa pozná, len keď má každý člen domácnosti v profile svoju prítomnosť, napríklad telefón. Kým ju niekto

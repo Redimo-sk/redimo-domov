@@ -1,0 +1,54 @@
+# Podpora Redimo Domov: strana Redima v kanáli domácností (docs/PODPORA.md).
+# Beží v Redime na vlastnom stroji, nikdy nie v domácnosti ani na stroji s Redimo ID.
+# Kľúče brány prinesie po každom štarte stroja správca z trezora do /run/redimo-podpora, na disku nikdy nie sú. Služba na ne
+# počká a výmenu si všimne sama, preto tu nie je LoadCredential. Agent podpory má iného používateľa a nevidí ich vôbec.
+[Unit]
+Description=Podpora Redimo Domov
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/mnt/redimo-podpora-kopia
+StartLimitIntervalSec=0
+
+[Service]
+User=redimo-podpora
+Group=redimo-podpora
+ExecStart=/usr/bin/python3 -I /opt/redimo-podpora/podpora/podpora.py sluzba
+StateDirectory=redimo-podpora
+StateDirectoryMode=0700
+# Krátky prehľad stav.json pre iný program. Zmizne so službou, starý ani cudzí tu teda neostane.
+RuntimeDirectory=redimo-podpora-stav
+RuntimeDirectoryMode=0755
+ReadWritePaths=/mnt/redimo-podpora-kopia
+Restart=always
+RestartSec=60
+# Stropy: služba spracúva cudzí text, stroj preto nesmie vyčerpať, ani keby v nej bola chyba.
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=32
+LimitNOFILE=65536
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Nepočúva na žiadnom porte. Prvý zákaz v kontajneri neplatí, druhý áno. Von chodí len HTTPS na dve adresy z protokolu,
+# stráži to program.
+SocketBindDeny=any
+SystemCallFilter=~listen accept accept4
+
+[Install]
+WantedBy=multi-user.target

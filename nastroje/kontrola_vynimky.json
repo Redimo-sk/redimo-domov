@@ -22,5 +22,41 @@
   "druh": "verejny_zoznam",
   "sha256": "249ae5afff2db53138c2ce3b9395e7dddcf386cdc45f64a769daf9781702087b",
   "dovod": "Meno autora v licencii. Platí len pre presné znenie súboru."
+ },
+ {
+  "subor": "jadro/aplikacia/static/domov-180.png",
+  "druh": "binarny",
+  "sha256": "b5fa391ac128e8d1e4f3c570654faeaeb96e85998efdacf0cf0833e97fcd7dd8",
+  "dovod": "Logo Redimo Domov bez metadát, pozreté okom."
+ },
+ {
+  "subor": "jadro/aplikacia/static/domov-192.png",
+  "druh": "binarny",
+  "sha256": "a3597f1d43c3ae6357a29bdafbe7d5042db7833b5166cb5fd2cb36e45addb9b5",
+  "dovod": "Logo Redimo Domov bez metadát, pozreté okom."
+ },
+ {
+  "subor": "jadro/aplikacia/static/domov-512.png",
+  "druh": "binarny",
+  "sha256": "54cb22b7d4606ce02c772a8e6d411c62f936e224d73f5d960b43cfae94101572",
+  "dovod": "Logo Redimo Domov bez metadát, pozreté okom."
+ },
+ {
+  "subor": "jadro/aplikacia/static/domov-maskable-512.png",
+  "druh": "binarny",
+  "sha256": "32c1499bc2b3f70746182e25dccb4fae95b8e5657f25d1f66f5b9c95f46433e6",
+  "dovod": "Logo Redimo Domov bez metadát, pozreté okom."
+ },
+ {
+  "subor": "jadro/aplikacia/static/domov-odznak-96.png",
+  "druh": "binarny",
+  "sha256": "5c2e04360e0b0a04330741a547eff49923137c1de7b1d6a25fcae965fad86445",
+  "dovod": "Logo Redimo Domov bez metadát, pozreté okom."
+ },
+ {
+  "subor": "jadro/aplikacia/static/instrument-sans-latin.woff2",
+  "druh": "binarny",
+  "sha256": "bd6534b76bcbe0cce45c0106507dcd8fb0cecb55810774e2c63c7c2941dd015c",
+  "dovod": "Písmo Instrument Sans, licencia OFL 1.1 je vedľa."
  }
 ]

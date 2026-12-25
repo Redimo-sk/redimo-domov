@@ -16,9 +16,13 @@ druhý kľúč domu zapísaný v jeho listinách.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import functools
 import json
 import os
 import random
+import secrets
+import signal
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,22 +30,34 @@ from pathlib import Path
 if __package__ in (None, ""):               # spustené ako súbor, balík je o priečinok vyššie
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from siet import most
+from siet import pero as pe
+from siet import podpisovac as po
 from siet import preukaz as pr
 from siet import sklad as sk
 from siet import spojenie as sp
 from siet import vymena as vy
 from siet import zapis
+from siet.schranka import Schranka
 from siet.zapis import ChybaSiete, proto
 
 VYDANIE = "/etc/redimo-domov/siet/vydanie.json"
 NASTAVENIE = "/etc/redimo-domov/siet/nastavenie.json"
 STAV = "/var/lib/redimo-siet/stav.json"
+KONIEC = "/run/redimo-siet/koniec.json"     # v pamäti stroja: prežije reštart služby, nie obnovu počítača zo zálohy
+PECAT = "/var/lib/redimo-siet/pecat.json"   # to isté pri riadnom vypnutí; služba ju pri štarte hneď zmaže, v zálohe preto nie je
+PECAT_PLATI = timedelta(minutes=15)         # reštart počítača trvá menej, obnova zo zálohy vypnutého stroja býva neskôr
 POUZIVATEL = "redimo-siet"
 KREDENCIAL = "sietovy"
 INTERVAL = 600
+INTERVAL_BEZ_NIKOHO = 120       # keď sa kolo nepodarilo s nikým alebo vlastný zápis ešte nikto nemá: desať minút sa nečaká
 INTERVAL_SKUPINY = 60
+INTERVAL_PERA = 10              # ako rýchlo si služba všimne, že človek schválil zápis
 NAJLEPSICH, NAHODNYCH = 4, 4
+KANDIDATOV = 4                  # navyše pre dom, ktorý môže byť v rade: s nimi sa dohodne, keď centrála mlčí
+RADA_PLATI = timedelta(hours=1)     # staršiu správu programu člena rady stav neuvedie
 NARAZ = 4                       # rozhovorov súčasne, kvôli pamäti
+REZIA_RELE = 25 * 1024 * 1024   # denne: jedno relé, na ktorom dom drží spojenie a každú minútu tromi pokusmi meria odozvu
+SUBEH = ((1020,), (1205,), (1213,))     # MariaDB: riadok medzitým zmenil iný proces, čakalo sa na zámok; stačí ďalšie kolo
 
 
 def _teraz() -> datetime:
@@ -85,6 +101,8 @@ def over_vydanie(v: dict) -> dict:
         raise ChybaSiete("vydanie", "Toto vydanie ešte nemá údaje centrály, sieť sa zatiaľ nespája.")
     sp.over_zoznam(zoznam, poverenia, hlavny)
     pr.skontroluj(preukaz)
+    if proto.VERZIA(v.get("verzia")) and v.get("skusobny") is not True and any(p["uzol"] == pr.SKUSOBNY_UZOL for p in poverenia):
+        raise ChybaSiete("skusobna", "Vydanie nesie kľúče skúšobnej centrály, patria len do laboratória. Sieť sa nespojí.")
     if not any(p["uzol"] == preukaz["uzol"] and pr.podpisal(preukaz, p["pracovny"]) for p in poverenia):
         raise ChybaSiete("podpis", "Preukaz centrály vo vydaní nie je podpísaný jej kľúčom. Sieť sa nespojí.")
     return v
@@ -100,6 +118,17 @@ def velkost_siete(db) -> int:
 # --- stav pre človeka -----------------------------------------------------------------------------------------
 
 
+RADA = {
+    "clen": "Váš dom je v rade siete: keď centrála mlčí, sám pomáha uzatvárať deň, vy nemusíte robiť nič, a keď to nechcete, vypne "
+            "to bin/domov siet rada vypnut.",
+    "vybor": "Váš dom je vo výbore svojej časti siete: raz denne sám overí jej súhrn, vy nemusíte robiť nič, a keď to nechcete, "
+             "vypne to bin/domov siet rada vypnut.",
+    "kandidat": "Váš dom v rade siete teraz nie je, ale môže sa do nej dostať, robiť s tým nemusíte nič.",
+    "odmietol": "Pomoc v rade siete ste vypli, na domácnosť to nemá vplyv a znova ju zapne bin/domov siet rada zapnut.",
+    None: "Váš dom nie je v rade siete ani vo výbore, nič sa od neho nečaká.",
+}
+
+
 def _pocet(n: int, jeden: str, dva: str, vela: str) -> str:
     return f"{n} {jeden if n == 1 else dva if 2 <= n <= 4 else vela}"
 
@@ -107,15 +136,26 @@ def _pocet(n: int, jeden: str, dva: str, vela: str) -> str:
 def vety(s: dict) -> list:
     """Stav zrozumiteľnými slovami. O domácej skupine tu nesmie byť ani slovo."""
     v = [f"Som {s['kto_som']}." if s["kto_som"] else
-         "Ešte nemám preukaz siete, preto zatiaľ nič neposielam ani neprijímam."]
+         "Ešte nemám preukaz siete, preto zatiaľ nič neposielam ani neprijímam. Požiada oň človek: bin/domov siet preukaz."]
     v.append(f"Poznám {_pocet(s['uzlov'], 'uzol', 'uzly', 'uzlov')}.")
     v.append(f"Naposledy som si vymenil zápisy {s['posledna_vymena'][:16].replace('T', ' o ')} UTC."
              if s["posledna_vymena"] else "Zápisy som si ešte s nikým nevymenil.")
-    c = s["caka"]
-    v.append(f"Tri iné uzly ešte nepotvrdili {_pocet(c['pocet'], 'môj zápis', 'moje zápisy', 'mojich zápisov')}, "
-             f"najstarší je z {c['od']}." if c["pocet"] else "Na odoslanie nič nečaká.")
+    c, n = s["caka"], s["navrhy"] or {"pocet": 0, "na_cloveka": 0}
+    if c["pocet"]:
+        v.append(f"Iné uzly ešte nepotvrdili {_pocet(c['pocet'], 'môj zápis', 'moje zápisy', 'mojich zápisov')}, "
+                 f"najstarší je z {c['od']}.")
+    if n["pocet"]:
+        v.append(f"Ešte neodišlo: {_pocet(n['pocet'], 'schválený zápis', 'schválené zápisy', 'schválených zápisov')}. "
+                 f"{n['preco']}".strip())
+    if n["na_cloveka"]:
+        v.append(f"Na vás čaká {_pocet(n['na_cloveka'], 'zápis', 'zápisy', 'zápisov')}: bin/domov siet odide.")
+    if not c["pocet"] and not n["pocet"] and not n["na_cloveka"]:
+        v.append("Na odoslanie nič nečaká.")
     if s["ina_uzavierka"]:
         v.append(f"Niektorý sused má od čísla {s['ina_uzavierka']} iné uzávierky. Nič som nezmazal, rozhodnú pravidlá siete.")
+    r = s.get("rada")
+    if r:
+        v.append(RADA[r["rola"]] + (f" Práve čaká: {r['caka']}" if r["caka"] and r["rola"] in ("clen", "vybor") else ""))
     if s["umlcanych"]:
         v.append(f"Dočasne neodpovedám {_pocet(s['umlcanych'], 'susedovi', 'susedom', 'susedom')}, poslali nezmysel.")
     return v + ([s["prekazka"]] if s["prekazka"] else [])
@@ -135,16 +175,19 @@ class Sluzba:
     """`sklad` je otvorený sklad, `vydanie` overené `over_vydanie`. Cesty sa dajú podstrčiť v skúške."""
 
     def __init__(self, sklad, semienko: str, par, vydanie: dict, nastavenie: dict, *, cesta_stavu=STAV, teraz=_teraz,
-                 nahoda=None, miesto=None, kniznica=None, cesty=None):
+                 nahoda=None, miesto=None, kniznica=None, cesty=None, podpisovac=None, cesta_konca=KONIEC,
+                 cesta_pecate=PECAT):
         self.sklad, self.semienko, self.par, self.vydanie, self.nastavenie = sklad, semienko, par, vydanie, nastavenie
         self.teraz, self.cesta_stavu, self.nahoda = teraz, cesta_stavu, nahoda or random.SystemRandom()
         stary = _json_subor(cesta_stavu)
         self.posledna = stary.get("posledna_vymena")
         self.strop = vy.Strop(teraz, miesto=miesto or (lambda: velkost_siete(sklad.db)), stav=stary.get("prenos"))
-        self.vymena = vy.Vymena(sklad, None, par, teraz=teraz, strop=self.strop)
+        self.vymena, self.schranka = vy.Vymena(sklad, None, par, teraz=teraz, strop=self.strop), Schranka(sklad)
         self.kniznica, self.skupina, self.prekazka = kniznica, None, ""
         self.spojenia = sp.Spojenia(cesty or [], teraz=teraz)
-        self._poplach = asyncio.Event()
+        self.pero, self.podpisovac = pe.Pero(sklad, teraz=teraz), podpisovac
+        self.cesta_konca, self.cesta_pecate, self._pecat = cesta_konca, cesta_pecate, None
+        self._poplach, self._schvalene = asyncio.Event(), asyncio.Event()
         self._zalozeny = False
 
     # --- kto som ---
@@ -153,64 +196,177 @@ class Sluzba:
         """Kľúče centrály z vydania do skladu a vlastný kód podľa sieťového kľúča. Preukaz môže prísť aj neskôr."""
         if not self._zalozeny:
             for p in self.vydanie["poverenia"]:
-                self.sklad.pridaj_poverenie(p)
+                if self.sklad.pridaj_poverenie(p).dovod == "seria":     # pod tým číslom má dom poverenie od iného hlavného kľúča
+                    raise ChybaSiete("ina_siet", "Vydanie patrí inej sieti, než v akej je tento dom, napríklad skúšobnej. Dom sa "
+                                     "nespojí, kým sa jeho denník z pôvodnej siete nevymaže.")
             self.sklad.pridaj_preukaz(self.vydanie["preukaz_centraly"])
             self._zalozeny = True
         moj = self.par.jwk["x"]
         for r in self.sklad.db.riadky("SELECT uzol, preukaz FROM siet_preukazy ORDER BY seria DESC"):
             if json.loads(r["preukaz"])["sietovy"] == moj:
                 self.vymena.uzol = r["uzol"]
+                self._zapoj_radu()
                 return
         self.vymena.uzol = None
 
+    def _zapoj_radu(self):
+        """Programu člena rady povie, ktorý uzol som. Schránku rady dostane výmena, len keď dom v rade byť môže a človek to
+        nevypol."""
+        uzol = self.vymena.uzol
+        if self.schranka.daj("ja") != uzol:
+            self.schranka.uloz("ja", "", uzol)
+        smie = self.nastavenie.get("rada") is not False and self.schranka.kandidat(uzol) is not None
+        self.vymena.rada, self.vymena.clen = (self.schranka, self.schranka.pre_centralu) if smie else (None, None)
+        # V malej sieti hodnotenie počíta každý, vo veľkej len výbor úseku.
+        self.vymena.tabulky = not self.sklad.deleny() or any(uzol in (self.sklad.vybor(u) or ()) for u, _ in self.sklad.drzane())
+
     def kluc_centraly(self) -> str:
-        p = self.sklad.preukaz(self.sklad.centrala()) if self.sklad.centrala() else None
+        centrala = self.sklad.centrala(self.sklad.posledna()["cislo"] + 1)      # aj tá, ktorá len preberá vedenie
+        p = self.sklad.preukaz(centrala) if centrala else None
         return (p or self.vydanie["preukaz_centraly"])["sietovy"]
 
     # --- s kým sa rozprávam ---
 
     def susedia(self) -> list:
         """Centrála, štyria najlepší a štyria náhodní. Tabuľku hodnotenia služba ešte nemá, preto je zatiaľ najlepší ten,
-        kto má hlas a je v sieti najdlhšie."""
+        kto má hlas a je v sieti najdlhšie. Keď má sieť viac úsekov, vyberá výmena a centrála je len pre toho, kto nemá nikoho:
+        milión domov by nezvládla."""
         centrala = self.kluc_centraly()
+        if self.sklad.deleny() and (vybrani := self.vymena.koho_volat(self.nahoda)):
+            return vybrani
         ostatni = [p for u, p in self.sklad.uzly().items()
                    if u != self.vymena.uzol and p["sietovy"] != centrala and not self.vymena.susedia.mlci(p["sietovy"])]
         ostatni.sort(key=lambda p: (not p["hlas"], self.sklad._preukazy(p["uzol"])[0]["od_uzavierky"], p["uzol"]))
         zvysok = ostatni[NAJLEPSICH:]
         nahodni = self.nahoda.sample(zvysok, min(NAHODNYCH, len(zvysok)))
-        return [centrala] + [p["sietovy"] for p in ostatni[:NAJLEPSICH] + nahodni]
+        vybrani = ostatni[:NAJLEPSICH] + nahodni
+        kandidati = [p for p in ostatni if p["rada"] and p not in vybrani] if self.vymena.rada else []
+        vybrani += self.nahoda.sample(kandidati, min(KANDIDATOV, len(kandidati)))
+        return [centrala] + [p["sietovy"] for p in vybrani]
 
     async def kolo(self) -> int:
-        """Jedna výmena so všetkými susedmi. Vráti, s koľkými sa podarila. Nedostupný sused nikoho nezdrží."""
+        """Jedna výmena so všetkými susedmi. Vráti, s koľkými sa podarila, a nulu, keď sa má zopakovať skôr. Nedostupný sused nikoho
+        nezdrží."""
         self.zaklad()
+        if self.vymena.uzol is None:
+            await self._stiahni_preukaz()
         if self.vymena.uzol is None:
             self.zapis_stav()
             return 0
         self._tep()
+        await self._napis()
+        self.zapis_stav()               # výmena smie trvať dlho, o vlastnom zápise má stav hovoriť pravdu hneď
         naraz = asyncio.Semaphore(NARAZ)
 
         async def jeden(kto):
             async with naraz:
                 return await self.spojenia.rozhovor(kto, sp.OZNACENIE_SIETE, lambda: self.vymena.rozhovor(kto))
-        vysledky = await asyncio.gather(*map(jeden, self.susedia()), return_exceptions=True)
+        susedia = self.susedia()
+        vysledky = await asyncio.gather(*map(jeden, susedia), return_exceptions=True)
         chyby = [v for v in vysledky if isinstance(v, BaseException)]
         dobre = sum(1 for v in vysledky if isinstance(v, vy.Priebeh) and not v.dovod)
         if dobre:
             self.posledna = self.teraz().strftime("%Y-%m-%dT%H:%M:%SZ")
+        self._kontakt(dict(zip(susedia, vysledky)))
         self.zapis_stav()
         if chyby:                       # databáza: o tom, že nejde sieť, hovorí Priebeh
             raise chyby[0]
-        return dobre
+        return 0 if dobre < len(susedia) and self._nikto_nema_moje() else dobre
+
+    def _nikto_nema_moje(self) -> bool:
+        """Posledný vlastný zápis ešte nemá nijaký iný dom, napríklad po výpadku linky. Na také kolo sa desať minút nečaká."""
+        ja, cislo = self.vymena.uzol, self._moj_koniec()["cislo"]
+        return cislo > 0 and not set(self.sklad.potvrdili(ja, ja, cislo)) - {self.sklad.centrala()}
+
+    async def _stiahni_preukaz(self):
+        """Preukaz vydaný na tento sieťový kľúč má centrála, človek ho nemusí prenášať. Kým ho nevydala, odpovie „neznamy“."""
+        centrala = self.kluc_centraly()
+        await self.spojenia.rozhovor(centrala, sp.OZNACENIE_SIETE, lambda: self.vymena.stiahni(centrala))
+        self.zaklad()
+
+    # --- vlastné zápisy ---
+
+    async def _napis(self):
+        """Čo človek schválil, dostane podpis a ide do denníka. Najprv však treba vedieť, kde denník končí. Zisťuje sa to hneď po
+        štarte, aj keď nič nečaká: neskôr už iné uzly nemusia byť dostupné."""
+        if self.podpisovac is None:
+            return
+        try:
+            if self.sklad._pise != self.vymena.uzol:
+                await self._zisti_koniec()
+            if self.pero.odosli(self.vymena.uzol, self.podpisovac):
+                self.vymena.zmena()
+                self._zapis_koniec()
+        except ChybaSiete as e:
+            self.pero.prekazka(str(e))
+
+    def _moj_koniec(self) -> dict:
+        k = self.sklad._koniec(self.vymena.uzol)
+        return {"uzol": self.vymena.uzol, "cislo": k["cislo"] if k else 0, "id": k and k["id"]}
+
+    def _zapis_koniec(self):
+        zapis_naraz(self.cesta_konca, json.dumps(self._moj_koniec()) + "\n")
+
+    async def _zisti_koniec(self):
+        """Po reštarte služby stačí vlastný záznam v pamäti stroja, po riadnom reštarte počítača pečať. Inak sa treba opýtať iných
+        uzlov: keby bol počítač obnovený zo zálohy, denník by sa rozdvojil."""
+        if self._moj_koniec() in (_json_subor(self.cesta_konca), self._pecat):
+            self.sklad._pise = self.vymena.uzol
+            self._zapis_koniec()
+            return
+        vyzva, odpovede = proto.b64url(secrets.token_bytes(16)), []
+        for kto in self.susedia():
+            o = await self.spojenia.rozhovor(kto, sp.OZNACENIE_SIETE, lambda kto=kto: self.vymena.zisti_koniec(kto, vyzva))
+            if isinstance(o, tuple):
+                odpovede.append(o)
+        chyba = None
+        for dokaz in (*(d for *_, d in odpovede if d), None):       # zlý dôkaz jedného suseda nesmie zastaviť písanie
+            try:
+                self.sklad.obnov_koniec(self.vymena.uzol, vyzva, [(p, h) for p, h, _ in odpovede], dokaz)
+                self._zapis_koniec()
+                return
+            except ChybaSiete as e:
+                chyba = chyba or e
+        raise chyba
+
+    def prevezmi_pecat(self):
+        """Pečať platí na jediný štart a chvíľu po riadnom vypnutí."""
+        p = _json_subor(self.cesta_pecate)
+        Path(self.cesta_pecate).unlink(missing_ok=True)
+        kedy = datetime.strptime(p["cas"], "%Y-%m-%dT%H:%M:%S%z") if p else None
+        if kedy and timedelta() <= self.teraz() - kedy <= PECAT_PLATI:
+            self._pecat = p["koniec"]
+
+    def zapecat(self):
+        """Pri riadnom vypnutí, ako posledná vec. Len keď sa v tomto behu koniec denníka overil."""
+        if self.vymena.uzol is not None and self.sklad._pise == self.vymena.uzol:
+            zapis_naraz(self.cesta_pecate, json.dumps({"koniec": self._moj_koniec(),
+                                                       "cas": self.teraz().strftime("%Y-%m-%dT%H:%M:%S%z")}) + "\n")
+
+    async def _sleduj_pero(self):
+        if self.podpisovac is not None and self.vymena.uzol is not None and self.pero.ma_co_poslat():
+            self._schvalene.set()
+    def _kontakt(self, vysledky):
+        """Komu sa dom dovolal. Podľa toho člen rady posúdi, či centrála naozaj mlčí, alebo je bez spojenia len tento dom.
+        Za živú sa berie každá odpoveď, aj odmietnutie."""
+        centrala, teraz = self.kluc_centraly(), self.teraz().strftime("%Y-%m-%dT%H:%M:%SZ")
+        zastihol = {k for k, v in vysledky.items() if isinstance(v, vy.Priebeh) and v.dovod not in ("nedostupny", "prerusene")}
+        k = self.schranka.daj("kontakt") or {"skusane": None, "centrala": None, "iny": None}
+        for co, plati in (("skusane", centrala in vysledky), ("centrala", centrala in zastihol), ("iny", bool(zastihol - {centrala}))):
+            if plati:
+                k[co] = teraz
+        self.schranka.uloz("kontakt", "", k)
 
     def _tep(self):
         """Raz denne povie „žijem“ uzol, ktorý môže byť v rade. Centrála ho posiela vlastným programom."""
         p = self.sklad.preukaz(self.vymena.uzol)
         verzia = self.vydanie.get("verzia")
-        if (not p or not p["rada"] or p["uzol"] == self.sklad.centrala() or not self.vymena.dobehol
+        if (not p or not p["rada"] or self.nastavenie.get("rada") is False or p["uzol"] == self.sklad.centrala() or not self.vymena.dobehol
                 or not proto.VERZIA(verzia)):       # vývojová verzia číslo vydania nemá
             return
         cas, stary, u = self.teraz().strftime("%Y-%m-%dT%H:00:00Z"), self.sklad.tep(p["uzol"]), self.sklad.posledna()
-        if stary is None or stary["cas"][:10] < cas[:10]:
+        # Po novej uzávierke znova: do rady ide len ten, koho posledný tep pozná tú aktuálnu, a prvé kolo po polnoci ju ešte nemá.
+        if stary is None or stary["cas"][:10] < cas[:10] or stary["uzavierka"][0] < u["cislo"]:
             self.sklad.vloz_tep(zapis.tep(self.par, uzol=p["uzol"], verzia=verzia,
                                           uzavierka=(u["cislo"], u["id"]), cas=cas), self.teraz())
             self.vymena.zmena()
@@ -242,9 +398,17 @@ class Sluzba:
         s = {"cas": self.teraz().strftime("%Y-%m-%dT%H:%M:%SZ"), "kto_som": self.vymena.uzol,
              "uzlov": len(set(self.sklad.uzly()) - {self.vymena.uzol}), "posledna_vymena": self.posledna,
              "caka": self.vymena.caka() if self.vymena.uzol else {"pocet": 0, "od": None},
+             "navrhy": self.pero.cakaju() if self.podpisovac else None,         # centrála zápisy takto nepíše
              "ina_uzavierka": self.vymena.ina_uzavierka, "umlcanych": self.vymena.susedia.umlcanych(),
-             "prenos": self.strop.stav(), "prekazka": self.prekazka}
+             "prenos": self.strop.stav(), "prekazka": self.prekazka, "rada": self._stav_rady()}
         return {**s, "vety": vety(s)}
+
+    def _stav_rady(self):
+        """{"rola", "caka"} z posledného behu programu člena rady, alebo None, keď hodinu nebežal."""
+        s = self.schranka.daj("stav")
+        if not s or s["cas"] < (self.teraz() - RADA_PLATI).strftime("%Y-%m-%dT%H:%M:%SZ"):
+            return None
+        return {"rola": s["rola"], "caka": s["caka"]}
 
     def zapis_stav(self):
         zapis_naraz(self.cesta_stavu, json.dumps(self.stav(), ensure_ascii=False, indent=1) + "\n")
@@ -268,18 +432,21 @@ class Sluzba:
             self.prekazka = f"Spojenie cez relé sa nepodarilo otvoriť ({type(e).__name__}). Skúsi sa po reštarte služby."
             return []
         self.spojenia.cesty.append(c)
+        self.strop.na_den -= REZIA_RELE * len(c.rele)       # knižnica to minie sama, človeku sľúbený strop však platí spolu
         return [asyncio.create_task(c.prijimaj(obsluhy))]
 
     async def _slucka(self, praca, interval, budik=None):
         """Chyba jedného kola nezastaví ďalšie. Do záznamu ide len jej druh, nikdy obsah."""
         while True:
+            cakaj = interval
             try:
-                await praca()
+                if await praca() == 0:
+                    cakaj = min(interval, INTERVAL_BEZ_NIKOHO)
             except Exception as e:
                 print(f"Kolo sa nepodarilo ({type(e).__name__}), skúsi sa znova.", file=sys.stderr, flush=True)
-                if type(e).__name__ in ("OperationalError", "InterfaceError"):
+                if type(e).__name__ in ("OperationalError", "InterfaceError") and e.args[:1] not in SUBEH:
                     raise                   # spojenie s databázou sa samo neobnoví, systemd službu spustí znova
-            cakaj = interval * self.nahoda.uniform(0.9, 1.1)
+            cakaj *= self.nahoda.uniform(0.9, 1.1)
             if budik is None:
                 await asyncio.sleep(cakaj)
             else:
@@ -290,15 +457,21 @@ class Sluzba:
                 budik.clear()
 
     async def bez(self):
+        if self.podpisovac is not None:
+            self.prevezmi_pecat()
+            asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)    # systemd zastavuje
         self.zaklad()
         ulohy = await self.otvor_cesty()
-        ulohy += [asyncio.create_task(self._slucka(self.kolo, INTERVAL)),
+        ulohy += [asyncio.create_task(self._slucka(self.kolo, INTERVAL, self._schvalene)),
+                  asyncio.create_task(self._slucka(self._sleduj_pero, INTERVAL_PERA)),
                   asyncio.create_task(self._slucka(self.kolo_skupiny, INTERVAL_SKUPINY, self._poplach))]
         if self.skupina is not None:
             ulohy.append(asyncio.create_task(most.sleduj_prednost(self.skupina, self.poplach)))
         try:
             await asyncio.gather(*ulohy)
         finally:
+            if self.podpisovac is not None:
+                self.zapecat()
             await self.spojenia.zavri()
 
 
@@ -308,7 +481,8 @@ def databaza(pouzivatel: str = POUZIVATEL):
     import pymysql
     return kanal.Ulozisko(pymysql.connect(
         unix_socket="/run/mysqld/mysqld.sock", user=pouzivatel, database="kardea", autocommit=True, connect_timeout=4,
-        read_timeout=30, write_timeout=30, charset="utf8mb4", cursorclass=pymysql.cursors.DictCursor))
+        read_timeout=30, write_timeout=30, charset="utf8mb4", init_command=kanal.STROP_SPOJENIA,
+        cursorclass=pymysql.cursors.DictCursor), zamok="redimo-siet")
 
 
 def main(argv: list) -> int:
@@ -318,9 +492,11 @@ def main(argv: list) -> int:
     try:
         vydanie = over_vydanie(_json_subor(VYDANIE))
         semienko, par = nacitaj_kluc()
-        sluzba = Sluzba(sk.Sklad(databaza(), vydanie["hlavny"]), semienko, par, vydanie, _json_subor(NASTAVENIE))
+        sluzba = Sluzba(sk.Sklad(databaza(), vydanie["hlavny"]), semienko, par, vydanie, _json_subor(NASTAVENIE),
+                        podpisovac=functools.partial(po.popros, pe.SOKET))
         sluzba.pripoj_skupinu(most.Most())      # kým dom skupinu nemá, most mlčí
-        asyncio.run(sluzba.bez())
+        with contextlib.suppress(asyncio.CancelledError):       # riadne zastavenie
+            asyncio.run(sluzba.bez())
     except ChybaSiete as e:
         print(str(e), file=sys.stderr)
         return 1

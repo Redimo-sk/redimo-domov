@@ -465,12 +465,17 @@ def _podpis_sedi(obalka: dict, jwk: dict) -> bool:
         return False
 
 
-def over(obalka, kluce_redima: dict, teraz: datetime, domacnost: str, *, ocakavane_seq: int = 1,
+def over(obalka, kluce: dict, teraz: datetime, domacnost: str, *, ocakavane_seq: int = 1,
          videne=lambda id: None, prijate_seq=lambda seq: False,
-         zneplatnene=frozenset()) -> Overenie:
+         zneplatnene=frozenset(), agent_podpory: str | None = None) -> Overenie:
     """Overí prijatú správu v poradí z kapitoly Prijatie správy, prvý neúspech končí.
-    videne(id) vráti odtlačok obsahu už uloženej správy, prijate_seq(seq) či číslo už prišlo,
-    zneplatnene sú kid, ktoré domácnosť natrvalo prestala prijímať."""
+    kluce sú platné kľúče odosielateľa, videne(id) vráti odtlačok obsahu už uloženej správy, prijate_seq(seq)
+    či číslo už prišlo, zneplatnene sú kid, ktoré príjemca natrvalo prestal prijímať. Predvolene prijíma
+    domácnosť od podpory; s `agent_podpory` prijíma podpora Redimo od domácnosti."""
+    od, prijemcovia, akcie, odpovede = (
+        (DRUHA_STRANA, ("side:client", f"agent:{domacnost}-agent"), OD_REDIMA, VYSLEDKY) if agent_podpory is None
+        else (domacnost, ("side:redimo", f"agent:{agent_podpory}"), OD_DOMACNOSTI, ("ping",)))
+
     def odmietni(dovod, spotrebuje=False):
         return Overenie("odmietnuta", dovod, spotrebuje)
 
@@ -479,18 +484,17 @@ def over(obalka, kluce_redima: dict, teraz: datetime, domacnost: str, *, ocakava
         canonical(obalka)
     except ChybaProtokolu:
         return odmietni("schema")
-    if obalka["from"] != DRUHA_STRANA:
+    if obalka["from"] != od:
         return odmietni("unknown_sender")
     if obalka["kid"] in zneplatnene:
         return odmietni("unknown_key")
-    if obalka["kid"] not in kluce_redima:
+    if obalka["kid"] not in kluce:
         return Overenie("nepotvrdena", "unknown_key")
-    if obalka["project"] != domacnost or obalka["to"] not in ("side:client",
-                                                              f"agent:{domacnost}-agent"):
+    if obalka["project"] != domacnost or obalka["to"] not in prijemcovia:
         return odmietni("unknown_recipient")
     if obalka["body_sha256"] != odtlacok(obalka["body"]):
         return odmietni("body_hash")
-    if not _podpis_sedi(obalka, kluce_redima[obalka["kid"]]):
+    if not _podpis_sedi(obalka, kluce[obalka["kid"]]):
         return odmietni("signature")
     znamy = videne(obalka["id"])
     if znamy is not None:
@@ -504,7 +508,7 @@ def over(obalka, kluce_redima: dict, teraz: datetime, domacnost: str, *, ocakava
         skontroluj_telo(obalka["type"], obalka["body"])
     except ChybaProtokolu:
         return odmietni("schema", True)
-    if (obalka["reply_to"] is None if obalka["type"] == "response"
-            else obalka["body"]["action"] not in OD_REDIMA):
+    akcia = akcia_tela(obalka["body"])
+    if (obalka["reply_to"] is None or akcia not in odpovede) if obalka["type"] == "response" else akcia not in akcie:
         return odmietni("schema", True)
     return Overenie("nova" if obalka["seq"] == ocakavane_seq else "medzera")

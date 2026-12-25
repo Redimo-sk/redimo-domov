@@ -2,16 +2,20 @@
 """Podpisovač uzla: jediné miesto, ktoré pozná podpisový kľúč (docs/SIET.md).
 
 Podpíše len zápis, ktorého presné znenie schválil človek. Uzávierky podpisuje bez schválenia každej
-zvlášť, ale len do čísla, po ktoré to človek dovolil. Na jedno číslo zápisu, jedno hlasovanie a jedno
-číslo uzávierky podpíše jediné znenie: najprv si ho trvalo zapíše, až potom podpíše.
+zvlášť, ale len do čísla, po ktoré to človek dovolil. Rovnako súhrny úseku, keď uzol vyjde do výboru. Na jedno číslo
+zápisu, jedno hlasovanie a jedno číslo uzávierky podpíše jediné znenie: najprv si ho trvalo zapíše, až potom podpíše.
 
 Beží ako vlastný používateľ. Cez miestny soket s ním hovoria dvaja rôzni používatelia a rozozná ich
 jadro systému, nie správa: služba siete smie len žiadať o podpis, schvaľovať smie len aplikácia
 domácnosti. Kto ovládne službu siete, tak v mene domácnosti nič nezverejní.
 
-  podpisovac.py --soket CESTA --stav CESTA --kluc CESTA --uid-siet N --uid-schvalenie N
+Drží aj kľúče domu: človek bez prístupového kľúča potvrdí zmenu v aplikácii Home Assistant a kľúč domu za
+neho podpíše práve tú výzvu (docs/CLENOVIA.md). Smie ich použiť len aplikácia domácnosti, nikdy služba siete.
 
-Kľúč je súbor PEM, ktorý podpisovaču podá systém (LoadCredential), nikdy nie argument.
+  podpisovac.py --soket CESTA --uid-schvalenie KTO [--uid-siet KTO --stav CESTA --kluc CESTA] [--kluce-domu CESTA]
+
+KTO je meno alebo číslo používateľa. Kľúč je 32 bajtov z trezora ako base64url alebo súbor PEM a tajomstvo kľúčov domu text
+z trezora. Podáva ich systém (LoadCredential), nikdy nie sú v argumente. Bez podpisového kľúča uzla podpisuje len kľúčmi domu.
 """
 
 from __future__ import annotations
@@ -31,7 +35,8 @@ from pathlib import Path
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from siet import zapis
+from siet import clenstvo, useky, zapis
+from siet import preukaz as pr
 from siet.zapis import ChybaSiete, proto
 
 MAX_SPRAVA = 262144
@@ -98,6 +103,15 @@ class Podpisovac:
             raise Odmietnute("tvar", "Uveďte číslo uzávierky, po ktoré súhlas platí.")
         self._db.execute("REPLACE INTO uzavierky (jeden, do_cisla) VALUES (1,?)", (do_cisla,))
 
+    def podpis_ziadosti(self, ziadost) -> dict:
+        """Dôkaz, že uzol tento kľúč má. Podpíše sa len žiadosť o preukaz, nie ľubovoľné bajty."""
+        z = {**ziadost, "podpisovy": self.verejny} if isinstance(ziadost, dict) else None
+        try:
+            proto._skontroluj({k: t for k, t in pr._TVAR_ZIADOSTI.items() if k != "podpisy"}, z, "ziadost")
+        except proto.ChybaProtokolu as e:
+            raise Odmietnute("tvar", f"Žiadosť o preukaz nemá správny tvar: {e}.") from None
+        return {"podpisovy": self.verejny, "sig": zapis.podpis(self._par, zapis.vstup("ziadost", z, ("podpisy",)))}
+
     # --- čo smie služba siete ---
 
     def podpis(self, hlavicka, telo) -> dict:
@@ -115,6 +129,29 @@ class Podpisovac:
                 self._db.execute("INSERT OR IGNORE INTO podpisane (kluc, odtlacok, hlavicka) "
                                  "VALUES (?,?,?)", (kluc, odtlacok, json.dumps(hlavicka)))
         return zapis.podpis_zapis(hlavicka, self._par)
+
+    def podpis_suhrnu(self, suhrn) -> dict:
+        """Podpis člena výboru pod denný súhrn úseku. Kto by na jedno číslo podpísal dva rôzne, prišiel by o oba."""
+        try:
+            id = useky.id_suhrnu(suhrn) if useky.TVAR_SUHRNU(suhrn) else None
+        except proto.ChybaProtokolu:
+            id = None
+        if id is None:
+            raise Odmietnute("tvar", "Súhrn úseku nemá správny tvar.")
+        with self._transakcia():
+            self._over_cislo(suhrn["uzavierka"])
+            kluc = f"suhrn/{self._par.kid}/{suhrn['uzavierka']}"
+            r = self._jeden("SELECT odtlacok FROM podpisane WHERE kluc=?", kluc)
+            if r is not None and r[0] != id:
+                raise Odmietnute("cislo", "Do tejto uzávierky je už podpísaný iný súhrn úseku. Druhý sa nepodpíše.")
+            self._db.execute("INSERT OR IGNORE INTO podpisane (kluc, odtlacok, hlavicka) VALUES (?,?,?)",
+                             (kluc, id, json.dumps(suhrn)))
+        return useky.podpis_suhrnu(suhrn, self._par)
+
+    def _over_cislo(self, cislo):
+        r = self._jeden("SELECT do_cisla FROM uzavierky")
+        if r is None or cislo > r[0]:
+            raise Odmietnute("schvalenie", "Podpisovanie uzávierok po toto číslo človek nedovolil.")
 
     def _podpisana(self, text):
         return zapis.podpis_zapis(json.loads(text), self._par)
@@ -152,10 +189,7 @@ class Podpisovac:
 
     def _over_schvalenie(self, h, odtlacok, telo):
         if h["druh"] == "uzavierka":
-            r = self._jeden("SELECT do_cisla FROM uzavierky")
-            if r is None or telo["cislo"] > r[0]:
-                raise Odmietnute("schvalenie", "Podpisovanie uzávierok po toto číslo človek nedovolil.")
-            return
+            return self._over_cislo(telo["cislo"])
         r = self._jeden("SELECT pouzite FROM schvalenia WHERE druh=? AND telo_sha256=?",
                         h["druh"], h["telo_sha256"])
         if r is None:
@@ -164,6 +198,37 @@ class Podpisovac:
             raise Odmietnute("schvalenie", "Schválenie platí na jeden zápis a už sa použilo.")
         self._db.execute("UPDATE schvalenia SET pouzite=? WHERE druh=? AND telo_sha256=?",
                          (odtlacok, h["druh"], h["telo_sha256"]))
+
+
+# --- kľúče domu ----------------------------------------------------------------------------------
+
+
+class KluceDomu:
+    """Kľúče ľudí, ktorí nemajú vlastný prístupový kľúč. Všetky sa odvodia z jedného tajomstva trezora, preto sa
+    nikde neukladajú. `cislo` je poradie kľúča; komu ktorý patrí, hovoria len listiny."""
+
+    def __init__(self, tajne: bytes):
+        if len(tajne) < 32:
+            raise ChybaSiete("kluc", "Tajomstvo kľúčov domu je prikrátke. Zopakujte krok 06-domacnost.")
+        self._tajne = tajne
+
+    def _kluc(self, cislo: int):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+        if not zapis.OD_NULY(cislo):
+            raise Odmietnute("tvar", "Číslo kľúča domu nie je platné.")
+        return Ed25519PrivateKey.from_private_bytes(
+            HKDF(hashes.SHA256(), 32, None, f"redimo-domov-kluc-domu/v1\n{cislo}".encode("ascii")).derive(self._tajne))
+
+    def verejny(self, cislo: int) -> str:
+        return clenstvo.verejny_domu(self._kluc(cislo))
+
+    def podpis(self, cislo: int, vyzva: str) -> str:
+        """`vyzva` je 32 bajtov v base64url, odtlačok listiny alebo povelu, ktorý človek práve potvrdil."""
+        if not zapis.KLUC(vyzva):
+            raise Odmietnute("tvar", "Výzva na podpis nemá správny tvar.")
+        return proto.b64url(self._kluc(cislo).sign(clenstvo.text_domu(zapis.z_b64url(vyzva))))
 
 
 # --- miestny soket ------------------------------------------------------------------------------
@@ -182,16 +247,25 @@ def _precitaj(spojenie) -> bytes:
 class Sluzba:
     """Jedna požiadavka na spojenie: riadok JSON tam, riadok JSON späť."""
 
-    def __init__(self, podpisovac: Podpisovac, uid_siet: int, uid_schvalenie: int):
+    def __init__(self, podpisovac: Podpisovac | None, uid_siet: int | None, uid_schvalenie: int,
+                 kluce: KluceDomu | None = None):
         if uid_siet == uid_schvalenie:
             raise ChybaSiete("uid", "Služba siete a schvaľovanie musia mať rôznych používateľov, inak "
                              "by si služba schválila zápis sama.")
-        self._prikazy = {
-            "podpis": (uid_siet, lambda s: {"hlavicka": podpisovac.podpis(s["hlavicka"], s["telo"])}),
-            "verejny": (uid_siet, lambda s: {"podpisovy": podpisovac.verejny}),
-            "schval": (uid_schvalenie, lambda s: {"telo_sha256": podpisovac.schval(s["druh"], s["telo"])}),
-            "dovol_uzavierky": (uid_schvalenie,
-                                lambda s: podpisovac.dovol_uzavierky(s["do_cisla"]) or {})}
+        self._prikazy = {}
+        if podpisovac is not None:
+            self._prikazy |= {
+                "podpis": (uid_siet, lambda s: {"hlavicka": podpisovac.podpis(s["hlavicka"], s["telo"])}),
+                "verejny": (uid_siet, lambda s: {"podpisovy": podpisovac.verejny}),
+                "suhrn": (uid_siet, lambda s: {"podpis": podpisovac.podpis_suhrnu(s["suhrn"])}),
+                "schval": (uid_schvalenie, lambda s: {"telo_sha256": podpisovac.schval(s["druh"], s["telo"])}),
+                "ziadost": (uid_schvalenie, lambda s: podpisovac.podpis_ziadosti(s["ziadost"])),
+                "dovol_uzavierky": (uid_schvalenie,
+                                    lambda s: podpisovac.dovol_uzavierky(s["do_cisla"]) or {})}
+        if kluce is not None:
+            self._prikazy |= {
+                "kluc_domu": (uid_schvalenie, lambda s: {"verejny": kluce.verejny(s["cislo"])}),
+                "podpis_domu": (uid_schvalenie, lambda s: {"sig": kluce.podpis(s["cislo"], s["vyzva"])})}
 
     def _vybav(self, spojenie) -> dict:
         uid = struct.unpack("3i", spojenie.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
@@ -223,10 +297,19 @@ class Sluzba:
             s.bind(str(cesta))
             os.chmod(cesta, 0o666)      # právo určuje používateľ na druhej strane, nie prístup k súboru
             s.listen(8)
+            ohlas_pripravene()
             while True:
                 spojenie, _ = s.accept()
                 with spojenie, contextlib.suppress(OSError):
                     self.obsluz(spojenie)
+
+
+def ohlas_pripravene() -> None:
+    """Povie systemd (Type=notify), že zásuvka už počúva. Kto podpisovač potrebuje pri štarte, by ju inak nenašiel a spadol."""
+    if cesta := os.environ.get("NOTIFY_SOCKET"):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.connect("\0" + cesta[1:] if cesta.startswith("@") else cesta)
+            s.sendall(b"READY=1")
 
 
 def popros(cesta, prikaz: str, **polia) -> dict:
@@ -245,18 +328,40 @@ def popros(cesta, prikaz: str, **polia) -> dict:
     return odpoved
 
 
+def _uid(kto: str) -> int:
+    if kto.isdigit():
+        return int(kto)
+    import pwd
+    return pwd.getpwnam(kto).pw_uid
+
+
+def _par_zo_suboru(cesta) -> proto.ParKlucov:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    b = Path(cesta).read_bytes().strip()
+    if b.startswith(b"-----"):
+        return proto.par(load_pem_private_key(b, password=None))
+    text = b.decode("ascii")
+    if not zapis.KLUC(text):
+        raise ValueError("kľúč")
+    return proto.par(Ed25519PrivateKey.from_private_bytes(zapis.z_b64url(text)))
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Podpisovač uzla siete domácností.")
-    for meno in ("--soket", "--stav", "--kluc"):
-        p.add_argument(meno, required=True, metavar="CESTA")
-    for meno in ("--uid-siet", "--uid-schvalenie"):
-        p.add_argument(meno, required=True, type=int, metavar="N")
+    p.add_argument("--soket", required=True, metavar="CESTA")
+    for meno in ("--stav", "--kluc", "--kluce-domu"):
+        p.add_argument(meno, metavar="CESTA")
+    p.add_argument("--uid-siet", metavar="KTO")
+    p.add_argument("--uid-schvalenie", required=True, metavar="KTO")
     a = p.parse_args(argv)
-    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    if len({bool(a.stav), bool(a.kluc), bool(a.uid_siet)}) != 1 or not (a.kluc or a.kluce_domu):
+        p.error("zadajte --uid-siet, --stav a --kluc spolu, --kluce-domu, alebo všetko")
     try:
-        par = proto.par(load_pem_private_key(Path(a.kluc).read_bytes(), password=None))
-        sluzba = Sluzba(Podpisovac(par, a.stav), a.uid_siet, a.uid_schvalenie)
-    except (OSError, ValueError, sqlite3.Error) as e:
+        podpisovac = a.kluc and Podpisovac(_par_zo_suboru(a.kluc), a.stav)
+        kluce = a.kluce_domu and KluceDomu(Path(a.kluce_domu).read_bytes().strip())
+        sluzba = Sluzba(podpisovac or None, a.uid_siet and _uid(a.uid_siet), _uid(a.uid_schvalenie), kluce or None)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as e:
         print(f"chyba: podpisovač sa nespustil ({type(e).__name__}). Skontrolujte súbor s kľúčom "
               "a priečinok na jeho záznamy.", file=sys.stderr)
         return 1

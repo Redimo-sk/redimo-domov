@@ -48,35 +48,49 @@
                              {"in": "pol hodiny", "out": 30}, {"in": "polhodinu", "out": 30}, {"in": "štvrť hodiny", "out": 15},
                              {"in": "štvrťhodinu", "out": 15}, {"in": "trištvrte hodiny", "out": 45},
                              {"in": "hodinu a pol", "out": 90}, {"in": "poldruha hodiny", "out": 90}]) %]
+[# „Zobuď Petra“: mená členov v štvrtom páde. #]
+[% set ludia = namespace(koho=[]) %]
+[% for o in profil.osoby %]
+[% for tvar in (o.oslovenie | pady).koho | select %]
+[% set _ = ludia.koho.append({"in": tvar, "out": tvar | capitalize}) %]
+[% endfor %]
+[% endfor %]
 language: sk
 intents:
   RedimoDomovBudikNastav:
     data:
       - sentences:
           - "<redimo_domov_budik_povel> [{redimo_domov_budik_den:den}] [{redimo_domov_budik_opakovanie:opakovanie}] [{redimo_domov_budik_cast:cast}] <redimo_domov_budik_o> [{redimo_domov_budik_cast:cast}] [{redimo_domov_budik_den:den}] [{redimo_domov_budik_opakovanie:opakovanie}]"
-          - "{redimo_domov_budik_den:den} [{redimo_domov_budik_cast:cast}] (ma|nás) (zobuď|zobuďte) [{redimo_domov_budik_cast:cast}] <redimo_domov_budik_o> [{redimo_domov_budik_cast:cast}]"
-          - "{redimo_domov_budik_opakovanie:opakovanie} (ma|nás) (zobuď|zobuďte|buď|buďte) <redimo_domov_budik_o> [{redimo_domov_budik_cast:cast}]"
+          - "{redimo_domov_budik_den:den} [{redimo_domov_budik_cast:cast}] <redimo_domov_budik_osoba> (zobuď|zobuďte) [{redimo_domov_budik_cast:cast}] <redimo_domov_budik_o> [{redimo_domov_budik_cast:cast}]"
+          - "{redimo_domov_budik_opakovanie:opakovanie} <redimo_domov_budik_osoba> (zobuď|zobuďte|buď|buďte) <redimo_domov_budik_o> [{redimo_domov_budik_cast:cast}]"
           - "<redimo_domov_budik_povel> (o|za) {redimo_domov_budik_minuty:minuty}"
+      # Ďalší budík k tomu, ktorý už je.
+      - sentences:
+          - "(zobuď|zobuďte) (ma|nás|{redimo_domov_budik_koho:kto}) (aj|ešte|ešte aj|potom aj) [{redimo_domov_budik_den:den}] [{redimo_domov_budik_cast:cast}] <redimo_domov_budik_o> [{redimo_domov_budik_cast:cast}]"
+          - "(nastav|nastavte|daj|zapni) [mi|nám] (druhý|ďalší|ešte jeden|ešte) budík [pre {redimo_domov_budik_koho:kto}] [{redimo_domov_budik_den:den}] [{redimo_domov_budik_opakovanie:opakovanie}] [{redimo_domov_budik_cast:cast}] <redimo_domov_budik_o> [{redimo_domov_budik_cast:cast}] [{redimo_domov_budik_den:den}] [{redimo_domov_budik_opakovanie:opakovanie}]"
+        slots: {dalsi: ano}
   RedimoDomovBudikVynechaj:
     data:
       - sentences:
-          - "{redimo_domov_budik_den:den} [ráno] (ma|nás) (nebuď|nebuďte)"
-          - "(nebuď|nebuďte) (ma|nás) {redimo_domov_budik_den:den} [ráno]"
+          - "{redimo_domov_budik_den:den} [ráno] <redimo_domov_budik_osoba> (nebuď|nebuďte)"
+          - "(nebuď|nebuďte) <redimo_domov_budik_osoba> {redimo_domov_budik_den:den} [ráno]"
           - "{redimo_domov_budik_den:den} [ráno] (nechcem|nechceme|nepotrebujem|nepotrebujeme) budík"
           - "{redimo_domov_budik_den:den} [ráno] [nech] budík [nech] (nezvoní|nechcem|nechceme)"
           - "{redimo_domov_budik_den:den} [ráno] bez budíka"
           - "(zruš|zrušte|vypni|vynechaj|vynechajte) [mi|nám] budík [na] {redimo_domov_budik_den:den} [ráno]"
           - "(zruš|zrušte|vypni|vynechaj|vynechajte) [mi|nám] [na] {redimo_domov_budik_den:den} budík"
           - "(zruš|zrušte|vypni|vynechaj|vynechajte) [mi|nám] {redimo_domov_budik_ktory:den} budík"
+          - "(zruš|zrušte|vypni|vynechaj|vynechajte) [mi|nám] [na] {redimo_domov_budik_den:den} [ráno] budík (<redimo_domov_budik_o>|pre {redimo_domov_budik_koho:kto})"
+          - "(zruš|zrušte|vypni|vynechaj|vynechajte) [mi|nám] budík (<redimo_domov_budik_o>|pre {redimo_domov_budik_koho:kto}) [na] {redimo_domov_budik_den:den} [ráno]"
   RedimoDomovBudikZrus:
     data:
       - sentences:
-          - "(zruš|zrušte|zuš) [mi|nám] [ten|môj|náš] (budík|budíček|budenie)"
+          - "(zruš|zrušte|zuš) [mi|nám] [ten|môj|náš] (budík|budíček|budenie) [pre {redimo_domov_budik_koho:kto}]"
           - "(zruš|zrušte|zuš) [mi|nám] [ten|môj|náš] budík <redimo_domov_budik_o> [{redimo_domov_budik_cast:cast}]"
           - "(zruš|zrušte|zuš) [mi|nám] budík {redimo_domov_budik_opakovanie:opakovanie}"
           - "budík (zruš|zrušte)"
-          - "[už|viac] (ma|nás) [už|viac] (nebuď|nebuďte)"
-          - "(nebuď|nebuďte) (ma|nás) [už|viac]"
+          - "[už|viac] <redimo_domov_budik_osoba> [už|viac] (nebuď|nebuďte)"
+          - "(nebuď|nebuďte) <redimo_domov_budik_osoba> [už|viac]"
   RedimoDomovBudikVypni:
     data:
       - sentences:
@@ -94,6 +108,30 @@ intents:
       - sentences:
           - "(odlož|odložte) [mi|nám] [ešte] [ten] (budík|budenie) [ešte] [(o|na) {redimo_domov_budik_minuty:minuty}]"
           - "(odlož|odložte) [mi|nám] o {redimo_domov_budik_minuty:minuty} budík"
+  RedimoDomovBudikVolby:
+    data:
+      - sentences:
+          - "<redimo_domov_budik_sviatky> (ma|nás) (nebuď|nebuďte)"
+          - "(nebuď|nebuďte) (ma|nás) <redimo_domov_budik_sviatky>"
+          - "[nech] budík [nech] <redimo_domov_budik_sviatky> [nech] nezvoní"
+          - "<redimo_domov_budik_sviatky> [nech] budík [nech] nezvoní"
+          - "<redimo_domov_budik_sviatky> (nechcem|nechceme|nepotrebujem|nepotrebujeme) budík"
+        slots: {sviatky: nezvoní}
+      - sentences:
+          - "[aj] <redimo_domov_budik_sviatky> (ma|nás) (buď|buďte|zobuď|zobuďte)"
+          - "(buď|buďte|zobuď|zobuďte) (ma|nás) aj <redimo_domov_budik_sviatky>"
+          - "[nech] budík [nech] zvoní aj <redimo_domov_budik_sviatky>"
+          - "[nech] budík aj <redimo_domov_budik_sviatky> [nech] zvoní"
+        slots: {sviatky: zvoní}
+      - sentences:
+          - "večer sa (ma|nás) (pýtaj|opýtaj|spýtaj|pýtajte|opýtajte|spýtajte) na budík"
+          - "(pýtaj|opýtaj|spýtaj|pýtajte|opýtajte|spýtajte) sa (ma|nás) [každý] večer na budík"
+        slots: {otazka: áno}
+      - sentences:
+          - "[už] sa (ma|nás) [večer] (nepýtaj|nepýtajte) na budík"
+          - "večer sa (ma|nás) (nepýtaj|nepýtajte) na budík"
+          - "(nepýtaj|nepýtajte) sa (ma|nás) [večer] na budík"
+        slots: {otazka: nie}
   RedimoDomovBudikKedy:
     data:
       - sentences:
@@ -103,11 +141,15 @@ intents:
           - "(je|mám|máme) [<redimo_domov_budik_inokedy>] (nastavený|zapnutý) [nejaký] budík [<redimo_domov_budik_inokedy>]"
           - "(je|mám|máme) [<redimo_domov_budik_inokedy>] budík [<redimo_domov_budik_inokedy>] [nastavený|zapnutý]"
 expansion_rules:
-  redimo_domov_budik_povel: "((zobuď|zobuďte|prebuď|vzbuď) (ma|nás)|(nastav|nastavte|daj|zapni) [mi|nám] budík|budík [mi|nám] (nastav|nastavte|daj)|budík)"
+  redimo_domov_budik_osoba: "(ma|nás|{redimo_domov_budik_koho:kto})"
+  redimo_domov_budik_povel: "((zobuď|zobuďte|prebuď|vzbuď) <redimo_domov_budik_osoba>|(nastav|nastavte|daj|zapni) [mi|nám] budík [pre {redimo_domov_budik_koho:kto}]|budík [mi|nám] (nastav|nastavte|daj)|budík [pre {redimo_domov_budik_koho:kto}])"
+  redimo_domov_budik_sviatky: "(cez|na) (sviatky|sviatok|každý sviatok|všetky sviatky) [a [cez|na] (voľno|dovolenku)]"
   # „O šesť hodín“ znamená za šesť hodín, preto slovo hodín patrí k času len po „na“.
   redimo_domov_budik_o: "([o|na] {redimo_domov_budik_cas:cas} [hodine|hodinu]|na {redimo_domov_budik_cas:cas} (hodín|hodiny)|[o|na] {redimo_domov_budik_cas:cas}(:|.| ){redimo_domov_budik_minuta:minuta} [minút|minúty]|na {redimo_domov_budik_cas:cas} (hodín|hodiny) [a] {redimo_domov_budik_minuta:minuta} [minút|minúty])"
   redimo_domov_budik_inokedy: "([na] (dnes|zajtra) [ráno|večer])"
 lists:
+  redimo_domov_budik_koho:
+    values: [[ ludia.koho | y ]]
   redimo_domov_budik_cas:
     values: [[ ns.cas | y ]]
   redimo_domov_budik_minuta:

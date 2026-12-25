@@ -41,13 +41,14 @@ def spoj(sklad, zaklad: str, ponuky: list, oblast: str, cas: datetime) -> Spojen
         r = git(sklad, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", f"--merge-base={p}^", strom, p,
                 over=False, nastavenie=_STALE)
         casti = r.stdout.decode("utf-8", "replace").split("\0")
+        # Pri zhode aj pri spore vypíše Git výsledný strom. Bez neho nejde o spor, ale o chybu, a tá sa nesmie tváriť ako vynechaná ponuka.
+        if r.returncode not in (0, 1) or not ZAPIS.fullmatch(casti[0]):
+            raise ChybaSiete("spojenie", "Ponuku sa nepodarilo spojiť. Balík je neúplný alebo poškodený, prípadne je Git starší než 2.45.")
         if r.returncode == 0 and casti[0] != strom:
             strom = casti[0]
             pridane.append(p)
-        elif r.returncode in (0, 1):                                    # nič nové je tiež vynechané, bez bijúcich sa súborov
+        else:                                                           # nič nové je tiež vynechané, bez bijúcich sa súborov
             vynechane.append((p, tuple(sorted({c for c in casti[1:] if c}))))
-        else:
-            raise ChybaSiete("spojenie", "Ponuku sa nepodarilo spojiť, balík je neúplný alebo poškodený.")
     if not pridane:
         return Spojene(zaklad, (), tuple(vynechane))
     kedy = f"{int(cas.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0).timestamp())} +0000"

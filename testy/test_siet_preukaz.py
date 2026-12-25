@@ -6,8 +6,9 @@ import threading
 
 import pytest
 
-from test_siet_zapis import CAS, hexa, kod, par, sol, telo, tri, vydany
+from test_siet_zapis import CAS, h32, hexa, kod, par, sol, telo, tri, vydany
 
+from siet import clenstvo as cl
 from siet import podpisovac as po
 from siet import preukaz as pr
 from siet import zapis
@@ -203,14 +204,20 @@ def test_podpisovac_odmietne_co_nesedi(stav, zmeny, t, dovod):
 
 @pytest.fixture
 def soket(tmp_path, stav):
+    return _sluzba_na_sokete(tmp_path, lambda *uid: po.Sluzba(po.Podpisovac(par("a-podpisovy"), stav), *uid))
+
+
+@pytest.fixture
+def soket_domu(tmp_path):
+    """Podpisovač v dome, ktorý sieť domácností nemá: len s kľúčmi domu."""
+    return _sluzba_na_sokete(tmp_path, lambda *uid: po.Sluzba(None, *uid, po.KluceDomu(h32("trezor domu"))))
+
+
+def _sluzba_na_sokete(tmp_path, nova):
     """Služba so skutočným soketom. `uid` určí, za koho systém považuje používateľa testu."""
     def spusti(uid_siet, uid_schvalenie):
         cesta = tmp_path / f"s{uid_siet}"
-
-        def bez():
-            sluzba = po.Sluzba(po.Podpisovac(par("a-podpisovy"), stav), uid_siet, uid_schvalenie)
-            sluzba.bez(cesta)
-        threading.Thread(target=bez, daemon=True).start()
+        threading.Thread(target=lambda: nova(uid_siet, uid_schvalenie).bez(cesta), daemon=True).start()
         for _ in range(500):
             with socket.socket(socket.AF_UNIX) as s:
                 if s.connect_ex(str(cesta)) == 0:
@@ -233,6 +240,25 @@ def test_sluzba_siete_si_zapis_sama_neschvali(soket):
     po.popros(schvalovac, "schval", druh="sprava", telo=ine)
     assert odmietne("cislo", po.popros, siet, "podpis", hlavicka=hlavicka("sprava", ine), telo=ine).podpisana == z
     odmietne("uid", po.Sluzba, None, ja, ja)
+
+
+def test_kluce_domu_podpisu_len_vyzvu_a_len_pre_sluzbu_clenov(soket_domu):
+    """Kto ovládne službu siete alebo kanál, listinu za človeka nepodpíše."""
+    ja, iny = os.getuid(), os.getuid() + 1
+    clenovia, siet = soket_domu(iny, ja), soket_domu(ja, iny)
+    vyzva = proto.b64url(bytes(range(32)))
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(str(siet))                                                    # nepustí ho ani k slovu
+        assert b'"dovod":"prikaz"' in s.recv(4096)
+    verejny = [po.popros(clenovia, "kluc_domu", cislo=c)["verejny"] for c in (0, 1, 0)]
+    assert verejny[0] == verejny[2] != verejny[1]                               # odvodené, po reštarte rovnaké
+    sig = po.popros(clenovia, "podpis_domu", cislo=0, vyzva=vyzva)["sig"]
+    p = {"kluc": cl.id_kluca(verejny[0]), "klient": None, "overovac": None, "sig": sig}
+    assert cl.over_potvrdenie(verejny[0], None, bytes(range(32)), p) and not cl.over_potvrdenie(verejny[0], None, bytes(32), p)
+    for zle in ({"cislo": 0, "vyzva": "x"}, {"cislo": -1, "vyzva": vyzva}, {"cislo": "0", "vyzva": vyzva}):
+        odmietne("tvar", po.popros, clenovia, "podpis_domu", **zle)
+    odmietne("prikaz", po.popros, clenovia, "schval", druh="sprava", telo=telo("sprava"))      # podpisový kľúč uzla tu nie je
+    odmietne("kluc", po.KluceDomu, b"kratke")
 
 
 def test_pokazena_poziadavka_sluzbu_nezastavi(soket):

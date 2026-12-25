@@ -1,0 +1,10 @@
+# Rozptyl rozloží prácu domov. Uzávierka má deň podľa UTC a člen na ňu má dve hodiny, presný čas preto netreba.
+[Unit]
+Description=Každých desať minút program člena rady siete Redimo Domov
+
+[Timer]
+OnCalendar=*-*-* *:00/10:45 UTC
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

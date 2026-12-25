@@ -10,6 +10,12 @@
   {"veta": "nastav budík na 6:05", "zamer": "RedimoDomovBudikNastav", "hodnoty": {"cas": "06:00", "minuta": 5}},
   {"veta": "zajtra ma nebuď", "zamer": "RedimoDomovBudikVynechaj", "hodnoty": {"den": "zajtra"}},
   {"veta": "zruš budík na zajtra", "zamer": "RedimoDomovBudikVynechaj", "hodnoty": {"den": "zajtra"}},
+  {"veta": "zobuď ma aj o siedmej", "zamer": "RedimoDomovBudikNastav", "hodnoty": {"cas": "07:00", "dalsi": "ano"}},
+  {"veta": "zruš zajtra budík o šiestej", "zamer": "RedimoDomovBudikVynechaj", "hodnoty": {"den": "zajtra", "cas": "06:00"}},
+  {"veta": "cez sviatky ma nebuď", "zamer": "RedimoDomovBudikVolby", "hodnoty": {"sviatky": "nezvoní"}},
+  {"veta": "buď ma aj cez sviatky", "zamer": "RedimoDomovBudikVolby", "hodnoty": {"sviatky": "zvoní"}},
+  {"veta": "večer sa ma opýtaj na budík", "zamer": "RedimoDomovBudikVolby", "hodnoty": {"otazka": "áno"}},
+  {"veta": "už sa ma nepýtaj na budík", "zamer": "RedimoDomovBudikVolby", "hodnoty": {"otazka": "nie"}},
   {"veta": "zruš budík", "zamer": "RedimoDomovBudikZrus"},
   {"veta": "už ma nebuď", "zamer": "RedimoDomovBudikZrus"},
   {"veta": "zruš budík o šiestej", "zamer": "RedimoDomovBudikZrus"},
@@ -23,5 +29,6 @@
   {"veta": "koľko je hodín", "zamer": null},
   {"veta": "nastav časovač na dvadsať minút", "zamer": null},
   {"veta": "zobuď počítač", "zamer": null},
-  {"veta": "je niekto hore", "zamer": null}
+  {"veta": "je niekto hore", "zamer": null},
+  {"veta": "večer sa ma opýtaj na počasie", "zamer": null}
 ]

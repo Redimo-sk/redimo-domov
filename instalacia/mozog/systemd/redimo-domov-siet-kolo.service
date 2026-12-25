@@ -1,0 +1,38 @@
+# Redimo Domov: jeden beh programu člena rady a výboru úseku (docs/SIET.md). Spúšťa ho redimo-domov-siet-kolo.timer.
+# Spraví, čo treba, a skončí, pamäť drží len vtedy. Internet nemá a kľúč nevidí, o podpis žiada podpisovač.
+[Unit]
+Description=Člen rady a výboru siete Redimo Domov
+After=mariadb.service redimo-domov-siet-podpis.service
+ConditionPathExists=/etc/redimo-domov/siet/suhlas.json
+
+[Service]
+Type=oneshot
+User=redimo-siet-rada
+Group=redimo-siet-rada
+ExecStart=/opt/redimo-siet/venv/bin/python -I /opt/redimo-siet/jadro/siet/sluzba_rady.py kolo
+# Spracúva cudzie zápisy: keď ich je priveľa, beh sa ukončí a skúsi sa znova, domácnosť to nepocíti.
+TimeoutStartSec=20min
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=50%
+TasksMax=16
+Nice=15
+IOSchedulingClass=idle
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/kardea -/etc/kardea-trezor -/run/kardea -/var/lib/kardea -/var/lib/redimo-siet

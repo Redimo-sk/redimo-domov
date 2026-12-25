@@ -1,0 +1,23 @@
+[
+  {"veta": "skončila už práčka", "zamer": "RedimoDomovSpotrebiceStav", "hodnoty": {"ktory": "pracka"}},
+  {"veta": "je umývačka hotová", "zamer": "RedimoDomovSpotrebiceStav", "hodnoty": {"ktory": "umyvacka"}},
+  {"veta": "povysávaj", "zamer": "RedimoDomovSpotrebiceVysavac", "hodnoty": {"povel": "vysavaj"}},
+  {"veta": "vysávaj keď nie sme doma", "zamer": "RedimoDomovSpotrebiceVysavacSam", "hodnoty": {"zapnut": "ano"}},
+  {"veta": "neoznamuj koniec prania", "zamer": "RedimoDomovSpotrebiceHlasit", "hodnoty": {"zapnut": "nie"}},
+  {"veta": "perie ešte práčka", "zamer": "RedimoDomovSpotrebiceStav", "hodnoty": {"ktory": "pracka"}},
+  {"veta": "čo robí sušička", "zamer": "RedimoDomovSpotrebiceStav", "hodnoty": {"ktory": "susicka"}},
+  {"veta": "je umytý riad", "zamer": "RedimoDomovSpotrebiceStav", "hodnoty": {"ktory": "umyvacka"}},
+  {"veta": "vysávač domov", "zamer": "RedimoDomovSpotrebiceVysavac", "hodnoty": {"povel": "domov"}},
+  {"veta": "pošli vysávač na nabíjačku", "zamer": "RedimoDomovSpotrebiceVysavac", "hodnoty": {"povel": "domov"}},
+  {"veta": "zastav vysávač", "zamer": "RedimoDomovSpotrebiceVysavac", "hodnoty": {"povel": "zastav"}},
+  {"veta": "spusti vysávač", "zamer": "RedimoDomovSpotrebiceVysavac", "hodnoty": {"povel": "vysavaj"}},
+  {"veta": "prečo dnes vysávač neupratal", "zamer": "RedimoDomovSpotrebiceStav", "hodnoty": {"ktory": "vysavac"}},
+  {"veta": "upratoval dnes vysávač", "zamer": "RedimoDomovSpotrebiceStav", "hodnoty": {"ktory": "vysavac"}},
+  {"veta": "nevysávaj keď nie sme doma", "zamer": "RedimoDomovSpotrebiceVysavacSam", "hodnoty": {"zapnut": "nie"}},
+  {"veta": "neupozorňuj na vysávač", "zamer": "RedimoDomovSpotrebiceVysavacHlasit", "hodnoty": {"zapnut": "nie"}},
+  {"veta": "vypni práčku", "zamer": null},
+  {"veta": "povysávaj v kuchyni", "zamer": null},
+  {"veta": "o hodinu vyber bielizeň z práčky", "zamer": null},
+  {"veta": "zapni svetlo v práčovni", "zamer": null},
+  {"veta": "vypni televízor", "zamer": null}
+]

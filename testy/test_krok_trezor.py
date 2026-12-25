@@ -22,11 +22,12 @@ sys.path.insert(0, str(REPO / "jadro" / "kardea" / "bin"))
 import kardea_trezor_domov as t  # noqa: E402
 
 VSETKY_KLUCE = {
-    "KARDEA_LITELLM_KEY", "KARDEA_MOZOG_KLUC", "KARDEA_QDRANT_KLUC",
+    "KARDEA_LITELLM_KEY", "KARDEA_MOZOG_KLUC", "KARDEA_QDRANT_KLUC", "KARDEA_PAMAT_TOKEN",
     "KARDEA_PORTAL_UCTY_KEY", "KARDEA_HA_FILES_TOKEN", "KARDEA_ROLLBACK_TOKEN",
     "KARDEA_MQTT_PASS", "KARDEA_HA_SSH", "HA_TOKEN", "MISTRAL_API_KEY", "ANTHROPIC_API_KEY",
-    "OPENAI_API_KEY", "GOOGLE_REC_JSON", "ELEVENLABS_API_KEY",
-    "KARDEA_SIET_SIETOVY", "KARDEA_SKUPINA_ULOZENIE", "KARDEA_STARY_OBNOVOVACI_KOD",
+    "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_REC_JSON", "ELEVENLABS_API_KEY",
+    "KARDEA_SIET_SIETOVY", "KARDEA_SIET_PODPISOVY", "KARDEA_SKUPINA_ULOZENIE", "KARDEA_STARY_OBNOVOVACI_KOD", "KARDEA_KLUCE_DOMU",
+    "KARDEA_APP_AUTORITA", "KARDEA_APP_KLUC", "KARDEA_GIT_ZRKADLA", "KARDEA_SLUZBY_KLUCE",
 }
 
 
@@ -332,3 +333,15 @@ def test_zmena_programu_trezora_ho_naplni_znova():
     s.subory[TREZOR_BIN] = b"stary program"
     KROK.sprav(kontext(s))
     assert s.restarty == [JEDNOTKA_MENO]
+
+
+def test_mapa_ide_na_stroj_vzdy_az_po_sablonach():
+    """Krok 14 na dome, ktorý ešte nemal šablóny z nového vydania, vymenil len mapu. Trezor potom nenaplnil nič a po reštarte by bez
+    tajomstiev ostal celý dom."""
+    s, poradie = FalsosnyTrezor(), []
+    s.zapis = lambda ciel, *a, **kw: poradie.append(ciel)
+    s.subory.clear()
+    k03.nasad_mapu(s)
+    assert poradie[-1] == MAPA_NA_STROJI and len(poradie) == len(list(SABLONY_V_REPO.glob("*.tpl"))) + 1 > 5
+    inde = [p for p in (k03.REPO / "rd").rglob("*.py") if p.name != "k03_trezor.py" and "MAPA_V_REPO" in p.read_text(encoding="utf-8")]
+    assert inde == []

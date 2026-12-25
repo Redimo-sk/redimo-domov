@@ -1,0 +1,53 @@
+# Redimo Domov: server aplikácie pre telefóny a tablety (docs/ROZHRANIE-APP.yaml). Nasadí ho krok 15-aplikacia.
+# Prihlási sa len zariadenie, ktoré pozval správca, a to vlastným kľúčom. Služba má vlastného používateľa, v databáze vidí
+# len zariadenia aplikácie a členov tohto domu, a hovorí len s domácou sieťou: von nič neposiela a zvonka jej nik neodpovie.
+[Unit]
+Description=Server aplikácie Redimo Domov
+Wants=trezor-kardea.service redimo-domov-aplikacia-cert.service network-online.target
+After=mariadb.service trezor-kardea.service redimo-domov-aplikacia-cert.service network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=redimo-app
+Group=redimo-app
+# Skupina kardea číta profil domácnosti.
+SupplementaryGroups=kardea
+ExecStart=/usr/bin/python3 -I /opt/redimo-app/jadro/kardea/bin/kardea_app.py sluzba
+LoadCredential=ha_token:/run/kardea/trezor/ha_token
+LoadCredential=kluc:/run/kardea/trezor/app_kluc
+StateDirectory=redimo-app
+StateDirectoryMode=0750
+RuntimeDirectory=redimo-app
+RuntimeDirectoryMode=0700
+# Jediné právo navyše: port 443, inak by adresa domu musela mať číslo portu.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=5
+MemoryMax=200M
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=400
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/kardea-trezor -/run/kardea -/var/lib/kardea -/var/log/kardea
+InaccessiblePaths=-/var/lib/redimo-siet -/var/lib/redimo-clenovia
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Domáca sieť a oznamovanie mena domov.local, ktoré ďalej než do nej nejde.
+IPAddressDeny=any
+IPAddressAllow=localhost multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+
+[Install]
+WantedBy=multi-user.target

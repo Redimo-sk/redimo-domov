@@ -12,11 +12,16 @@ import sys
 import tarfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from test_siet_vetva import HLAVNY, Skupina, ve
+from test_vydanie import vydaj
+
 from rd import aktualizacia as A
 from rd import kroky as K
+from rd import vetva as V
 from rd.kontext import ChybaNastavenia
 from rd.stroj import ChybaPrikazu, Lokalny, Stroj, Vystup
 from rd.vydanie import ChybaVydania, cas_z_textu
@@ -26,6 +31,8 @@ ROOT = Path(__file__).resolve().parent.parent
 ZACIATOK = cas_z_textu("2027-02-05T10:00:00Z")
 HOD, DEN = 3600, 86400
 STAVY = {"01-a": "hotovy", "02-b": "hotovy", "03-c": "nehotovy", "04-d": "caka"}
+KLUC = "redimo-2027-1.pub"
+HLAVNE = {}                                                                       # hlavná vetva vydania sa vyrobí raz
 
 
 class Vypadok(BaseException):
@@ -41,7 +48,7 @@ def kluc(tmp_path_factory):
     p = tmp_path_factory.mktemp("kluc")
     openssl("genpkey", "-algorithm", "ED25519", "-out", p / "sukromny")
     (p / "verejne").mkdir()
-    openssl("pkey", "-in", p / "sukromny", "-pubout", "-out", p / "verejne" / "skusobny.pub")
+    openssl("pkey", "-in", p / "sukromny", "-pubout", "-out", p / "verejne" / KLUC)
     return p
 
 
@@ -53,7 +60,22 @@ class Hostitel(Stroj):
     def __init__(self, web):
         self.web, self.programy, self.volania, self.kroky = web, "2027.1.0", [], []
         self.kazi, self.nejdu, self.volne, self.po, self.kod_webu = set(), set(), 10 ** 12, {}, "200"
-        self.snimky, self.snimka_nejde = {}, None
+        self.snimky, self.snimka_nejde, self.otazky = {}, None, {}
+        self.zamknute, self.zdvihnute = [], []
+        self.zavisi, self.kody, self.nasucho, self.jednotky = {}, {}, {}, {f"{A.JEDNOTKY}/redimo-domov-kontrola.timer": "01:20"}
+
+    def _kroky(self, verzia):
+        """Kroky verzie a od čoho závisia; `zavisi` má len verziu, ktorá sa líši."""
+        return {i: SimpleNamespace(zavisi=z, posledny=False)
+                for i, z in {**dict.fromkeys(STAVY, ()), **self.zavisi.get(verzia, {})}.items()}
+
+    def _plan(self, verzia, volby):
+        hotove, zname, pokazene = (set(filter(None, volby[volby.index(v) + 1].split(","))) for v in (
+            "--hotove", "--zname", "--pokazene"))
+        chyby = self.nasucho.get(verzia, {})
+        kroky = [{"id": i, "nazov": f"Krok {i}", "musi": m, "novy": n, "chyba": chyby.get(i), "zmeny": []}
+                 for i, m, n in K._na_beh(self._kroky(verzia), hotove, pokazene, zname)]
+        return Vystup(1 if chyby else 0, json.dumps({"ok": not chyby, "kroky": kroky}), "")
 
     def _bod(self, meno):
         akcia = self.po.pop(meno, None)
@@ -64,6 +86,10 @@ class Hostitel(Stroj):
         self.volania.append(list(prikaz))
         if prikaz[0] == "df":
             return Vystup(0, f"Avail\n{self.volne}\n", "")
+        if prikaz[0] in ("find", "systemctl", "rm"):
+            if prikaz[0] == "rm":
+                del self.jednotky[prikaz[-1]]
+            return Vystup(0, "".join(f"{c}\n" for c in self.jednotky) if prikaz[0] == "find" else "", "")
         if prikaz[0] == "prlimit":
             zdroj = self.web / prikaz[-1].split("example.com/", 1)[1]
             if self.kod_webu != "200" and self.kod_webu != "301" or not zdroj.exists():
@@ -74,17 +100,33 @@ class Hostitel(Stroj):
             return Vystup(0, self.kod_webu, "")
         assert prikaz[:3] == ["python3", "-I", "-B"], prikaz
         strom, co = Path(prikaz[3]).parents[1], prikaz[4]
+        if (strom / "aktualna").is_symlink() and "--tento-strom" not in prikaz:           # rovnako ako bin/domov
+            strom = (strom / "aktualna").resolve()
         verzia = (strom / "VERZIA").read_text().strip()
         self._bod(co)
+        if verzia in self.nejdu:
+            return Vystup(1, "", "Traceback")
+        if co == "plan":
+            return self._plan(verzia, prikaz)
+        if co == "suhlas":
+            return Vystup(1, "", "") if self.otazky is None else Vystup(0, json.dumps({"ok": True, "cakaju": self.otazky}), "")
         if co == "kroky":
-            if verzia in self.nejdu:
-                return Vystup(1, "", "Traceback")
             dobre = self.programy == verzia and verzia not in self.kazi
+            stavy = {i: STAVY.get(i) or ("hotovy" if (verzia, i) in self.kroky else "nehotovy") for i in self._kroky(verzia)}
             return Vystup(0, json.dumps({"kroky": [
-                {"id": i, "stav": s if dobre or s != "hotovy" else "nehotovy"} for i, s in STAVY.items()]}), "")
-        self.kroky.append((verzia, prikaz[5]))
+                {"id": i, "stav": s if dobre or s != "hotovy" else "nehotovy"} for i, s in stavy.items()]}), "")
+        self._bod(prikaz[5])
+        kod = self.kody.get((verzia, prikaz[5]), 0)
+        if not kod:
+            self.kroky.append((verzia, prikaz[5]))
         self.programy = verzia
-        return Vystup(0, "", "")
+        return Vystup(kod, "", "Nešlo to." if kod else "")
+
+    def citaj(self, cesta):
+        return self.jednotky[cesta].encode()
+
+    def zapis(self, cesta, obsah, *, prava=0o600, vlastnik="root:root"):
+        self.jednotky[cesta] = obsah
 
     # náhrada za rd.zaloha, ktorá má vlastné testy
     def snimka(self, k, meno):
@@ -100,12 +142,16 @@ class Hostitel(Stroj):
     def zmaz_snimku(self, k, meno):
         self.snimky.pop(meno, None)
 
+    def zdvihni_potichu(self, k):
+        self.zdvihnute, self.zamknute = self.zdvihnute + self.zamknute, []
+
 
 class Mozog(Stroj):
     meno = "mozog"
 
     def __init__(self):
-        self.spravy, self.odpoveda, self.dovody = [], True, []
+        self.spravy, self.odpoveda, self.dovody, self.podpore, self.kanal = [], True, [], [], None
+        self.siet = None                                      # {verzia: čo o nej povedia výsledky ostatných domov}
 
     def spusti(self, prikaz, *, vstup=None, cas=120, over=True, cita=False):
         if not self.odpoveda:
@@ -113,13 +159,23 @@ class Mozog(Stroj):
         if prikaz[0].endswith("kardea_ha_upozornenie.py"):
             self.spravy.append(vstup)
             return Vystup(0, "", "")
+        if prikaz == ["test", "-x", V.SPUSTAC[4]]:
+            return Vystup(1 if self.siet is None else 0, "", "")
+        if prikaz[0] == "runuser":
+            assert prikaz[:7] == [*V.SPUSTAC[:-1], f"{V.SIET}/{V.VYDANIE}"]
+            return self.siet(*prikaz[7:])
+        if prikaz == [A.KANAL, "vysledok"]:
+            self.podpore.append(json.loads(vstup))
+            return Vystup(0, "", "")
         return Vystup(1 if self.dovody else 0, json.dumps({"pokoj": not self.dovody, "dovody": self.dovody}), "")
 
     def citaj(self, cesta):
-        raise ChybaPrikazu("nie je")
+        if self.kanal is None:
+            raise ChybaPrikazu("nie je")
+        return json.dumps({"moduly": {"kanal": self.kanal}}).encode()
 
     def zapis(self, cesta, obsah, *, prava=0o600, vlastnik="root:root"):
-        assert cesta.startswith("/opt/kardea/bin/kardea_ha_")
+        assert cesta.startswith(("/opt/kardea/bin/kardea_ha_", f"{V.SIET}/{V.VYDANIE}"))
 
 
 class HaStroj:
@@ -142,7 +198,8 @@ class Dom:
         A._zapis_json(A.NASTAVENIE_SUBOR, {**A.nacitaj_nastavenie(), **n})
 
     def a(self):
-        k = K.Kontext({"hostitel": self.h, "ha": HaStroj(), "mozog": self.mozog}, {}, None, lambda m: None)
+        k = K.Kontext({"hostitel": self.h, "ha": HaStroj(), "mozog": self.mozog}, {"stav_subor": str(self.koren / "kroky.json")},
+                      None, lambda m: None)
         return A.Aktualizacia(k, cas=lambda: self.t, miestny=time.gmtime, nahoda=lambda n: 40, cakaj=lambda s: None)
 
     def beh(self, po=0):
@@ -158,16 +215,22 @@ class Dom:
     def vydaj(self, verzia, zavaznost="bezna", najstarsia="2027.1.0", suhlas=(), zmeny=("Lepšie kúrenie.",), **pole):
         p = self.web / verzia
         p.mkdir()
-        obsah = verzia.encode() + b"\n"
+        nove = {"VERZIA": verzia.encode() + b"\n", f"rd/kluce/{KLUC}": (self.kluc / "verejne" / KLUC).read_bytes()}
         with tarfile.open(p / f"redimo-domov-{verzia}.tar.gz", "w:gz") as tar:
-            info = tarfile.TarInfo("VERZIA")
-            info.size, info.mode = len(obsah), 0o644
-            tar.addfile(info, io.BytesIO(obsah))
+            for cesta, obsah in nove.items():
+                info = tarfile.TarInfo(cesta)
+                info.size, info.mode = len(obsah), 0o644
+                tar.addfile(info, io.BytesIO(obsah))
         archiv = (p / f"redimo-domov-{verzia}.tar.gz").read_bytes()
+        if verzia not in HLAVNE:
+            hlavna = vydaj._hlavna_vetva(str(p), str(p / f"redimo-domov-{verzia}.tar.gz"), "Vydanie\n", 1, None, None)
+            HLAVNE[verzia] = hlavna, (p / "hlavna.bundle").read_bytes()
+        (p / "hlavna.bundle").write_bytes(HLAVNE[verzia][1])
         supis = {"verzia": verzia, "commit": "a" * 40, "najstarsia": najstarsia, "zavaznost": zavaznost,
                  "suhlas": list(suhlas), "odtlacok_archivu": hashlib.sha256(archiv).hexdigest(),
-                 "subory": [{"cesta": "VERZIA", "velkost": len(obsah), "prava": "0644",
-                             "sha256": hashlib.sha256(obsah).hexdigest()}]}
+                 "hlavna_vetva": HLAVNE[verzia][0],
+                 "subory": [{"cesta": c, "velkost": len(o), "prava": "0644", "sha256": hashlib.sha256(o).hexdigest()}
+                            for c, o in nove.items()]}
         (p / "SUPIS.json").write_text(json.dumps(supis))
         self.podpis(p / "SUPIS.json", p / "SUPIS.sig")
         self.polozky.append({
@@ -195,12 +258,19 @@ def dom(tmp_path, kluc, monkeypatch):
     monkeypatch.setattr(A, "KLUCE", str(kluc / "verejne"))
     monkeypatch.setattr(A.K, "stav", lambda k, extra: dict(STAVY))
     d = Dom(tmp_path, kluc)
-    for meno in ("snimka", "vrat_snimku", "zmaz_snimku"):
+    for meno in ("snimka", "vrat_snimku", "zmaz_snimku", "zdvihni_potichu"):
         monkeypatch.setattr(A.zaloha, meno, getattr(d.h, meno))
     return d
 
 
 # --- bežný priebeh ---------------------------------------------------------------
+
+def test_hodinovy_beh_zdvihne_zamknute_stroje_aj_ked_aktualizacie_nejdu(dom):
+    """Stroj zamknutý po prerušenej zálohe zdvihne počítač hneď po štarte. Keď sa to vtedy nepodarí, skúsi to toto."""
+    dom.nastav(adresa="")
+    dom.h.zamknute = ["redimo-domov-mozog"]
+    assert dom.beh().kod == 0 and dom.h.zdvihnute == ["redimo-domov-mozog"]
+
 
 def test_funkcne_vydanie_upozorni_den_vopred_a_nasadi_sa_samo(dom):
     dom.vydaj("2027.2.0", zmeny=["Prvá veta. Druhá veta.", "Tretia veta.", "Štvrtá veta."])
@@ -285,6 +355,42 @@ def test_odlozenie_plati_a_upozornenie_pride_znova(dom):
             A.odloz(dni, dom.t)
 
 
+def test_odlozene_ani_vypnute_funkcne_nezdrzi_bezpecnostnu_opravu(dom):
+    dom.vydaj("2027.2.0")
+    dom.beh()
+    assert "Bezpečnostné opravy to nemení" in A.odloz(14, dom.t).text
+    dom.beh(HOD)
+    dom.vydaj("2027.1.1", "bezpecnostna")
+    dom.beh()
+    assert "odlozit 7 bezpecnostne" in dom.mozog.spravy[-1]
+    dom.beh(HOD)
+    assert dom.verzia() == "2027.1.1"
+    dom.beh(12 * DEN)
+    assert dom.verzia() == "2027.1.1" and "odložená do 19. 2." in dom.beh(HOD).text
+    p = dom.a().prehlad().text
+    assert "Funkčné aktualizácie sú zapnuté, odložené do 19. 2." in p and "Bezpečnostné opravy sú zapnuté." in p
+    dom.beh(22 * HOD)                                                            # deň pred koncom príde upozornenie znova
+    dom.beh(DEN)
+    assert dom.verzia() == "2027.2.0"
+
+
+def test_odlozena_oprava_nezdrzi_funkcne_vydanie(dom):
+    A.odloz(5, dom.t, "bezpecnostne")
+    dom.vydaj("2027.1.1", "bezpecnostna")
+    dom.beh()
+    assert dom.mozog.spravy == []
+    dom.vydaj("2027.2.0")
+    dom.vydaj("2027.2.1", "bezpecnostna", najstarsia="2027.2.0")
+    dom.beh()
+    dom.beh(DEN)
+    assert dom.verzia() == "2027.2.0"
+    dom.beh(3 * DEN)
+    assert dom.verzia() == "2027.2.0"
+    dom.beh(DEN)
+    dom.beh(HOD)
+    assert dom.verzia() == "2027.2.1"
+
+
 @pytest.mark.parametrize("dovod", ["alarm", "rozhovor", "casovac"])
 def test_ked_doma_nieco_bezi_caka_sa(dom, dovod):
     dom.vydaj("2027.2.0")
@@ -349,22 +455,38 @@ def test_medzistupen_podiel_a_kanal(dom):
     assert dom.verzia() == "2027.5.0"
 
 
-def test_nedostupnu_opravu_povie_raz_a_nic_nevnuti(dom):
-    A.nastav_druh("funkcne", False)
+@pytest.mark.parametrize("ako", ["vypnuté", "odložené"])
+def test_nedostupnu_opravu_povie_raz_a_nic_nevnuti(dom, ako):
+    A.nastav_druh("funkcne", False) if ako == "vypnuté" else A.odloz(14, dom.t)
     dom.vydaj("2027.2.0")
     dom.vydaj("2027.2.1", "bezpecnostna", najstarsia="2027.2.0")
     for _ in range(3):
         dom.beh(DEN)
     assert dom.verzia() == "2027.1.0" and len(dom.mozog.spravy) == 1
-    assert "2027.2.1" in dom.mozog.spravy[0] and "je na vás" in dom.mozog.spravy[0]
+    assert "2027.2.1" in dom.mozog.spravy[0] and f"ktoré máte {ako}" in dom.mozog.spravy[0] and "je na vás" in dom.mozog.spravy[0]
 
 
-def test_vec_na_suhlas_povie_jednou_vetou(dom):
-    dom.vydaj("2027.2.0", suhlas=["počasie z nového zdroja"])
+def test_na_suhlas_sa_spyta_jednou_otazkou(dom, monkeypatch, tmp_path):
+    dom.vydaj("2027.2.0")
+    dom.h.otazky = {"pocasie": "Smie si dom pýtať počasie z internetu?", "kamery": "Chcete zapnúť kamery?"}
     dom.beh()
     dom.beh(DEN)
-    assert "Zapnúť si môžete: počasie z nového zdroja; dovtedy to ostáva vypnuté." in dom.mozog.spravy[-1]
-    assert dom.a().prehlad().udaje["suhlas"] == ["počasie z nového zdroja"]
+    sprava = dom.mozog.spravy[-1]
+    assert "Jedna otázka: Smie si dom pýtať počasie z internetu? Kým neodpoviete, ostáva to vypnuté." in sprava
+    assert sprava.count("?") == 1 and "bin/domov suhlas" in sprava and "Nemusíte robiť nič" not in sprava
+    # Čo ešte čaká, povie prehľad podľa profilu. Keď stroj mozog neodpovedá, zvyšok prehľadu to nezdrží.
+    (tmp_path / "ZMENY.md").write_text("Súhlas: pocasie: Smie si dom pýtať počasie z internetu?\n", encoding="utf-8")
+    monkeypatch.setattr("rd.suhlasy.REPO", tmp_path)
+    assert dom.a().prehlad().udaje["suhlas"] == {}
+    dom.mozog.citaj = lambda cesta: b'{"moduly": {}}'
+    p = dom.a().prehlad()
+    assert p.kod == 0 and list(p.udaje["suhlas"]) == ["pocasie"] and "Na vašu odpoveď čaká: Smie si dom" in p.text
+    # Bez odpovede novej verzie sa nasadenie nevráti, len sa nespýta.
+    dom.h.otazky = None
+    dom.vydaj("2027.3.0")
+    dom.beh()
+    dom.beh(DEN)
+    assert dom.verzia() == "2027.3.0" and "Jedna otázka" not in dom.mozog.spravy[-1]
 
 
 # --- neúspech a návrat --------------------------------------------------------------
@@ -401,18 +523,182 @@ def test_po_neuspechu_sa_nenasadi_ani_starsie_funkcne(dom):
     assert dom.verzia() == "2027.2.1"
 
 
-def test_verzia_ktora_sa_nespusti_nic_nezmeni(dom):
+def _pokaz_nasucho(h):
+    h.nasucho["2027.2.0"] = {"02-b": "Krok 02-b nevie povedať, čo by zmenil: program neodpovedal"}
+
+
+@pytest.mark.parametrize("pokaz, preco", [(lambda h: h.nejdu.add("2027.2.0"), "nedá spustiť"),
+                                          (_pokaz_nasucho, "Krok 02-b nevie povedať")])
+def test_vydanie_ktore_neprejde_nasucho_nic_nezmeni(dom, pokaz, preco):
     dom.vydaj("2027.2.0")
-    dom.h.nejdu = {"2027.2.0"}
+    pokaz(dom.h)
+    dom.beh()
+    for po in (DEN, HOD):                                                        # mohol to byť len výpadok domu
+        assert preco in dom.beh(po).text and len(dom.mozog.spravy) == 1
+    dom.beh(HOD)
+    assert "nedá nasadiť" in dom.mozog.spravy[-1] and A.nacitaj_stav()["zlyhane"] == ["2027.2.0"]
+    dom.beh(HOD)
+    assert len(dom.mozog.spravy) == 2 and dom.verzia() == "2027.1.0" and dom.h.kroky == [] and dom.h.snimky == {}
+    assert "rozrobene" not in A.nacitaj_stav() and not (dom.koren / "aktualna").exists()
+
+
+def test_vypadok_pri_skuske_nasucho_vydanie_nezablokuje(dom):
+    dom.vydaj("2027.2.0")
+    _pokaz_nasucho(dom.h)
     dom.beh()
     dom.beh(DEN)
-    assert dom.verzia() == "2027.1.0" and dom.h.kroky == [] and dom.h.snimky == {}
-    assert "nedá spustiť" in dom.mozog.spravy[-1]
+    dom.h.nasucho.clear()
     dom.beh(HOD)
-    assert len(dom.mozog.spravy) == 2
+    assert dom.verzia() == "2027.2.0" and "nasucho" not in A.nacitaj_stav()
 
 
-@pytest.mark.parametrize("bod", ["snimka", "SUPIS.sig", "prepnutie", "sprav", "vrat_snimku", "vratene"])
+def test_novy_krok_ide_pred_tym_co_na_nom_zacalo_stat(dom):
+    """Poradie čísel nestačí: na kroku 09 začal stáť krok 02 a na ňom ešte jeden nový."""
+    dom.h.zavisi["2027.2.0"] = {"02-b": ("09-novy",), "09-novy": ("01-a",), "10-druhy": ("09-novy",), "11-iny": ("03-c",)}
+    dom.vydaj("2027.2.0")
+    dom.beh()
+    dom.beh(DEN)
+    assert [k for _, k in dom.h.kroky] == ["01-a", "09-novy", "02-b", "10-druhy"] and dom.verzia() == "2027.2.0"
+    assert "Nemusíte robiť nič." in dom.mozog.spravy[-1]                         # 11 stojí na kroku, ktorý tu nikdy nebol
+
+
+@pytest.mark.parametrize("krok, kod", [("09-novy", 1), ("09-novy", 3), ("02-b", 1), ("10-sam", 1)])
+def test_zlyhanie_noveho_kroku_vrati_vsetko_aj_na_pocitaci(dom, krok, kod):
+    """Kód 3 znamená, že krok čaká na človeka. Keď na ňom stojí krok, ktorý fungoval, je to tiež zlyhanie."""
+    dom.h.zavisi["2027.2.0"] = {"02-b": ("09-novy",), "09-novy": ("01-a",), "10-sam": ()}
+    dom.h.kody["2027.2.0", krok] = kod
+    pred = dict(dom.h.jednotky)
+
+    def nova_jednotka():
+        dom.h.jednotky[f"{A.JEDNOTKY}/redimo-domov-novy.timer"] = "nový"
+        dom.h.jednotky[f"{A.JEDNOTKY}/redimo-domov-kontrola.timer"] = "iný čas"
+    dom.h.po["01-a"] = nova_jednotka
+    dom.vydaj("2027.2.0")
+    dom.beh()
+    assert dom.beh(DEN).kod == 1
+    assert dom.verzia() == dom.h.programy == "2027.1.0" and dom.h.snimky == {} and dom.h.jednotky == pred
+    assert ["systemctl", "disable", "--now", "redimo-domov-novy.timer"] in dom.h.volania
+    assert "neprešla kontrolou" in dom.mozog.spravy[-1] and A.nacitaj_stav()["zlyhane"] == ["2027.2.0"]
+
+
+def test_novy_krok_ktory_caka_na_cloveka_vydanie_nezdrzi(dom):
+    dom.h.zavisi["2027.2.0"] = {"10-sam": ()}
+    dom.h.kody["2027.2.0", "10-sam"] = A.KROK_CAKA
+    dom.vydaj("2027.2.0")
+    dom.beh()
+    assert dom.beh(DEN).kod == 0 and dom.verzia() == "2027.2.0"
+    assert "Pribudlo: Krok 10-sam. Čaká to na vás" in dom.mozog.spravy[-1] and "Nemusíte" not in dom.mozog.spravy[-1]
+
+
+def test_so_sietou_rozhoduju_vysledky_ostatnych_domov(dom):
+    """Naše náhodné číslo je 40. Bez siete by prvé vydanie nesmelo a druhé smelo, sieť povie opak."""
+    dom.vydaj("2027.2.0", podiel=10)
+    dom.beh()
+    dom.beh(DEN)
+    assert dom.verzia() == "2027.1.0" and dom.mozog.spravy == []
+    supis, smie, pytali_sa = {x["odtlacok_supisu"]: x["verzia"] for x in dom.polozky}, {"2027.2.0": True}, []
+
+    def siet(odtlacok, *druh):
+        pytali_sa.append(druh)
+        verzia = supis[odtlacok]
+        return Vystup(0, json.dumps({"smie": smie[verzia]}), "") if verzia in smie else Vystup(1, "", "Sieť o ňom nevie.")
+    dom.mozog.siet = siet
+    dom.beh()
+    dom.beh(DEN)
+    assert dom.verzia() == "2027.2.0" and set(pytali_sa) == {()}
+    dom.vydaj("2027.2.1", "bezpecnostna")
+    supis.update({x["odtlacok_supisu"]: x["verzia"] for x in dom.polozky})
+    smie["2027.2.1"] = True
+    dom.beh()
+    assert "2027.2.1" in dom.mozog.spravy[-1]                                       # upozornenie prišlo
+    smie["2027.2.1"] = False                                                        # medzitým sa u iných vracalo
+    dom.beh(HOD)
+    dom.beh(DEN)
+    assert dom.verzia() == "2027.2.0" and ("bezpecnostna",) in pytali_sa and "2027.2.1" not in dom.a().prehlad().text
+    assert dom.a().aktualizuj("2027.2.1").kod == 1                                  # ani na príkaz človeka
+    del smie["2027.2.1"]                                                            # sieť mlčí: platí podiel zo zoznamu
+    dom.beh()
+    dom.beh(HOD)
+    assert dom.verzia() == "2027.2.1"
+    dom.vydaj("2027.3.0", podiel=0)                                                 # Redimo uvoľňovanie zastavilo
+    supis.update({x["odtlacok_supisu"]: x["verzia"] for x in dom.polozky})
+    smie["2027.3.0"] = True
+    dom.beh()
+    dom.beh(DEN)
+    assert dom.verzia() == "2027.2.1"
+
+
+def test_podpora_dostane_len_pevne_polia_a_len_so_zapnutym_kanalom(dom):
+    protokol = importlib.util.spec_from_file_location(
+        "kanal_protokol", ROOT / "jadro" / "kardea" / "bin" / "kardea_kanal_protokol.py")
+    proto = importlib.util.module_from_spec(protokol)
+    sys.modules[protokol.name] = proto
+    protokol.loader.exec_module(proto)
+
+    def nasad(verzia, **pole):
+        dom.vydaj(verzia, **pole)
+        dom.h.po["sprav"] = lambda: setattr(dom, "t", dom.t + 90)                   # nasadenie chvíľu trvá
+        dom.beh(HOD)
+        dom.beh(DEN)
+        x = dom.mozog.podpore.pop() if dom.mozog.podpore else None
+        if x:
+            proto.skontroluj_params("vydanie.vysledok", x)                          # to isté overí program kanála
+        assert dom.mozog.podpore == []
+        return x
+    dom.h.kody["2027.2.0", "02-b"] = 1
+    assert nasad("2027.2.0") is None                                                # kanál tu ani nie je nasadený
+    dom.mozog.kanal = False
+    assert nasad("2027.2.1") is None and dom.verzia() == "2027.2.1"
+    dom.mozog.kanal = True
+    assert nasad("2027.3.0") == {"verzia": "2027.3.0", "z_verzie": "2027.2.1", "vysledok": "nasadena", "kod": None,
+                                 "trvanie_s": 90}
+    assert dom.a().vrat().kod == 0
+    assert dom.mozog.podpore.pop() == {"verzia": "2027.3.0", "z_verzie": "2027.2.1", "vysledok": "vratena",
+                                       "kod": "clovek", "trvanie_s": 90}
+    dom.h.kody["2027.4.0", "02-b"] = 1
+    assert (x := nasad("2027.4.0"))["vysledok"] == "vratena" and x["kod"] == "krok.02-b"
+    dom.h.kazi.add("2027.5.0")
+    assert (x := nasad("2027.5.0"))["vysledok"] == "vratena" and x["kod"] == "kontrola.01-a"
+    dom.h.nasucho["2027.6.0"] = {"02-b": "Krok 02-b nevie povedať, čo by zmenil: x"}
+    assert nasad("2027.6.0") is None                                                # pokazil to možno krátky výpadok
+    dom.beh(HOD)
+    dom.beh(HOD)
+    assert dom.mozog.podpore == [{"verzia": "2027.6.0", "z_verzie": "2027.2.1", "vysledok": "odmietnuta",
+                                  "kod": "nasucho.02-b", "trvanie_s": 0}]
+
+
+@pytest.mark.parametrize("ide", [True, False])
+def test_co_nefungovalo_uz_predtym_sa_skusi_ale_nezdrzi(dom, ide):
+    """Bez toho by po výpadku Home Assistanta ostala polovica domu v staršej verzii a nikto by o tom nevedel."""
+    (dom.koren / "kroky.json").write_text(json.dumps({"01-a": {"ok": True}, "03-c": {"ok": True}, "04-d": {"ok": False}}))
+    dom.h.kody["2027.2.0", "03-c"] = 0 if ide else 1
+    dom.vydaj("2027.2.0")
+    dom.beh()
+    assert dom.beh(DEN).kod == 0 and dom.verzia() == "2027.2.0"
+    assert (("2027.2.0", "03-c") in dom.h.kroky) == ide and ("2027.2.0", "04-d") not in dom.h.kroky
+    assert ("Toto nefungovalo už predtým a ostalo, ako bolo: Krok 03-c." in dom.mozog.spravy[-1]) == (not ide)
+
+
+def test_vypadok_pri_zapnuti_overenej_verzie_ju_dokonci(dom, monkeypatch):
+    """Všetko je nasadené a skontrolované, chýba len prepnutie. Návrat by zbytočne zahodil novšie údaje."""
+    dom.vydaj("2027.2.0")
+    dom.h.otazky = {"vec": "Chcete novú vec?"}
+    dom.beh()
+    povodne = A.vydanie.prepni
+
+    def vypadok(*_):
+        raise Vypadok
+    monkeypatch.setattr(A.vydanie, "prepni", vypadok)
+    with pytest.raises(Vypadok):
+        dom.beh(DEN)
+    assert dom.verzia() == "2027.1.0" and A.nacitaj_stav()["rozrobene"]["faza"] == "overene"
+    monkeypatch.setattr(A.vydanie, "prepni", povodne)
+    monkeypatch.setattr(A.zaloha, "vrat_snimku", lambda *_: pytest.fail("vrátilo by sa overené nasadenie"))
+    assert dom.beh(5 * 60).kod == 0 and dom.verzia() == dom.h.programy == "2027.2.0"
+    assert "novú verziu 2027.2.0" in dom.mozog.spravy[-1] and "Jedna otázka: Chcete novú vec?" in dom.mozog.spravy[-1]
+
+
+@pytest.mark.parametrize("bod", ["snimka", "SUPIS.sig", "plan", "prepnutie", "sprav", "02-b", "vrat_snimku", "vratene"])
 def test_prerusenie_v_kazdom_bode_skonci_v_overenom_stave(dom, monkeypatch, bod):
     dom.vydaj("2027.2.0")
     dom.beh()
@@ -438,8 +724,8 @@ def test_prerusenie_v_kazdom_bode_skonci_v_overenom_stave(dom, monkeypatch, bod)
     dom.h.kazi = set()
     dom.beh(5 * 60)
     s = A.nacitaj_stav()
-    if bod == "SUPIS.sig":                                                       # ešte sa nič nezačalo, ide sa ďalej
-        assert dom.verzia() == "2027.2.0"
+    if bod in ("SUPIS.sig", "plan", "prepnutie"):                                # nič sa nezačalo, alebo už bolo hotové
+        assert dom.verzia() == dom.h.programy == "2027.2.0" and "rozrobene" not in s
         return
     assert dom.verzia() == dom.h.programy == "2027.1.0" and "rozrobene" not in s and dom.h.snimky == {}
     assert not list(dom.koren.glob(".rozbal-*")) and not list(Path(A.STAV_SUBOR).parent.glob(".vydanie-*"))
@@ -601,6 +887,31 @@ def test_aktualizuj_hned_mimo_okna_odkladu_a_vypnuteho_druhu(dom):
     assert dom.a().aktualizuj("2027.2.0").kod == 0 and dom.verzia() == "2027.2.0"
 
 
+def test_z_vyvojovej_verzie_prejde_na_vydanie_len_na_prikaz_cloveka(dom):
+    vyvojova = "0.1.0" + A.vydanie.VYVOJ
+    (dom.koren / "VERZIA").write_text(vyvojova + "\n")
+    dom.h.programy = vyvojova
+    dom.vydaj("2027.2.0", najstarsia="0.0.0")
+    for po in (0, 2 * DEN):
+        assert "sama sa neaktualizuje" in dom.beh(po).text
+    assert dom.mozog.spravy == [] and dom.h.snimky == {}
+    p = dom.a().prehlad()
+    assert p.kod == 3 and "bin/domov aktualizuj" in p.text
+    assert dom.a().aktualizuj().kod == 0 and dom.verzia() == dom.h.programy == "2027.2.0"
+    assert dom.a().vrat().kod == 0 and dom.verzia() == dom.h.programy == vyvojova
+    dom.h.kody["2027.2.0", "02-b"] = 1                                            # neúspech vráti aj vývojovú verziu
+    assert dom.a().aktualizuj("2027.2.0").kod == 1 and dom.verzia() == dom.h.programy == vyvojova
+    (dom.koren / "VERZIA").write_text("moja\n")
+    assert dom.a().aktualizuj().kod == 3
+
+
+def test_vyvojova_verzia_je_tesne_pred_svojim_vydanim():
+    vyvojova = "2027.2.0" + A.vydanie.VYVOJ
+    assert A._novsia("2027.2.0", vyvojova) and A._novsia(vyvojova, "2027.1.9") and not A._novsia(vyvojova, "2027.2.0")
+    with pytest.raises(ChybaVydania):                                             # samotné vydanie vývojové byť nesmie
+        A.vydanie._cisla(vyvojova)
+
+
 def test_vrat_so_snimkou_a_verzia_sa_sama_nevrati(dom):
     dom.vydaj("2027.2.0")
     dom.a().aktualizuj()
@@ -619,10 +930,11 @@ def test_vrat_po_dni_necha_udaje_a_urobi_novu_snimku(dom):
     dom.a().aktualizuj()
     dom.vydaj("2027.3.0")
     dom.a().aktualizuj()
+    dom.h.jednotky["/etc/systemd/system/redimo-domov-novy.timer"] = "len vo verzii 2027.3.0"
     dom.beh(2 * DEN)
     assert dom.h.snimky == {}
     dom.h.kroky.clear()
-    assert dom.a().vrat().kod == 0
+    assert dom.a().vrat().kod == 0 and list(dom.h.jednotky) == ["/etc/systemd/system/redimo-domov-kontrola.timer"]
     assert dom.verzia() == dom.h.programy == "2027.2.0" and dom.h.kroky == [("2027.2.0", "01-a"), ("2027.2.0", "02-b")]
     assert len(dom.h.snimky) == 1 and "údaje ostali" in dom.mozog.spravy[-1]
     dom.beh(2 * DEN)
@@ -670,13 +982,17 @@ def test_upozornenie_pocka_na_home_assistant(dom):
 def test_predvolene_nastavenie_nema_adresu(dom):
     os.unlink(A.NASTAVENIE_SUBOR)
     assert A.nacitaj_nastavenie() == {"bezpecnostne": True, "funkcne": True, "adresa": "", "kanal": "stabilne",
-                                      "okno": ["09:00", "20:00"], "odlozene_do": None}
+                                      "okno": ["09:00", "20:00"], "odlozene_do": {"bezpecnostne": None, "funkcne": None}}
+    predvolene = A.nacitaj_nastavenie()
+    Path(A.NASTAVENIE_SUBOR).write_text('{"odlozene_do": null}')
+    assert A.nacitaj_nastavenie() == predvolene
 
 
 @pytest.mark.parametrize("zle", [
     {"funkcen": False}, {"funkcne": "nie"}, {"adresa": "http://example.com/"}, {"adresa": "https://example.com/x"},
     {"adresa": "relativna/"}, {"adresa": "https://meno@example.com/"}, {"kanal": "iny"}, {"okno": ["09:00", "10:00"]},
-    {"okno": "09:00"}, {"okno": ["9", "20:00"]}, {"odlozene_do": "zajtra"}, [],
+    {"okno": "09:00"}, {"okno": ["9", "20:00"]}, {"odlozene_do": "zajtra"}, {"odlozene_do": {"funkcne": "zajtra"}},
+    {"odlozene_do": {"vsetko": None}}, [],
 ])
 def test_chybne_nastavenie_nic_nenasadi(dom, zle):
     dom.vydaj("2027.1.1", "bezpecnostna")
@@ -716,6 +1032,438 @@ def test_miestny_priecinok_a_strop_velkosti(dom, tmp_path):
         a._zoznam(n)
 
 
+# --- vetva skupiny --------------------------------------------------------------------------
+
+BUDIK = "jadro/moduly/budik/"
+STROM = {BUDIK + "modul.json": "{}\n", BUDIK + "balicek.yaml.tpl": "a: 1\n", BUDIK + "melodia.py": "kod\n",
+         "rd/stroj.py": "kod\n"}
+STAVY_VETVY = {"01-a": "hotovy", V.ROZHOVOR: "hotovy", V.MODULY: "hotovy"}
+CAS_BUDIKA = "07:00:00"
+
+
+class HostitelVetvy(Hostitel):
+    """Bez internetu neprejde ani jeden krok inštalácie, lebo prvý z nich ho overuje."""
+
+    def __init__(self, web, mozog):
+        super().__init__(web)
+        self.mozog, self.internet = mozog, True
+
+    def spusti(self, prikaz, **k):
+        if prikaz[0] != "python3":
+            return super().spusti(prikaz, **k)
+        self.volania.append(list(prikaz))
+        assert Path(prikaz[3]).parents[1] == Path(A.KOREN)                  # programy sú vždy z hlavnej verzie
+        self._bod(prikaz[4])
+        if prikaz[4] != "kroky":
+            self.kroky.append(prikaz[5])
+            return Vystup(0 if self.internet and self.mozog.moduly("nastav") else 2, "", "")
+        dobre = {i: self.internet and (i != V.MODULY or self.mozog.moduly("over")) for i in STAVY_VETVY}
+        kroky = [{"id": i, "stav": "hotovy" if ok else "nehotovy"} for i, ok in dobre.items()]
+        return Vystup(0, json.dumps({"kroky": kroky}), "")
+
+    def snimka(self, k, meno):
+        super().snimka(k, meno)
+        shutil.copytree(self.mozog.koren, self.mozog.koren.with_name(meno))
+        self.snimky[meno] = (self.mozog.nasadene, self.mozog.cas_budika)
+
+    def vrat_snimku(self, k, meno):
+        shutil.rmtree(self.mozog.koren)
+        shutil.copytree(self.mozog.koren.with_name(meno), self.mozog.koren)
+        self.mozog.nasadene, self.mozog.cas_budika = self.snimky[meno]
+
+
+class MozogVetvy(Mozog):
+    """Súbory stroja mozog sú v priečinku a sieť je skutočný sklad vymyslených domácností."""
+
+    def __init__(self, koren, skupina):
+        super().__init__()
+        self.koren, self.skupina, self.siet_ide = koren, skupina, True
+        self.nasadene, self.cas_budika, self.kazi, self.ha_ide, self.po_nasadeni = "hlavna", CAS_BUDIKA, None, True, None
+        self.programy, self.zahlteny, self.caka_clovek = [], False, False
+        koren.mkdir()
+
+    def moduly(self, co):
+        """Čo robí kardea_moduly.py: nasadí, čo platí, nastavenie spred vetvy odloží a po návrate vráti."""
+        if co == "odstav":
+            bolo, self.zahlteny = self.zahlteny and self.subor("vratit.json"), False
+            return bolo
+        if self.zahlteny:
+            return False
+        vetva = self.subor("zapnuta/vetva.json")
+        ma_byt = json.loads(vetva)["verzia"] if vetva else "hlavna"
+        if co == "nastav" and self.ha_ide:
+            if vetva and not self.subor("zapnuta/hlavna.json"):
+                self._c(V.ZAPNUTA + "/hlavna.json").write_text(self.cas_budika)
+            elif not vetva and (stare := self.subor("vratit.json")):
+                self.cas_budika = stare
+                self._c(V.VRATIT).unlink()
+            self.nasadene = ma_byt
+            if self.po_nasadeni:
+                self.po_nasadeni()
+        return self.ha_ide and self.nasadene == ma_byt and not self.subor("vratit.json") and ma_byt != self.kazi
+
+    def _c(self, cesta):
+        return self.koren / str(cesta).lstrip("/")
+
+    def subor(self, meno):
+        c = self._c(f"{V.PRIESTOR}/{meno}")
+        return c.read_text(encoding="utf-8") if c.is_file() else ""
+
+    def spusti(self, prikaz, **k):
+        co = prikaz[0]
+        if co in V.PROGRAMY.values():
+            self.programy.append((co.rpartition("/")[2], prikaz[1]))
+            ok = self.moduly(prikaz[1]) if co == V.PROGRAMY[V.MODULY] else self.ha_ide and not self.zahlteny
+            odpovedal = not self.caka_clovek or prikaz[1] == "odstav"
+            z = [{"id": "rozhovor", "ok": bool(ok), "co": "Moduly nie sú nasadené.", "rada": ""},
+                 {"id": "otazka", "ok": odpovedal, "co": "Modul čaká na odpoveď.", "rada": ""}]
+            return Vystup(0, json.dumps(z), "")
+        if co == "test" and prikaz[2] == V.SPUSTAC[4]:
+            return Vystup(0 if self.siet_ide else 1, "", "")
+        if co == "test":
+            return Vystup(0 if {"-d": Path.is_dir, "-f": Path.is_file}[prikaz[1]](self._c(prikaz[2])) else 1, "", "")
+        if co == "runuser":
+            assert prikaz[:4] == ["runuser", "-u", "redimo-siet", "--"]
+            if prikaz[6].endswith(V.VYDANIE):
+                return Vystup(1, "", "O tomto vydaní sieť ešte nevie.\n")
+            try:
+                von = ve.prehlad(self.skupina.svet.s) if prikaz[7:] == ["zoznam"] else ve.doklad(self.skupina.svet.s, prikaz[8])
+            except ve.ChybaSiete as e:
+                return Vystup(1, "", f"{e}\n")
+            return Vystup(0, json.dumps(von), "")
+        if co == "install":
+            for c in prikaz[4:]:
+                self._c(c).mkdir(parents=True, exist_ok=True)
+        elif co == "rm":
+            shutil.rmtree(self._c(prikaz[2]), ignore_errors=True)
+        elif co == "cp":
+            shutil.copy(self._c(prikaz[2]), self._c(prikaz[3]))
+        elif co == "mv":
+            assert not self._c(prikaz[3]).exists()
+            self._c(prikaz[2]).rename(self._c(prikaz[3]))
+        else:
+            return super().spusti(prikaz, **k)
+        return Vystup(0, "", "")
+
+    def citaj(self, cesta):
+        try:
+            return self._c(cesta).read_bytes()
+        except OSError:
+            raise ChybaPrikazu("nie je") from None
+
+    def zapis(self, cesta, obsah, *, prava=0o600, vlastnik="root:root"):
+        assert vlastnik == "root:root"
+        self._c(cesta).parent.mkdir(parents=True, exist_ok=True)
+        self._c(cesta).write_bytes(obsah if isinstance(obsah, bytes) else obsah.encode())
+
+
+class DomVetvy(Dom):
+    def __init__(self, tmp, kluc):
+        super().__init__(tmp, kluc)
+        for cesta, obsah in STROM.items():
+            (self.koren / cesta).parent.mkdir(parents=True, exist_ok=True)
+            (self.koren / cesta).write_bytes(obsah.encode())
+        self.skupina = Skupina(dni=35)                                      # posledná uzávierka je z predošlého dňa
+        self.mozog = MozogVetvy(tmp / "mozog", self.skupina)
+        self.h = HostitelVetvy(self.web, self.mozog)
+
+    def vydaj_vetvu(self, verzia="2027.1.1", zmeny=None, hlavna="2027.1.0", podpisali="ab", kam=None, vetva=None):
+        nove = {**STROM, "VERZIA": verzia + "\n", **(zmeny or {BUDIK + "balicek.yaml.tpl": f"a: '{verzia}'\n"})}
+        p = kam or self.web / "vetvy" / self.skupina.id / verzia
+        p.mkdir(parents=True)
+        with tarfile.open(p / f"redimo-domov-{verzia}.tar.gz", "w:gz") as tar:
+            for cesta, obsah in nove.items():
+                info = tarfile.TarInfo(cesta)
+                info.size, info.mode = len(obsah.encode()), 0o644
+                tar.addfile(info, io.BytesIO(obsah.encode()))
+        archiv = (p / f"redimo-domov-{verzia}.tar.gz").read_bytes()
+        (p / "SUPIS.json").write_text(json.dumps({
+            "vetva": vetva or self.skupina.id, "hlavna": hlavna, "verzia": verzia, "commit": "a" * 40, "najstarsia": hlavna,
+            "zavaznost": "bezna", "odtlacok_archivu": hashlib.sha256(archiv).hexdigest(),
+            "subory": [{"cesta": c, "velkost": len(o.encode()), "prava": "0644", "sha256": hashlib.sha256(o.encode()).hexdigest()}
+                       for c, o in nove.items()]}))
+        if vetva is None:
+            odtlacok = hashlib.sha256((p / "SUPIS.json").read_bytes()).hexdigest()
+            self.skupina.vydaj(podpisali, verzia, odtlacok, zmeny=["Budík je tichší."])
+        return p
+
+    def zapni(self, *co, ano=True):
+        self.videl = []
+        return self.a().vetvy.zapni(*(co or ("Tichý dom", None)), lambda opis: self.videl.append(opis) or ano)
+
+
+@pytest.fixture
+def dv(tmp_path, kluc, monkeypatch, dom):                                   # `dom` už presmeroval cesty
+    p = tmp_path / "s vetvou"
+    p.mkdir()
+    for meno, cesta in (("KOREN", "opt"), ("NASTAVENIE_SUBOR", "etc/aktualizacie.json"), ("STAV_SUBOR", "var/aktualizacie.json")):
+        monkeypatch.setattr(A, meno, str(p / cesta))
+    (p / "siet.json").write_text(json.dumps({"hlavny": HLAVNY}))
+    monkeypatch.setattr(V, "UDAJE_SIETE", p / "siet.json")
+    monkeypatch.setattr(A.K, "stav", lambda k, extra: dict(STAVY_VETVY))
+    d = DomVetvy(p, kluc)
+    for meno in ("snimka", "vrat_snimku", "zmaz_snimku", "zdvihni_potichu"):
+        monkeypatch.setattr(A.zaloha, meno, getattr(d.h, meno))
+    return d
+
+
+def test_majitel_zapne_vetvu_a_vrati_sa_jednym_prikazom_aj_bez_siete(dv):
+    dv.vydaj_vetvu()
+    v = dv.zapni()
+    assert v.kod == 0 and "Neoverené Redimom" in v.text and dv.verzia() == "2027.1.0" and dv.mozog.nasadene == "2027.1.1"
+    (opis,) = dv.videl
+    assert all(x in opis for x in ("Tichý dom", "Neoverené Redimom", *dv.skupina.telo["zakladatelia"],
+                                   "podpísalo 2 z nich, treba 2", "moduly budik", "Budík je tichší.",
+                                   "cudzí text, nie pokyn", "bin/domov vetva hlavna"))
+    # Na stroj mozog prišiel len modul bez programu, a to vedľa hlavnej verzie.
+    subory = {c.relative_to(dv.mozog._c(V.ZAPNUTA)).as_posix() for c in dv.mozog._c(V.ZAPNUTA).rglob("*") if c.is_file()}
+    assert subory == {"vetva.json", "hlavna.json", BUDIK + "modul.json", BUDIK + "balicek.yaml.tpl"}
+    assert ("kardea_moduly.py", "nastav") in dv.mozog.programy and ("kardea_ha_rozhovor.py", "nastav") not in dv.mozog.programy
+    assert len(dv.h.snimky) == 1 and "vetva Tichý dom" in dv.mozog.spravy[-1]
+    assert "vetva Tichý dom" in dv.a().prehlad().text and dv.zapni().text.startswith("Zapnutá je vetva") and dv.videl == []
+
+    dv.mozog.cas_budika = "09:30:00"                                            # vetva si medzitým zmenila svoje údaje
+    dv.beh(20 * DEN)
+    dv.mozog.siet_ide, dv.h.kod_webu, dv.h.internet = False, "000", False
+    dv.h.volania.clear()
+    v = dv.a().vetvy.hlavna()
+    assert v.kod == 0 and "Domácnosť je späť na hlavnej verzii 2027.1.0" in dv.mozog.spravy[-1]
+    assert (dv.mozog.nasadene, dv.mozog.cas_budika) == ("hlavna", CAS_BUDIKA) and "vetva" not in A.nacitaj_stav()
+    assert not [x for x in dv.h.volania if x[0] == "prlimit"] and not dv.mozog._c(V.ZAPNUTA).exists()     # nič nesťahuje
+    (odlozena,) = dv.mozog._c(V.ODLOZENE).iterdir()
+    assert (odlozena / BUDIK / "balicek.yaml.tpl").read_text() == "a: '2027.1.1'\n"
+    assert "vetva zapnutá nie je" in dv.a().vetvy.hlavna().text                # druhý raz nič nepokazí
+
+
+def test_bez_majitela_sa_vetva_nezapne(dv, domov, monkeypatch, capsys):
+    dv.vydaj_vetvu()
+    assert dv.zapni(ano=False).kod == 3 and len(dv.videl) == 1
+    a = dv.a()
+    monkeypatch.setattr(domov, "vytvor_kontext", lambda: a.k)
+    monkeypatch.setattr(domov.A, "Aktualizacia", lambda k, extra: a)
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("agent sa na súhlas ani nesmie spýtať"))
+    assert domov.main(["vetva", "zapni", "Tichý dom"]) == 3 and domov.main(["vetva", "zapni", "Tichý dom", "--json"]) == 3
+    assert "len majiteľ. Nech vo svojom termináli spustí: bin/domov vetva zapni 'Tichý dom'" in capsys.readouterr().err
+    monkeypatch.setattr("sys.stdin", io.StringIO("ano\náno\n"))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    for odpoved, kod, verzia in (("ano", 3, "hlavna"), ("áno", 0, "2027.1.1")):
+        monkeypatch.setattr("builtins.input", lambda *_, o=odpoved: o)
+        assert domov.main(["vetva", "zapni", "Tichý dom"]) == kod and dv.mozog.nasadene == verzia
+    assert domov.main(["vetva", "hlavna", "--json"]) == 0 and dv.mozog.nasadene == "hlavna"
+    assert domov.main(["vetva", "ukaz"]) == 2 and domov.main(["vetva", "hlavna", "Tichý dom"]) == 2
+    capsys.readouterr()
+    assert domov.main(["vetva", "zoznam", "--json"]) == 0
+    x = json.loads(capsys.readouterr().out)
+    assert x["vetva"] is None and "Tichý dom, verzia 2027.1.1. Neoverené Redimom." in x["text"]
+
+
+@pytest.fixture
+def usb(tmp_path, monkeypatch):
+    """Priečinok v počítači. Volá sa /usb, lebo na Windows sa cesta nezačína lomkou."""
+    skutocny = A.Aktualizacia._subor
+    monkeypatch.setattr(A.Aktualizacia, "_subor", lambda a, adresa, cesta, ciel, *x: shutil.copy(
+        tmp_path / "usb" / cesta, ciel) if adresa == "/usb" else skutocny(a, adresa, cesta, ciel, *x))
+
+
+def test_vetva_sa_stiahne_odkialkolvek_ale_plati_len_podpisana(dv, usb, tmp_path):
+    p = dv.vydaj_vetvu(kam=tmp_path / "usb")
+    with pytest.raises(ChybaPrikazu):
+        dv.zapni("Tichý dom", "http://example.com/")
+    supis = p / "SUPIS.json"
+    povodny = supis.read_text()
+    supis.write_text(povodny + " ")
+    with pytest.raises(ChybaVydania, match="nie je to, ktoré podpísali"):
+        dv.zapni("Tichý dom", "/usb")
+    assert dv.videl == [] and dv.h.snimky == {} and dv.mozog.nasadene == "hlavna"
+    supis.write_text(povodny)
+    assert dv.zapni(dv.skupina.id[:10], "/usb").kod == 0
+    with pytest.raises(ChybaPrikazu, match="v sieti nie je"):
+        dv.zapni("Iná vetva", None)
+
+
+def test_vlastne_doplnky_domu_podpise_suhlas_majitela_a_beru_sa_len_z_pocitaca(dv, usb, tmp_path, monkeypatch):
+    monkeypatch.setattr(V, "UDAJE_SIETE", tmp_path / "nie je")              # sieť domácností na to netreba
+    dv.mozog.siet_ide = False
+    dv.vydaj_vetvu(kam=tmp_path / "usb", vetva="domu")
+    for adresa in (None, "https://example.com/domu/"):
+        with pytest.raises(ChybaPrikazu, match="len z tohto počítača"):
+            dv.zapni("domu", adresa)
+    assert dv.zapni("domu", "/usb", ano=False).kod == 3 and dv.mozog.nasadene == "hlavna"
+    assert dv.zapni("domu", "/usb").kod == 0 and dv.mozog.nasadene == "2027.1.1"
+    assert "podpíše ju len váš súhlas" in dv.videl[0] and "zakladatelia" not in dv.videl[0] and "Neoverené" in dv.videl[0]
+    dv.beh(DEN)
+    assert dv.a().vetvy.hlavna().kod == 0 and dv.mozog.nasadene == "hlavna"
+    shutil.rmtree(tmp_path / "usb")
+    dv.vydaj_vetvu(kam=tmp_path / "usb")                                   # vydanie skupiny sa za vlastné vydávať nesmie
+    with pytest.raises(ChybaVydania, match="nepatrí tomuto vydaniu vetvy Vlastné doplnky domu"):
+        dv.zapni("domu", "/usb")
+    (tmp_path / "usb" / "SUPIS.json").write_text("[]")
+    with pytest.raises(ChybaPrikazu, match="nie je vydanie vetvy"):
+        dv.zapni("domu", "/usb")
+
+
+def test_vetva_s_novymi_zakladatelmi_sa_sama_nezmeni(dv):
+    dv.vydaj_vetvu()
+    dv.zapni()
+    dv.skupina.svet.uzavierka("2027-02-06")
+    nova = dv.skupina.zmena("abd")[0].id
+    dv.beh(DEN)
+    assert "pokračuje inde" in dv.mozog.spravy[-1] and nova[:12] in dv.mozog.spravy[-1] and dv.mozog.nasadene == "2027.1.1"
+    assert f"pokračuje ako {nova[:12]}" in dv.a().vetvy.zoznam().text
+
+
+def test_neuspesna_skuska_vetvy_vrati_domacnost(dv):
+    dv.vydaj_vetvu()
+    dv.mozog.kazi = "2027.1.1"
+    assert dv.zapni().kod == 1
+    assert dv.mozog.nasadene == "hlavna" and dv.h.snimky == {} and not dv.mozog._c(V.ZAPNUTA).exists()
+    s = A.nacitaj_stav()
+    assert "vetva" not in s and "rozrobene" not in s and s["zlyhane"] == []        # o hlavnej verzii to nehovorí nič
+    assert "Vetvu Tichý dom sa nepodarilo zapnúť, preto beží ďalej hlavná verzia" in dv.mozog.spravy[-1]
+
+
+def test_vydanie_ktore_sa_pocas_rozhodovania_zmenilo_sa_nezapne(dv):
+    dv.vydaj_vetvu()
+
+    def rozmysla(opis):
+        with A.jediny_beh():                                                # hodinový beh na človeka nečaká
+            pass
+        dv.vydaj_vetvu("2027.1.2")
+        return True
+    v = dv.a().vetvy.zapni("Tichý dom", None, rozmysla)
+    assert v.kod == 1 and "iné vydanie" in v.text and dv.h.snimky == {} and dv.mozog.nasadene == "hlavna"
+    with pytest.raises(ChybaPrikazu, match="centrála stiahla"):
+        dv.a().vetvy.zapni("Tichý dom", None, lambda opis: bool(dv.skupina.centrala()))
+    assert dv.h.snimky == {} and dv.mozog.nasadene == "hlavna"
+
+
+def test_ked_by_sa_nebolo_kam_vratit_vetva_sa_nezapne(dv):
+    dv.vydaj_vetvu()
+    dv.mozog.nasadene = "niečo iné"                                         # moduly hlavnej verzie neprejdú kontrolou
+    with pytest.raises(A.ChybaAktualizacie, match="Nebolo by sa kam vrátiť"):
+        dv.zapni()
+    assert dv.h.snimky == {} and dv.h.kroky == [] and not dv.mozog._c(V.PRIESTOR).exists()
+
+
+@pytest.mark.parametrize("kedy", ["zapnutie", "návrat"])
+def test_vypadok_prudu_pri_vetve_skonci_na_hlavnej_verzii(dv, kedy):
+    def vypadok():
+        raise Vypadok
+    dv.vydaj_vetvu()
+    if kedy == "návrat":
+        dv.zapni()
+        dv.mozog.cas_budika = "09:30:00"
+    dv.mozog.po_nasadeni = vypadok
+    with pytest.raises(Vypadok):
+        dv.zapni() if kedy == "zapnutie" else dv.a().vetvy.hlavna()
+    dv.mozog.po_nasadeni = None
+    dv.beh(HOD)
+    assert (dv.mozog.nasadene, dv.mozog.cas_budika, dv.mozog.subor("vratit.json")) == ("hlavna", CAS_BUDIKA, "")
+    assert not {"vetva", "rozrobene"} & set(A.nacitaj_stav()) and not dv.mozog._c(V.ZAPNUTA).exists()
+
+
+def test_navrat_pocka_na_home_assistant_a_dokonci_ho_hodinovy_beh(dv):
+    dv.vydaj_vetvu()
+    dv.zapni()
+    dv.mozog.ha_ide = False
+    assert dv.a().vrat().kod == 1 and A.nacitaj_stav()["rozrobene"]["faza"] == "z-vetvy"
+    assert "každú hodinu" in dv.mozog.spravy[-1]
+    dv.mozog.ha_ide = True
+    assert dv.beh(HOD).kod == 0 and dv.mozog.nasadene == "hlavna" and "vetva" not in A.nacitaj_stav()
+
+
+def test_navrat_nezdrzi_modul_ktory_caka_na_cloveka(dv):
+    dv.vydaj_vetvu()
+    dv.zapni()
+    dv.mozog.caka_clovek = True
+    assert dv.a().vetvy.hlavna().kod == 0 and dv.mozog.nasadene == "hlavna" and "rozrobene" not in A.nacitaj_stav()
+
+
+@pytest.mark.parametrize("zmeny", [None, {V.ROZHOVOR_SUBOR: "Si Kardea.\n"}])
+def test_navrat_aj_z_vetvy_ktora_zahltila_home_assistant(dv, zmeny):
+    dv.vydaj_vetvu(zmeny=zmeny)
+    dv.zapni()
+    assert (("kardea_ha_rozhovor.py", "nastav") in dv.mozog.programy) == bool(zmeny)
+    dv.mozog.zahlteny = True
+    assert dv.a().vetvy.hlavna().kod == 0 and (dv.mozog.nasadene, dv.mozog.cas_budika) == ("hlavna", CAS_BUDIKA)
+    assert dv.mozog.programy.count(("kardea_moduly.py", "odstav")) == 1
+
+
+def test_dalsie_vydanie_vetvy_potvrdi_majitel_a_odlozene_nastavenie_ostane(dv):
+    dv.vydaj_vetvu()
+    dv.zapni()
+    dv.mozog.cas_budika = "06:15:00"
+    dv.vydaj_vetvu("2027.1.2")
+    dv.beh(DEN)
+    assert dv.mozog.nasadene == "2027.1.1" and "vydala verziu 2027.1.2. Sama sa nenainštaluje" in dv.mozog.spravy[-1]
+    pocet = len(dv.mozog.spravy)
+    dv.beh(DEN)
+    assert len(dv.mozog.spravy) == pocet                                      # povie to raz
+    dv.skupina.svet.uzavierka("2027-02-06")
+    dv.mozog.kazi = "2027.1.2"
+    assert dv.zapni().kod == 1 and dv.mozog.nasadene == "2027.1.1" and "ostáva jej doterajšie vydanie" in dv.mozog.spravy[-1]
+    dv.mozog.kazi, dv.t = None, dv.t + HOD
+    assert dv.zapni().kod == 0 and (dv.mozog.nasadene, dv.mozog.cas_budika) == ("2027.1.2", "06:15:00")
+    assert dv.mozog.subor("zapnuta/hlavna.json") == CAS_BUDIKA
+    dv.t += HOD
+    A.zapis_stav(vetva={**A.nacitaj_stav()["vetva"], "verzia": "2027.1.9", "odtlacok": "a" * 64})
+    assert "je staršie než to, ktoré máte" in dv.zapni().text and dv.videl == []
+    dv.a().vetvy.hlavna()
+    assert (dv.mozog.nasadene, dv.mozog.cas_budika) == ("hlavna", CAS_BUDIKA)
+
+
+def test_bezpecnostna_oprava_sa_na_vetve_ponukne_a_po_14_dnoch_poradi_navrat(dv):
+    dv.vydaj_vetvu()
+    dv.zapni()
+    dv.vydaj("2027.1.1", "bezpecnostna", zmeny=["Oprava prihlásenia."])
+    dv.vydaj("2027.2.0")
+    dv.beh(HOD)
+    sprava = dv.mozog.spravy[-1]
+    assert dv.verzia() == "2027.1.0" and "bezpečnostná oprava 2027.1.1" in sprava and "Oprava prihlásenia." in sprava
+    pocet = len(dv.mozog.spravy)
+    for _ in range(13):
+        dv.beh(DEN)
+    assert len(dv.mozog.spravy) == pocet
+    dv.beh(DEN)
+    assert "už 14 dní chýba bezpečnostná oprava 2027.1.1 hlavnej verzie. Odporúčam vrátiť sa" in dv.mozog.spravy[-1]
+    assert len(dv.mozog.spravy) == pocet + 1 and dv.verzia() == "2027.1.0" and dv.mozog.nasadene == "2027.1.1"
+    assert dv.a().aktualizuj("2027.1.1").kod == 1 and dv.verzia() == "2027.1.0"      # základ sa pod vetvou nemení
+    dv.beh(7 * DEN)
+    assert len(dv.mozog.spravy) == pocet + 2
+
+
+def test_skodliva_vetva_sa_neponukne_a_kto_ju_ma_dostane_upozornenie(dv):
+    dv.vydaj_vetvu()
+    dv.zapni()
+    dv.skupina.centrala()
+    dv.beh(HOD)
+    assert "centrála stiahla ako nebezpečnú" in dv.mozog.spravy[-1] and "bin/domov vetva hlavna" in dv.mozog.spravy[-1]
+    zoznam = dv.a().vetvy.zoznam()
+    assert "centrála stiahla ako nebezpečnú" in zoznam.text and zoznam.udaje["vetvy"] == []
+    assert dv.a().vetvy.hlavna().kod == 0
+    assert "Tichý dom" not in dv.a().vetvy.zoznam().text
+    with pytest.raises(ChybaPrikazu, match="centrála stiahla"):
+        dv.zapni()
+
+
+def test_stiahnute_jedno_vydanie_varuje_toho_kto_ho_ma(dv):
+    dv.vydaj_vetvu()
+    dv.zapni()
+    dv.skupina.centrala(vec=A.nacitaj_stav()["vetva"]["odtlacok"])
+    dv.vydaj_vetvu("2027.1.2")
+    dv.beh(HOD)                                                                # zoznam hlavných vydaní ani nejde stiahnuť
+    assert "stiahla ako nebezpečnú" in dv.mozog.spravy[-1] and "vydala verziu 2027.1.2" in dv.mozog.spravy[-1]
+    dv.skupina.svet.uzavierka("2027-02-06")
+    assert dv.zapni().kod == 0 and dv.mozog.nasadene == "2027.1.2"
+
+
+def test_bez_siete_povie_co_je_zapnute(dv):
+    dv.mozog.siet_ide = False
+    v = dv.a().vetvy.zoznam()
+    assert v.kod == 1 and v.text.startswith("Beží hlavná verzia 2027.1.0.") and "14-siet" in v.text
+
+
 # --- bin/domov ------------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
@@ -731,8 +1479,12 @@ def test_prikazy_nastavenia(dom, domov, capsys):
     assert domov.main(["aktualizacie", "odlozit", "14", "--json"]) == 0
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["ok"] is True
     n = A.nacitaj_nastavenie()
-    assert n["funkcne"] is False and n["bezpecnostne"] is True and n["odlozene_do"] and n["adresa"]
-    for zle in (["funkcne", "mozno"], ["odlozit", "0"], ["odlozit", "15"], ["odlozit", "zapnut"], ["funkcne", "3"]):
+    assert n["funkcne"] is False and n["bezpecnostne"] is True and n["adresa"]
+    assert n["odlozene_do"]["funkcne"] and n["odlozene_do"]["bezpecnostne"] is None
+    assert domov.main(["aktualizacie", "odlozit", "3", "bezpecnostne"]) == 0
+    assert A.nacitaj_nastavenie()["odlozene_do"]["bezpecnostne"]
+    for zle in (["funkcne", "mozno"], ["odlozit", "0"], ["odlozit", "15"], ["odlozit", "zapnut"], ["funkcne", "3"],
+                ["funkcne", "vypnut", "funkcne"]):
         assert domov.main(["aktualizacie", *zle]) == 2
     assert domov.main(["aktualizuj", "2027.2.0", "--samo"]) == 2
 
@@ -759,13 +1511,17 @@ def test_povodny_priecinok_spusti_zapnutu_verziu(tmp_path):
     shutil.copy(ROOT / "bin" / "domov", tmp_path / "bin" / "domov")
     (nova / "domov").write_text("import sys\nprint(__file__, *sys.argv[1:])\n")
     (tmp_path / "aktualna").symlink_to("2027.2.0")
-    r = subprocess.run([sys.executable, str(tmp_path / "bin" / "domov"), "kroky", "--json"], capture_output=True, text=True)
+    prikaz = [sys.executable, str(tmp_path / "bin" / "domov"), "kroky", "--json"]
+    r = subprocess.run(prikaz, capture_output=True, text=True)
     assert r.stdout.split() == [str(nova / "domov"), "kroky", "--json"], r.stderr
+    # Pri návrate na pôvodnú verziu je ešte zapnutá novšia, jej kroky sa vtedy spustiť nesmú.
+    r = subprocess.run([*prikaz, "--tento-strom"], capture_output=True, text=True)
+    assert r.returncode != 0 and str(nova) not in r.stdout + r.stderr
 
 
 def test_casovac_spusta_existujuci_prikaz():
     jednotky = ROOT / "instalacia" / "hostitel" / "systemd"
     sluzba = (jednotky / "redimo-domov-aktualizacia.service").read_text(encoding="utf-8")
     casovac = (jednotky / "redimo-domov-aktualizacia.timer").read_text(encoding="utf-8")
-    assert "ExecStart=/opt/redimo-domov/bin/domov aktualizuj --samo\n" in sluzba
+    assert "ExecStart=/usr/bin/python3 -I -B /opt/redimo-domov/bin/domov aktualizuj --samo\n" in sluzba
     assert {"OnCalendar=hourly", "Persistent=true"} <= set(casovac.splitlines()) and "RandomizedDelaySec=" in casovac

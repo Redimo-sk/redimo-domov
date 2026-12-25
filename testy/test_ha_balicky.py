@@ -1,5 +1,6 @@
 """Balík s poistkami kúrenia: vyplnenie z profilu, šablóny poistky teploty a ochrana pred zamrznutím vo virtuálnom čase."""
 import ast
+import copy
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -48,9 +49,6 @@ def mimo(*termostaty, teraz=TERAZ, hranice=None, kotly=()):
 def test_balik_ma_hranice_z_profilu_a_sablony_home_assistanta_ostali():
     a = automatizacia((16, 23))
     assert (a["variables"]["najmenej"], a["variables"]["najviac"]) == (16, 23)
-    vysoko, nizko, _ = a["actions"][1]["parallel"]
-    assert vysoko["then"][0]["data"] == {"temperature": 23} and nizko["then"][0]["data"] == {"temperature": 16}
-    assert vysoko["then"][0]["target"]["entity_id"] == "{{ mimo.vysoko }}"
     assert a["triggers"] == [{"trigger": "time_pattern", "seconds": "/5"}]          # do 10 sekúnd
     text = b.poistky(PROFIL)
     assert "[[" not in text and "[%" not in text and "7 až 26 °C" in text
@@ -66,13 +64,6 @@ def test_termostat_s_dvoma_teplotami():
     v = mimo(termostat("dva", "heat_cool", temperature=None, target_temp_low=20, target_temp_high=29),
              termostat("dobry", "heat_cool", temperature=None, target_temp_low=20, target_temp_high=25))
     assert v["rozsah"] == ["climate.dva"] and v["mena"] == ["Dva"]
-    data = automatizacia()["actions"][1]["parallel"][2]["repeat"]["sequence"][0]["data"]
-
-    def hodnota(kluc, teplota):
-        return ast.literal_eval(Prostredie().from_string(data[kluc]).render(
-            najmenej=5, najviac=26, repeat=SimpleNamespace(item="climate.dva"), state_attr=lambda e, k: teplota))
-    assert hodnota("target_temp_low", 20) == 20 and hodnota("target_temp_high", 29) == 26
-    assert hodnota("target_temp_low", 2) == 5
 
 
 def test_vypnuty_nedostupny_a_neschopny_termostat_ostane():
@@ -115,7 +106,7 @@ def test_neposlusny_termostat_dostava_povel_len_raz_za_pat_minut():
 
 
 def test_upozornenie_je_jedna_veta():
-    akcia = automatizacia()["actions"][0]
+    akcia = automatizacia()["actions"][-1]
     veta = Prostredie().from_string(akcia["data"]["message"]).render(
         mimo={"mena": ["Obývačka", "Spálňa"]}, najmenej=5, najviac=26)
     assert akcia["action"] == "persistent_notification.create"
@@ -183,25 +174,25 @@ class Mraz(pm.Dom):
     def __init__(self, stavy, profil=PROFIL, *, nemy=(), napis=True):
         self.nemy = set(nemy)
         stavy = {f"climate.{k}": v for k, v in stavy.items()}
-        super().__init__(profil, {**stavy, "sensor.redimo_domov_mraz": "unknown"}, MRAZ_TERAZ, oblasti=IZBY, sluzby={
-            "climate.set_hvac_mode": lambda dom, e, d: dom._zmen(e, d["hvac_mode"]),
-            "climate.set_temperature": lambda dom, e, d: dom._zmen(e, dom.states(e), dict(d))})
-        balik = yaml.safe_load(b.poistky(profil))
+        super().__init__(profil, {**stavy, "sensor.redimo_domov_mraz": "unknown"}, MRAZ_TERAZ + timedelta(seconds=20),
+                         oblasti=IZBY, sluzby={
+            "climate.set_hvac_mode": lambda dom, e, d: dom._mlci(e) or dom._zmen(e, d["hvac_mode"]),
+            "climate.set_temperature": lambda dom, e, d: dom._mlci(e) or dom._zmen(e, dom.states(e), dict(d))})
+        balik = pm.ako_ha(yaml.safe_load(b.poistky(profil)))
         self.baliky.append(balik)
         self.automatizacie = [a for a in balik["automation"] if a["id"] == "redimo_domov_poistka_mrazu"]
+        self.skripty.update(balik.get("script", {}))
+        self.stavy.update({f"script.{s}": self._stav("off") for s in self.skripty})
         if napis:
             self.skripty["redimo_domov_napis"] = {"mode": "parallel", "sequence": [
                 {"action": "test.napis", "data": {"text": "{{ text }}"}}]}
             self.stavy["script.redimo_domov_napis"] = self._stav("off")
 
-    def _akcia(self, k, p):
-        if k["action"].startswith("climate.") and self.sablona(k["target"], p)["entity_id"] in self.nemy:
-            self.volania.append(((self.teraz - self.zaciatok).total_seconds(), "mlci", {}))
-            yield (lambda: False), self.teraz + timedelta(days=30)
-        else:
-            yield from super()._akcia(k, p)
+    def _mlci(self, e):
+        return pm.Trva(30 * 86400) if e in self.nemy else None
 
     def kontrola(self, **posun):
+        """Päť minút, v ktorých je jedna kontrola a po nej ešte dvadsať sekúnd na povely."""
         if posun:
             self.teraz += timedelta(**posun)
         self.cakaj(300)
@@ -286,6 +277,40 @@ def test_bojler_a_kotol_ochrana_necha_tak_ale_kotolna_je_izba():
     assert {e for _, e, _ in dom.povely()} == {"kotolna"} and dom.spravy()[0].startswith("Kotolňa: ")
 
 
+@pytest.mark.parametrize("meno", ["sauna", "spolocny", "tepla", "horuca"])
+def test_povel_mrazu_z_cudzej_udalosti_nezapne_nic_co_neohrozuje_mraz(meno):
+    """Udalosť vie poslať aj aplikácia v telefóne člena, ktorý kúrenie ovládať nesmie."""
+    profil = pm.uprav(PROFIL, roly={**PROFIL.roly, "kurenie.kotol": "climate.spolocny"})
+    dom = Mraz({"sauna": hlavica(), "spolocny": hlavica(), "tepla": hlavica(teplota=12), "horuca": hlavica(max_temp=90)}, profil)
+    dom._udalost("redimo_domov_mraz_povel", {"entity_id": f"climate.{meno}", "rezim": "heat", "cas": 0})
+    dom.cakaj(30)
+    assert dom.povely() == []
+
+
+@pytest.mark.parametrize("zariadenie, povely", [
+    (hlavica("cool", hvac_modes=["off", "cool"]), []),                               # kúriť nevie
+    (hlavica("heat", temperature=21), []),                                           # už kúri, izba sa len ešte nevyhriala
+    (hlavica(pred=timedelta(hours=25)), []),                                         # stará teplota
+    (hlavica(), ZAPNI), (hlavica("heat", temperature=5), ZAPNI[1:]),
+    (hlavica(hvac_modes=["off", "auto"]), [("set_hvac_mode", "a", "auto"), ZAPNI[1]])],
+    ids=["len_chladi", "kuri", "stara", "vypnute", "nizky_ciel", "len_auto"])
+@pytest.mark.parametrize("rezim", ["heat", ""])
+def test_povel_mrazu_z_udalosti_urobi_len_to_co_samotna_ochrana(zariadenie, povely, rezim):
+    sama, dom = Mraz({"a": copy.deepcopy(zariadenie)}).kontrola(), Mraz({"a": copy.deepcopy(zariadenie)})
+    dom._udalost("redimo_domov_mraz_povel", {"entity_id": "climate.a", "rezim": rezim, "cas": int(dom.teraz.timestamp())})
+    dom.cakaj(30)
+    assert dom.povely() == sama.povely() == povely and not dom.chyby
+
+
+def test_povel_mrazu_z_udalosti_sa_neda_opakovat_castejsie_nez_ochrana():
+    dom = Mraz({"a": hlavica()})
+    for _ in range(2):
+        dom.zmen("climate.a", "off")
+        dom._udalost("redimo_domov_mraz_povel", {"entity_id": "climate.a", "rezim": "heat", "cas": int(dom.teraz.timestamp())})
+        dom.cakaj(30)
+    assert dom.povely() == ZAPNI
+
+
 def test_stara_teplota_je_neznama_a_povie_to_raz_za_tyzden():
     dom = Mraz({"a": hlavica(pred=timedelta(days=2))}).kontrola()
     assert dom.povely() == []
@@ -329,7 +354,161 @@ def test_mlciaci_termostat_nezdrzi_ostatne():
     dom = Mraz({"a": hlavica(), "b": hlavica(izba="obyvacka")}, nemy={"climate.a"}).kontrola()
     assert [p for p in dom.povely() if p[1] == "b"] == [("set_hvac_mode", "b", "heat"), ("set_temperature", "b", 7)]
     assert len(dom.spravy()) == 1 and "Spálňa" in dom.spravy()[0] and "Obývačka" in dom.spravy()[0]
-    assert {t for t, s, _ in dom.volania if s in ("climate.set_temperature", "test.napis", "mlci")} == {300}
+    assert {t for t, s, d in dom.volania if s == "test.napis" or "climate.b" in d.get("entity_id", ())} == {280}
+    dom.kontrola()
+    assert [p for p in dom.povely() if p[1] == "a"] == ZAPNI * 2, "ďalší pokus mal prísť o päť minút"
+
+
+def test_termostat_ktory_dni_mlci_nezaberie_ochranu_ostatnym():
+    """Povel, ktorý nikdy neskončí, sa pri ďalšej kontrole zruší. Inak by o deň nebolo miesto pre nikoho."""
+    dom = Mraz({"a": hlavica(), "b": hlavica("heat", 21, "obyvacka")}, nemy={"climate.a"})
+    dom.cakaj(2 * 86400)
+    dom._zmen("climate.b", "off", {"current_temperature": 5})
+    dom.kontrola()
+    assert dom.states("climate.b") == "heat" and dom.stavy["climate.b"]["atributy"]["temperature"] == 7
+    assert sum(b["meno"].startswith("redimo_domov_poistka") for b in dom._behy) <= 3, "povely sa hromadia"
+
+
+def ochranena(dom, meno):
+    s = dom.stavy["climate." + meno]
+    return s["stav"] == "heat" and s["atributy"]["temperature"] == 7
+
+
+@pytest.mark.parametrize("povel, drz", [("climate.set_hvac_mode", "teplotu"), ("climate.set_temperature", "režim")])
+def test_chyba_jedneho_povelu_nezoberie_druhy_a_o_pat_minut_sa_skusi_znova(povel, drz):
+    """Hlavica skončí nečakanou chybou len pri jednom z dvoch povelov. Druhý dostane aj tak a celé sa zopakuje o päť minút."""
+    dom = Mraz({"a": hlavica(temperature=5), "b": hlavica(izba="obyvacka")})
+    dom.spadne = frozenset({(povel, "climate.a")})
+    dom.kontrola()
+    prijate = {"climate." + s for s, e, _ in dom.povely() if e == "a"}
+    assert prijate == {"climate.set_hvac_mode", "climate.set_temperature"} - {povel}, "nedostala " + drz
+    assert ochranena(dom, "b") and not ochranena(dom, "a")
+    dom.spadne = frozenset()
+    dom.kontrola()
+    assert ochranena(dom, "a"), "ďalší pokus mal prísť o päť minút"
+
+
+def test_ochrana_funguje_aj_ked_niekto_premenoval_jej_skript():
+    dom = Mraz({"a": hlavica(), "b": hlavica(izba="obyvacka")})
+    del dom.stavy["script.redimo_domov_poistka_mrazu_povel"]
+    dom.kontrola()
+    assert ochranena(dom, "a") and ochranena(dom, "b")
+    (_, data), = dom.sluzby_volane("persistent_notification.create")
+    assert "script.redimo_domov_poistka_mrazu_povel" in data["message"]
+
+
+def test_sprava_ktora_neodisla_sa_zopakuje_a_potom_uz_nie():
+    """Kým sa správa nedá poslať, vidno ju aspoň v aplikácii. Za ohlásenú platí, až keď naozaj odišla."""
+    dom = Mraz({"a": hlavica()})
+    dom.spadne = frozenset({("script.redimo_domov_napis", None)})
+    dom.kontrola().kontrola()
+    v_aplikacii = {d["notification_id"] for _, d in dom.sluzby_volane("persistent_notification.create")}
+    assert dom.spravy() == [] and v_aplikacii == {"redimo_domov_mraz_spalna"}
+    dom.spadne = frozenset()
+    dom._zmen("climate.a", "off")
+    dom.kontrola()
+    assert len(dom.spravy()) == 1 and dom.spravy()[0].startswith("Spálňa: nameraných 5 °C.")
+    dom.kontrola(hours=3)
+    assert len(dom.spravy()) == 1
+
+
+@pytest.mark.parametrize("pamat", [True, False], ids=["", "bez_pamate"])
+def test_jedna_pokazena_hlavica_nezoberie_poistky_ostatnym(pamat):
+    """Strop aj mráz platia na každej inej hlavici, aj keď jedna na povel odpovie nečakanou chybou."""
+    rozsah = {"temperature": None, "target_temp_low": 2, "target_temp_high": 31, "hvac_modes": ["off", "heat_cool"]}
+    hlavice = {"vysoko": hlavica("heat", 20, temperature=30), "vysoko_2": hlavica("heat", 20, temperature=29),
+               "nizko": hlavica("heat", 20, temperature=3), "nizko_2": hlavica("heat", 20, temperature=2),
+               "rozsah": hlavica("heat_cool", 20, **rozsah), "rozsah_2": hlavica("heat_cool", 20, **rozsah),
+               "mraz": hlavica(), "mraz_2": hlavica(izba="obyvacka")}
+
+    def dej():
+        dom = Mraz(copy.deepcopy(hlavice))
+        dom.automatizacie = dom.baliky[-1]["automation"]
+        if not pamat:
+            dom.stavy.pop("sensor.redimo_domov_mraz")
+        return dom.kontrola(minutes=0 if pamat else 25)
+
+    def slub(dom, povel):
+        for meno in hlavice:
+            s = dom.stavy["climate." + meno]
+            teploty = [s["atributy"].get(k) for k in ("temperature", "target_temp_low", "target_temp_high")]
+            dobre = all(7 <= t <= 26 for t in teploty if t is not None) and s["stav"] != "off"
+            assert dobre or povel[1] == "climate." + meno, (meno, s["stav"], teploty)
+        assert povel == ("script.redimo_domov_napis", None) or len(dom.spravy()) == int(pamat)
+    pm.kazdy_povel(dej, slub, okrem=[("test.napis", None)])
+
+
+@pytest.mark.parametrize("cudzie", [
+    {}, {"max_temp": 30}, {"max_temp": "30", "temperature_unit": "°C"},
+    {"max_temp": 30, "temperature_unit": "°C", "temperature": "18"},
+    {"max_temp": 30, "temperature_unit": "°C", "hvac_modes": None, "current_temperature": "5"},
+    {"max_temp": 30, "temperature_unit": "°C", "hvac_modes": ["heat"], "target_temp_low": "3", "target_temp_high": None}])
+@pytest.mark.parametrize("stav", ["heat", "auto", "heat_cool", "off", "unavailable"])
+def test_zariadenie_s_divnymi_udajmi_nezoberie_poistky_ostatnym(cudzie, stav):
+    dom = Mraz({"a_divne": {"stav": stav, "atributy": cudzie}, "mraz": hlavica(), "vysoko": hlavica("heat", 20, temperature=30)})
+    dom.automatizacie = dom.baliky[-1]["automation"]
+    dom.kontrola()
+    assert dom.states("climate.mraz") == "heat" and dom.stavy["climate.mraz"]["atributy"]["temperature"] == 7
+    assert dom.stavy["climate.vysoko"]["atributy"]["temperature"] == 26
+
+
+def rozsah(dole, hore):
+    return hlavica("heat_cool", 20, temperature=None, target_temp_low=dole, target_temp_high=hore)
+
+
+class Strop(Mraz):
+    """Dom len s poistkou teploty."""
+
+    def __init__(self, stavy, profil=PROFIL, **k):
+        super().__init__(stavy, profil, **k)
+        self.automatizacie = [a for a in self.baliky[-1]["automation"] if a["id"] == "redimo_domov_poistka_teploty"]
+
+    def teploty(self, meno):
+        a = self.stavy["climate." + meno]["atributy"]
+        return a["temperature"] if a["temperature"] is not None else (a["target_temp_low"], a["target_temp_high"])
+
+
+def test_strop_vrati_kazde_zariadenie_na_jeho_hranicu():
+    dom = Strop({"vysoko": hlavica("heat", 20, temperature=30), "nizko": hlavica("heat", 20, temperature=3),
+                 "dobre": hlavica("heat", 20, temperature=20), "oba": rozsah(2, 31), "hore": rozsah(18, 29),
+                 "len_hore": rozsah(None, 31)}, pm.uprav(PROFIL, teplota=(16, 23))).kontrola()
+    assert {m: dom.teploty(m) for m in ("vysoko", "nizko", "dobre", "oba", "hore", "len_hore")} == {
+        "vysoko": 23, "nizko": 16, "dobre": 20, "oba": (16, 23), "hore": (18, 23), "len_hore": (16, 23)}
+    (_, data), = dom.sluzby_volane("persistent_notification.create")
+    assert "mimo hraníc 16 až 23 °C" in data["message"] and "Dobre" not in data["message"]
+
+
+def test_strop_plati_na_kazdej_z_mnohych_hlavic_nech_zlyha_hociktora():
+    """Hlavíc s dvoma teplotami môže byť viac než osem a žiadna nesmie čakať na povel inej."""
+    mena = [f"dva_{i:02d}" for i in range(10)] + ["jedna_a", "jedna_b"]
+
+    def dej():
+        return Strop({m: rozsah(2, 31) if m.startswith("dva") else hlavica("heat", 20, temperature=30) for m in mena}).kontrola()
+
+    def slub(dom, povel):
+        zle = [m for m in mena if dom.teploty(m) not in ((7, 26), 26)]
+        assert zle in ([], [str((povel or ("", ""))[1]).partition(".")[2]]), zle
+    pm.kazdy_povel(dej, slub, okrem=[("persistent_notification.create", None)])
+
+
+def test_strop_nezoberie_ani_hlavica_ktora_dni_mlci_a_pokazena_dostane_dalsi_pokus():
+    dom = Strop({"nema": hlavica("heat", 20, temperature=30), "ina": hlavica("heat", 20)}, nemy={"climate.nema"})
+    dom.cakaj(86400)
+    dom._zmen("climate.ina", "heat", {"temperature": 30})
+    dom.spadne = frozenset({("climate.set_temperature", "climate.ina")})
+    dom.cakaj(300)
+    assert dom.teploty("ina") == 30
+    dom.spadne = frozenset()
+    dom.cakaj(300)
+    assert dom.teploty("ina") == 26, "ďalší pokus mal prísť do piatich minút"
+    assert sum(b["meno"].startswith("redimo_domov_poistka") for b in dom._behy) <= 2, "povely sa hromadia"
+
+
+def test_strop_funguje_aj_ked_niekto_premenoval_jeho_skript():
+    dom = Strop({"a": rozsah(2, 31), "b": hlavica("heat", 20, temperature=30)})
+    dom.stavy.pop("script.redimo_domov_poistka_teploty_povel")
+    dom.kontrola()
+    assert (dom.teploty("a"), dom.teploty("b")) == ((7, 26), 26)
 
 
 def test_povel_sa_opakuje_az_po_pol_hodine_a_sprava_az_na_druhy_den():

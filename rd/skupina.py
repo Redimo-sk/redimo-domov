@@ -6,6 +6,7 @@ zakladá, vstupuje do nej alebo sa obnovuje zo zálohy iného domu. Keď z nej o
   zosulad(s, siet)    zapne alebo uprace službu podľa toho, čo povie program skupiny
   priprav(s)          všetko okrem spustenia, pred príkazom, ktorý skupinu začína
   vypni(s)            sieť domácností je vypnutá, skupina nemá ako hovoriť
+  vybav_ziadost(s)    skupinu začal alebo ukončil človek vo formulári Home Assistanta; beží priamo na stroji mozog
   zistenia(s, teraz)  čo o skupine vie krok 14-siet a nočná kontrola
 """
 from __future__ import annotations
@@ -14,14 +15,15 @@ import json
 import re
 from datetime import datetime, timezone
 
-from rd.kroky import Zistenie
+from rd.kroky import CLOVEK, Zistenie, pozri_zaznam
 from rd.kroky.k02_mozog import REPO
-from rd.kroky.k03_trezor import MAPA_NA_STROJI, MAPA_V_REPO, nahrad_subor, rozbor_zoznam
+from rd.kroky.k03_trezor import nahrad_subor, nasad_mapu, rozbor_zoznam
 from rd.kroky.k03_trezor import SPUSTAC as TREZOR
 from rd.stroj import ChybaPrikazu, Vystup
 
 # Most potrebuje aj služba siete, preto idú na stroj vždy spolu s ňou.
-PROGRAMY = tuple(f"jadro/siet/{m}" for m in ("most.py", "clenstvo.py", "skupina.py", "sluzba_skupiny.py"))
+PROGRAMY = tuple(f"jadro/siet/{m}" for m in ("most.py", "clenstvo.py", "spolupraca.py", "skupina.py",
+                                             "sluzba_skupiny.py"))
 PROGRAM = "/opt/redimo-siet/jadro/siet/skupina.py"
 SPUSTAC = ["/opt/redimo-siet/venv/bin/python", "-I", PROGRAM]
 SLUZBA = "redimo-domov-skupina.service"
@@ -35,6 +37,8 @@ SCHEMA = REPO / "schema" / "004_skupina.sql"
 SCHEMA_VERZIA = 4
 TREZOR_KLUC = "KARDEA_SKUPINA_ULOZENIE"
 TREZOR_SUBOR = "/run/kardea/trezor/skupina_ulozenie"
+CLENOVIA = "redimo-domov-clenovia.service"      # tajomstvo skupiny načíta len pri štarte
+ZIADOST = "/run/redimo-clenovia/skupina"
 CITA = ("siet_preukazy", "znalosti", "poznatky", "incidents", "udalosti")      # zdroje údajov, nemení ich
 OTAZKA_CLENA = "SELECT COUNT(*) FROM skupina_nastavenie WHERE meno='kluc'"      # kľúč má len dom, ktorý v skupine je
 MAX_TICHO = 5 * 60
@@ -99,6 +103,20 @@ def zosulad(s, siet: str | None = None, zmena: bool = False):
     return potrebna
 
 
+def vybav_ziadost(s) -> None:
+    """Spustí ju redimo-domov-skupina-zapni.path. Zo súboru sa číta len to, či pripraviť tajomstvo skôr, než dom zadá kód;
+    či má služba bežať, hovorí databáza."""
+    try:
+        co = s.citaj(ZIADOST).strip()
+    except (OSError, ChybaPrikazu):                     # zmizol s reštartom služby členov, nič nežiada
+        return
+    if co == b"priprav":
+        priprav(s)
+        s.spusti(["systemctl", "try-restart", CLENOVIA], over=False)        # pýtala si ho, lebo tajomstvo ešte nemá
+    else:
+        zosulad(s)
+
+
 def priprav(s, zmena: bool = False) -> bool:
     """Kľúč uloženia musí byť na mieste skôr, než program zamkne prvé tajomstvo skupiny. Vráti, či sa niečo zmenilo."""
     if nahrad_subor(s, JEDNOTKA_V_REPO, JEDNOTKA, 0o644):
@@ -110,8 +128,9 @@ def priprav(s, zmena: bool = False) -> bool:
         s.spusti(["mariadb"], vstup="\n".join(prikazy_databazy()) + "\n", cas=60)
     if not _je(s, "test", "-f", TREZOR_SUBOR):
         s.spusti([TREZOR, "generuj", TREZOR_KLUC])      # hodnotu vytvorí trezor, tu ju nikto nevidí
-        nahrad_subor(s, MAPA_V_REPO, MAPA_NA_STROJI, 0o644)
+        nasad_mapu(s)
         s.spusti([TREZOR, "napln"])
+        s.spusti(["systemctl", "try-restart", CLENOVIA], over=False)
         zmena = True
     return zmena
 
@@ -138,6 +157,7 @@ def uprac(s) -> None:
     if rozbor_zoznam(s.spusti([TREZOR, "zoznam"], cita=True).text).get(TREZOR_KLUC):
         s.spusti([TREZOR, "odober", TREZOR_KLUC])
         s.spusti([TREZOR, "napln"])
+        s.spusti(["systemctl", "try-restart", CLENOVIA], over=False)
     if _je(s, "id", POUZIVATEL):
         s.spusti(["userdel", POUZIVATEL])
     s.spusti(["rm", "-rf", STAVOVY])
@@ -191,7 +211,7 @@ def zistenia(s, teraz: int) -> list:
     """Dom, ktorý je sám, tu nemá čo hlásiť."""
     clen = v_skupine(s)
     if pada(s) or (clen and _otazka(s, "is-active") != "active"):
-        return [Zistenie(False, NEBEZI, f"{RADA} Ak nepomôže, pozrite journalctl -u {SLUZBA}.")]
+        return [Zistenie(False, NEBEZI, f"{RADA} Ak nepomôže, {pozri_zaznam('mozog', SLUZBA)}.")]
     if not clen:
         return []
     return _podla_stavu(_stav(s), teraz) or [Zistenie(True, "Služba domácej skupiny beží a ostatné domy majú, čo majú mať.")]
@@ -202,10 +222,10 @@ def _podla_stavu(stav: dict, teraz: int) -> list:
     vek = {pole: _vek(stav.get(pole), teraz) for pole in ("tep", "zber", "poplach_od", "zaloha", "zaloha_od")}
     if vek["tep"] is None or vek["tep"] > MAX_TICHO:
         return [Zistenie(False, "Služba domácej skupiny sa už vyše päť minút neozvala, ostatné domy nevedia, čo sa tu deje.",
-                         f"{RADA} Ak nepomôže, pozrite journalctl -u {SLUZBA}.")]
+                         f"{RADA} Ak nepomôže, {pozri_zaznam('mozog', SLUZBA)}.")]
     if stav.get("caka_na_spravcu"):
         return [Zistenie(False, "Ostatné domy skupiny tento počítač ešte neuznali, čaká sa na správcu.",
-                         "Nech ho potvrdí v telefóne. Čo presne chýba, ukáže bin/domov skupina stav.")]
+                         "Nech ho potvrdí v telefóne. Čo presne chýba, ukáže bin/domov skupina stav.", CLOVEK)]
     z = []
     if vek["zber"] is None or vek["zber"] > MAX_BEZ_ZBERU:
         z.append(Zistenie(False, "Služba domácej skupiny neprečítala Home Assistant, iné domy odtiaľto nedostanú ani poplach.",

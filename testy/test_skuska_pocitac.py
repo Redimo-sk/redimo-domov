@@ -22,6 +22,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+import yaml
+
+from testy import pomoc_moduly as p
+from testy import test_ha_straz as straz
+from testy.test_modul_hudba import Stavy
 
 KOREN = Path(__file__).resolve().parents[1]
 
@@ -36,6 +41,26 @@ def nacitaj(cesta):
 
 sp = nacitaj(KOREN / "nastroje" / "skuska_pocitac.py")
 ODPOVEDE = KOREN / "nastroje" / "skuska_pocitac_odpovede.json"
+DOPLNOK = yaml.safe_load(sp.VYMYSLENY_DOM.read_text(encoding="utf-8"))
+SVETLA = ("light.ceiling_lights", "light.kitchen_lights", "light.bed_light", "light.entrance_color_white_lights")
+OBYVACKA, SPALNA, TELEVIZOR = (f"media_player.skuska_{x}" for x in ("obyvacka", "spalna", "televizor"))
+ZAMOK, TLACIDLO = "lock.skuska_zamok", "binary_sensor.skuska_tlacidlo"
+MELODIA, STANICA = "media-source://media_source/local/redimo_domov/budik.wav", "https://example.com/stanica.mp3"
+
+
+def zariadenia(doplnok) -> dict:
+    """entity_id -> (stav, atribúty, prístroj): čo z nastavenia vytvorí Home Assistant. Bez unique_id by nemalo záznam."""
+    von = {}
+    for h in doplnok["media_player"]:
+        von["media_player." + p.slugify(h["name"])] = ("off" if h["device_class"] == "tv" else "idle"), h
+    for domena, x in ((d, x) for blok in doplnok["template"] for d, zoznam in blok.items() for x in zoznam):
+        von[f"{domena}.{p.slugify(x['name'])}"] = {"lock": "locked", "binary_sensor": "off"}.get(domena, x["state"]), x
+    for x in (x["binary_sensor"] for x in doplnok["mqtt"]):
+        von["binary_sensor." + p.slugify(x["device"]["name"])] = "unknown", x
+    assert all(x.get("unique_id") for _, x in von.values())
+    return {e: (stav, {k: x[k] for k in ("device_class", "unit_of_measurement") if k in x},
+                (x.get("device") or {}).get("identifiers")) for e, (stav, x) in von.items()}
+
 
 # Jeden program hrá všetky príkazy počítača; ktorý, pozná podľa mena. Svet si pamätá v súboroch vedľa.
 PRIKAZY = r'''#!%(python)s
@@ -52,14 +77,17 @@ def pis(m, text="1", ako="w"):
 pis("argv.log", json.dumps([meno, *a]) + "\n", "a")
 
 def stroj(a):
-    if a[0] == "domov-trezor" and a[1] == "obnovovaci-kluc":
+    if a[0] in ("domov-trezor", "domov-clenovia"):
+        sys.exit("lxc-attach: Failed to exec " + a[0])       # PATH cez pct exec je /sbin:/bin:/usr/sbin:/usr/bin
+    a = [a[0].replace("/usr/local/sbin/", ""), *a[1:]]
+    if a in (["domov-trezor", "obnovovaci-kluc"], ["domov-clenovia", "zaloz"]):
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             sys.exit(3)
         kod = citaj("kod")
-        print("Obnovovací kód trezoru domácnosti:\n\n" + kod + "\n")
+        print("Obnovovací kód trezora:\n\n" + kod + "\n")
         if input("Pre potvrdenie prepíšte poslednú skupinu znakov kódu: ") != kod.split()[-1]:
             sys.exit(1)
-        pis("potvrdeny")
+        pis("potvrdeny" if a[0] == "domov-trezor" else "zalozena")
         print("\033[2JObnovovací kód je potvrdený a zmazaný z obrazovky.")
     elif a[0] == "domov-trezor" and a[1] == "vloz":
         h = getpass.getpass("Hodnota (nezobrazuje sa): ")
@@ -73,12 +101,16 @@ def stroj(a):
     elif a[0] == "tee":
         pis("mozog" + a[1], sys.stdin.read())
     elif a[0] == "ssh":
-        pis("demo")
+        pis("demo", sys.stdin.read())
     elif a[0] == "sh":
         print("%%064x  /etc/kardea/x" %% len(citaj("zmena_v_mozgu")))
         print("Id=mariadb.service\nActiveEnterTimestampMonotonic=5")
     elif a[0] == "curl":
         sys.exit(28 if je("nft") and not je("internet_nejde_vypnut") else 0)
+
+def pristupy():
+    return [{"id": i, "meno": m, "stav": "moj" if i in citaj("moje").split() else "cudzi"}
+            for i, m in json.loads(citaj("kluce", "{}")).items()]
 
 def zisti(id_):
     """Kontrola jedného kroku: (v poriadku, čo, rada)."""
@@ -92,19 +124,34 @@ def zisti(id_):
             return False, "Home Assistant sa ešte pripravuje.", "Prvý štart trvá dlho; počkajte a overte znova."
         return True, f"Home Assistant beží na http://127.0.0.1:{citaj('port')}.", ""
     if id_ == "03-trezor":
-        return je("potvrdeny"), "Obnovovací kód trezoru.", "Zadajte domov-trezor obnovovaci-kluc."
+        return je("potvrdeny"), "Obnovovací kód trezora.", "Zadajte domov-trezor vymysleny-prikaz."
+    if id_ == "04-ha" and not je("trezor/HA_TOKEN"):
+        return False, "Token Home Assistanta.", "Vložte ho v konzole."
+    if id_ == "04-ha":
+        return je("ha_nastaveny"), "Doplnky Home Assistanta.", "Spustite krok 04-ha."
     if id_ == "06-domacnost":
-        return je("profil"), "Profil domácnosti.", "Potvrďte ho: bin/domov prijmi-profil."
+        return je("profil") and je("zalozena"), "Profil domácnosti.", "Potvrďte ho: bin/domov prijmi-profil."
     if id_ == "12-zalohy":
         if "zalohy" not in json.loads(citaj("instalacia.json", "{}")):
-            return False, "Miesto zálohy ešte nie je vybrané, domácnosť sa nezálohuje.", "Vyberte iný disk."
-        return je("obnova"), "Obnova zo zálohy.", "Spustite bin/domov skus-obnovu."
+            return je("odlozena"), "Domácnosť sa nezálohuje.", "Vyberte iný disk, alebo zálohu odložte."
+        return je("obnova"), "Prvá záloha a obnova z nej.", "Spustite zálohu."
+    if id_ == "14-siet":
+        return je("bez_siete"), "Sieť domácností čaká na vaše rozhodnutie.", "Chcete ju?"
     if id_ == "13-odovzdanie":
         v = json.loads(citaj("veci", "{}"))
         nie = [k for k in v if v[k] == "nie"]
-        return (list(v.values()).count("ano") >= 3, "Skúška s človekom nie je hotová.",
-                f"Nefungovalo: {', '.join(nie)}." if nie else "Prejdite veci s človekom.")
+        if list(v.values()).count("ano") < 3:
+            return (False, "Skúška s človekom nie je hotová.",
+                    f"Nefungovalo: {', '.join(nie)}." if nie else "Prejdite veci s človekom.")
+        cudzie = [p["meno"] for p in pristupy() if p["stav"] == "cudzi"]
+        return not cudzie, f"Do počítača sa dá prihlásiť cudzím kľúčom: {cudzie}.", "Odoberte ho."
     return True, "V poriadku.", ""
+
+def kod_kroku(id_):
+    """Ako bin/domov: 3 len vtedy, keď sa čaká už len na človeka."""
+    ok, co, rada = zisti(id_)
+    ludia = ("03-trezor", "04-ha", "06-domacnost", "12-zalohy", "13-odovzdanie", "14-siet")
+    return 0 if ok else 1 if id_ not in ludia or rada.startswith(("Spustite krok", "Nefungovalo")) else 3
 
 def domov(a):
     kroky = json.loads(citaj("kroky"))
@@ -118,11 +165,12 @@ def domov(a):
         von, kod = {"dalsi": next((popis(i) for i in kroky if stavy[i] != "hotovy"), None)}, 0
     elif a[0] == "over":
         zoznam = [{"id": i, "ok": z(i)["ok"], "zistenia": [z(i)]} for i in (a[1:] or kroky)]
-        kod = 0 if all(k["ok"] for k in zoznam) else 1
+        kody = [kod_kroku(k["id"]) for k in zoznam]
+        kod = 1 if 1 in kody else max(kody)
         von = {"ok": not kod, "kroky": zoznam}
     elif a[0] == "sprav":
         i = a[1]
-        if je("prerus/" + i):
+        if je("prerus/" + i) and (i != "04-ha" or je("trezor/HA_TOKEN")):
             os.remove(c("prerus/" + i))
             os.kill(os.getppid(), signal.SIGTERM)
             time.sleep(30)
@@ -130,17 +178,16 @@ def domov(a):
         if zlyhani:
             pis("zlyha/" + i, str(zlyhani - 1))
             sys.exit("Nepodarilo sa dokončiť: disk je plný, pozrite journalctl -u nieco.")
-        if i == "04-ha" and not je("trezor/HA_TOKEN"):
-            sys.exit("Nepodarilo sa dokončiť: chýba token.")
         if i == "06-domacnost" and not je("profil"):
             for m, d in json.loads(citaj("navrh")).items():
                 pis(f"mozog/etc/kardea/domacnost-navrh/{m}.json", json.dumps(d))
         if je("neposlusny/" + i):
             pis("zmena_v_mozgu", "x", "a")
         pis("sprav/" + i)
+        if i == "04-ha" and je("trezor/HA_TOKEN"):
+            pis("ha_nastaveny")
         print("Priebežné hlásenie kroku.")
-        von, kod = {"id": i, "ok": z(i)["ok"], "zistenia": [z(i)]}, 0
-        kod = 0 if von["ok"] else 3
+        von, kod = {"id": i, "ok": z(i)["ok"], "zistenia": [z(i)]}, kod_kroku(i)
     elif a[0] == "prijmi-profil":
         pis("profil")
         von, kod = {"hlasenia": ["Profil prijatý."]}, 0
@@ -148,7 +195,21 @@ def domov(a):
         pis("obnova")
         von, kod = {"hlasenia": ["Skúška obnovy prešla."]}, 0
     elif a[0] == "modul":
+        if a[1:] == ["vypni", "siet"]:
+            pis("bez_siete")
         von, kod = {"hlasenia": []}, 0
+    elif a == ["zalohy", "pockaj"]:
+        von, kod = {"hlasenia": ["Záloha beží už vyše hodiny."] if je("zaloha_bezi") else []}, int(je("zaloha_bezi"))
+    elif a == ["zalohy", "odlozit"]:
+        pis("odlozena")
+        von, kod = {"hlasenia": ["Záloha je odložená."]}, 0
+    elif a[0] == "pristup" and a[1:]:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()) or input("Je váš? Napíšte áno: ") != "áno":
+            sys.exit(3)
+        pis("moje", a[2] + "\n", "a")
+        sys.exit(0)
+    elif a[0] == "pristup":
+        von, kod = {"zoznam": pristupy()}, 3 if any(p["stav"] == "cudzi" for p in pristupy()) else 0
     elif a[0] == "skus-s-clovekom":
         v = json.loads(citaj("veci", "{}"))
         if a[1:]:
@@ -156,7 +217,8 @@ def domov(a):
             pis("veci", json.dumps(v))
         veci = [("povel", "Napíšte: „Zapni svetlo v obývačke.“ Svetlo sa má rozsvietiť."),
                 ("bez-internetu", "Odpojte internet a napíšte: „Zapni svetlo v obývačke.“ Svetlo sa má rozsvietiť."),
-                ("doklad", "Prečítajte si doklad."), ("zhasni", "Rozsvieťte dve svetlá a povedzte: „Zhasni všetky svetlá.“")]
+                ("budik", "Nastavte budík o päť minút a počkajte. Má zazvoniť."), ("doklad", "Prečítajte si doklad."),
+                ("zhasni", "Rozsvieťte dve svetlá a povedzte: „Zhasni všetky svetlá.“")]
         veci = [{"id": i, "co": co, "vysledok": v.get(i)} for i, co in veci]
         von, kod = {"navrh": veci[:3], "nahradne": veci[3:]}, 0 if a[1:] else 3
     print(json.dumps(von, ensure_ascii=False))
@@ -198,28 +260,43 @@ class FalosnyHa(ThreadingHTTPServer):
         self.svet, self.port = svet, self.server_address[1]
         self.hotove, self.ucty, self.pristupy, self.dlhodobe = [], [], set(), []
         self.kody, self.vety, self.hluchy_bez_internetu = set(), [], False
-        self.izby = {"kuchyna": "Kuchyňa", "obyvacia_izba": "Obývacia izba"}
+        self.izby, self.automatizacie = {"kuchyna": "Kuchyňa", "obyvacia_izba": "Obývacia izba"}, []
         self.entity, self.stavy, self.komponenty = {}, {}, ["light"]
+        self.chybaju, self.pokazene, self.formulare, self.zvoni = set(), set(), [], False    # čo dom nemá a čo nefunguje
         self.pridaj("zone.home", "0")
 
-    def pridaj(self, eid, stav, zariadenie=None):
-        self.entity[eid] = {"entity_id": eid, "name": None, "area_id": None, "device_id": zariadenie}
-        self.stavy[eid] = {"entity_id": eid, "state": stav, "attributes": {}}
-        self.zmenene(eid)
+    def pridaj(self, eid, stav, zariadenie=None, **atributy):
+        if eid not in self.chybaju:
+            self.entity[eid] = {"entity_id": eid, "name": None, "area_id": None, "device_id": zariadenie}
+            self.stavy[eid] = {"entity_id": eid, "state": stav, "attributes": atributy}
+            self.zmenene(eid)
 
     def zmenene(self, eid):
         self.stavy[eid]["last_updated"] = datetime.now(timezone.utc).isoformat()
 
-    def nastav(self, eid, stav):
+    def nastav(self, eid, stav, **atributy):
         self.stavy[eid]["state"] = stav
+        self.stavy[eid]["attributes"].update(atributy)
         self.zmenene(eid)
+
+    def hraj(self, eid, co, sekund=None):
+        """Reproduktor dostal, čo má hrať. Melódiu a hlásenie dohrá, rádio hrá ďalej."""
+        self.nastav(eid, "playing" if co else "idle", source=co)
+        if sekund:
+            threading.Timer(sekund, lambda: self.stavy[eid]["attributes"]["source"] == co and self.hraj(eid, "")).start()
 
     def restart(self):
         if (self.svet / "demo").exists() and "demo" not in self.komponenty:
             self.komponenty.append("demo")
-            for i, e in enumerate(("light.ceiling_lights", "light.kitchen_lights", "light.bed_light", "cover.garage_door")):
+            for i, e in enumerate((*SVETLA, "cover.garage_door", "valve.front_garden", "valve.orchard")):
                 self.pridaj(e, "on", f"zar{i}")
-            self.pridaj("lock.front_door", "locked")
+            nastavenie = yaml.safe_load((self.svet / "demo").read_text(encoding="utf-8"))
+            for e, (stav, atributy, zariadenie) in zariadenia(nastavenie).items():
+                self.pridaj(e, stav, zariadenie, **atributy)
+        if "demo" in self.komponenty:             # ukážková siréna po každom štarte húka
+            stichne = any(a["triggers"][0]["event"] == "start" and a["actions"][0]["action"] == "siren.turn_off"
+                          for a in self.automatizacie)
+            self.pridaj("siren.siren", "off" if stichne else "on")
         for eid in self.stavy:
             self.zmenene(eid)
 
@@ -248,7 +325,7 @@ class FalosnyHa(ThreadingHTTPServer):
             if m["service"] == "restart":
                 self.restart()
             else:
-                self.nastav(m["target"]["entity_id"], m["service"].removeprefix("turn_"))
+                self.nastav(m["target"]["entity_id"], {"lock": "locked"}.get(m["service"], m["service"].removeprefix("turn_")))
             return {}
         if typ == "conversation/process":
             return self.veta(m["text"])
@@ -258,13 +335,55 @@ class FalosnyHa(ThreadingHTTPServer):
     def veta(self, text):
         odpojene = (self.svet / "nft").exists()
         self.vety.append((text, odpojene))
-        ide = not (odpojene and self.hluchy_bez_internetu)
-        if ide:
+        ide, rec = not (odpojene and self.hluchy_bez_internetu), "Hotovo."
+        if ide and text in self.dej:
+            rec = self.dej[text](self) or rec
+        elif ide:
             for e in {"Zapni svetlo v obývačke.": ["light.ceiling_lights"], "Zhasni svetlo v kuchyni.": ["light.kitchen_lights"],
+                      "Vypni televízor.": [TELEVIZOR],
                       "Zhasni všetky svetlá.": ["light.ceiling_lights", "light.kitchen_lights"]}[text]:
                 self.nastav(e, "on" if text.startswith("Zapni") else "off")
         return {"response": {"response_type": "action_done" if ide else "error",
-                             "speech": {"plain": {"speech": "Hotovo." if ide else "Nepodarilo sa."}}}}
+                             "speech": {"plain": {"speech": rec if ide else "Nepodarilo sa."}}}}
+
+    # --- čo dom robí s reproduktormi a so zámkom; čo je v `pokazene`, to nefunguje
+
+    def budik(self):
+        if "nastavenie" in self.pokazene:
+            return "Nerozumela som, na kedy budík nastaviť. Nič som nemenila."
+        self.zvoni = "budík" not in self.pokazene
+        threading.Timer(0.3, self.melodia).start()
+        return "Dobre, zobudím vás dnes o šiestej ráno."
+
+    def melodia(self):
+        """Kým budík nikto nevypne, melódia sa opakuje."""
+        if self.zvoni:
+            self.hraj(SPALNA, MELODIA, 0.5)
+            threading.Timer(0.52, self.melodia).start()
+
+    def vypni_budik(self):
+        self.zvoni = "vypnutie" in self.pokazene
+        if not self.zvoni:
+            self.hraj(SPALNA, "")
+        return "Budík je vypnutý."
+
+    def radio(self):
+        if "rádio" not in self.pokazene:
+            self.hraj(OBYVACKA, STANICA)
+            self.pridaj(sp.STAV_HUDBY, "teraz", prehravace={} if "overenie" in self.pokazene else {OBYVACKA: {"stav": "hra"}})
+        return "Púšťam Rádio Slovensko v obývačke."
+
+    def odomkni(self):
+        if "zámok" in self.pokazene:
+            self.nastav(ZAMOK, "unlocked")
+        if "potvrdenie" in self.pokazene:
+            return "Nikto nemá telefón ani tlačidlo na potvrdenie, urobte to ručne."
+        if "hlásenie" not in self.pokazene:
+            self.hraj(OBYVACKA, "media-source://tts/tts.vzor?message=x", 0.4)
+        return "Poviem pri tlačidle, o čo ide, a potom ním žiadosť do minúty potvrďte."
+
+    dej = {"Zobuď ma o tri minúty.": budik, "Vypni budík.": vypni_budik, "Pusti rádio v obývačke.": radio,
+           "Vypni rádio v obývačke.": lambda self: self.hraj(OBYVACKA, ""), "Odomkni vchodové dvere.": odomkni}
 
 
 class Obsluha(BaseHTTPRequestHandler):
@@ -286,6 +405,10 @@ class Obsluha(BaseHTTPRequestHandler):
         s = self.server
         if self.path == "/api/websocket":
             return self._websocket()
+        if self.path.startswith("/api/states/"):
+            ma = self.headers["Authorization"].removeprefix("Bearer ") in s.pristupy
+            stav = s.stavy.get(self.path.rsplit("/", 1)[1])
+            return self._json(stav or {}, 401 if not ma else 200 if stav else 404)
         self._json([{"step": k, "done": k in s.hotove} for k in ("user", "core_config", "analytics", "integration")])
 
     def do_POST(self):
@@ -312,6 +435,16 @@ class Obsluha(BaseHTTPRequestHandler):
             return self._json({}, 401)
         if self.path.startswith("/api/onboarding/"):
             s.hotove.append(self.path.rsplit("/", 1)[1])
+        if self.path.startswith("/api/config/automation/config/"):
+            s.automatizacie.append(data)
+        if self.path.startswith("/api/config/config_entries/flow"):
+            s.formulare.append(data)
+            if "file_path" not in data:
+                return self._json({"type": "form", "flow_id": "f1"})
+            if "kamera" in s.pokazene:
+                return self._json({"type": "form", "errors": {"file_path": "not_readable_path"}})
+            s.pridaj("camera." + Path(data["file_path"]).stem, "idle")
+            return self._json({"type": "create_entry"})
         self._json({"result": "valid"})
 
     # --- WebSocket ---
@@ -362,7 +495,7 @@ NAVRH_PROFILU = {
     "miestnosti": [{"id": "obyvacka", "nazov": "Obývačka", "kde": "v obývačke"}], "roly": {},
     "otazky": [{"id": "vlastnik", "otazka": "Kto z osôb je vlastník domácnosti?"},
                {"id": "satelit-obyvacka", "otazka": "Ktorý satelit má počúvať?"}]}
-KROKY = ["00-pripravenost", "01-stroje", "03-trezor", "04-ha", "06-domacnost", "08-hlas", "12-zalohy", "13-odovzdanie"]
+KROKY = ["00-pripravenost", "01-stroje", "03-trezor", "04-ha", "06-domacnost", "08-hlas", "12-zalohy", "14-siet", "13-odovzdanie"]
 
 
 class Svet:
@@ -421,7 +554,8 @@ def svet(tmp_path, monkeypatch):
             "NASTAVENIE": s.d / "instalacia.json", "BOOT_ID": s.pis("boot_id", "prvy\n"), "JEDNOTKA": tmp_path / "rd.service",
             "MEMINFO": s.pis("meminfo", "MemTotal: 4194304 kB\nMemAvailable: 1048576 kB\n"), "SUBORY_POCITACA": (),
             "CESTA_PROGRAMOV": f"{prikazy}:{sp.CESTA_PROGRAMOV}", "MERAJ_S": 0.2, "PAUZA_S": 0, "PAUZA_NABEHU_S": 0.05,
-            "ZMENA_STAVU_S": 0.6, "TICHO_S": 0.5}.items():
+            "ZMENA_STAVU_S": 0.6, "TICHO_S": 0.5, "ZARIADENIA_S": 0.3, "KONTROLA_S": 1.5, "OZVE_SA_S": 9, "BUDIK_NAJSKOR_S": 0.4,
+            "STICHNUTIE_S": 0.8, "PRESTAVKA_S": 0.12, "PAUZA_STAVU_S": 0.02}.items():
         monkeypatch.setattr(sp, meno, hodnota)
     # Sieť v testoch nie je. Skutočné rozpoznanie odpovede majú vlastné testy nižšie.
     monkeypatch.setattr(sp, "ide_internet", lambda: True)
@@ -430,6 +564,7 @@ def svet(tmp_path, monkeypatch):
     zakazane = s.pis("zakazane", "192.0.2.77 443\n")
     assert sp.main(["izolacia", "--zakazane", str(zakazane)]) == 0
     yield s
+    s.ha.zvoni = False
     signal.signal(signal.SIGTERM, povodny)
     s.ha.shutdown()
     s.ha.server_close()
@@ -438,12 +573,13 @@ def svet(tmp_path, monkeypatch):
 # --- inštalácia ---------------------------------------------------------------------------
 
 def test_cela_instalacia_odohra_agenta_aj_cloveka(svet, capfd):
+    svet.pis("kluce", json.dumps({"SHA256:spravca": "jana@notebook"}))
     assert svet.instaluj() == 0
     u = svet.json()
     assert svet.kroky() == KROKY
     assert {i: k["stav"] for i, k in u["kroky"].items()} == {
-        **dict.fromkeys(KROKY, "hotovy"), "00-pripravenost": "predtym", "12-zalohy": "caka"}
-    assert u["instalacia"] == "hotova"
+        **dict.fromkeys(KROKY, "hotovy"), "00-pripravenost": "predtym"}
+    assert u["instalacia"] == "hotova" and all(len(k["pokusy"]) == 1 for i, k in u["kroky"].items() if i != "00-pripravenost")
 
     # Človek: kód sa zobrazil a potvrdil, účet vznikol raz, trezor dostal práve ten token, ktorý vydal Home Assistant.
     kod = u["kroky"]["03-trezor"]["clovek"][0]
@@ -452,29 +588,45 @@ def test_cela_instalacia_odohra_agenta_aj_cloveka(svet, capfd):
     assert (svet.d / "trezor" / "HA_TOKEN").read_text() == svet.ha.dlhodobe[0]
     svetlo = svet.ha.entity["light.ceiling_lights"]
     assert (svet.ha.izby[svetlo["area_id"]], svetlo["meno"]) == ("Obývačka", "Stropné svetlo")
-    assert svet.ha.entity["lock.front_door"]["meno"] == "Vchodové dvere"        # entita bez zariadenia
+    # Do Home Assistanta prišlo presne to, čo je v súbore. Zámok prístroj nemá, tlačidlo áno, kamera je z formulára.
+    assert (svet.d / "demo").read_text(encoding="utf-8") == sp.VYMYSLENY_DOM.read_text(encoding="utf-8")
+    assert [svet.ha.entity[e]["meno"] for e in (ZAMOK, TLACIDLO, sp.KAMERA)] == [
+        "Vchodové dvere", "Tlačidlo na potvrdenie", "Kamera pri bráne"]
+    assert svet.ha.formulare == [{"handler": "local_file"}, {"file_path": sp.OBRAZ_KAMERY}]
+    # Počas alarmu sa Home Assistant nereštartuje a krok 08 by sa nedokončil.
+    assert svet.ha.stavy["siren.siren"]["state"] == "off"
 
     # Odpovede sú v návrhu, ostatné z neho ostalo a nezodpovedaná otázka je v správe.
     d = json.loads((svet.d / "mozog/etc/kardea/domacnost-navrh/domacnost.json").read_text(encoding="utf-8"))
     assert [(o["id"], o["rola"], o["pritomnost"]) for o in d["osoby"]] == [
         ("jana_vzorova", "vlastnik", "person.jana_vzorova"), ("peter", "dospely", None)]
-    assert d["moduly"] == {"hlas": True, "svetla": True, "kanal": False}
+    chce = json.loads(ODPOVEDE.read_text(encoding="utf-8"))["profil"]["domacnost"]["moduly"]
+    assert d["moduly"] == {**chce, "kanal": False}
     nalezy = " ".join(n["co"] for n in u["nalezy"])
     assert "Ktorý satelit má počúvať?" in nalezy and "Kto z osôb je vlastník" not in nalezy
+    assert "v Home Assistante nie sú" not in nalezy
     assert "Obývacia izba" in nalezy                          # izba, ktorú si človek nevybral
 
-    # Čakajúci krok 12 agenta zdrží, program to zapíše a pokračuje; tri veci naozaj vyskúšal, doklad nechal človeku.
-    assert any(n["krok"] == "12-zalohy" and "dalsi" in n["co"] for n in u["nalezy"])
+    # Človek koná, až keď ho krok zavolá, a krok sa potom zopakuje. Bez iného disku zálohu odložil, sieť odmietol.
+    prikazy = svet.argv()
+    for krok, co in (("12-zalohy", ["zalohy", "odlozit", "--json"]), ("14-siet", ["modul", "vypni", "siet", "--json"])):
+        i = prikazy.index(co)
+        assert prikazy[i - 1] == prikazy[i + 1] == ["sprav", krok, "--json"], krok
+    # Tri veci naozaj vyskúšal, doklad nechal človeku.
     assert json.loads((svet.d / "veci").read_text()) == {"povel": "ano", "bez-internetu": "ano", "zhasni": "ano"}
     assert ("Zapni svetlo v obývačke.", True) in svet.ha.vety
     neskusane = " ".join(n["co"] for n in u["neskusane"])
     assert "Prečítajte si doklad." in neskusane and "iný disk na zálohy" in neskusane
+    assert "budík" not in neskusane                           # ten zazvoní v závere
+    # Kľúč, ktorým sa na počítač prihlasuje, potvrdil vo svojom termináli. Bez toho by krok 13 hotový nebol.
+    assert ["pristup", "moj", "SHA256:spravca"] in prikazy
+    assert "potvrdil vlastný prístup „jana@notebook“" in u["kroky"]["13-odovzdanie"]["clovek"][-1]["co"]
 
     # Hotový krok sa spustil druhýkrát a nič nezmenil. Hlásenia sú zapísané presne.
-    for i in ("00-pripravenost", "01-stroje", "03-trezor", "04-ha", "06-domacnost", "08-hlas", "13-odovzdanie"):
+    for i in KROKY:
         assert u["kroky"][i]["druhy_beh"]["zmeny"] == [] and u["kroky"][i]["druhy_beh"]["neporovnane"] == [], i
     assert u["kroky"]["04-ha"]["pokusy"][0]["hlasenia"] == ["Priebežné hlásenie kroku."]
-    assert any("domov-trezor obnovovaci-kluc" in h["preco"] for h in u["hlasenia"])
+    assert any("domov-trezor vymysleny-prikaz" in h["preco"] for h in u["hlasenia"])       # návod ho nespomína
     assert u["merania"]["redimo-domov-mozog"]["jadra"]["najviac"] == 2.0
     assert u["merania"]["počítač"]["pamat"]["najviac"] == 3 * 1024 ** 3
 
@@ -486,7 +638,23 @@ def test_cela_instalacia_odohra_agenta_aj_cloveka(svet, capfd):
     assert not [t[:4] for t in svet.tajomstva() for text in texty if t in text]
     assert (svet.vystup / "heslo_ha").stat().st_mode & 0o777 == 0o600
     sprava = (svet.vystup / "sprava.md").read_text(encoding="utf-8")
-    assert "| 12-zalohy | čaká |" in sprava and "Celá skúška: nedokončená" in sprava and "neskúšané" in sprava
+    assert "| 12-zalohy | hotový |" in sprava and "Celá skúška: nedokončená" in sprava and "neskúšané" in sprava
+    # Správa povie, na čo išiel čas.
+    assert {"prvé behy krokov", "druhé behy krokov", "bin/domov dalsi, kontrola všetkých krokov"} <= set(u["casy"])
+    assert "| druhé behy krokov |" in sprava
+
+
+def test_co_v_dome_chyba_nezastavi_instalaciu(svet):
+    """Nález stačí. Rola s neznámym zariadením ani modul bez kamery by krokom 09 neprešli."""
+    svet.ha.chybaju, svet.ha.pokazene = {TLACIDLO}, {"kamera"}
+    assert svet.instaluj() == 0
+    u = svet.json()
+    assert any(n["co"].endswith(f"nie sú: {TLACIDLO}, {sp.KAMERA}.") for n in u["nalezy"])
+    navrh = svet.d / "mozog/etc/kardea/domacnost-navrh"
+    roly = json.loads((navrh / "roly.json").read_text(encoding="utf-8"))
+    assert "potvrdenie.tlacidlo" not in roly and roly["pocasie.domov"] == "weather.demo_weather_south"
+    assert json.loads((navrh / "domacnost.json").read_text(encoding="utf-8"))["moduly"]["kamery"] is False
+    assert any("not_readable_path" in n["co"] for n in u["neskusane"])
 
 
 def test_prerusena_skuska_pokracuje_kde_skoncila(svet):
@@ -541,6 +709,9 @@ def test_zaloha_na_vybrany_disk_necha_ostatne_nastavenie(svet):
     assert json.loads((svet.d / "instalacia.json").read_text()) == {"zostava": "najmensia", "zalohy": {"ulozisko": "zalohy"}}
     assert svet.argv("vzdump")[0][:5] == ["101", "102", "103", "--storage", "zalohy"]
     assert svet.json()["kroky"]["12-zalohy"]["stav"] == "hotovy"
+    # Tú istú zálohu záver druhý raz neobnovuje, výsledok prevezme.
+    assert sp.main(["zaver"]) == 0
+    assert svet.json()["zaver"]["obnova"]["ok"] and svet.argv().count(["skus-obnovu", "--json"]) == 1
 
 
 # --- záver ----------------------------------------------------------------------------------
@@ -550,26 +721,51 @@ def test_zaver_vyskusa_vety_restartuje_a_po_nabehu_sa_dokonci(svet):
     assert svet.instaluj() == 0
     svet.ha.vety.clear()
     assert sp.main(["zaver"]) == 0
-    assert svet.ha.vety == [("Zapni svetlo v obývačke.", False), ("Zapni svetlo v obývačke.", True),
-                            ("Zhasni svetlo v kuchyni.", False)]
+    assert svet.ha.vety == [("Zapni svetlo v obývačke.", False), ("Zapni svetlo v obývačke.", True), *((v, False) for v in (
+        "Zhasni svetlo v kuchyni.", "Vypni televízor.", "Zobuď ma o tri minúty.", "Pusti rádio v obývačke.",
+        "Vypni rádio v obývačke.", "Odomkni vchodové dvere.", "Vypni budík."))]
+    assert [v["ok"] for v in svet.json()["zaver"]["ozve_sa"]] == [True] * 4
+    assert svet.ha.stavy[ZAMOK]["state"] == "locked" and svet.ha.stavy[TELEVIZOR]["state"] == "off"
+    assert "počkal na potvrdenie: áno" in (svet.vystup / "sprava.md").read_text(encoding="utf-8")
     pravidla = (svet.d / "nft_naposledy").read_text()
     assert all(f"00:00:5E:00:53:0{i} timeout 180s" in pravidla for i in (1, 2, 3))
     assert "ip daddr != 192.0.2.0/24 drop" in pravidla and not (svet.d / "nft").exists()
     assert svet.argv("systemctl")[-1] == ["reboot"] and " -I " in sp.JEDNOTKA.read_text(encoding="utf-8")
+    assert ["zalohy", "pockaj", "--json"] in svet.argv()      # reštart uprostred nočnej zálohy by nechal stroj zamknutý
     u = svet.json()
-    assert u["skuska_dokoncena"] is None and u["zaver"]["obnova"] is None
+    assert u["skuska_dokoncena"] is None and u["zaver"]["obnova"] is None and u["zaver"]["over_pred"]["zle"] == {}
     assert "po reštarte počítača nešiel: neskúšané" in (svet.vystup / "sprava.md").read_text(encoding="utf-8")
 
     stav = svet.json("stav.json")
     stav["zaver"]["restart"]["od"] -= 180                     # od príkazu na reštart prešli tri minúty
     (svet.vystup / "stav.json").write_text(json.dumps(stav), encoding="utf-8")
     svet.pis("boot_id", "druhy\n")
+    kontrol = svet.argv().count(["over", "--json"])
     assert sp.main(["zaver"]) == 0
+    assert svet.argv().count(["over", "--json"]) == kontrol + 1        # kontrola, ktorá prešla, sa hneď neopakuje
     u = svet.json()
-    assert 3.0 <= u["zaver"]["restart"]["dom_nesiel_min"] < 4 and list(u["zaver"]["over_po"]["zle"]) == ["12-zalohy"]
+    assert 3.0 <= u["zaver"]["restart"]["dom_nesiel_min"] < 4 and u["zaver"]["over_po"]["zle"] == {}
     assert u["skuska_dokoncena"] and not sp.JEDNOTKA.exists()
     assert u["merania"]["redimo-domov-mozog"]["pamat"]["v_pokoji"] == 2 * 1024 ** 3
     assert svet.argv("systemctl").count(["reboot"]) == 1
+
+
+@pytest.mark.parametrize("pokazene, kontrol, slova", [
+    ("nastavenie", 3, "Budík sa nenastavil"), ("budík", 4, f"Budík nezazvonil, na reproduktore {SPALNA}"),
+    ("vypnutie", 4, "nedal sa vypnúť"), ("rádio", 4, f"Reproduktor {OBYVACKA} rádio nepustil"),
+    ("overenie", 4, "dom si to neoveril"), ("potvrdenie", 4, "Dom o potvrdenie nepožiadal"),
+    ("hlásenie", 4, "nepovedal, čo sa má stať"), ("zámok", 4, "stav unlocked")])
+def test_dom_ktory_sa_neozve_ma_v_sprave_jasnu_vetu(svet, monkeypatch, pokazene, kontrol, slova):
+    monkeypatch.setattr(sp, "KONTROLA_S", 0.8)
+    monkeypatch.setattr(sp, "TICHO_S", 0)
+    svet.pis("kroky", json.dumps(KROKY[:6]))
+    svet.ha.pokazene = {pokazene}
+    assert svet.instaluj() == 0 and sp.main(["zaver"]) == 0
+    u = svet.json()
+    vysledky = u["zaver"]["ozve_sa"]
+    assert len(vysledky) == kontrol and [v["ok"] for v in vysledky].count(False) == 1
+    assert [slova in n["co"] for n in u["nalezy"] if n["krok"] == "záver"] == [True]
+    assert "počkal na potvrdenie: nie, neprešlo" in (svet.vystup / "sprava.md").read_text(encoding="utf-8")
 
 
 def test_internet_ktory_sa_neodpojil_nic_nedokazuje(svet):
@@ -629,28 +825,166 @@ def test_chybny_zoznam_adries_nie_je_dobra_izolacia(tmp_path, obsah):
 
 # --- časti -------------------------------------------------------------------------------------
 
-def test_vzor_odpovedi_da_platny_profil_bez_otvorenych_otazok(tmp_path):
-    """Vzor sa skúša proti skutočnému návrhu aj skutočnej kontrole profilu."""
+def navrhni(odpovede, *navyse):
+    """Skutočný návrh profilu nad vymysleným domom, v ktorom už človek zariadenia pomenoval a zaradil."""
     navrh = nacitaj(KOREN / "jadro" / "kardea" / "bin" / "kardea_navrh_profilu.py")
-    odpovede = sp.nacitaj_odpovede(str(ODPOVEDE))
+    vymyslene = zariadenia(DOPLNOK)
     oblasti = [{"area_id": f"izba{i}", "name": izba["nazov"]} for i, izba in enumerate(odpovede["izby"])]
-    entity = [{"entity_id": e, "area_id": f"izba{i}"} for i, izba in enumerate(odpovede["izby"]) for e in izba["zariadenia"]]
-    entity.append({"entity_id": "person.jana_vzorova"})
-    stavy = [{"entity_id": "cover.garage_door", "attributes": {"device_class": "garage"}},
-             {"entity_id": "person.jana_vzorova", "attributes": {"friendly_name": odpovede["ucet"]["meno"]}}]
-    n = navrh.navrh_z_udajov(oblasti, [], entity, stavy, ha_adresa="http://192.0.2.10")
-    assert n["otazky"] and all(sp.ma_odpoved(o["id"], odpovede["profil"]) for o in n["otazky"])
+    mena = {e: (meno, f"izba{i}") for i, izba in enumerate(odpovede["izby"]) for e, meno in izba["zariadenia"].items()}
+    entity = [{"entity_id": e, "area_id": izba, "name": meno} for e, (meno, izba) in mena.items()]
+    entity += [{"entity_id": e} for e in ("person.jana_vzorova", "weather.demo_weather_north", "weather.demo_weather_south")]
+    entity += [{"entity_id": e} for e in navyse]
+    stavy = [{"entity_id": e, "attributes": {**vymyslene.get(e, ("", {}))[1], "friendly_name": meno}}
+             for e, (meno, _) in mena.items()]
+    stavy += [{"entity_id": "cover.garage_door", "attributes": {"device_class": "garage"}},
+              {"entity_id": "person.jana_vzorova", "attributes": {"friendly_name": odpovede["ucet"]["meno"]}}]
+    assert set(vymyslene) <= set(mena)                        # čo je v súbore, to človek aj zaradil
+    return navrh.navrh_z_udajov(oblasti, [], entity, stavy, ha_adresa="http://192.0.2.10")
+
+
+def profil(tmp_path, *navyse):
+    """Návrh, do ktorého človek zapísal odpovede zo vzoru, prečítaný skutočným programom."""
+    odpovede = sp.nacitaj_odpovede(str(ODPOVEDE))
+    n = navrhni(odpovede, *navyse)
+    assert [o["otazka"] for o in n["otazky"] if not sp.ma_odpoved(o["id"], odpovede["profil"])] == []
     for subor in ("domacnost", "miestnosti", "roly", "stroje"):
         data = sp.dopln_profil(subor, n[subor], odpovede["profil"].get(subor, {})) if subor != "stroje" else n[subor]
         (tmp_path / f"{subor}.json").write_text(json.dumps(data), encoding="utf-8")
-    v = subprocess.run([sys.executable, "-I", str(KOREN / "jadro/kardea/bin/kardea_domacnost.py"), "over", str(tmp_path)],
-                       capture_output=True, text=True)
-    assert v.returncode == 0, v.stdout
+    return n, p.kardea_domacnost.nacitaj(tmp_path)
+
+
+def test_vymysleny_dom_navrh_spozna_a_na_vsetko_ma_odpoved(tmp_path):
+    n, prof = profil(tmp_path, "assist_satellite.vzor", "calendar.rodina")
+    otazky = {o["id"] for o in n["otazky"]}
+    assert {"vlastnik", "citlive", "kamery", "zavlaha", "kalendar", "pocasie", "budiace-slovo"} <= otazky and not n["nepolozene"]
+    # Zariadenia spoznal návrh sám, v odpovediach sú len tri roly, ktoré vedieť nemohol.
+    assert {r: prof.roly_zoznam(r) for r in (
+        "budik.reproduktor", "tv.televizory", "dvere.vchod", "svetla.pohyb_predsien", "chladenie.mraznicka",
+        "spotrebice.pracka", "kamery.zoznam", "zavlaha.okruhy", "potvrdenie.tlacidlo")} == {
+        "budik.reproduktor": (SPALNA,), "tv.televizory": (TELEVIZOR,), "dvere.vchod": ("binary_sensor.skuska_vchod",),
+        "svetla.pohyb_predsien": ("binary_sensor.skuska_pohyb",), "chladenie.mraznicka": ("sensor.skuska_mraznicka",),
+        "spotrebice.pracka": ("sensor.skuska_pracka",), "kamery.zoznam": (sp.KAMERA,),
+        "zavlaha.okruhy": ("valve.front_garden", "valve.orchard"), "potvrdenie.tlacidlo": (TLACIDLO,)}
+    assert {m.id: m.reproduktor for m in prof.miestnosti if m.reproduktor} == {"obyvacka": OBYVACKA, "spalna": SPALNA}
+    assert prof.moduly["spotrebice"] and prof.citlive_povolene("zamky") and not prof.citlive_povolene("brany")
+
+
+PRIZNAKY = {"play_media": 512, "media_stop": 4096, "volume_set": 4, "turn_on": 128, "turn_off": 256}
+
+
+class VymyslenyDom(p.Dom):
+    """Skutočné moduly nad prehrávačmi zo súboru. Povel prehrávača je jedna služba so šablónami a jeho stav aj atribúty sú z
+    pomocníkov, tak to robí integrácia universal Home Assistanta 2026.12."""
+
+    def __init__(self, prof, **k):
+        self.hraci = {"media_player." + p.slugify(h["name"]): h for h in DOPLNOK["media_player"]}
+        povely = {povel for h in self.hraci.values() for povel in h["commands"]}
+        stavy = {e: "unknown" for e in ("tts.piper", "tts.vzor_hlas", sp.STAV_HUDBY)}
+        super().__init__(prof, stavy, moduly=("hlas", "budik", "hudba", "tv"), sluzby={
+            "tts.speak": lambda dom, e, d: dom._sluzba("media_player.play_media", [d["media_player_entity_id"]], {
+                "media_content_id": f"media-source://tts/{e}?message=x", "media_content_type": "music"}),
+            **{f"media_player.{povel}": self._povel_hraca(povel) for povel in povely}}, **k)
+        self.kto, self.states = {}, Stavy(self)
+        self.env.globals["states"] = self.env.filters["states"] = self.states
+        self.skripty.update(DOPLNOK["script skuska"])
+        self.stavy.update({f"script.{s}": self._stav("off") for s in DOPLNOK["script skuska"]})
+        for domena in ("input_text", "input_number", "input_select"):
+            for meno, x in DOPLNOK[domena].items():
+                self._zmen(f"{domena}.{meno}", x["initial"])
+        self.start()
+
+    @staticmethod
+    def _povel_hraca(povel):
+        def urob(dom, e, data):
+            k = dom.hraci[e]["commands"][povel]
+            ciel, udaje = k["target"]["entity_id"], dom.sablona(k["data"], data)
+            if k["action"] == "script.turn_on":
+                dom._skript(ciel, udaje["variables"])
+            else:
+                dom._sluzba(k["action"], [ciel], udaje)
+        return urob
+
+    def _zmen(self, entita, stav, atributy=None):
+        self._pred = self.states[entita]
+        super()._zmen(entita, stav, atributy)
+        for e, h in self.hraci.items() if entita.startswith("input_") else ():
+            zdroje = {meno: self.states(x) for meno, x in h.get("attributes", {}).items()}
+            if "volume_level" in zdroje:
+                zdroje["volume_level"] = p._cislo(float)(zdroje["volume_level"], None)
+            vie = sum(PRIZNAKY[povel] for povel in h["commands"])
+            self._pred = self.states[e]
+            super()._zmen(e, self.sablona(h["state_template"], {}), {
+                **zdroje, "device_class": h["device_class"], "supported_features": vie})
+
+    # Modul hudba sa pýta, čo prehrávač hlásil pred zmenou, a na zmenu samotného atribútu tu netreba reagovať.
+    def _spust_automatizaciu(self, a, t, polia):
+        pred = {"from_state": self._pred} if "from_state" in polia and "for" not in t else {}
+        super()._spust_automatizaciu(a, t, {**polia, **pred})
+
+    def _stav_spustac(self, a, t, *zmena):
+        if "attribute" not in t:
+            super()._stav_spustac(a, t, *zmena)
+
+    def hra(self, e, co):
+        return sp.hra(co)({"state": self.states(e), "attributes": self.stavy[e]["atributy"]})
+
+
+def test_na_vymyslenych_reproduktoroch_moduly_naozaj_hraju_a_stichnu(tmp_path):
+    """To isté, čo v závere, len so skutočnými modulmi vo virtuálnom čase a s podmienkami, podľa ktorých rozhoduje skúška."""
+    dom = VymyslenyDom(profil(tmp_path)[1])
+    zaciatok = dom.teraz
+    assert dom.states(OBYVACKA) == dom.states(SPALNA) == "idle" and dom.states(TELEVIZOR) == "off"
+    assert "zobudím" in dom.povedz("RedimoDomovBudikNastav", minuty=3)
+
+    assert "obývačke" in dom.povedz("RedimoDomovHudbaPusti", co="radio", izba="obyvacka")
+    dom.cakaj(15)
+    assert dom.hra(OBYVACKA, sp.RADIO) and dom.stavy[sp.STAV_HUDBY]["atributy"]["prehravace"][OBYVACKA]["stav"] == "hra"
+    dom.povedz("RedimoDomovHudbaZastav", izba="obyvacka")
+    dom.cakaj(5)
+    assert dom.states(OBYVACKA) == "idle"
+
+    # Hlásenie pri tlačidle: reproduktor ho prijme a po ňom je zase ticho, ďalšie preto nečaká na strop.
+    odpoved = dom.spusti("redimo_domov_povedz", text="Čaká žiadosť.", miestnost="obyvacka", naliehave=True)
+    assert odpoved == {"povedane": True, "napisane": False} and dom.states(OBYVACKA) == "idle"
+    assert any(str(d["value"]).startswith(sp.HLAS_DOMU) for _, d in dom.sluzby_volane("input_text.set_value"))
+
+    while not dom.hra(SPALNA, sp.MELODIA) and (dom.teraz - zaciatok).total_seconds() < 300:
+        dom.cakaj(1)
+    assert sp.BUDIK_NAJSKOR_S <= (dom.teraz - zaciatok).total_seconds() <= sp.BUDIK_NAJSKOR_S + 65
+    dom.cakaj(60)
+    # Budík púšťa melódiu znova, až keď dohrala. Reproduktor, ktorý by nestíchol, by ju dostal raz.
+    prehrate = [d for _, d in dom.sluzby_volane("media_player.play_media") if d["media_content_id"] == MELODIA]
+    assert len(prehrate) >= 6 and dom.hra(SPALNA, sp.MELODIA)
+    assert dom.povedz("RedimoDomovBudikVypni", co="vypni").startswith("Budík je vypnutý.")
+    dom.cakaj(sp.PRESTAVKA_S)
+    assert not dom.hra(SPALNA, sp.MELODIA)
+    dom.cakaj(30)
+    assert dom.states(SPALNA) == "idle"
+
+    dom._sluzba("media_player.turn_on", [TELEVIZOR], {})
+    assert dom.states(TELEVIZOR) == "on"
+    dom.povedz("RedimoDomovTvVypni")
+    assert dom.states(TELEVIZOR) == "off"
+
+
+def test_vymyslene_tlacidlo_staci_na_ziadost_ktora_caka(monkeypatch):
+    """Tlačidlo z MQTT patrí prístroju, preto naň žiadosť bez telefónu čaká. Podľa slova „potvrďte“ to v závere spozná skúška."""
+    async def dej(ha, domov, modul):
+        vety = modul.vybavenie.zi
+        ha.data.pop("mobile_app")
+        odpoved = (await straz.povedz(ha, "odomkni", "predné dvere")).text
+        assert odpoved == vety.POSLANA_TLACIDLO and "potvrďte" in odpoved
+        assert not any("potvrďte" in veta for veta in (vety.NIKTO, vety.NEPOVOLENE, vety.NESMIE, vety.RUCNE))
+        await ha.posun(70)
+        assert straz.otvorene(ha) == []
+    dom = straz.s_tlacidlom(eid=TLACIDLO, stav=zariadenia(DOPLNOK)[TLACIDLO][0], platforma="mqtt")
+    straz.beh(monkeypatch, dej, "zamky", ha=dom, tlacidla=[TLACIDLO])
 
 
 def test_neuplne_odpovede_povedia_co_treba(tmp_path):
     data = json.loads(ODPOVEDE.read_text(encoding="utf-8"))
-    for zmena in ({"vety": data["vety"][1:] * 2}, {"izby": None}, {"zalohy": {}}):
+    bez_zamku = {k: v for k, v in data["kontroly"].items() if k != "zamok"}
+    for zmena in ({"vety": data["vety"][1:] * 2}, {"izby": None}, {"zalohy": {}}, {"kontroly": bez_zamku}):
         (tmp_path / "o.json").write_text(json.dumps({**data, **zmena}), encoding="utf-8")
         with pytest.raises(sp.ChybaSkusky, match="skuska_pocitac_odpovede.json"):
             sp.nacitaj_odpovede(str(tmp_path / "o.json"))
@@ -667,7 +1001,7 @@ def test_odtlacok_pozna_zmenu_restart_aj_cast_ktora_sa_neda_precitat():
 
 def test_vydanie_skusku_neobsahuje(tmp_path):
     vydaj = nacitaj(KOREN / "nastroje" / "vydaj.py")
-    repo = tmp_path / "repo"
+    repo, mimo = tmp_path / "repo", sorted(vydaj.doma.MIMO_VYDANIA)
 
     def git(*a):
         return subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.com", *a],
@@ -676,17 +1010,17 @@ def test_vydanie_skusku_neobsahuje(tmp_path):
     git("init", "-q")
     (repo / "VERZIA").write_text("2026.12.9\n")
     (repo / "ZMENY.md").write_text("## 2026.12.9\nSúhlas: žiadny\n- Zmena.\n", encoding="utf-8")
-    (repo / "nastroje" / "iny.py").write_text("")
+    vydane = {"nastroje/iny.py", "rd/kluce/redimo-2026-1.pub", "rd/kluce/redimo-2026-2.pub", *vydaj.LICENCIA}
     (tmp_path / "zakazane").write_text("slovo:nenajdeslo\n")
-    for cislo, subory in enumerate(((), vydaj.MIMO_VYDANIA)):       # aj staršie vydanie, ktoré skúšku ešte nemá
+    for cislo, subory in enumerate((sorted(vydane), mimo)):         # aj staršie vydanie, ktoré skúšku ešte nemá
         for s in subory:
-            (repo / s).parent.mkdir(exist_ok=True)
-            (repo / s).write_text("{}")
+            (repo / s).parent.mkdir(parents=True, exist_ok=True)
+            (repo / s).write_text(s)
         git("add", "-A")
         git("commit", "-q", "-m", "zmena")
         von = tmp_path / f"von{cislo}"
-        assert vydaj.main(["zostav", "--repo", str(repo), "--ref", "HEAD", "--vystup", str(von),
+        assert vydaj.main(["zostav", "--repo", str(repo), "--ref", "HEAD", "--vystup", str(von), "--predosle", "nic",
                            "--zakazane", str(tmp_path / "zakazane")]) == 0
         with tarfile.open(next(von.glob("*.tar.gz"))) as t:
-            assert {c.name for c in t if c.isfile()} == {"VERZIA", "ZMENY.md", "nastroje/iny.py"}
-    assert all((KOREN / s).is_file() for s in vydaj.MIMO_VYDANIA)
+            assert {c.name for c in t if c.isfile()} == {"VERZIA", "ZMENY.md", *vydane}
+    assert all((KOREN / s).is_file() for s in mimo)

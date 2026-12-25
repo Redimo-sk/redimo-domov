@@ -1,0 +1,66 @@
+{
+  "id": "vzduch",
+  "nazov": "Vzduch a vlhkosť",
+  "popis": "Povie, aký je v dome vzduch, odsaje vlhkosť, na noc stíši čističku a pripomenie vyvetranie.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "vzduch.ventilator_{miestnost}",
+      "domena": ["fan", "switch"],
+      "povinna": false,
+      "viac": false,
+      "otazka": "Ktorý ventilátor odsáva z miestnosti vlhkosť?"
+    },
+    {
+      "rola": "vzduch.vlhkost_{miestnost}",
+      "domena": "sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Podľa ktorého vlhkomera sa má v miestnosti rozhodovať? Bez odpovede podľa všetkých, čo v nej sú."
+    },
+    {
+      "rola": "vzduch.cisticky",
+      "domena": "fan",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré zariadenie čistí vzduch?"
+    },
+    {
+      "rola": "pocasie.domov",
+      "domena": "weather",
+      "povinna": false,
+      "viac": false,
+      "otazka": "Ktorá predpoveď počasia platí pre váš dom?"
+    },
+    {
+      "rola": "chladenie.mraznicka",
+      "domena": "sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktorý teplomer je v mrazničke?"
+    },
+    {
+      "rola": "chladenie.chladnicka",
+      "domena": "sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktorý teplomer je v chladničke?"
+    },
+    {
+      "rola": "dom.nehlasit",
+      "domena": ["binary_sensor", "sensor", "cover", "lock", "valve", "switch", "alarm_control_panel"],
+      "povinna": false,
+      "viac": true,
+      "otazka": "Čo smie ostať otvorené alebo zapnuté a nechcete o tom počuť?"
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_number.redimo_domov_vzduch_zapnut", "predvolene": 65},
+    {"entita": "input_boolean.redimo_domov_vzduch_vetranie", "predvolene": true},
+    {"entita": "input_boolean.redimo_domov_vzduch_odsavat", "predvolene": true},
+    {"entita": "input_number.redimo_domov_vzduch_vypnut", "predvolene": 55},
+    {"entita": "input_number.redimo_domov_vzduch_najdlhsie", "predvolene": 60},
+    {"entita": "input_boolean.redimo_domov_vzduch_cisticka", "predvolene": true}
+  ],
+  "pre_ai": ["script.redimo_domov_vzduch_stav", "script.redimo_domov_vzduch_odsavanie", "script.redimo_domov_vzduch_cistenie"]
+}

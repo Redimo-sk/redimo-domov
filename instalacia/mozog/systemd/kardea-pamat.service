@@ -1,0 +1,32 @@
+# Redimo Domov: pamäť domácnosti pre Home Assistant. Zo siete sa k nej dostane len on, stráži to
+# redimo-domov-brana.service; bez nej táto služba nenabehne.
+# Vlastný používateľ bez práv: v databáze vidí len pamäť, z trezora dostane len svoj token v prostredí procesu.
+[Unit]
+Description=Pamäť domácnosti
+Wants=trezor-kardea.service
+Requires=redimo-domov-brana.service
+After=mariadb.service trezor-kardea.service redimo-domov-brana.service
+StartLimitIntervalSec=0
+
+[Service]
+User=kardea-pamat
+Group=kardea-pamat
+EnvironmentFile=/etc/kardea/pamat_token
+ExecStart=/usr/bin/python3 -I /opt/kardea/bin/kardea_pamat.py sluzba
+Restart=always
+RestartSec=10
+MemoryMax=96M
+MemorySwapMax=0
+TasksMax=32
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

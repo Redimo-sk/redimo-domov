@@ -12,11 +12,13 @@ Návratový kód: 0 = profil v poriadku, 1 = chyby vypísané po riadkoch.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import os
 import re
 import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -26,7 +28,8 @@ PREMENNA_CESTA = "KARDEA_DOMACNOST"
 
 ZNAME_MODULY = (
     "hlas", "svetla", "hudba", "budik", "rano_vecer", "kurenie", "portal",
-    "pamat", "kamery", "tv", "zavlaha", "agenti", "kanal", "odchod", "dohlad", "siet",
+    "pamat", "kamery", "tv", "zavlaha", "agenti", "kanal", "odchod", "dohlad", "siet", "samokontrola",
+    "nakup", "casovac", "spotrebice", "vzduch",
 )
 ZNAME_ROLY_OSOB = ("vlastnik", "dospely", "dieta", "host")
 ZNAME_OSLOVENIA = ("vykanie", "tykanie")
@@ -43,10 +46,13 @@ IZBOVY_STROP = (25, 35)
 
 RE_ID_DOMACNOSTI = re.compile(r"^[a-z0-9][a-z0-9-]{2,31}$")
 RE_ID = re.compile(r"^[a-z0-9_]{2,24}$")
+RE_DOPLNOK = re.compile(r"doplnok_[a-z0-9_]{2,24}")       # vlastný modul domácnosti z /opt/kardea/doplnky
+RE_SUHLAS = re.compile(r"[a-z][a-z0-9_]{1,39}")
 RE_ENTITY = re.compile(r"^[a-z][a-z0-9_]*\.[a-z0-9_]+$")
 RE_KLUC_ROLY = re.compile(r"^[a-z_]+(\.[a-z0-9_]+)+$")
-NEHLASIT = "dom.nehlasit"         # čo smie ostať otvorené alebo zapnuté a domácnosť o tom nechce počuť
-STARE_ROLY = ("dohlad.nestrazit", "odchod.nehlasit", "rano_vecer.nevsimat")      # jej názvy v starších profiloch
+# Rola a jej názvy v starších profiloch, keď ju mal každý modul zvlášť.
+STARE_ROLY = {"dom.nehlasit": ("dohlad.nestrazit", "odchod.nehlasit", "rano_vecer.nevsimat"),
+              "tv.televizory": ("tv.televizor",)}
 RE_CASOVE_PASMO = re.compile(r"^[A-Za-z_]+(/[A-Za-z_+0-9-]+)+$")
 RE_HOSTNAM = re.compile(
     r"^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
@@ -130,10 +136,13 @@ class Domacnost:
     udaje_modulov: MappingProxyType = MappingProxyType({})
     zariadenia: MappingProxyType = MappingProxyType({})     # entita → druh z ZNAME_CITLIVE alebo BEZNE
     mraz: bool = True                  # ochrana pred zamrznutím; vypne ju len človek v profile
+    suhlasy: MappingProxyType = MappingProxyType({})        # odpovede na otázky, ktoré prišli s novou verziou
 
     def urcene_zariadenia(self) -> dict:
-        """Čo o zariadeniach povedal vlastník. Termostat z roly kurenie.kotol spúšťa kotol, preto je vždy ohrev."""
-        return {**self.zariadenia, **dict.fromkeys(self.roly_zoznam("kurenie.kotol"), "ohrev")}
+        """Čo o zariadeniach povedal vlastník. Termostat z roly kurenie.kotol spúšťa kotol, preto je vždy ohrev. Vypínač v role
+        závlahy púšťa vodu, preto je vždy ventil, aj keď to z mena nevidno."""
+        voda = [e for rola in ("zavlaha.okruhy", "zavlaha.hlavny") for e in self.roly_zoznam(rola) if e.startswith("switch.")]
+        return {**self.zariadenia, **dict.fromkeys(self.roly_zoznam("kurenie.kotol"), "ohrev"), **dict.fromkeys(voda, "ventily")}
 
     def osoba(self, id_osoby: str) -> Osoba | None:
         for o in self.osoby:
@@ -170,6 +179,10 @@ class Domacnost:
 
     def modul(self, meno: str) -> bool:
         return bool(self.moduly.get(_znamy_modul(meno), False))
+
+    def suhlas(self, id_: str) -> bool:
+        """Dovolil človek nový tok údajov, poskytovateľa AI alebo citlivú funkciu? Bez odpovede nie."""
+        return self.suhlasy.get(id_) is True
 
     def udaje(self, meno: str):
         """Vlastné údaje modulu z moduly/<id>.json, len na čítanie. Prázdne, keď ich domácnosť nemá.
@@ -211,8 +224,13 @@ class Domacnost:
         return zaklad + "/" + cesta.lstrip("/") if cesta else zaklad
 
 
+def je_modul(meno: str) -> bool:
+    """Modul jadra alebo doplnok domácnosti. Či doplnok naozaj existuje, vie až stroj, na ktorom leží."""
+    return meno in ZNAME_MODULY or RE_DOPLNOK.fullmatch(meno) is not None
+
+
 def _znamy_modul(meno: str) -> str:
-    if meno not in ZNAME_MODULY:
+    if not je_modul(meno):
         raise ChybaProfilu(f"Neznámy modul '{meno}'. Známe moduly: {', '.join(ZNAME_MODULY)}.")
     return meno
 
@@ -401,7 +419,7 @@ def _nacitaj_udaje_modulov(priecinok: Path, h: _Hlasenia) -> MappingProxyType:
     udaje = {}
     for cesta in sorted(priecinok.iterdir()) if priecinok.is_dir() else ():
         subor = f"moduly/{cesta.name}"
-        if cesta.suffix != ".json" or cesta.stem not in ZNAME_MODULY:
+        if cesta.suffix != ".json" or not je_modul(cesta.stem):
             h.chyba(subor, "súbor", "nepatrí žiadnemu známemu modulu",
                     f"Odstráňte ho alebo premenujte na <id>.json. Známe moduly: {', '.join(ZNAME_MODULY)}.")
             continue
@@ -416,7 +434,7 @@ def _over_domacnost(dane, h: _Hlasenia) -> tuple | None:
         return None
     povinne = {"verzia", "id", "nazov", "jazyk", "casove_pasmo", "asistentka",
                "osoby", "moduly"}
-    _skontroluj_pola(dane, povinne, h, "domacnost.json", "domacnost.json", ("citlive", "miesta"))
+    _skontroluj_pola(dane, povinne, h, "domacnost.json", "domacnost.json", ("citlive", "miesta", "suhlasy"))
     citlive, teplota, brany, potvrdzuju, zariadenia, mraz = _over_citlive(dane.get("citlive", {}), h)
     miesta = _over_miesta(dane.get("miesta", []), h)
 
@@ -497,7 +515,7 @@ def _over_domacnost(dane, h: _Hlasenia) -> tuple | None:
         if not any(o.rola == "vlastnik" for o in osoby):
             h.chyba("domacnost.json", "osoby",
                     "žiadna osoba nemá rolu \"vlastnik\"",
-                    "Aspoň jedna osoba musí byť vlastník domácnosti.")
+                    "Aspoň jedna osoba musí byť správca domácnosti.")
 
     _over_potvrdzujucich(potvrdzuju, osoby, h)
 
@@ -507,7 +525,7 @@ def _over_domacnost(dane, h: _Hlasenia) -> tuple | None:
         pass
     else:
         for meno, zapnute in moduly_dane.items():
-            if meno not in ZNAME_MODULY:
+            if not je_modul(meno):
                 h.chyba("domacnost.json", f"moduly.{meno}",
                         f"neznámy modul '{meno}'",
                         f"Známe moduly: {', '.join(ZNAME_MODULY)}.")
@@ -518,10 +536,17 @@ def _over_domacnost(dane, h: _Hlasenia) -> tuple | None:
             else:
                 moduly[meno] = zapnute
 
+    suhlasy = dane.get("suhlasy", {})
+    if _je_objekt(suhlasy, h, "domacnost.json", "suhlasy"):
+        for id_, ano in suhlasy.items():
+            if not RE_SUHLAS.fullmatch(id_) or not isinstance(ano, bool | None):
+                h.chyba("domacnost.json", f"suhlasy.{id_}", "nie je odpoveď áno alebo nie",
+                        "Použite true, false alebo null (ešte bez odpovede). Odpoveď zapíše aj bin/domov suhlas.")
+
     if not h.ok:
         return None
-    return (dom_id, nazov, jazyk, pasmo, asistentka, tuple(osoby),
-            MappingProxyType(moduly), citlive, teplota, miesta, brany, potvrdzuju, zariadenia, mraz)
+    return (dom_id, nazov, jazyk, pasmo, asistentka, tuple(osoby), MappingProxyType(moduly), citlive, teplota, miesta, brany,
+            potvrdzuju, zariadenia, mraz, MappingProxyType(dict(suhlasy)))
 
 
 def _over_stroje(dane, h: _Hlasenia) -> MappingProxyType | None:
@@ -622,12 +647,13 @@ def _over_miestnosti(dane, h: _Hlasenia) -> tuple | None:
     return tuple(miestnosti)
 
 
-def _spoj_roly(roly: dict) -> None:
-    """Rola, ktorá bola predtým v troch moduloch zvlášť. Čo domácnosť už raz vyplnila, platí ďalej."""
-    stare = [k for k in STARE_ROLY if k in roly]
-    if stare:
-        hodnoty = [(h,) if isinstance(h, str) else h for h in (roly.get(NEHLASIT, ()), *(roly.pop(k) for k in stare))]
-        roly[NEHLASIT] = tuple(dict.fromkeys(e for h in hodnoty for e in h))
+def spoj_roly(roly: dict) -> None:
+    """Roly so starším názvom prevedie na dnešné. Čo domácnosť už raz vyplnila, platí ďalej."""
+    for rola, nazvy in STARE_ROLY.items():
+        stare = [k for k in nazvy if k in roly]
+        if stare:
+            hodnoty = [(h,) if isinstance(h, str) else h for h in (roly.get(rola, ()), *(roly.pop(k) for k in stare))]
+            roly[rola] = tuple(dict.fromkeys(e for h in hodnoty for e in h))
 
 
 def _over_roly(dane, h: _Hlasenia) -> MappingProxyType | None:
@@ -659,7 +685,7 @@ def _over_roly(dane, h: _Hlasenia) -> MappingProxyType | None:
                 roly[kluc] = ent
     if not h.ok:
         return None
-    _spoj_roly(roly)
+    spoj_roly(roly)
     return MappingProxyType(roly)
 
 
@@ -684,10 +710,74 @@ def nacitaj(cesta=None) -> Domacnost:
     if not h.ok:
         raise ChybaProfilu("\n".join(h.zoznam))
     (dom_id, nazov, jazyk, pasmo, asistentka, osoby, moduly, citlive, teplota, miesta, brany, potvrdzuju,
-     zariadenia, mraz) = cast_domacnost
+     zariadenia, mraz, suhlasy) = cast_domacnost
     return Domacnost(str(priecinok), dom_id, nazov, jazyk, pasmo, asistentka,
                      osoby, moduly, cast_stroje, cast_miestnosti, cast_roly, citlive, teplota, miesta,
-                     brany, potvrdzuju, udaje, zariadenia, mraz)
+                     brany, potvrdzuju, udaje, zariadenia, mraz, suhlasy)
+
+
+# --- modul z vydania a jeho úprava v domácnosti ---------------------------------
+
+POPIS_DOPLNKU = "doplnok.json"
+
+
+def zaklad_upravy(cesta: Path) -> str | None:
+    """Odtlačok modulu, z ktorého úprava v tomto priečinku vznikla. None znamená, že úprava to nie je: vlastný modul
+    domácnosti pole `zaklad` v doplnok.json nemá. Prázdny text znamená, že sa súbor nedá prečítať."""
+    try:
+        zaklad = json.loads((cesta / POPIS_DOPLNKU).read_text(encoding="utf-8")).get("zaklad")
+        return zaklad if zaklad is None else str(zaklad)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return ""
+
+
+def subory_modulu(cesta: Path) -> dict:
+    """Obsah súborov modulu alebo doplnku podľa mena, bez zvyškov po spustení."""
+    return {c.name: c.read_bytes() for c in sorted(cesta.iterdir())
+            if c.is_file() and not c.is_symlink() and c.suffix != ".pyc"}
+
+
+def odtlacok_modulu(subory: dict) -> str:
+    """Rovnaký v každej domácnosti s tými istými súbormi. Podľa neho sa pozná presná verzia."""
+    mena = {meno: hashlib.sha256(obsah).hexdigest() for meno, obsah in subory.items()}
+    return hashlib.sha256(json.dumps(mena, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+# --- mená ľudí v texte, ktorý má odísť z domu ------------------------------------------------------------------------------
+
+TITULY = {"bc", "ing", "mgr", "mudr", "mvdr", "judr", "phdr", "rndr", "paeddr", "phd", "csc", "st", "ml"}
+
+
+def bez_diakritiky(text: str) -> str:
+    return "".join(z for z in unicodedata.normalize("NFD", text) if not unicodedata.combining(z)).lower()
+
+
+def tvary_mena(slovo: str) -> str:
+    """Vzor pre jedno slovo mena bez diakritiky vo všetkých pádoch aj privlastnené: Jana, Janou, Janin; Peter, Petra; Pavol, Pavlovi;
+    Vlčok, Vlčkom; Novotná, Novotnej; Jiří, Jiřího; René, Reného. Radšej o slovo viac, prísnosť tu nikomu neublíži."""
+    s = bez_diakritiky(slovo)
+    kmen = re.sub(r"[aeiouy]$", "", s)
+    if len(kmen) < 2 or not s.isalpha():
+        return re.escape(s)
+    # Samotný kmeň sa neberie, z mien Tino a Eva by zostali bežné kúsky slov „tin“ a „ev“.
+    if s.endswith("a"):
+        pripony = "[aeiouy]|ou|om|ej|a[mc]h?|ami|ych|ymi|in[a-z]{0,3}|ov[a-z]{0,3}"
+    elif s.endswith("o"):
+        pripony = "[aeou]|om|och|ov[a-z]{0,3}"
+    elif s[-1] in "eiy":
+        pripony = "[aeiuy]|[ei]ho|[ei]mu|om|ou|ej|[eiy]m|[iy]mi|[iy]ch|ov[a-z]{0,3}"
+    else:
+        kmen = "|".join(sorted({kmen, re.sub(r"[eo]([rlkc])$", r"\1", kmen)}))
+        pripony = "[aeiouy]|om|ou|och|mi|ami|ho|mu|m|eho|emu|[eiy]m|ej|in[a-z]{0,3}|ov[a-z]{0,3}"
+    return f"(?:{s}|(?:{kmen})(?:{pripony}))"
+
+
+def slova_mien(profil) -> set:
+    """Každé slovo z mien ľudí zvlášť, aby text prezradil ani samotné priezvisko."""
+    return {s for o in profil.osoby for text in (o.meno, o.oslovenie)
+            for s in re.findall(r"[a-z]{2,}", bez_diakritiky(text or "")) if s not in TITULY}
 
 
 def main(argv=None) -> int:

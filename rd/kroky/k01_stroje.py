@@ -11,7 +11,7 @@ import os
 import re
 
 from rd.kontext import HA_PORT, VirtualnyStroj
-from rd.kroky import Krok, Zistenie
+from rd.kroky import CLOVEK, INTERNET, Krok, Zistenie
 from rd.stroj import ChybaPrikazu, Kontajner, Stroj, zapni
 
 TAG = "redimo-domov"
@@ -26,6 +26,8 @@ STIAHNUTIA_SUBOR = os.path.join(
 )
 # Kým sa Home Assistant sťahuje, na úvodnej adrese odpovedá uvítacia stránka. Tento súbor má až hotový.
 HA_ZNAK = "/manifest.json"
+# Zámky, ktoré nechá záloha alebo snímka, keď ju preruší výpadok prúdu. Uvoľní ich rd/zaloha.py, iných sa nedotkne.
+PRERUSENE_ZAMKY = ("backup", "snapshot", "snapshot-delete")
 
 
 class ChybaStroje(ChybaPrikazu):
@@ -155,6 +157,16 @@ def rozdiely(kluc: str, nastavenie: dict, cfg: dict, most: str, siet: dict) -> l
     if not ma_byt <= set(nastavenie.get("net0", "").split(",")) or nastavenie.get("nameserver", "") != dns:
         ine.append("iné nastavenie siete")
     return ine
+
+
+def rada_zamknuty(kluc: str, id: int, zamok: str) -> str:
+    """Čo so strojom, ktorý stojí, lebo ostal v Proxmoxe zamknutý."""
+    nastroj = "qm" if kluc == "ha" else "pct"
+    rucne = f"v Proxmoxe otvorte Shell počítača a zadajte {nastroj} unlock {id} a potom {nastroj} start {id}."
+    if zamok in PRERUSENE_ZAMKY:
+        return ("Zamkol ho Proxmox kvôli zálohe alebo snímke, ktorú prerušil výpadok prúdu alebo reštart. Spustite bin/domov "
+                f"zalohy zdvihni. Keď to nepomôže, {rucne}")
+    return f"Pozrite v Proxmoxe, či na ňom nebeží nejaká úloha. Keď nie, {rucne}"
 
 
 class Stroje(Krok):
@@ -375,7 +387,7 @@ class Stroje(Krok):
             meno = MENA[kluc]
             entry = existujuce.get(meno)
             ok = entry is not None and entry["stav"] == "running"
-            adresa = None
+            adresa, rada = None, "Spustite krok 01-stroje; prvý štart môže trvať niekoľko minút."
             if ok:
                 ids[kluc] = entry["vmid"]
                 try:
@@ -399,12 +411,13 @@ class Stroje(Krok):
                 co = f"Stroj {meno} ešte neexistuje."
             elif entry["stav"] != "running":
                 co = f"Stroj {meno} existuje, ale nebeží (stav {entry['stav']})."
+                # Zamknutý stroj Proxmox nezapne a krok 01 tiež nie, treba k nemu inú radu.
+                if zamok := self._nastavenie(hostitel, kluc, entry["vmid"], over=False).get("lock"):
+                    co = f"Stroj {meno} stojí, v Proxmoxe ostal zamknutý ({zamok})."
+                    rada = rada_zamknuty(kluc, entry["vmid"], zamok)
             else:
                 co = f"Stroj {meno} beží, ale nemá IPv4 adresu."
-            z.append(Zistenie(
-                ok, co,
-                "Spustite krok 01-stroje; prvý štart môže trvať niekoľko minút.",
-            ))
+            z.append(Zistenie(ok, co, rada))
 
         siet = k.nastavenie.get("siet", {"rezim": "dhcp"})
         rezervacia = []
@@ -438,6 +451,7 @@ class Stroje(Krok):
                 f"Home Assistant má adresu {adresa_ha}.",
                 f"V Home Assistante otvorte Nastavenia, Systém, Sieť a nastavte pevnú adresu "
                 f"{siet['adresy']['ha']}.",
+                CLOVEK,
             ))
         if "ha" in ids and adresa_ha:
             v = hostitel.spusti([
@@ -460,21 +474,22 @@ class Stroje(Krok):
 
         for kluc in ("mozog", "agenti"):
             meno = MENA[kluc]
+            rada, caka = "Skontrolujte sieťové pripojenie kontajnera (most, DHCP alebo pevnú adresu).", ""
             if kluc in ids:
-                v = Kontajner(hostitel, ids[kluc]).spusti(
-                    ["getent", "hosts", "deb.debian.org"], over=False, cita=True,
-                )
-                ok = v.kod == 0
+                ok = self._pozna_internet(Kontajner(hostitel, ids[kluc]))
                 co = (f"Stroj {meno} má internet (deb.debian.org sa rozlíšil)." if ok
                       else f"Stroj {meno} nemá prístup na internet.")
+                if not ok and not self._pozna_internet(hostitel):
+                    rada, caka = "Internet práve nejde ani samotnému počítaču. Keď sa vráti, kontrolu zopakujte.", INTERNET
             else:
                 ok = False
                 co = f"Stroj {meno} ešte neexistuje."
-            z.append(Zistenie(
-                ok, co,
-                "Skontrolujte sieťové pripojenie kontajnera (most, DHCP alebo pevnú adresu).",
-            ))
+            z.append(Zistenie(ok, co, rada, caka))
         return z
+
+    @staticmethod
+    def _pozna_internet(s) -> bool:
+        return s.spusti(["getent", "hosts", "deb.debian.org"], over=False, cita=True).kod == 0
 
 
 KROK = Stroje()

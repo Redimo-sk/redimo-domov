@@ -1,0 +1,34 @@
+{
+  "id": "hudba",
+  "nazov": "Hudba",
+  "popis": "Pustí rádio alebo vašu hudbu v izbe aj v celom dome a stíši ju, keď sa s domom rozprávate.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "budik.reproduktor",
+      "domena": "media_player",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré reproduktory majú budiť? Prvý je hlavný, napríklad v spálni."
+    },
+    {
+      "rola": "tv.televizory",
+      "domena": "media_player",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré prehrávače sú televízory? Prvý je hlavný."
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_select.redimo_domov_hudba_stanica", "predvolene": null},
+    {"entita": "input_number.redimo_domov_hudba_strop", "predvolene": 25},
+    {"entita": "input_number.redimo_domov_hudba_minuty", "predvolene": 180}
+  ],
+  "pre_ai": [
+    "script.redimo_domov_hudba_pusti",
+    "script.redimo_domov_hudba_dalsia",
+    "script.redimo_domov_hudba_hlasitost",
+    "script.redimo_domov_hudba_zastav",
+    "script.redimo_domov_hudba_co_hra"
+  ]
+}

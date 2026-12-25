@@ -13,6 +13,7 @@ import kardea_domacnost  # noqa: E402
 import kardea_ha_povely as h  # noqa: E402
 
 from testy.test_ha_priprava import FalosnyHa as Zaklad  # noqa: E402
+from testy.test_krok_moduly import nenacitane  # noqa: E402
 
 from rd import kroky as K  # noqa: E402
 from rd.kroky import k08_hlas as k08  # noqa: E402
@@ -28,6 +29,7 @@ class FalosnyHa(Zaklad):
         super().__init__()
         self.oblasti = {m.oblast_ha: {"area_id": m.oblast_ha, "name": m.nazov, "aliases": []} for m in PROFIL.miestnosti}
         self.asistenti = {"pipelines": [{"id": "p0", "name": "Home Assistant", "language": "en"}], "preferred_pipeline": "p0"}
+        self.hlas_domu = False                                        # má integrácia redimo_domov svoj hlas?
 
     def __call__(self, adresa, tajomstva):
         assert adresa == PROFIL.adresa("ha")
@@ -45,7 +47,9 @@ class FalosnyHa(Zaklad):
             nas = [{"engine_id": h.PREPIS[3], "supported_languages": ["sk"]}] if druh == "stt" else [
                 {"engine_id": h.HLAS[3], "supported_languages": ["en_US", "sk_SK"]}]
             return {"providers": [{"engine_id": druh + ".cudzi", "supported_languages": ["sk-SK"]},
-                                  *(nas if "core_piper" in self.potvrdene else [])]}
+                                  *(nas if "core_piper" in self.potvrdene else []),
+                                  *([{"engine_id": h.HLAS_DOMU, "supported_languages": ["sk-SK"]}]
+                                    if druh == "tts" and self.hlas_domu else [])]}
         if typ == "config/area_registry/update":
             self.oblasti[polia["area_id"]]["aliases"] = polia["aliases"]
         elif typ == "assist_pipeline/pipeline/create":
@@ -122,11 +126,38 @@ def test_lepsi_hlas_ktory_si_domacnost_vybrala_ostane():
     assert beh(ha, True)[0] == 0 and ha.zmeny == []
 
 
+def test_hlas_domu_dostane_asistentka_so_suhlasom_a_nikdy_neostane_nema():
+    ha = FalosnyHa()
+    beh(ha, True)
+
+    def prepni(prirodzeny, menit=True):
+        ha.zmeny.clear()
+        return asyncio.run(h.hlas_odpovedi(ha, menit, prirodzeny))
+
+    def hlas():
+        return tuple(ha.asistenti["pipelines"][1][k] for k in ("tts_engine", "tts_language", "tts_voice"))
+    miestny, domu = ("tts.piper", "sk_SK", None), (h.HLAS_DOMU, "sk-SK", None)
+    assert prepni(True) == "tts.piper" and hlas() == miestny                  # integrácia ho ešte nemá
+    ha.hlas_domu = True
+    assert prepni(True, menit=False) == "tts.piper" and ha.zmeny == []
+    assert prepni(True) == h.HLAS_DOMU and hlas() == domu and prepni(True) == h.HLAS_DOMU and ha.zmeny == []
+    assert beh(ha, True)[0] == 0 and hlas() == domu                            # krok 08-hlas ho nechá
+    ha.hlas_domu = False                                                       # po aktualizácii sa integrácia nenačítala
+    kod, z = beh(ha, False)
+    assert kod == 1 and not z["asistent"]["ok"]
+    assert beh(ha, True)[0] == 0 and hlas() == miestny
+    ha.hlas_domu = True
+    prepni(True)
+    assert prepni(False) == "tts.piper" and hlas() == miestny                  # odvolaný súhlas
+    ha.asistenti["pipelines"][1]["tts_engine"] = "tts.cudzi"
+    assert prepni(True) == prepni(False) == "tts.cudzi" and ha.zmeny == []     # hlas, ktorý si vybrala domácnosť
+
+
 def test_oblast_z_profilu_v_home_assistante_chyba():
     ha = FalosnyHa()
     del ha.oblasti["vzor_kuchyna"]
     kod, z = beh(ha, True)
-    assert kod == 1 and "Kuchyňa" in z["izby"]["co"] and "06-domacnost" in z["izby"]["rada"]
+    assert kod == 1 and "Kuchyňa" in z["izby"]["co"] and "navrh-profilu --uprav" in z["izby"]["rada"]
 
 
 def test_nedostupny_home_assistant():
@@ -146,7 +177,7 @@ class Mozog(Stroj):
         self.volania.append(list(prikaz))
         if prikaz[0] == "systemctl":                          # časovač beží, keď krok preniesol jeho jednotky
             stav = {"is-active": "active", "is-enabled": "enabled"}.get(prikaz[1], "")
-            return Vystup(0, stav if f"/etc/systemd/system/{k08.CASOVAC}" in self.subory else "", "")
+            return Vystup(0, stav if f"/etc/systemd/system/{prikaz[-1]}" in self.subory else "", "")
         return Vystup(0, self.vystupy.get(prikaz[0], self.vystup), "")
 
     def citaj(self, cesta):
@@ -161,7 +192,7 @@ class Mozog(Stroj):
 STRAZCA = k08.REPO / "jadro" / "homeassistant" / "custom_components" / "redimo_domov"
 
 
-def test_krok_prenesie_programy_a_neuspech_je_chyba():
+def test_krok_prenesie_programy_a_neuspech_je_chyba(tmp_path):
     def kontext(vystup):
         return K.Kontext({"mozog": Mozog(vystup)}, {}, None, lambda m: None)
     dobre = json.dumps([{"id": "izby", "ok": True, "co": "Rozumie.", "rada": ""}])
@@ -169,14 +200,18 @@ def test_krok_prenesie_programy_a_neuspech_je_chyba():
     k08.KROK.sprav(k)
     s = k.stroje["mozog"]
     assert set(s.subory) == {f"/opt/kardea/bin/{m}" for m in k08.PROGRAMY} | {f"/opt/kardea/data/{k08.ZADANIE}"} | {
-        f"/etc/systemd/system/{m}" for m in k08.JEDNOTKY} | {f"/opt/kardea/bin/{k08.TRIEDENIE}"} | {
+        f"/etc/systemd/system/{m}" for m in k08.JEDNOTKY} | {f"/opt/kardea/bin/{m}" for m in k08.SPOLOCNE} | {
         f"{k08.INTEGRACIA}/{c.relative_to(STRAZCA).as_posix()}" for c in k08.subory_strazcu(STRAZCA)}
+    for cesta, obsah in s.subory.items():
+        (tmp_path / cesta[1:]).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / cesta[1:]).write_bytes(obsah)
+    assert nenacitane(tmp_path / "opt/kardea/bin") == ""                    # programy majú na stroji všetko, čo potrebujú
     assert [v for v in s.volania if v[1:] == ["nastav"]] == [[p, "nastav"] for p in (k08.POISTKY, k08.PROGRAM, k08.SIET, k08.ROZHOVOR)]
-    assert [z.ok for z in K.over_krok(k08.KROK, k)] == [True, True, True, True]
+    assert [z.ok for z in K.over_krok(k08.KROK, k)] == [True] * 5
     s.vystupy[k08.ROZHOVOR] = json.dumps([{"id": "brana", "ok": False, "co": "Rozhovor nejde.", "rada": "Zopakujte."}])
-    assert [z.ok for z in K.over_krok(k08.KROK, k)] == [True, True, False, True]
+    assert [z.ok for z in K.over_krok(k08.KROK, k)] == [True, True, False, True, True]
     with pytest.raises(ChybaPrikazu, match="Rozhovor nejde. Zopakujte."):
         k08.KROK.sprav(k)
     with pytest.raises(ChybaPrikazu, match="Nerozumie. Zopakujte."):
         k08.KROK.sprav(kontext(json.dumps([{"id": "izby", "ok": False, "co": "Nerozumie.", "rada": "Zopakujte."}])))
-    assert [z.ok for z in K.over_krok(k08.KROK, kontext(""))] == [False] * 4       # poistky, povely, rozhovor, časovač
+    assert [z.ok for z in K.over_krok(k08.KROK, kontext(""))] == [False] * 5       # poistky, povely, rozhovor, časovač, strážca

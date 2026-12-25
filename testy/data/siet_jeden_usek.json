@@ -1,0 +1,133 @@
+{
+ "bajty": "40fedcb8a3899ebfc73ead562e945a6e",
+ "caka": {
+  "a": {
+   "od": null,
+   "pocet": 0
+  },
+  "b": {
+   "od": null,
+   "pocet": 0
+  },
+  "c": {
+   "od": null,
+   "pocet": 0
+  },
+  "d": {
+   "od": null,
+   "pocet": 0
+  },
+  "e": {
+   "od": null,
+   "pocet": 0
+  }
+ },
+ "drzitelia": "2dcfdb1dce65871b8351b7ce7dfcd328",
+ "popis": "Výsledky siete s jediným úsekom, zapísané kódom z 24. 12. 2026 pred delením siete na úseky. Nemenia sa: keď test nesedí, chyba je v kóde.",
+ "sprav": 696,
+ "stlpce": {
+  "siet_baliky": [
+   "odtlacok",
+   "obsah"
+  ],
+  "siet_listy": [
+   "uzavierka",
+   "odtlacok",
+   "uzol",
+   "cislo",
+   "id",
+   "sol"
+  ],
+  "siet_odkazy": [
+   "id",
+   "druh",
+   "hodnota",
+   "uzol"
+  ],
+  "siet_potvrdenky": [
+   "uzol",
+   "predmet",
+   "cislo",
+   "id",
+   "potvrdenka"
+  ],
+  "siet_poverenia": [
+   "seria",
+   "poverenie"
+  ],
+  "siet_preukazy": [
+   "uzol",
+   "seria",
+   "id",
+   "od_uzavierky",
+   "vydal",
+   "kid",
+   "znacka",
+   "preukaz"
+  ],
+  "siet_tela": [
+   "id",
+   "uzol",
+   "telo"
+  ],
+  "siet_tepy": [
+   "uzol",
+   "uzavierka",
+   "cas",
+   "tep"
+  ],
+  "siet_uzavierky": [
+   "cislo",
+   "id",
+   "den",
+   "vydal",
+   "telo"
+  ],
+  "siet_zapisy": [
+   "id",
+   "uzol",
+   "cislo",
+   "predosly",
+   "uzavierka",
+   "druh",
+   "kid",
+   "seria",
+   "stav",
+   "telo_stav",
+   "telo_bajtov",
+   "hlavicka"
+  ],
+  "siet_znacky": [
+   "znacka",
+   "uzavierka",
+   "pokyn"
+  ],
+  "siet_zrusenia": [
+   "uzol",
+   "seria",
+   "od_uzavierky",
+   "pokyn"
+  ]
+ },
+ "suhrny": {
+  "a": "ef527c1940a0f6be1dfb2d8619bc5366",
+  "b": "ef527c1940a0f6be1dfb2d8619bc5366",
+  "c": "ef527c1940a0f6be1dfb2d8619bc5366",
+  "d": "ef527c1940a0f6be1dfb2d8619bc5366",
+  "e": "526949017b88c74adc54bff8b393100f"
+ },
+ "tabulky": {
+  "a": "401c6ce5a4fcea97bb033570f1d4b129",
+  "b": "7e70ee55d6eb59cb8c8ffab8995c9d2c",
+  "c": "e4a656058327634fbce8842c80c97b1b",
+  "d": "a038afb445a92fc388fe477f5257b1f4",
+  "e": "8e05837a49b30f786af15c23a6f1accd"
+ },
+ "uzavierky": [
+  "2e3f4f154f3d5781cb7eaa47d44f914c",
+  "00a9b068a3ab404b9932cc744918bcf6",
+  "2310f4a1a2301729942200394c0ec129",
+  "bb9b119b7f837c2f6f8f323812e4da93",
+  "7e33170c58e68b148812872e0c7381ad"
+ ]
+}

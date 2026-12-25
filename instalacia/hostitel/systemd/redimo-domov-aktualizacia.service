@@ -7,6 +7,7 @@ After=network-online.target pve-guests.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/redimo-domov/bin/domov aktualizuj --samo
+# Cez python3, aby spustenie nezáviselo od práva súboru, ktoré sa pri kopírovaní ľahko stratí.
+ExecStart=/usr/bin/python3 -I -B /opt/redimo-domov/bin/domov aktualizuj --samo
 # Nasadenie, sťahovanie a prípadný návrat trvajú aj hodiny, systém ich nesmie prerušiť.
 TimeoutStartSec=infinity

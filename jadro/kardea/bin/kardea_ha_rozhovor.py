@@ -25,12 +25,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kardea_brana_config
 import kardea_domacnost
-from kardea_ha_povely import MENO, PREPIS, RADA, ROZHOVOR, _stroj
-from kardea_ha_priprava import ETC, ChybaHa, Ha, zistenie
+import kardea_vetva
+from kardea_ha_povely import MENO, PREPIS, RADA, ROZHOVOR, _stroj, uprav_asistentku
+from kardea_ha_priprava import CLOVEK, ETC, ChybaHa, Ha, zistenie
 
 DOMENA, PORT = "litellm", 4000
 MODEL, MODEL_PREPIS = "kardea-auto", "kardea-stt"
 NAZVY = {"conversation": MENO, "stt": MODEL_PREPIS}        # druh podpoložky a jej názov v Home Assistante
+# Súbor je tu, kým asistentka počúva miestnym prepisom, lebo účet AI práve nejde. Prepína ju strážca hlasu.
+NAHRADA = Path("/var/lib/kardea/prepis_miestny")
 SABLONA = Path(__file__).resolve().parents[1] / "data" / "zadanie_rozhovor.txt.tpl"
 POKUSY, PAUZA = 30, 2                                      # integrácia sa po každej zmene načíta znova
 OVLADANIE = 1                                              # ConversationEntityFeature.CONTROL
@@ -201,7 +204,7 @@ async def spojenie_s_branou(ha, menit: bool, adresa: str, kluc: str) -> tuple[st
             dovod = await _skus(ha, zaznam, POKUSY)
     if dovod == "already_configured":
         return None, zistenie("brana", False, "Spojenie s bránou modelov má v Home Assistante zmenený názov.",
-                              f"V Nastavenia, Zariadenia a služby, LiteLLM mu vráťte názov {adresa} a zopakujte krok.")
+                              f"V Nastavenia, Zariadenia a služby, LiteLLM mu vráťte názov {adresa} a zopakujte krok.", CLOVEK)
     if dovod:
         return None, _bez_spojenia("brana", dovod)
     return zaznam, zistenie("brana", True, "Home Assistant je spojený s bránou modelov.")
@@ -302,7 +305,7 @@ async def rozhranie(ha, menit: bool, entita: str) -> dict:
                     else "Rozhovor má povolené aj iné rozhranie než Assist, a tak môže ovládať aj zariadenia, "
                          "ktoré hlasu ponúknuté nie sú, napríklad zámok.",
                     "V Home Assistante otvorte Nastavenia, Zariadenia a služby, LiteLLM. V nastavení rozhovoru nechajte na "
-                    "ovládanie Home Assistanta vybraný len Assist. Program to sám nemení, rozhodnutie je na vás.")
+                    "ovládanie Home Assistanta vybraný len Assist. Program to sám nemení, rozhodnutie je na vás.", CLOVEK)
 
 
 async def prepis(ha, menit: bool, zaznam: str) -> tuple[str | None, dict]:
@@ -354,8 +357,7 @@ async def _jazyk_prepisu(ha, menit: bool, entita: str) -> str | None:
 async def _nastav_asistentku(ha, menit: bool, je: dict, chcem: dict) -> dict:
     zmena = {k: v for k, v in chcem.items() if je.get(k) != v}
     if zmena and menit:
-        udaje = {k: v for k, v in je.items() if k != "id" and (v is not None or k != "acknowledge_media_id")}
-        await ha.zavolaj("assist_pipeline/pipeline/update", pipeline_id=je["id"], **{**udaje, **zmena})
+        await uprav_asistentku(ha, je, **zmena)
         je = await _asistentka(ha) or {}
         zmena = {k: v for k, v in chcem.items() if je.get(k) != v}
     return zistenie("asistentka", not zmena, "Asistentka Kardea má správny rozhovor aj prepis." if not zmena
@@ -372,7 +374,7 @@ async def nastavenie(ha, menit: bool, adresa: str, kluc: str, text: str, modely:
     vlastny_rozhovor = not nas_rozhovor and je["conversation_engine"] != ROZHOVOR
     vlastny_prepis = not nas_prepis and je["stt_engine"] not in (None, PREPIS[3])
     chce_rozhovor = MODEL in modely and not vlastny_rozhovor
-    chce_prepis = MODEL_PREPIS in modely and not vlastny_prepis
+    chce_prepis = MODEL_PREPIS in modely and not vlastny_prepis and not NAHRADA.exists()
     z, chcem, zaznam = [], {}, None
     if MODEL not in modely:
         z.append(zistenie("rozhovor", True, "Rozhovor je vypnutý, domácnosť nemá účet AI. Povely fungujú aj bez neho."))
@@ -446,7 +448,9 @@ def _podklady() -> tuple:
         return None, zistenie("brana", False, f"Chýba nastavenie alebo kľúč brány modelov ({type(e).__name__}).",
                               "Najprv dokončite krok 05-ucty.")
     try:
-        text = zadanie(profil, SABLONA.read_text(encoding="utf-8"))
+        text = zadanie(profil, kardea_vetva.zadanie(SABLONA.read_text(encoding="utf-8")))
+    except kardea_vetva.ChybaVetvy as e:
+        return None, zistenie("zadanie", False, str(e), "Vráťte sa na hlavnú verziu: bin/domov vetva hlavna.")
     except (OSError, ValueError, KeyError) as e:
         return None, zistenie("zadanie", False, f"Zadanie pre Kardeu sa nedá prečítať ({type(e).__name__}).", RADA)
     return (profil, token, kluc, modely, text), None

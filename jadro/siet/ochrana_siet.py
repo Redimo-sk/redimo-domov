@@ -6,7 +6,8 @@
 
 Pravidlá sú vo vlastnej tabuľke nftables a týkajú sa len jedného používateľa. Zakázaná je aj domáca sieť, slučka
 a multicast, lebo knižnica spojenia inak sama hľadá router. Z domácej siete ostane len port 53 servera, ktorý prekladá
-mená. Keď sa mená nedajú preložiť, pravidlá sa načítajú prísnejšie, nie voľnejšie. Adresy obnovuje časovač.
+mená. Keď sa mená nedajú preložiť, chvíľu sa to skúša a potom sa pravidlá načítajú prísnejšie, nie voľnejšie. Adresy obnovuje
+časovač.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 SUBOR = Path("/etc/redimo-domov/siet/ochrana.nft")
@@ -28,6 +30,8 @@ RESOLV = Path("/etc/resolv.conf")
 NFT = "/usr/sbin/nft"
 POUZIVATEL = "redimo-siet"
 TABULKA = "redimo_siet"
+SKUSOBNY_UZOL = "uzol-skbsnskbsn"           # skúšobná centrála, rovnaký ako v preukaz.py
+POKUSY, PAUZA = 7, 5
 MULTICAST_A_REZERVA = str(ipaddress.ip_network((0b111 << 29, 3)))      # všetko od 224 vyššie
 # Kam nesmie ani priame spojenie: domáce siete, slučka, zdieľané adresy operátora a multicast.
 SUKROMNE = {4: ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
@@ -72,13 +76,29 @@ def _verejna(a) -> bool:
     return not any(a in ipaddress.ip_network(s) for s in SUKROMNE[a.version])
 
 
-def preloz(meno: str) -> list:
+def laboratorium(vydanie: dict) -> bool:
+    """Skúšobná centrála stojí vo vnútornej sieti. Pustí sa len na skúšobnom počítači a len s jej poverením, to ostré vydanie
+    nikdy nemá."""
+    return vydanie.get("skusobny") is True and any(p.get("uzol") == SKUSOBNY_UZOL for p in vydanie.get("poverenia") or ())
+
+
+def preloz(meno: str, vnutorne: bool = False) -> list:
     """Len verejné adresy: keby niekto menu podsunul adresu v domácej sieti, nepustí sa."""
     try:
         najdene = {x[4][0] for x in socket.getaddrinfo(meno, 443, type=socket.SOCK_STREAM)}
     except OSError:
         return []
-    return [a for a in map(ipaddress.ip_address, najdene) if _verejna(a)]
+    return [a for a in map(ipaddress.ip_address, najdene) if _verejna(a) or vnutorne and a.is_private and not a.is_loopback]
+
+
+def adresy(servery: list, vnutorne: bool = False) -> set:
+    """Po zapnutí počítača preklad mien ešte pár sekúnd nejde. Bez čakania by bol dom odrezaný, kým pravidlá neobnoví časovač."""
+    for pokus in range(POKUSY if servery else 0):
+        if pokus:
+            time.sleep(PAUZA)
+        if najdene := {a for m in servery for a in preloz(m, vnutorne)}:
+            return najdene
+    return set()
 
 
 def text_pravidiel(uid: int, dns, servery, priame: bool = False) -> str:
@@ -162,8 +182,8 @@ def over() -> bool:
 
 
 def nastav():
-    n = _json(NASTAVENIE)
-    servery = {a for m in mena(_json(VYDANIE), n.get("dobrovolnicke_rele") is True) for a in preloz(m)}
+    n, vydanie = _json(NASTAVENIE), _json(VYDANIE)
+    servery = adresy(mena(vydanie, n.get("dobrovolnicke_rele") is True), laboratorium(vydanie))
     text = text_pravidiel(_uid(), prekladace(_precitaj(RESOLV)), servery, n.get("priame_spojenie") is True)
     if _precitaj(SUBOR) != text:
         zapis(text)

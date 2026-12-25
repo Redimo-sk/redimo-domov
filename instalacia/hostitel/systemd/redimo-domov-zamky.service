@@ -1,0 +1,21 @@
+# Redimo Domov: po štarte počítača odomkne a zapne stroje, ktoré výpadok prúdu nechal zamknuté uprostred zálohy.
+# Pred reštartom počítača nechá bežiacu zálohu dobehnúť, najviac 25 minút: po polhodine by systém reštart vynútil.
+# Pri vypnutí nečaká, počítač už môže bežať z batérie.
+[Unit]
+Description=Redimo Domov: dokončenie zálohy a zamknuté stroje
+# Zastavuje sa v opačnom poradí, teda skôr než stroje aj plánovač, ktorý by zálohu prerušil.
+After=pve-guests.service pvescheduler.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Cez python3, aby spustenie nezáviselo od práva súboru, ktoré sa pri kopírovaní ľahko stratí.
+ExecStart=/usr/bin/python3 -I -B /opt/redimo-domov/bin/domov zalohy zdvihni --samo
+ExecStop=/usr/bin/python3 -I -B /opt/redimo-domov/bin/domov zalohy pockaj --samo
+# Kód 1 znamená, že sa niečo nepodarilo zdvihnúť. Jednotka má aj tak ostať spustená, inak by pred reštartom nečakala.
+SuccessExitStatus=1
+TimeoutStartSec=30min
+TimeoutStopSec=28min
+
+[Install]
+WantedBy=multi-user.target

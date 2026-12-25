@@ -41,6 +41,7 @@ if __package__ in (None, ""):               # spustené ako súbor, balík je o 
 from siet import clenstvo as cl
 from siet import preukaz as pr
 from siet import spojenie as sp
+from siet import spolupraca as spol
 from siet import vymena as vy
 from siet import zapis
 from siet.zapis import ChybaSiete, proto
@@ -130,6 +131,7 @@ POLOZKY = {
     "oslovenie": Polozka({"oslovenie": _r(80)}, "profil", 60, 512, 50),
     "kalendar": Polozka({"nazov": _r(300), "od": _CAS, "do": _null(_CAS)}, "zatiaľ žiadny", 15, 2048, 2000),
     "budiky": Polozka({"cas": _r(40), "popis": _null(_r(200)), "aktivny": _log}, "modul budik", 5, 1024, 200),
+    "spolupraca": Polozka({"vec": spol.je_vec}, "agenti domov", 1, 36000, 5000, 400),
 }
 # Služobný záznam domu ide aj pri vypnutých položkách: bez mena a údržby by stráž hlásila plané poplachy.
 SLUZOBNA = "dom"
@@ -347,14 +349,15 @@ _TVAR_KODU = {"v": _cele(1, 1), "druh": proto._jedno("dom", "obnova"), "dom": cl
 class Jadro:
     """`semienko` je sieťový kľúč uzla (32 bajtov), `uzol` jeho kód. `kluc_uzla(uzol)` je sieťový kľúč podľa preukazu,
     ak ho poznáme. `najdi_uzly(začiatok)` nájde sieťové kľúče podľa štyroch znakov kódu. `ulozenie` je tajomstvo z trezora,
-    ktorým sú v databáze zamknuté kľúče skupiny."""
+    ktorým sú v databáze zamknuté kľúče skupiny. Bez `semienko` je jadro len kniha listín: dom sieť ešte nemá, alebo
+    kľúče skupiny drží iný program."""
 
-    def __init__(self, db, semienko: bytes, uzol, *, teraz, kluc_uzla=lambda u: None, najdi_uzly=lambda z: [], ulozenie=None):
+    def __init__(self, db, semienko, uzol, *, teraz, kluc_uzla=lambda u: None, najdi_uzly=lambda z: [], ulozenie=None):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         self.db, self.semienko, self.uzol, self.teraz = db, semienko, uzol, teraz
         self.kluc_uzla, self.najdi_uzly = kluc_uzla, najdi_uzly
-        self.kluc = proto.par(Ed25519PrivateKey.from_private_bytes(semienko)).jwk["x"]
-        self._zamok = _hkdf(ulozenie or semienko, "redimo-domov-skupina-ulozenie/v1")
+        self.kluc = semienko and proto.par(Ed25519PrivateKey.from_private_bytes(semienko)).jwk["x"]
+        self._zamok = semienko and _hkdf(ulozenie or semienko, "redimo-domov-skupina-ulozenie/v1")
         self._retaze, self._podpis_listin, self._sk = {}, None, None
         self._vyzvy, self._dokazy, self._oznamene = {}, {}, set()
 
@@ -436,7 +439,7 @@ class Jadro:
     def domacnost(self) -> cl.Domacnost:
         self._nacitaj()
         if self.ja not in self._retaze:
-            raise ChybaSiete("domacnost", "Domácnosť ešte nemá zakladaciu listinu. Najprv ju založte v aplikácii Domov.")
+            raise ChybaSiete("domacnost", "Domácnosť ešte nie je založená. V konzole stroja mozog zadajte domov-clenovia zaloz.")
         return self._retaze[self.ja]
 
     def skupina(self):
@@ -510,7 +513,7 @@ class Jadro:
         return s
 
     def ziadosti(self) -> list:
-        return self.db.riadky("SELECT id, druh, popis, plati_do FROM skupina_ziadosti WHERE plati_do>%s ORDER BY plati_do",
+        return self.db.riadky("SELECT id, druh, polia, popis, plati_do FROM skupina_ziadosti WHERE plati_do>%s ORDER BY plati_do",
                               self.cas)
 
     def na_potvrdenie(self, id: str) -> dict:
@@ -538,14 +541,25 @@ class Jadro:
                 self._potrebujem_skupinu().s_suhlasom(listina, self.cas)
                 self._uloz_suhlas(listina)
             else:
-                d = self.domacnost().prijmi(listina, self.cas)
-                self._uloz_retaz(d.cislo, d.listiny)
+                self.prijmi_listiny([listina])
                 if r["druh"] == "skupina" and zaznam["skupina"] is None:
                     do = _cas(self.teraz() + cl.VYMAZ_PO_ODCHODE)
                     self.nastav("rozlucka", {d: do for d in ostatne})
             self.db.zmen("DELETE FROM skupina_ziadosti WHERE id=%s", id)
         self.uprac()
         self.obnov_kluc()
+
+    def prijmi_listiny(self, listiny: list) -> cl.Domacnost:
+        """Listiny vlastnej domácnosti, ktoré človek práve potvrdil. Platia všetky, alebo žiadna. Uzol, z ktorého sa
+        domácnosť odsťahovala, nové neprijíma; obnova kódom smie byť prvý krok na novom počítači."""
+        d = self.domacnost()
+        for l in listiny:
+            novy = d.prijmi(l, self.cas)
+            if not (d.bezi_tu() or novy.bezi_tu() or l.get("druh") == "obnova"):
+                raise ChybaSiete("uzol", "Správca ešte nepotvrdil, že domácnosť beží na tomto počítači. Najprv potvrďte to.")
+            d = novy
+        self._uloz_retaz(d.cislo, d.listiny)
+        return d
 
     def _suhlasy(self) -> list:
         return [json.loads(r["listina"]) for r in self.db.riadky("SELECT listina FROM skupina_suhlasy ORDER BY id")]
@@ -598,6 +612,8 @@ class Jadro:
         s = self.skupina()
         if s is None:
             self.nastav("kluc", None)
+        elif self._zamok is None:                       # kľúč vyrobí služba skupiny, ktorá naň má tajomstvo
+            return
         elif self.kluc_skupiny() is None and s.vyraba_kluc(
                 {self.ja, *(d for d in self.ostatne() if self.zije(d))}) == self.ja:
             self._uloz_kluc(s.znacka_kluca(), secrets.token_bytes(32))
@@ -1552,8 +1568,8 @@ class Domaca:
     def tik(self) -> None:
         """Raz za minútu. Chyba jednej časti nezastaví ostatné."""
         self.chyby = {}
-        for cast in (self.zber, self.straz, self.poplachy, self.oznamy, self.povely, self.j.obnov_kluc, self.j.uprac,
-                     self.j.rozdel_zalohu):
+        for cast in (self.zber, self.straz, self.poplachy, self.suhrn, self.oznamy, self.povely, self.j.obnov_kluc,
+                     self.j.uprac, self.j.rozdel_zalohu):
             try:
                 cast()
             except Exception as e:
@@ -1711,6 +1727,11 @@ class Domaca:
                 self._stav_oznamu("nejde", *kde)
             elif not r["u"] or _datum(r["u_od"]) + 2 * MINUTA <= j.teraz():
                 self._cez_iny_dom(r)
+
+    def suhrn(self) -> None:
+        """Po reštarte ani spánku ešte neviem, kto žije, a súhrn by poslal každý dom."""
+        if self._od and self.j.teraz() - self._od > TICHO:
+            spol.denny_suhrn(self.j)
 
     def _stav_oznamu(self, stav, zdroj, id) -> None:
         self.j.db.zmen("UPDATE skupina_oznamy SET stav=%s, oznamene=0 WHERE zdroj=%s AND id=%s AND stav='novy'", stav, zdroj, id)
@@ -1884,14 +1905,16 @@ def _poplachy_z_ha(dohlad):
 
 
 def _budiky_z_ha(st: dict, profil, osoby: dict):
-    """Budík patrí izbe, ale do iného domu ide ako osobná vec. Preto len vtedy, keď je jasné, čí je: izba nesie meno jedného
-    človeka, alebo v dome býva jediný. Ostatné ostanú doma."""
+    """Budík patrí izbe, ale do iného domu ide ako osobná vec. Preto len vtedy, keď je jasné, čí je: má pri sebe meno, izba
+    nesie meno jedného človeka, alebo v dome býva jediný. Ostatné ostanú doma."""
     von, izby = {}, [e.removeprefix(BUDIK) for e in st if e.startswith(BUDIK)]
     for izba in izby:
         opakovanie = st[BUDIK + izba].get("state")
         cas = (st.get(f"input_datetime.redimo_domov_budik_cas_{izba}") or {}).get("state")
-        m = profil.miestnost(izba)
-        kto = (_o_kom(m.nazov, profil) if m else None) or {o.id for o in profil.osoby}
+        m = profil.miestnost(re.sub(r"_(druhy|treti)$", "", izba))
+        pre = (st.get(f"input_text.redimo_domov_budik_pre_{izba}") or {}).get("state") or ""
+        kto = {o.id for o in profil.osoby if o.oslovenie == pre} if pre not in ("", *_NEVIEM) else (
+            (_o_kom(m.nazov, profil) if m else None) or {o.id for o in profil.osoby})
         if len(kto) == 1 and osoby.get(*kto) and not {cas, opakovanie} & set(_NEVIEM):
             von[izba, osoby[next(iter(kto))]] = {"cas": _riadok(cas, 5), "aktivny": opakovanie != "vypnutý",
                                                  "popis": _riadok(f"{m.kde if m else izba}, {opakovanie}", 200)}
@@ -1962,9 +1985,13 @@ def z_profilu(profil, osoby: dict) -> dict:
 
 
 def z_doplnkov(priecinok=DOPLNKY) -> dict:
-    """Vlastné riešenia domu. Doplnok má rovnaký tvar ako modul: priečinok s modul.json a návodom (docs/MODULY.md)."""
+    """Vlastné riešenia domu. Doplnok má rovnaký tvar ako modul: priečinok s modul.json a návodom (docs/MODULY.md). Úprava
+    modulu vydania vlastné riešenie nie je, ostatným domom ju ponúka spolupraca.py."""
+    from kardea_domacnost import zaklad_upravy
     von = {}
     for cesta in sorted(Path(priecinok).glob("*/modul.json")):
+        if zaklad_upravy(cesta.parent):
+            continue
         try:
             m = json.loads(cesta.read_text(encoding="utf-8"))
             navod = (cesta.parent / "NAVOD.md").read_text(encoding="utf-8")
@@ -2050,7 +2077,7 @@ def odomkni_zalohu(kluc_trezora: bytes, dom: str, sifra: bytes) -> bytes:
     archiv = desifruj(_kluc_zalohy(kluc_trezora), sifra, ["zaloha", dom])
     if archiv is None:
         raise ChybaSiete("zaloha", "Zálohu sa týmto kľúčom nepodarilo otvoriť. Otvorí ju len papierový obnovovací kód "
-                         f"starého počítača. V konzole stroja mozog zadajte domov-trezor vloz {STARY_KOD} a prepíšte ho.")
+                         f"trezora starého počítača. V konzole stroja mozog zadajte domov-trezor vloz {STARY_KOD} a prepíšte ho.")
     return archiv
 
 
@@ -2131,6 +2158,8 @@ def vety_stavu(j: Jadro, dom: str | None = None) -> list:
 
 def _cakajuce(j: Jadro) -> list:
     v = [f"Čaká na potvrdenie správcu v telefóne: {z['popis']} (žiadosť {z['id']})" for z in j.ziadosti()]
+    v += [f"Čaká na potvrdenie správcu v telefóne: {spol.veta_potvrdenia(j, dom, d)} (žiadosť {d['odtlacok']})"
+          for dom, d in spol.cakaju(j)]
     p = j.parovanie()
     if p and p["kto"] is None:
         v.append("Kód je zadaný, druhý dom sa ešte neozval.")
@@ -2204,7 +2233,7 @@ TREZOR = Path("/run/kardea/trezor")
 PROGRAMY_DOMU = "/opt/kardea/bin"
 VERZIA = "/opt/kardea/VERZIA"
 PRIKAZY = ("stav", "zaloz", "pridaj", "zadaj-kod", "odid", "vypni", "zapni", "potvrdenie", "potvrd", "udrzba", "zosulad",
-           "zaloha-uloz", "zaloha-treba", "zaloha-stav", "zaloha-rozbal", "vydaj-zalohu", "obnov", "po-obnove")
+           "zaloha-uloz", "zaloha-treba", "zaloha-stav", "zaloha-rozbal", "vydaj-zalohu", "obnov", "po-obnove", *spol.PRIKAZY)
 
 
 def _teraz() -> datetime:
@@ -2219,8 +2248,14 @@ def _z_trezora(meno: str) -> str:
         return ""
 
 
-def otvor(db=None, semienko: str = "", ulozenie: str = "") -> Jadro:
-    """Jadro na stroji mozog. Príkaz správcu si databázu a kľúče otvorí sám, službe ich podá jej program."""
+def otvor(db=None, semienko: str = "", ulozenie: str = "", len_kniha: bool = False) -> Jadro:
+    """Jadro na stroji mozog. Príkaz správcu si databázu a kľúče otvorí sám, službe ich podá jej program. `len_kniha` otvorí
+    listiny aj bez siete domácností a bez jej kľúčov."""
+    if len_kniha:
+        j = Jadro(db, zapis.z_b64url(semienko) if semienko else None, None, teraz=_teraz)
+        j._zamok = None                     # bez tajomstva uloženia by kľúč skupiny zamkla niečím, čo služba skupiny neotvorí
+        urci_uzol(j)
+        return j
     if db is None:
         import kardea_kanal as kanal
         db, semienko, ulozenie = kanal._mariadb(), _z_trezora("siet_sietovy"), _z_trezora("skupina_ulozenie")
@@ -2241,9 +2276,10 @@ def otvor(db=None, semienko: str = "", ulozenie: str = "") -> Jadro:
 
 
 def urci_uzol(j: Jadro) -> None:
-    """Preukaz môže prísť, až keď služba beží, preto si ho pozrie každú minútu."""
-    moje = (r["uzol"] for r in j.db.riadky("SELECT uzol, preukaz FROM siet_preukazy WHERE preukaz LIKE %s ORDER BY seria DESC",
-                                           f"%{j.kluc}%") if json.loads(r["preukaz"])["sietovy"] == j.kluc)
+    """Preukaz môže prísť, až keď služba beží, preto si ho pozrie každú minútu. Bez sieťového kľúča preukaz nemá."""
+    moje = iter(()) if not j.kluc else (
+        r["uzol"] for r in j.db.riadky("SELECT uzol, preukaz FROM siet_preukazy WHERE preukaz LIKE %s ORDER BY seria DESC",
+                                       f"%{j.kluc}%") if json.loads(r["preukaz"])["sietovy"] == j.kluc)
     j.uzol = _moj_uzol(j, next(moje, None))
 
 
@@ -2307,10 +2343,18 @@ def prikaz(j: Jadro, co: str, arg: str | None = None, vstup: str = "", *, kluc_t
         k = j.vytvor_kod("obnova", d)
         return 0, [f"Kód na obnovu domu {j.nazov(d)}: {k['kod']}", "Na novom počítači spustite bin/domov skupina obnov a vložte "
                    "celý text QR kódu. Krátky kód pozná len počítač, ktorý už v sieti domácností bol.",
-                   "Platí 10 minút a na jeden raz. Zálohu otvorí len papierový obnovovací kód toho domu.", f"Text QR kódu: {k['qr']}"]
+                   "Platí 10 minút a na jeden raz. Zálohu otvorí len papierový obnovovací kód trezora toho domu.",
+                   f"Text QR kódu: {k['qr']}"]
     if co in ("zadaj-kod", "obnov"):
         j.zadaj_kod(vstup, "dom" if co == "zadaj-kod" else "obnova")
         return 0, ["Kód je zadaný. Druhý dom sa ozve do minúty, priebeh ukáže bin/domov skupina stav."]
+    if co in ("potvrdenie", "potvrd") and zapis.ID(arg):       # oprava z iného domu, jej číslo je odtlačok verzie
+        if co == "potvrdenie":
+            return 0, [json.dumps(spol.na_potvrdenie(j, arg), ensure_ascii=False)]
+        spol.potvrd(j, arg, _odpoved_telefonu(vstup))
+        return 0, ["Potvrdené pre túto verziu opravy a všetky domy skupiny, ktoré spravujete."]
+    if co in spol.PRIKAZY:
+        return spol.prikaz(j, co, arg, vstup, profil=_profil, ha=_ha_doma)
     if co == "potvrdenie":
         return 0, [json.dumps(j.na_potvrdenie(arg or ""), ensure_ascii=False)]
     if co == "potvrd":
@@ -2325,6 +2369,15 @@ def prikaz(j: Jadro, co: str, arg: str | None = None, vstup: str = "", *, kluc_t
     if co == "zosulad":
         return _zosulad(j, arg)
     return _prikaz_zalohy(j, co, arg, kluc_trezora)
+
+
+def _profil():
+    import kardea_domacnost
+    return kardea_domacnost.nacitaj()
+
+
+def _ha_doma():
+    return HaDoma(_profil().adresa("ha"), _z_trezora("ha_token"))
 
 
 def _zosulad(j, siet) -> tuple:
@@ -2465,7 +2518,7 @@ def main(argv: list) -> int:
     sys.path.append(PROGRAMY_DOMU)          # trezor, profil a Home Assistant sú medzi programami domácnosti
     try:
         j = otvor()
-        vstup = sys.stdin.read(65536) if argv[0] in ("zadaj-kod", "obnov", "potvrd") else ""
+        vstup = sys.stdin.read(65536) if argv[0] in ("zadaj-kod", "obnov", "potvrd", "napis", "hotovo", "opravy") else ""
         kod, riadky = prikaz(j, *argv, vstup=vstup, kluc_trezora=lambda: kluc_na_zalohu(argv[0] == "zaloha-rozbal"))
     except ChybaSiete as e:
         print(str(e), file=sys.stderr)

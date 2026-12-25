@@ -5,6 +5,10 @@
     {"nazov": "Home Assistant Core, OS a doplnky", "licencia": "Apache-2.0", "zdroj": "https://github.com/home-assistant", "sposob": "sťahuje sa od výrobcu"},
     {"nazov": "Proxmox VE", "licencia": "AGPL-3.0", "zdroj": "https://www.proxmox.com", "sposob": "inštaluje používateľ", "overit": true},
     {"nazov": "Debian", "licencia": "rôzne slobodné licencie", "zdroj": "https://www.debian.org", "sposob": "sťahuje sa od výrobcu"},
+    {"nazov": "Doplnky Home Assistanta Mosquitto broker a Terminal & SSH", "licencia": "Apache-2.0", "zdroj": "https://github.com/home-assistant/addons", "sposob": "sťahuje sa od výrobcu"},
+    {"nazov": "Eclipse Mosquitto", "licencia": "EPL-2.0 alebo EDL-1.0", "zdroj": "https://mosquitto.org", "sposob": "v doplnku Home Assistanta a ako balík Debianu"},
+    {"nazov": "nftables", "licencia": "GPL-2.0-or-later", "zdroj": "https://netfilter.org/projects/nftables/", "sposob": "balík Debianu"},
+    {"nazov": "unattended-upgrades", "licencia": "GPL-2.0-or-later", "zdroj": "https://github.com/mvo5/unattended-upgrades", "sposob": "balík Debianu"},
     {"nazov": "MariaDB", "licencia": "GPL-2.0", "zdroj": "https://mariadb.org", "sposob": "balík Debianu", "overit": true},
     {"nazov": "Qdrant", "licencia": "Apache-2.0", "zdroj": "https://github.com/qdrant/qdrant", "sposob": "sťahuje sa od výrobcu"},
     {"nazov": "LiteLLM", "licencia": "MIT", "zdroj": "https://github.com/BerriAI/litellm", "sposob": "balík Pythonu", "pozor": "Priečinok enterprise a balík litellm-enterprise majú osobitnú licenciu. Neinštalujú sa."},
@@ -26,6 +30,7 @@
     {"nazov": "Instrument Sans", "licencia": "OFL-1.1", "zdroj": "https://github.com/Instrument/instrument-sans", "sposob": "písmo portálu, do repozitára príde s portálom"},
     {"nazov": "Codex CLI", "licencia": "Apache-2.0", "zdroj": "https://github.com/openai/codex", "sposob": "inštaluje sa od výrobcu, účet domácnosti"},
     {"nazov": "Mistral Vibe", "licencia": "Apache-2.0", "zdroj": "https://github.com/mistralai/mistral-vibe", "sposob": "inštaluje sa od výrobcu, účet domácnosti"},
+    {"nazov": "hassil, home-assistant-intents a unicode-rbnf", "licencia": "Apache-2.0, unicode-rbnf MIT", "zdroj": "https://github.com/OHF-Voice", "sposob": "balíky Pythonu v skúšobni na stroji agenti", "verzia": "instalacia/agenti/skusobna.lock"},
     {"nazov": "Claude Code", "licencia": "podmienky Anthropic", "zdroj": "https://code.claude.com", "sposob": "inštaluje sa od výrobcu bez zmeny, prihlási sa domácnosť vlastným účtom alebo kľúčom"}
   ]
 }

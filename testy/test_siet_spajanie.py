@@ -1,5 +1,7 @@
 """Testy pre jadro/siet/spajanie.py so skutočným Gitom."""
 
+import re
+import subprocess
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -10,6 +12,9 @@ from siet import spajanie as sp
 from siet.zapis import ChybaSiete
 
 CAS = datetime(2027, 3, 1, 14, 37, tzinfo=timezone.utc)
+# Spájanie stromov vie Git od 2.45. Stroje domácnosti majú Debian 13 s 2.47, na staršom počítači vývojára sa skúšky vynechajú.
+GIT = tuple(map(int, re.findall(r"\d+", subprocess.run(["git", "--version"], capture_output=True, text=True).stdout)[:2]))
+stary_git = pytest.mark.skipif(GIT < (2, 45), reason=f"Git {GIT} je starší než 2.45")
 A = "".join(f"riadok {i}\n" for i in range(40))
 
 
@@ -48,6 +53,7 @@ def dovod(f, *a, **kw):
     return e.value.dovod
 
 
+@stary_git
 def test_viac_ponuk_je_jeden_zapis_a_kazdemu_vyjde_rovnaky(s):
     zaciatok = s.zapis({"jadro/a.py": A.replace("riadok 0\n", "začiatok\n")}, s.zaklad)
     koniec = s.zapis({"jadro/a.py": A.replace("riadok 39\n", "koniec\n")}, s.zaklad)
@@ -62,6 +68,7 @@ def test_viac_ponuk_je_jeden_zapis_a_kazdemu_vyjde_rovnaky(s):
         ("M", "jadro/a.py"), ("A", "jadro/c.py"))
 
 
+@stary_git
 def test_pri_konflikte_ostane_lepsia_a_dalsie_pokracuju(s):
     lepsia = s.zapis({"jadro/b.py": "lepšia\n"}, s.zaklad)
     horsia = s.zapis({"jadro/b.py": "horšia\n"}, s.zaklad)
@@ -73,6 +80,7 @@ def test_pri_konflikte_ostane_lepsia_a_dalsie_pokracuju(s):
     assert s.spoj().zapis == s.zaklad
 
 
+@stary_git
 def test_ponuka_nad_starsou_verziou_nezrusi_novsie_zmeny(s):
     stara = s.zapis({"jadro/a.py": A.replace("riadok 0\n", "začiatok\n")}, s.zaklad)
     nova = s.zapis({"jadro/a.py": A.replace("riadok 39\n", "nový koniec\n")}, s.zaklad)
@@ -81,6 +89,7 @@ def test_ponuka_nad_starsou_verziou_nezrusi_novsie_zmeny(s):
     assert text.startswith("začiatok") and text.endswith("nový koniec")
 
 
+@stary_git
 def test_podstrcena_zmena_sa_spozna(s):
     p = s.zapis({"jadro/c.py": "c\n"}, s.zaklad)
     podvrh = s.zapis({"jadro/c.py": "c\n", "rd/zle.py": "x\n"}, s.zaklad)
@@ -92,3 +101,10 @@ def test_podstrcena_zmena_sa_spozna(s):
     assert s.spoj(dvojita).pridane == (dvojita,)                                       # prinesie len svoju vlastnú zmenu
     assert "c.py" not in git(s.kde, "ls-tree", "-r", "--name-only", s.spoj(dvojita).zapis)
     assert dovod(s.spoj, p, p) == "ponuky" and dovod(s.spoj, s.zaklad) == "ponuka" and dovod(s.spoj, "main") == "ponuka"
+
+
+def test_chyba_gitu_nie_je_vynechana_ponuka(s, monkeypatch):
+    """Starší Git skončí kódom 1 ako pri spore, len nič nevypíše. Ponuky by sa inak potichu stratili."""
+    p, skutocny = s.zapis({"jadro/e.py": "e\n"}, s.zaklad), sp.git
+    monkeypatch.setattr(sp, "git", lambda k, *a, **kw: subprocess.CompletedProcess(a, 1, b"", b"") if a[0] == "merge-tree" else skutocny(k, *a, **kw))
+    assert dovod(s.spoj, p) == "spojenie"

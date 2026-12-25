@@ -1,8 +1,8 @@
-# Redimo Domov: port 4000 brány modelov je len pre tento stroj a pre Home Assistant.
-# Pravidlá zapisuje /opt/kardea/bin/kardea_brana_siet.py. Bez nich brána modelov nenabehne.
+# Redimo Domov: porty brány modelov (4000) a pamäte (4010) sú len pre tento stroj a pre Home Assistant.
+# Pravidlá zapisuje /opt/kardea/bin/kardea_brana_siet.py. Bez nich brána modelov ani pamäť nenabehne.
 [Unit]
-Description=Ochrana brány modelov v domácej sieti
-Before=kardea-litellm.service
+Description=Ochrana brány modelov a pamäte v domácej sieti
+Before=kardea-litellm.service kardea-pamat.service
 # Služba nftables pri štarte aj zastavení maže všetky tabuľky, naša sa preto načíta vždy až po nej.
 After=nftables.service
 PartOf=nftables.service

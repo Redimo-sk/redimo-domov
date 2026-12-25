@@ -1,0 +1,11 @@
+{
+  "popis": "Čo smie zmeniť vetva domu, skupiny alebo oblasti (docs/SIET.md, Vetvy a hlavná aktualizácia). Súbor smie vetva zmeniť, pridať alebo vynechať, len keď sedí vzor odtiaľto a jeho oblasť v `oblasti.json` nie je základ. Všetko ostatné je pevný základ a musí byť do posledného bajtu rovnaké ako v hlavnej verzii. Hviezdička je jedna časť mena bez lomky a bodky: malé písmená, číslice, _ a -. Program tu nesmie byť nikdy: čo príde z vetvy, sú údaje, ktoré spracuje pevný základ. Stránky portálu pribudnú, keď bude portál v tomto strome.",
+  "smie": [
+    {"co": "doplnky a automatizácie", "subory": ["jadro/moduly/*/modul.json", "jadro/moduly/*/balicek.yaml.tpl", "jadro/moduly/*/*.tpl"],
+     "preco": "Modul je predpis pre Home Assistant. Vyplní ho základ pod používateľom vetvy bez siete a trezora a zariadenia v ňom ovláda len cez strážcu."},
+    {"co": "vety a texty", "subory": ["jadro/moduly/*/vety.yaml.tpl", "jadro/moduly/*/vzorky.json", "jadro/moduly/*/NAVOD.md"],
+     "preco": "Čo dom rozumie a čo odpovie, a návod k modulu pre človeka. Návody v docs/ sem nepatria, riadi sa nimi agent s právami správcu."},
+    {"co": "rozhovor", "subory": ["jadro/kardea/data/zadanie_rozhovor.txt.tpl"],
+     "preco": "Ako asistentka hovorí. Časť Čo nerobíš a odpoveď, že je umelá inteligencia, k nemu základ pripojí vždy."}
+  ]
+}

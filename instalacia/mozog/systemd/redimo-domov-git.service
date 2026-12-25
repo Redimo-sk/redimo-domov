@@ -1,0 +1,43 @@
+# Redimo Domov: pošle zmeny Gitu domu hostiteľom, pri ktorých človek zapol samočinné posielanie (bin/domov git pripoj).
+# Bez pripojeného hostiteľa sa nespustí. Spúšťa ju redimo-domov-git.timer.
+[Unit]
+Description=Git domu: kópia u hostiteľov
+Wants=trezor-kardea.service network-online.target
+After=trezor-kardea.service network-online.target
+ConditionPathExists=/run/kardea/trezor/git_zrkadla
+
+[Service]
+Type=oneshot
+User=redimo-git
+Group=redimo-git
+# Čo človek zmenil v doplnkoch sám, dostane zápis. Priečinok patrí správcovi, preto znamienko plus.
+ExecStartPre=+/usr/bin/python3 -I /opt/kardea/navrhy/kardea_navrhy.py zaloz
+ExecStart=/usr/bin/python3 -I /opt/kardea/navrhy/kardea_git.py dobehni
+LoadCredential=git_zrkadla:/run/kardea/trezor/git_zrkadla
+StateDirectory=redimo-git
+StateDirectoryMode=0700
+RuntimeDirectory=redimo-git
+RuntimeDirectoryMode=0700
+TimeoutStartSec=50min
+Nice=10
+MemoryMax=1536M
+MemorySwapMax=0
+TasksMax=32
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/kardea -/etc/kardea-trezor -/run/kardea -/run/mysqld -/run/dbus -/var/lib/kardea -/var/lib/mysql
+InaccessiblePaths=-/var/lib/redimo-siet -/var/lib/redimo-navrhy -/opt/redimo-siet
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

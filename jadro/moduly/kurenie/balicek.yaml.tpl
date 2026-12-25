@@ -24,7 +24,9 @@ kotly: [[ roly("kurenie.kotol") | y ]]
 ohrev: [[ ohrev | y ]]
 # Časť plánu, ktorá práve platí, a kedy príde ďalšia. Čas skorší než ráno patrí ďalšiemu dňu, napríklad noc od 00:30.
 # Pri rovnakých časoch platí neskoršia časť. Kým časy nie sú nastavené (samé 00:00), plán neplatí a nič sa neposiela.
+# Deň a noc uberajú z tepla, ich čas preto znamená najskôr od. Kým je niekto hore, platí, čo platilo predtým, a „do“ je nula.
 cas: >-
+  {%- from 'redimo_domov.jinja' import upokojil_sa -%}
   {%- set bolo = state_attr('sensor.redimo_domov_kurenie', 'rano') or {} -%}
   {%- set ns = namespace(z=[], ok=true, t=0) -%}
   {%- for i in range(-1, 3) -%}
@@ -58,7 +60,10 @@ cas: >-
   {%- set stare = z | selectattr('t', 'le', now().timestamp()) | list -%}
   {%- set nove = z | selectattr('t', 'gt', now().timestamp()) | list -%}
   {%- if ns.ok and stare and nove -%}
-  {{ {'ok': true, 'faza': stare[-1].f, 'den': stare[-1].d, 'od': stare[-1].t, 'skor': stare[-1].skor, 'do': nove[0].t} }}
+  {%- set predtym = stare | selectattr('t', 'lt', stare[-1].t) | list -%}
+  {%- set caka = predtym | length > 0 and stare[-1].f in ['den', 'noc'] and upokojil_sa(stare[-1].t) != 'true' -%}
+  {%- set f = predtym[-1] if caka else stare[-1] -%}
+  {{ {'ok': true, 'faza': f.f, 'den': f.d, 'od': f.t, 'skor': f.skor, 'do': 0 if caka else nove[0].t} }}
   {%- else -%}{{ {'ok': false, 'faza': '', 'den': '', 'od': 0, 'skor': false, 'do': 0} }}
   {%- endif -%}
 # Podľa tohto sa pozná „do ďalšej zmeny plánu“. Zmena, ktorú človek urobil pred odchodom, po návrate neplatí.
@@ -332,6 +337,7 @@ script:
               {%- elif wait.completed -%}Nastavila som {{ tu }} {{ slovom }}.
               {%- else -%}Poslala som povel nastaviť {{ tu }} {{ slovom }}, termostat ho zatiaľ nepotvrdil. Skúsim to znova.
               {%- endif %} Platí{{ ', kým je zapnutá dovolenka' if kluc == 'dovolenka' else (', kým sa niekto nevráti domov' if kluc == 'prec'
+                  else ', kým sa dom neupokojí' if not cas.do
                   else ' d' ~ cas_slovom(cas.do | timestamp_custom('%H:%M'), 'o', true)) }}.
       - stop: "Hotovo."
         response_variable: vysledok
@@ -474,24 +480,43 @@ script:
         data:
           temperature: "{{ stupne }}"
 
-  # V prázdnom dome by hlásenie nikto nepočul, preto ho len napíše.
+  # V prázdnom dome by hlásenie nikto nepočul, preto ho len napíše. Napíše ho aj vtedy, keď sa hovoriť nedá. Premenná spravy
+  # hovorí, o čom oznam je. Zapíše sa, až keď sa hlásenie naozaj začalo, inak sa o minútu skúsi znova. Skript, ktorý niekto
+  # premenoval alebo má priveľa behov, sa totiž potichu nespustí.
   redimo_domov_kurenie_oznam:
     alias: "Redimo Domov: oznam o kúrení"
     mode: queued
     max: 10
     sequence:
-      - if: "{% from 'redimo_domov.jinja' import niekto_doma %}{{ niekto_doma() == 'true' }}"
+      - variables:
+          zaciatok: "{{ now().timestamp() }}"
+          doma: "{% from 'redimo_domov.jinja' import niekto_doma %}{{ niekto_doma() == 'true' }}"
+      - if: "{{ doma }}"
         then:
-          - action: script.redimo_domov_povedz
+          - action: script.turn_on
             continue_on_error: true
+            target:
+              entity_id: script.redimo_domov_povedz
             data:
-              text: "{{ text }}"
-              miestnost: dom
-        else:
-          - action: script.redimo_domov_napis
+              variables:
+                text: "{{ text }}"
+                miestnost: dom
+      - variables:
+          hovori: "{{ doma and as_timestamp(state_attr('script.redimo_domov_povedz', 'last_triggered'), 0) >= zaciatok }}"
+      - if: "{{ not hovori }}"
+        then:
+          - action: script.turn_on
             continue_on_error: true
+            target:
+              entity_id: script.redimo_domov_napis
             data:
-              text: "{{ text }}"
+              variables:
+                text: "{{ text }}"
+      - if: "{{ hovori or as_timestamp(state_attr('script.redimo_domov_napis', 'last_triggered'), 0) >= zaciatok }}"
+        then:
+          - event: redimo_domov_kurenie_zapis
+            event_data:
+              spravy: "{{ spravy }}"
 
 automation:
   # Spúšťače sú len čas a vlastní pomocníci. Prepínač dovolenky alebo odchodu v spúšťači by strážca hlasu zobral.
@@ -585,8 +610,10 @@ automation:
         {%- endfor -%}
         {%- endfor -%}
         {%- set rano = {'den': cas.den, 'od': cas.od} if cas.ok and cas.faza == 'rano' and cas.skor and bolo.get('den') != cas.den else {} -%}
-        {%- set zapis = {'povely': dict(ns.pamat), 'okna': dict(ns.okna), 'zavedene': dict(ns.zavedene), 'spravy': dict(ns.spravy), 'rano': rano} -%}
+        {%- set zapis = {'povely': dict(ns.pamat), 'okna': dict(ns.okna), 'zavedene': dict(ns.zavedene), 'rano': rano,
+            'spravy': dict(ns.spravy | selectattr('1', 'none') | list)} -%}
         {{ {'povely': ns.povely, 'rucne': ns.rucne, 'teploty': ns.teploty, 'zapis': zapis, 'veta': ns.vety | join(' '),
+            'spravy': dict(ns.spravy | rejectattr('1', 'none') | list),
             'treba': (ns.povely + ns.rucne + ns.pamat + ns.okna + ns.zavedene + ns.spravy) | length > 0 or rano | length > 0} }}
     conditions:
       - "{{ praca.treba }}"
@@ -608,10 +635,21 @@ automation:
           zavedene: "{{ praca.zapis.zavedene }}"
           spravy: "{{ praca.zapis.spravy }}"
           rano: "{{ praca.zapis.rano }}"
-      # Vymazanie ručnej zmeny spustí túto automatizáciu znova. Dovtedy musí byť pamäť zapísaná, inak by povel odišiel dvakrát.
+      - if: "{{ praca.veta != '' }}"
+        then:
+          - action: script.turn_on
+            target:
+              entity_id: script.redimo_domov_kurenie_oznam
+            data:
+              variables:
+                text: "{{ praca.veta }}"
+                spravy: "{{ praca.spravy }}"
+      # Vymazanie ručnej zmeny spustí túto automatizáciu znova. Dovtedy musí byť pamäť zapísaná, inak by povel aj oznam odišli
+      # dvakrát.
       - wait_template: >-
           {{ praca.zapis.povely.items() | reject('in', (state_attr('sensor.redimo_domov_kurenie', 'povely') or {}).items() | list)
-             | list | length == 0 }}
+             | list | length == 0
+             and praca.spravy | reject('in', state_attr('sensor.redimo_domov_kurenie', 'spravy') or {}) | list | length == 0 }}
         timeout: 2
         continue_on_timeout: true
       - repeat:
@@ -623,6 +661,15 @@ automation:
                 entity_id: "input_text.redimo_domov_kurenie_rucne_{{ repeat.item.id }}"
               data:
                 value: "{{ repeat.item.text }}"
+      # Termostat, ktorý na povel nikdy neodpovie, by po čase obsadil miesto všetkým ostatným.
+      - if: >-
+          {{ praca.povely | length > 0 and is_state('script.redimo_domov_kurenie_povel', 'on')
+             and (now() - states['script.redimo_domov_kurenie_povel'].last_changed).total_seconds() > 240 }}
+        then:
+          - action: script.turn_off
+            continue_on_error: true
+            target:
+              entity_id: script.redimo_domov_kurenie_povel
       - repeat:
           for_each: "{{ praca.povely }}"
           sequence:
@@ -633,22 +680,14 @@ automation:
                 variables:
                   termostat: "{{ repeat.item.e }}"
                   stupne: "{{ repeat.item.c }}"
-      - if: "{{ praca.veta != '' }}"
-        then:
-          - action: script.turn_on
-            target:
-              entity_id: script.redimo_domov_kurenie_oznam
-            data:
-              variables:
-                text: "{{ praca.veta }}"
 
 [% if kotol %]
   # Kotol zapína len skutočná potreba miestností. Hlas ani AI ho cez tento modul zapnúť nevedia, preto naň nie je skript.
   - id: redimo_domov_kurenie_kotol
     alias: "Kúrenie: spoločný kotol"
     description: "Zapne kotol, keď je v niektorej miestnosti chladnejšie, než má byť. Beží aj stojí aspoň desať minút."
-    mode: single
-    max_exceeded: silent
+    # Kotol, ktorý na povel nikdy neodpovie, by v režime single zastavil celé riadenie. Ďalší pokus visiaci povel zruší.
+    mode: restart
     triggers:
       - trigger: time_pattern
         minutes: "/1"
@@ -658,7 +697,7 @@ automation:
 [[ plan() | indent(6, true) ]]
 [[ stav_kotla() | indent(6, true) ]]
       # Pamäť kotla: c má bežať, ok potvrdil to, t posledný povel, n pokusy, od posledné prepnutie, bez odkedy chýbajú
-      # údaje, naslepo vypnutý pre chýbajúce údaje, rucne časť plánu s ručnou zmenou, slepe mlčiace termostaty.
+      # údaje, naslepo dlho chýbajú, vypla kotol som preto vypla, rucne časť plánu s ručnou zmenou, slepe mlčiace termostaty.
       praca: >-
         {%- from 'redimo_domov.jinja' import kde -%}
         {%- set k = state_attr('sensor.redimo_domov_kurenie', 'kotol') or {} -%}
@@ -673,9 +712,9 @@ automation:
         {#- Hlavica pri rovnakej teplote mlčí aj celý deň, a to je v poriadku. Keď však kotol kvôli nej beží takmer hodinu
             a ona sa neozve, jej údaj je starý a kotol pre ňu ďalej nepobeží. Keď sa ozve, platí znova. -#}
         {%- set stare = (k.get('slepe') or {}).get(t.e) -%}
-        {%- if stare is not none and t.ozval <= stare -%}{%- set ns.slepe = ns.slepe + [(t.e, stare)] -%}
-        {%- elif chyba > 0 and kotol.ide and teraz - ([t.ozval, od] | max) >= 3480 -%}
-        {%- set ns.slepe = ns.slepe + [(t.e, t.ozval)] -%}
+        {%- set este = stare is not none and t.ozval <= stare -%}
+        {%- if este or (chyba > 0 and kotol.ide and teraz - ([t.ozval, od] | max) >= 3480) -%}
+        {%- set ns.slepe = ns.slepe + [(t.e, stare if este else t.ozval)] -%}
         {%- if ('slepy ' ~ t.e) not in spravy -%}
         {%- set ns.spravy = ns.spravy + [('slepy ' ~ t.e, teraz)] -%}
         {%- set ns.vety = ns.vety + ['Termostat ' ~ kde(i.id) ~ ' sa hodinu neozval, hoci kotol bežal. Kvôli nemu ho už nezapínam. [[ skontroluj ]] jeho batériu a spojenie.'] -%}
@@ -710,7 +749,9 @@ automation:
         {%- elif smie and sedi and (nove or not k.ok) -%}{%- set ns.n = dict(k, c=chce, ok=true, t=k.get('t', 0), n=0, od=od) -%}
         {%- elif not kotol.riadi and k.get('ok', false) -%}{%- set ns.n = dict(k, ok=false, t=0, n=0) -%}
         {%- endif -%}
-        {%- set n = dict(ns.n, bez=bez, naslepo=naslepo, rucne=rucne, slepe=dict(ns.slepe)) -%}
+        {%- set vypla = naslepo and (posli and nove or k.get('vypla', false)) -%}
+        {%- set n = dict(ns.n, bez=bez, naslepo=naslepo, vypla=vypla, rucne=rucne, slepe=dict(ns.slepe)) -%}
+        {#- O tom, že kotol vypla, povie, až keď je naozaj vypnutý. Povel môže visieť alebo skončiť chybou. -#}
         {%- for kluc_spravy, zle, dobre, veta in [
             ('kotol povel', kotol.riadi and not sedi and not nove and rucne is none and k.n >= 3 and teraz - k.t >= 300, sedi,
              'Kotol trikrát neprijal povel ' ~ ('zapnúť' if chce else 'vypnúť') ~ ' sa. [[ skontroluj ]] ho, ja to budem skúšať ďalej.'),
@@ -718,7 +759,7 @@ automation:
              'Kotol už hodinu neodpovedá, neviem ho zapnúť ani vypnúť. [[ skontroluj ]] ho.'),
             ('kotol rucne', rucne is not none and chce and not kotol.ide, rucne is none,
              'Kotol niekto prepol ručne, hoci v izbách treba kúriť. Znova ho začnem riadiť pri ďalšej zmene plánu.'),
-            ('kotol naslepo', naslepo and posli and nove, not naslepo,
+            ('kotol naslepo', vypla and sedi, not naslepo,
              'Hodinu neviem, koľko je v miestnostiach, preto kotol vypínam. [[ skontroluj ]] termostaty.')] -%}
         {%- if zle and kluc_spravy not in spravy -%}
         {%- set ns.spravy = ns.spravy + [(kluc_spravy, teraz)] -%}
@@ -730,7 +771,9 @@ automation:
         {%- for s, kedy in spravy.items() if s.startswith('slepy ') and s[6:] not in dict(ns.slepe) and teraz - kedy >= 86400 -%}
         {%- set ns.spravy = ns.spravy + [(s, none)] -%}
         {%- endfor -%}
-        {{ {'posli': posli, 'chce': chce, 'ma_byt': ma_byt, 'kotol': n, 'spravy': dict(ns.spravy), 'veta': ns.vety | join(' '),
+        {{ {'posli': posli, 'chce': chce, 'ma_byt': ma_byt, 'kotol': n, 'veta': ns.vety | join(' '),
+            'zabudni': dict(ns.spravy | selectattr('1', 'none') | list),
+            'spravy': dict(ns.spravy | rejectattr('1', 'none') | list),
             'treba': posli or n != k or ns.spravy | length > 0} }}
     conditions:
       - "{{ praca.treba }}"
@@ -738,7 +781,17 @@ automation:
       - event: redimo_domov_kurenie_zapis
         event_data:
           kotol: "{{ praca.kotol }}"
-          spravy: "{{ praca.spravy }}"
+          spravy: "{{ praca.zabudni }}"
+      - if: "{{ praca.veta != '' }}"
+        then:
+          - action: script.turn_on
+            target:
+              entity_id: script.redimo_domov_kurenie_oznam
+            data:
+              variables:
+                text: "{{ praca.veta }}"
+                spravy: "{{ praca.spravy }}"
+      # Povel ide posledný. Pokus je už zapísaný a o päť minút sa zopakuje, aj keď kotol skončil chybou alebo neodpovedal.
       - if: "{{ praca.posli }}"
         then:
 [% if kotol_termostat %]
@@ -754,14 +807,6 @@ automation:
             target:
               entity_id: [[ kotol ]]
 [% endif %]
-      - if: "{{ praca.veta != '' }}"
-        then:
-          - action: script.turn_on
-            target:
-              entity_id: script.redimo_domov_kurenie_oznam
-            data:
-              variables:
-                text: "{{ praca.veta }}"
 
 [% endif %]
 intent_script:

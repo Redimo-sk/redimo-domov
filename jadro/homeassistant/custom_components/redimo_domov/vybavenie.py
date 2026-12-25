@@ -47,17 +47,43 @@ POPIS_ZABEZPEC = (
     "Zamkne zámok, zapne alarm, zatvorí vodu, plyn alebo bránu s vlastnou ochranou, vypne bojler, kotol či saunu. "
     "Potvrdenie netreba. Povel sa odošle hneď; či sa podaril, povie dom podľa skutočného stavu. Zopakuj odpoveď nástroja.")
 POPIS_ZARIADENIA = "Meno zariadenia tak, ako ho povedal človek, napríklad predné dvere. Bez mena, ak ho nepovedal."
+POPIS_POLEJ = (
+    "Požiada človeka o potvrdenie, keď niekto chce poliať záhradu alebo pustiť závlahu. Tento nástroj sám vodu nepustí: poleje "
+    "sa, až keď to oprávnený človek do minúty potvrdí v telefóne alebo tlačidlom. Nikdy netvrď, že sa už polieva. Zopakuj "
+    "odpoveď nástroja. Potvrdiť to hlasom, heslom ani iným nástrojom sa nedá, neskúšaj to obísť.")
+POPIS_MINUT = "Koľko minút má tiecť každý okruh, 1 až 60. Bez hodnoty platí nastavenie závlahy."
+
+
+def tlacidla_oznamu(z: zi.Ziadost, znacky: dict, platnost: int) -> dict:
+    """Údaje upozornenia s dvoma tlačidlami. Na zamknutom telefóne ho nevidno a potvrdiť sa dá, len keď ho človek odomkne."""
+    return {"tag": z.znacka_oznamu, "ttl": 0, "priority": "high", "timeout": platnost, "visibility": "secret",
+            "push": {"interruption-level": "time-sensitive"},
+            "actions": [{"action": znacky[True], "title": "Potvrdiť", "authenticationRequired": True},
+                        {"action": znacky[False], "title": "Zamietnuť", "destructive": True}]}
+
+
+def je_ticho(hass) -> bool:
+    """Tichý režim alebo noc podľa nastavenia domácnosti. To isté čo makro je_ticho() v redimo_domov.jinja."""
+    def stav(eid: str) -> str:
+        s = hass.states.get(eid)
+        return s.state if s else ""
+    od, do = (stav(f"input_datetime.redimo_domov_noc_{kedy}") for kedy in ("od", "do"))
+    teraz = dt_util.utcnow().astimezone(dt_util.get_default_time_zone()).strftime("%H:%M:%S")
+    noc = od[2:3] == do[2:3] == ":" and (od <= teraz < do if od <= do else teraz >= od or teraz < do)
+    return noc or stav("input_boolean.redimo_domov_ticho") == "on"
 
 
 class Vybavenie:
-    def __init__(self, hass, dom, nastavenie: zi.Nastavenie):
+    def __init__(self, hass, dom, nastavenie: zi.Nastavenie, clenovia=lambda: None):
         self.hass, self._dom, self.nastavenie = hass, dom, nastavenie      # dom() vráti platné zaradenie alebo zlyhá
+        self._clenovia = clenovia                       # členovia domácnosti podľa listín, None, kým ich dom nemá
         self.ziadosti = zi.Ziadosti(hass.loop.time, secrets.token_hex)
         self.zaznamy: list = []
         self._sklad = Store(hass, 1, DOMENA)
         self._stlacene: dict = {}
+        self.vykonaj_sluzbu = None                      # povel pripojenej služby po potvrdení, doplní sluzby.py
         self.zamery = [Zamer(self, "RedimoDomovPoziadaj", POPIS_POZIADAJ, zi.S_POTVRDENIM),
-                       Zamer(self, "RedimoDomovZabezpec", POPIS_ZABEZPEC, zi.BEZ_POTVRDENIA)]
+                       Zamer(self, "RedimoDomovZabezpec", POPIS_ZABEZPEC, zi.BEZ_POTVRDENIA), ZamerPolej(self)]
 
     async def spusti(self) -> None:
         for zamer in self.zamery:
@@ -69,8 +95,11 @@ class Vybavenie:
 
     # --- kto a kde ------------------------------------------------------------------------------------
 
-    def telefony(self) -> dict:
-        """Kto môže potvrdiť: {id osoby: (user_id, telefóny)}. Bez účtu v Home Assistante a bez telefónu nikto."""
+    def telefony(self, kde: str | None = None) -> dict:
+        """Kto môže potvrdiť: {id osoby: (user_id, telefóny)}. Bez účtu v Home Assistante a bez telefónu nikto. Keď má
+        domácnosť podpísané členstvo, rozhoduje ono; `kde` je miestnosť zariadenia."""
+        if clenovia := self._clenovia():
+            return clenovia.potvrdia_citlive({o.id for o in self.nastavenie.osoby}, kde)
         aplikacia = self.hass.data.get("mobile_app") or {}
         if "notify" not in aplikacia:
             return {}
@@ -132,7 +161,26 @@ class Vybavenie:
         return (zaznam.name if zaznam else zariadenie.name_by_user or zariadenie.name or "neznáme miesto"), None
 
     def _meno(self, osoba_id: str) -> str:
+        if clenovia := self._clenovia():
+            return clenovia.podla_cisla(osoba_id)["meno"]
         return next(o.meno for o in self.nastavenie.osoby if o.id == osoba_id)
+
+    def kto_potvrdi(self) -> tuple:
+        """(mená ľudí, ktorí majú čím potvrdiť, mená určených v profile, ktorí nemajú)"""
+        telefony, clenovia = self.telefony(), self._clenovia()
+        maju = {clenovia.podla_cisla(o)["profil"] for o in telefony} if clenovia else set(telefony)
+        return [self._meno(o) for o in telefony], [o.meno for o in self.nastavenie.osoby if o.id not in maju]
+
+    def _vlastnici(self) -> set:
+        if clenovia := self._clenovia():
+            return {c["osoba"] for c in clenovia.spravcovia()}
+        return {o.id for o in self.nastavenie.osoby if o.vlastnik}
+
+    def _kde(self, eid: str) -> str | None:
+        """Miestnosť z profilu, v ktorej zariadenie je."""
+        zaznam = er.async_get(self.hass).async_get(eid)
+        oblast = er.async_get_effective_area_id(self.hass, zaznam) if zaznam else None
+        return (self.nastavenie.miestnosti.get(oblast) or {}).get("id")
 
     # --- správy ---------------------------------------------------------------------------------------
 
@@ -161,7 +209,7 @@ class Vybavenie:
 
     async def _oznam(self, text: str, potvrdil: str | None) -> None:
         """Vlastník sa o každom vykonaní dozvie vždy, bez telefónu upozornením v Home Assistante."""
-        vlastnici, telefony = {o.id for o in self.nastavenie.osoby if o.vlastnik}, self.telefony()
+        vlastnici, telefony = self._vlastnici(), self.telefony()
         poslane = {osoba: any([await self._posli(t, text, MENO) for t in telefony[osoba][1]])
                    for osoba in telefony if osoba in vlastnici or osoba == potvrdil}
         if not any(poslane.get(osoba) for osoba in vlastnici):
@@ -191,11 +239,40 @@ class Vybavenie:
         """Odpoveď pre človeka. Odmietnutie je výnimka zi.Odmietnutie s vetou."""
         odkial, miestnost = self._povod(device_id)
         ciel = zi.najdi(akcia, slovo, self._zaradenie(), self.hass.states.get, self.nastavenie)
+        self._smie_ziadat(kontext, self._kde(ciel.entita))
         if akcia in zi.BEZ_POTVRDENIA:
             self.hass.async_create_task(self.vykonaj(ciel, self._zapis(ciel, odkial), miestnost, None, "netreba", kontext))
             rezim = zi.STAVY.get(ciel.sluzba.replace("alarm_control_panel.alarm_arm", "armed"))
             return f"{ROBIM[akcia]}: {ciel.meno}." + (f" Potom {rezim}." if rezim else "")
-        telefony, tlacidla = self.telefony(), self.tlacidla()
+        return await self._poziadaj(ciel, odkial, miestnost)
+
+    def _smie_ziadat(self, kontext, kde: str | None = None) -> None:
+        """Kto má účet člena bez práva na citlivé veci, napríklad dieťa, ten o ne ani nežiada a nikoho nevyrušuje."""
+        if (clenovia := self._clenovia()) and not clenovia.smie_ucet(kontext.user_id, "citlive", kde):
+            raise zi.Odmietnutie(zi.NESMIE)
+
+    async def prijmi_polievanie(self, minuty: int | None, device_id: str | None, kontext) -> str:
+        """Vodu na záhrade potvrdzuje človek rovnako ako otvorenie dverí. Čo by sa polialo, povie modul závlaha."""
+        self._smie_ziadat(kontext)
+        if "ventily" not in self.nastavenie.povolene:
+            raise zi.Odmietnutie(zi.NEPOVOLENE)
+        udaje = {"minuty": minuty} if minuty else {}
+        odpoved = await self._skript(zi.ZAVLAHA_ZIADOST, udaje)
+        if odpoved.get("smie") is not True:
+            raise zi.Odmietnutie(odpoved.get("text") or zi.NEPOSUDENE)
+        return await self._poziadaj(zi.polievanie(odpoved["text"], udaje), *self._povod(device_id))
+
+    async def _skript(self, meno: str, udaje: dict, kontext=None) -> dict:
+        """Odpoveď skriptu modulu; prázdna, keď v dome nie je alebo zlyhal."""
+        try:
+            return await self.hass.services.async_call("script", meno, udaje, blocking=True, context=kontext,
+                                                       return_response=True) or {}
+        except Exception as e:
+            _LOGGER.warning("Skript modulu zlyhal (%s)", type(e).__name__)
+            return {}
+
+    async def _poziadaj(self, ciel: zi.Ciel, odkial: str, miestnost: str | None) -> str:
+        telefony, tlacidla = self.telefony(self._kde(ciel.entita)), self.tlacidla()
         if not telefony and not tlacidla:
             raise zi.Odmietnutie(zi.NIKTO)
         z = self.ziadosti.prijmi(ciel, odkial, miestnost)
@@ -221,11 +298,7 @@ class Vybavenie:
         """(niektorý telefón správu prijal, odoslania, ktoré ešte bežia)"""
         ulohy = []
         for osoba, (pouzivatel, jej) in telefony.items():
-            znacky = self.ziadosti.pridaj_osobu(z, osoba, pouzivatel)
-            data = {"tag": z.znacka_oznamu, "ttl": 0, "priority": "high", "timeout": zi.PLATNOST, "visibility": "secret",
-                    "push": {"interruption-level": "time-sensitive"},
-                    "actions": [{"action": znacky[True], "title": "Potvrdiť", "authenticationRequired": True},
-                                {"action": znacky[False], "title": "Zamietnuť", "destructive": True}]}
+            data = tlacidla_oznamu(z, self.ziadosti.pridaj_osobu(z, osoba, pouzivatel), zi.PLATNOST)
             z.telefony += jej
             ulohy += [self.hass.async_create_task(
                 self._posli(t, f"Odkiaľ prišla žiadosť: {z.odkial}. Platí minútu.", f"{z.ciel.text}?", data)) for t in jej]
@@ -272,8 +345,10 @@ class Vybavenie:
         znacka, pouzivatel = udalost.data.get("action"), udalost.context.user_id
         if not isinstance(znacka, str) or not znacka.startswith(zi.PREDPONA):
             return
-        telefony = self.telefony()
+        if (clenovia := self._clenovia()) and await clenovia.odpoved_z_telefonu(znacka, pouzivatel):
+            return
         najdene = self.ziadosti.podla_znacky(znacka, pouzivatel)
+        telefony = self.telefony(self._kde(najdene[0].ciel.entita) if najdene else None)
         if najdene is None:
             for telefon in {t for ucet, jej in telefony.values() if ucet == pouzivatel for t in jej}:
                 await self._posli(telefon, "Táto žiadosť už neplatí. Ak to ešte treba, povedzte to znova.", MENO)
@@ -338,6 +413,13 @@ class Vybavenie:
                       kontext) -> None:
         zaznam.update(vysledok=zi.VYKONAVA, potvrdil=kto)
         self._uloz()
+        if ciel.akcia == zi.POLEJ:                          # či sa to ešte smie, si skript overí sám
+            vysledok = (await self._skript(zi.ZAVLAHA_PUSTI, dict(ciel.udaje), kontext)).get("text") or zi.ZAVLAHA_NEVIEM
+            await self._vysledok(vysledok, zaznam, miestnost, osoba, kto, kontext)
+            return
+        if ciel.akcia == zi.SLUZBA:
+            await self._vysledok(await self.vykonaj_sluzbu(ciel), zaznam, miestnost, osoba, kto, kontext)
+            return
         if dovod := self._znova(ciel):
             self._uzavri(zaznam, f"nevykonané: {dovod}", kto, kontext)
             if not await self.povedz(miestnost, dovod):
@@ -350,9 +432,12 @@ class Vybavenie:
         vysledok = zi.veta_o_stave(ciel.meno, stav.state if stav else "unavailable")
         if not podarilo:
             vysledok += " Skontrolujte to, prosím."
-        self._uzavri(zaznam, vysledok, kto, kontext)
         # Kto čaká pri dverách, počuje výsledok hneď, aj keď upozornenie do telefónu mešká.
         nahlas = miestnost if not podarilo or ciel.akcia in zi.S_POTVRDENIM else None
+        await self._vysledok(vysledok, zaznam, nahlas, osoba, kto, kontext)
+
+    async def _vysledok(self, vysledok: str, zaznam: dict, nahlas: str | None, osoba: str | None, kto: str, kontext) -> None:
+        self._uzavri(zaznam, vysledok, kto, kontext)
         await asyncio.gather(self.povedz(nahlas, vysledok), self._oznam(
             f"{vysledok} Odkiaľ prišla žiadosť: {zaznam['odkial']}. Potvrdenie: {kto}.", osoba))
 
@@ -371,6 +456,14 @@ class Zamer(intent.IntentHandler):
         self.intent_type, self.description = typ, popis
         self._vybavenie, self._akcie = vybavenie, akcie
 
+    def da_sa(self) -> bool:
+        """Má domácnosť, čo zámer potrebuje? Čo nemá, to sa AI neponúka."""
+        return True
+
+    async def _vybav(self, sloty: dict, intent_obj) -> str:
+        return await self._vybavenie.prijmi(sloty["co"], f"{sloty.get('ktore', '')} {sloty.get('zariadenie', '')}",
+                                            intent_obj.device_id, intent_obj.context)
+
     @property
     def slot_schema(self) -> dict:
         return {probatio.Required("co", description="Čo treba urobiť."): probatio.In(list(self._akcie)),
@@ -381,11 +474,27 @@ class Zamer(intent.IntentHandler):
         sloty = {k: str(v["value"]) for k, v in self.async_validate_slots(intent_obj.slots).items() if v.get("value")}
         odpoved = intent_obj.create_response()
         try:
-            odpoved.async_set_speech(await self._vybavenie.prijmi(
-                sloty["co"], f"{sloty.get('ktore', '')} {sloty.get('zariadenie', '')}", intent_obj.device_id,
-                intent_obj.context))
+            odpoved.async_set_speech(await self._vybav(sloty, intent_obj))
         except zi.Nenajdene as e:
             odpoved.async_set_error(intent.IntentResponseErrorCode.NO_VALID_TARGETS, str(e))
         except zi.Odmietnutie as e:
             odpoved.async_set_speech(str(e))
         return odpoved
+
+
+class ZamerPolej(Zamer):
+    """„Polej záhradu desať minút.“ Vety má modul závlaha, bez neho ich nikto nerozozná."""
+
+    def __init__(self, vybavenie: Vybavenie):
+        super().__init__(vybavenie, "RedimoDomovZavlahaPolej", POPIS_POLEJ, {})
+
+    @property
+    def slot_schema(self) -> dict:
+        return {probatio.Optional("minuty", description=POPIS_MINUT):
+                probatio.All(probatio.Coerce(int), probatio.Range(min=1, max=60))}
+
+    def da_sa(self) -> bool:
+        return self._vybavenie.hass.services.has_service("script", zi.ZAVLAHA_PUSTI)
+
+    async def _vybav(self, sloty: dict, intent_obj) -> str:
+        return await self._vybavenie.prijmi_polievanie(int(sloty.get("minuty") or 0), intent_obj.device_id, intent_obj.context)

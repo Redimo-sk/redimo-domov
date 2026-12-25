@@ -7,7 +7,7 @@ Nikdy ich nevidí agent, ktorý inštaluje, ani výpis príkazu. Bez akejkoľvek
 
 Úložisko:
   kľúč /etc/kardea-trezor/kluc (32 bajtov, root:root 0400, adresár root:root 0700, bez odkazov),
-  tabuľky trezor_haka, trezor_haka_historia, trezor_haka_audit v databáze kardea (modul si ich
+  tabuľky trezor_domov, trezor_domov_historia, trezor_domov_audit v databáze kardea (modul si ich
   vytvorí sám), hodnota AES-256-GCM, nonce 12 bajtov pred šifrou, meno ako pridružené údaje.
 
 Použitie (len root):
@@ -52,18 +52,18 @@ ZNACKA = re.compile(r"@vault:([A-Za-z0-9_./-]+)")
 BEZPECNA_ENV_HODNOTA = re.compile(r"[A-Za-z0-9._~+/=:@,-]{1,4096}")
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"           # base32 podľa Crockforda (bez I L O U)
 
-DDL = """CREATE TABLE IF NOT EXISTS trezor_haka (
+DDL = """CREATE TABLE IF NOT EXISTS trezor_domov (
  meno VARBINARY(190) PRIMARY KEY, bal MEDIUMBLOB NOT NULL,
  aktivny BOOLEAN NOT NULL,
  ulozene TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB"""
 
-HISTORIA = """CREATE TABLE IF NOT EXISTS trezor_haka_historia (
+HISTORIA = """CREATE TABLE IF NOT EXISTS trezor_domov_historia (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, meno VARBINARY(190) NOT NULL,
  bal MEDIUMBLOB NOT NULL, ulozene TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB"""
 
-AUDIT = """CREATE TABLE IF NOT EXISTS trezor_haka_audit (
+AUDIT = """CREATE TABLE IF NOT EXISTS trezor_domov_audit (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, meno VARBINARY(190) NOT NULL,
  akcia VARCHAR(32) NOT NULL, cas TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB"""
@@ -238,7 +238,7 @@ def vytvor_tabulky(c) -> None:
 
 def audit(c, meno_b: bytes, akcia: str) -> None:
     """Záznam: meno, akcia, čas (čas doplní databáza). Nikdy hodnota."""
-    c.execute("INSERT INTO trezor_haka_audit (meno, akcia) VALUES (%s,%s)", (meno_b, akcia))
+    c.execute("INSERT INTO trezor_domov_audit (meno, akcia) VALUES (%s,%s)", (meno_b, akcia))
 
 
 def meno_over(k: str) -> bytes:
@@ -249,7 +249,7 @@ def meno_over(k: str) -> bytes:
 
 def patri_k_databaze(c, kluc: bytes) -> bool:
     """False, keď sú v databáze tajomstvá zašifrované iným kľúčom."""
-    c.execute("SELECT meno, bal FROM trezor_haka LIMIT 1")
+    c.execute("SELECT meno, bal FROM trezor_domov LIMIT 1")
     for raw, bal in c.fetchall():
         try:
             rozbal(sifra(kluc), raw.decode("ascii"), bal)
@@ -260,7 +260,7 @@ def patri_k_databaze(c, kluc: bytes) -> bool:
 
 def nacitaj_aktivne(c, aes) -> dict:
     """{meno: hodnota ako text} pre všetky aktívne položky; chyba integrity = ChybaTrezora."""
-    c.execute("SELECT meno, bal FROM trezor_haka WHERE aktivny=1")
+    c.execute("SELECT meno, bal FROM trezor_domov WHERE aktivny=1")
     vysledok = {}
     for raw, bal in c.fetchall():
         k = raw.decode("ascii")
@@ -274,11 +274,11 @@ def nacitaj_aktivne(c, aes) -> dict:
 
 def uloz_hodnotu(c, aes, meno: str, data: bytes, akcia: str) -> None:
     meno_b = meno_over(meno)
-    c.execute("SELECT bal FROM trezor_haka WHERE meno=%s", (meno_b,))      # aj odobratú verziu treba odložiť
+    c.execute("SELECT bal FROM trezor_domov WHERE meno=%s", (meno_b,))      # aj odobratú verziu treba odložiť
     row = c.fetchone()
     if row:
-        c.execute("INSERT INTO trezor_haka_historia (meno, bal) VALUES (%s,%s)", (meno_b, row[0]))
-    c.execute("""INSERT INTO trezor_haka (meno, bal, aktivny) VALUES (%s,%s,1)
+        c.execute("INSERT INTO trezor_domov_historia (meno, bal) VALUES (%s,%s)", (meno_b, row[0]))
+    c.execute("""INSERT INTO trezor_domov (meno, bal, aktivny) VALUES (%s,%s,1)
                  ON DUPLICATE KEY UPDATE bal=VALUES(bal), aktivny=1""",
               (meno_b, zabal(aes, meno, data)))
     audit(c, meno_b, akcia)
@@ -413,7 +413,7 @@ def prikaz_obnovovaci_kluc(cesta_kluca=None, cesta_potvrdenia=None) -> int:
               "cez rúru alebo skript ho nedostanete (návratový kód 3).", file=sys.stderr)
         return 3
     kod = obnovovaci_kod(kluc)
-    print("Obnovovací kód trezoru domácnosti – uložte si ho mimo tento počítač; tento nástroj ho nikam neukladá:")
+    print("Obnovovací kód trezora – uložte si ho mimo tento počítač; tento nástroj ho nikam neukladá:")
     print()
     print(kod)
     print()
@@ -497,7 +497,7 @@ def prikaz_generuj(meno: str, dlzka: int = 32) -> int:
     aes = sifra(nacitaj_kluc())
     with db() as c:
         vytvor_tabulky(c)
-        c.execute("SELECT 1 FROM trezor_haka WHERE meno=%s AND aktivny=1", (meno_over(meno),))
+        c.execute("SELECT 1 FROM trezor_domov WHERE meno=%s AND aktivny=1", (meno_over(meno),))
         if c.fetchone():
             print("Položka už existuje, nič nezmením: %s" % meno)
             return 0
@@ -509,7 +509,7 @@ def prikaz_generuj(meno: str, dlzka: int = 32) -> int:
 def prikaz_zoznam() -> int:
     with db() as c:
         vytvor_tabulky(c)
-        c.execute("SELECT meno, ulozene, aktivny FROM trezor_haka ORDER BY meno")
+        c.execute("SELECT meno, ulozene, aktivny FROM trezor_domov ORDER BY meno")
         for meno, ulozene, aktivny in c.fetchall():
             print("%s  %s  %s" % (meno.decode("ascii"), ulozene,
                                   "aktívny" if aktivny else "neaktívny"))
@@ -520,7 +520,7 @@ def prikaz_odober(meno: str) -> int:
     meno_b = meno_over(meno)
     with db() as c:
         vytvor_tabulky(c)
-        c.execute("UPDATE trezor_haka SET aktivny=0 WHERE meno=%s AND aktivny=1", (meno_b,))
+        c.execute("UPDATE trezor_domov SET aktivny=0 WHERE meno=%s AND aktivny=1", (meno_b,))
         if c.rowcount != 1:
             print("Položka nie je aktívna alebo neexistuje: %s" % meno, file=sys.stderr)
             return 1

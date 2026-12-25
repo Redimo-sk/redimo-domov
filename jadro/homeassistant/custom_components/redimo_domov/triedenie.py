@@ -168,6 +168,105 @@ def povolene_skripty(dane) -> dict:
             if isinstance(eid, str) and SKRIPT_JADRA.fullmatch(eid) and isinstance(odtlacky, list)}
 
 
+# --- povely automatizácií z vetvy ----------------------------------------------------------------------
+
+# Vetva je vydanie cudzej skupiny (docs/SIET.md). Čo tu nie je, volať nesmie, preto nová služba Home Assistanta nič neotvorí.
+SLUZBY_VETVY = {
+    "light": ZAPINANIE, "switch": ZAPINANIE, "homeassistant": ZAPINANIE,
+    "fan": ZAPINANIE | {"set_percentage", "increase_speed", "decrease_speed", "oscillate", "set_direction", "set_preset_mode"},
+    "cover": {f"{co}_cover{cim}" for co in ("open", "close", "stop") for cim in ("", "_tilt")} | {
+        "set_cover_position", "set_cover_tilt_position", "toggle", "toggle_cover_tilt"},
+    "media_player": ZAPINANIE | {
+        "media_play", "media_pause", "media_stop", "media_play_pause", "media_next_track", "media_previous_track", "play_media",
+        "volume_set", "volume_up", "volume_down", "volume_mute", "select_source", "repeat_set", "shuffle_set"},
+    "input_boolean": ZAPINANIE, "input_button": {"press"}, "input_datetime": {"set_datetime"}, "input_text": {"set_value"},
+    "input_number": {"set_value", "increment", "decrement"},
+    "input_select": {f"select_{co}" for co in ("option", "next", "previous", "first", "last")},
+    "counter": {"increment", "decrement", "reset", "set_value"}, "timer": {"start", "pause", "cancel", "finish"},
+    "weather": {"get_forecasts"}, "calendar": {"get_events"},
+    "script": {"redimo_domov_povedz", "redimo_domov_napis", "redimo_domov_budik_vecer", "turn_on"}}
+# Doplnok, ktorý navrhol agent domácnosti a schválil človek, ide tou istou cestou. Navyše smie izbové kúrenie, zvlhčovač, vysávač,
+# kosačku a zoznamy úloh; kotol, bojler ani zoznam modulu jadra strážca hlasu neponúka, preto ich neovládne ani doplnok.
+DOPLNOK = "doplnok_"
+SLUZBY_DOPLNKU = {
+    **SLUZBY_VETVY, "climate": {"set_temperature", "set_hvac_mode", "set_preset_mode", "set_fan_mode", "turn_on", "turn_off"},
+    "humidifier": ZAPINANIE | {"set_humidity", "set_mode"}, "vacuum": {"start", "stop", "pause", "return_to_base"},
+    "lawn_mower": {"start_mowing", "pause", "dock"},
+    "todo": {"add_item", "get_items", "update_item", "remove_item", "remove_completed_items"}}
+POMOCNICI_VETVY = {d for d in SLUZBY_VETVY if d.startswith("input_")} | {"counter", "timer"}
+BEZ_PONUKY = POMOCNICI_VETVY | {"weather", "calendar", "script"}         # toto nie sú zariadenia, ponuka pre hlas o nich nehovorí
+# Reč a správa členom domácnosti, robí ju základ. Budík na zajtra nič nemení, len vráti vetu. Polia sú vymenované: premenná, ktorú
+# skript dostane, prebije jeho vlastnú rovnakého mena, a zoznam telefónov by potom mohol byť zoznam ľubovoľných služieb.
+REC_VETVY = {"script.redimo_domov_povedz": {"text", "miestnost", "naliehave", "plati_kym", "plati_od"},
+             "script.redimo_domov_napis": {"text"}, "script.redimo_domov_budik_vecer": {"posun"}}
+NAJVIAC_TEXTU = 1500                        # ranný súhrn je dlhý, dlhšia reč by v rade zdržala poplach
+SPOLOCNE_VETVE = {"input_boolean.redimo_domov_ticho"}     # jediný pomocník základu, ktorý smie vetva prepnúť
+ENTITA = re.compile(r"[a-z_]+\.[a-z0-9_]+")
+# Do adresy cudzieho servera by sa dalo zapísať, kto je doma. Prehrávač by ju otvoril a obrázok v správe by ju načítal sám.
+ADRESA = re.compile(r"://|!\[|\]\(|<")
+ZVUK_VETVY = re.compile(r"media-source://media_source/local/redimo_domov/[a-z0-9_-]+\.wav")
+POLIA_PREHRATIA = {"media_content_id", "media_content_type", "announce", "enqueue"}
+
+
+def vlastny_pomocnik(modul: str, eid: str) -> bool:
+    meno = eid.partition(".")[2]
+    return eid in SPOLOCNE_VETVE or meno == f"{JADRO}{modul}" or meno.startswith(f"{JADRO}{modul}_")
+
+
+def _over_rec(skript: str, udaje, sablony: bool) -> None:
+    if sablony and _sablona(udaje):
+        return
+    if not isinstance(udaje, dict) or set(udaje) - REC_VETVY[skript]:
+        raise ValueError(f"{skript} smie od vetvy dostať len {', '.join(sorted(REC_VETVY[skript]))}")
+    if any(len(t) > NAJVIAC_TEXTU for t in _texty(udaje) if not (sablony and _sablona(t))):
+        raise ValueError(f"správa vetvy smie mať najviac {NAJVIAC_TEXTU} znakov")
+
+
+def neutiseny_poplach(atributy, teraz: float) -> bool:
+    """Znie poplach (dym, plyn, voda), ktorý ešte nikto nevzal na vedomie? Atribúty sú zo senzora modulu dohlad."""
+    a = atributy or {}
+    viem = a.get("viem") or {}
+    return any(viem.get(e) != p.get("od") and teraz - (p.get("od") or 0) < 3600 for e, p in (a.get("poplachy") or {}).items())
+
+
+def povel_vetvy(modul: str, sluzba, ciel, udaje, *, sablony: bool = False) -> tuple:
+    """(doména, služba, entity) povelu z automatizácie vetvy, alebo ValueError s dôvodom. Reč a správa entity nemá (None).
+
+    So `sablony` preskočí hodnoty, ktoré vyplní až Home Assistant: tak kontroluje stroj mozog pri nasadení. Strážca to pri
+    každom povele skontroluje znova už bez šablón a navyše pustí len zariadenie, ktoré je ponúknuté aj hlasu."""
+    if sablony and _sablona(sluzba):
+        return "", "", []
+    domena, _, nazov = sluzba.partition(".") if isinstance(sluzba, str) else ("", "", "")
+    if nazov not in (SLUZBY_DOPLNKU if str(modul).startswith(DOPLNOK) else SLUZBY_VETVY).get(domena, ()):
+        raise ValueError(f"službu {sluzba} vetva volať nesmie")
+    if not isinstance(udaje, dict) or not isinstance(ciel, dict) or set(udaje) & set(CIELE) or set(ciel) != (
+            set() if sluzba in REC_VETVY else {"entity_id"}):
+        raise ValueError(f"{sluzba}: zariadenia musia byť vymenované v target.entity_id")
+    for text in _texty(udaje):
+        zvuk = nazov == "play_media" and ZVUK_VETVY.fullmatch(text)
+        if ADRESA.search(text) and not zvuk and not (sablony and _sablona(text)):
+            raise ValueError(f"{sluzba}: vetva nesmie použiť adresu, odkaz ani obrázok")
+    if sluzba in REC_VETVY:
+        _over_rec(sluzba, udaje, sablony)
+        return domena, nazov, None
+    entity = [e for e in _hodnoty(ciel["entity_id"]) if not (sablony and _sablona(e))]
+    for eid in entity:
+        druh = eid.partition(".")[0] if isinstance(eid, str) and ENTITA.fullmatch(eid) else ""
+        if druh != domena and not (domena == "homeassistant" and SLUZBY_VETVY.get(druh, set()) >= ZAPINANIE):
+            raise ValueError(f"{sluzba} vetva na {eid} použiť nesmie")
+        if druh in POMOCNICI_VETVY and not vlastny_pomocnik(modul, eid) or druh == "script" and eid not in REC_VETVY:
+            raise ValueError(f"{eid} smie meniť len jeho modul")
+        if druh == "script":
+            _over_rec(eid, udaje.get("variables") or {}, sablony)
+    if domena == "script" and set(udaje) - {"variables"}:
+        raise ValueError("script.turn_on z vetvy smie mať len premenné skriptu")
+    if nazov == "play_media":
+        co = udaje.get("media_content_id")
+        if set(udaje) - POLIA_PREHRATIA or not isinstance(co, str) or not (sablony and _sablona(co) or ZVUK_VETVY.fullmatch(co)):
+            raise ValueError("play_media: vetva smie prehrať len zvuk modulu")
+    return domena, nazov, entity
+
+
 class Dom:
     """Zariadenia z Home Assistanta a ich zaradenie: druhy[entity_id] = {druh: je si program istý}.
 
@@ -240,11 +339,13 @@ class Dom:
         return {} if roleta and not (BRANA.search(mena) or GARAZ.search(mena)) else {"brany": False}
 
     def _podla_zariadenia(self) -> None:
-        """Tlačidlo a vypínač na zariadení brány, zámku, alarmu alebo kotla ho môžu ovládať tiež."""
+        """Tlačidlo a vypínač na zariadení brány, zámku, alarmu, kotla alebo kamery ho môžu ovládať tiež. Kamere vypnú detekciu
+        či nahrávanie, a to je to isté, ako keby ju niekto vypol."""
         na_zariadeni: dict = {}
         for eid, druhy in self.druhy.items():
             zar = self.entity.get(eid, {}).get("device_id")
-            if zar and eid.startswith(("cover.", "lock.", "alarm_control_panel.", "siren.", "climate.", "water_heater.")):
+            if zar and eid.startswith(("cover.", "lock.", "alarm_control_panel.", "siren.", "climate.", "water_heater.",
+                                       "camera.")):
                 for druh, iste in druhy.items():
                     ma = na_zariadeni.setdefault(zar, {})
                     ma[druh] = ma.get(druh, False) or (iste and druh == "brany")
@@ -462,9 +563,9 @@ class Dom:
 
     def _zname(self, eid: str, so_svetlom: set) -> bool:
         domena, _, oznacenie = eid.partition(".")
-        if oznacenie.startswith("redimo_domov_") or (
-                domena == "switch" and self.entity.get(eid, {}).get("device_id") in so_svetlom):
-            return True
+        if oznacenie.startswith("redimo_domov_") or domena == "switch" and (
+                self.entity.get(eid, {}).get("device_id") in so_svetlom or self._trieda(eid) == "outlet"):
+            return True                                # typ zásuvka hovorí to isté, čo meno Zásuvka
         mena = [_norm(m) for m in (self.meno(eid), *(self.podrobnosti.get(eid, {}).get("aliases") or [])) if m]
         return any(vzor.search(meno) for vzor in (SVETLO, SPOTREBIC, ROLETA) for meno in mena)
 

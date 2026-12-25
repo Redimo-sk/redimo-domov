@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from rd.kroky import Krok, Zistenie
+from rd.kroky import CLOVEK, Krok, Zistenie, pozri_zaznam
 from rd.stroj import ChybaPrikazu
 
 REPO = Path(__file__).resolve().parents[2]
@@ -108,6 +108,15 @@ def nahrad_subor(s, zdroj: Path, ciel: str, prava: int) -> bool:
     return True
 
 
+def nasad_mapu(s) -> bool:
+    """Šablóny a až potom mapa tajomstiev z tohto vydania. Volá to každý krok, ktorý pridáva svoje tajomstvo. Mapa so šablónou, ktorú
+    stroj nemá, by po reštarte nechala bez tajomstiev celý dom."""
+    zmena = False
+    for tpl in sorted(SABLONY_V_REPO.glob("*.tpl")):
+        zmena |= nahrad_subor(s, tpl, f"{SABLONY_NA_STROJI}/{tpl.name}", 0o644)
+    return nahrad_subor(s, MAPA_V_REPO, MAPA_NA_STROJI, 0o644) or zmena
+
+
 class Trezor(Krok):
     id = "03-trezor"
     nazov = "Trezor domácnosti na stroji mozog"
@@ -132,9 +141,9 @@ class Trezor(Krok):
         kluc_ok = stat_kluca == ("root", "root", "400")
         z.append(Zistenie(
             kluc_ok,
-            "Kľúč trezoru existuje s vlastníkom root:root a právami 0400."
+            "Kľúč trezora existuje s vlastníkom root:root a právami 0400."
             if kluc_ok else
-            "Kľúč trezoru /etc/kardea-trezor/kluc chýba alebo nemá vlastníka root:root a práva 0400.",
+            "Kľúč trezora /etc/kardea-trezor/kluc chýba alebo nemá vlastníka root:root a práva 0400.",
             "Spustite krok 03-trezor, trezor založí (domov-trezor zaloz).",
         ))
 
@@ -157,8 +166,7 @@ class Trezor(Krok):
             f"Jednotka {JEDNOTKA_MENO} je aktívna."
             if jednotka_aktivna else
             f"Jednotka {JEDNOTKA_MENO} nie je aktívna.",
-            "Spustite krok 03-trezor, jednotku zapne a spustí; skontrolujte aj journalctl -u "
-            + JEDNOTKA_MENO + ".",
+            f"Spustite krok 03-trezor, jednotku zapne a spustí; ak nepomôže, {pozri_zaznam('mozog', JEDNOTKA_MENO)}.",
         ))
 
         out = s.spusti(
@@ -193,10 +201,11 @@ class Trezor(Krok):
             ["test", "-f", POTVRDENIE], over=False, cita=True).kod == 0
         z.append(Zistenie(
             potvrdene,
-            "Obnovovací kód trezoru je potvrdený."
+            "Obnovovací kód trezora je potvrdený."
             if potvrdene else
-            "Obnovovací kód trezoru ešte nie je potvrdený.",
+            "Obnovovací kód trezora ešte nie je potvrdený.",
             CLOVEK_TEXT,
+            CLOVEK,
         ))
 
         return z
@@ -210,9 +219,7 @@ class Trezor(Krok):
         s.spusti([SPUSTAC, "zaloz"])
         for meno in VNUTORNE_KLUCE:
             s.spusti([SPUSTAC, "generuj", meno])
-        zmena |= nahrad_subor(s, MAPA_V_REPO, MAPA_NA_STROJI, 0o644)
-        for tpl in sorted(SABLONY_V_REPO.glob("*.tpl")):
-            zmena |= nahrad_subor(s, tpl, f"{SABLONY_NA_STROJI}/{tpl.name}", 0o644)
+        zmena |= nasad_mapu(s)
         if nahrad_subor(s, JEDNOTKA_V_REPO, JEDNOTKA_NA_STROJI, 0o644):
             s.spusti(["systemctl", "daemon-reload"])
             zmena = True

@@ -98,6 +98,31 @@ def test_cast_dna_vikend_a_polnoc(kedy, stupne):
     assert ma(dom_s_kurenim(teraz=kedy)) == stupne          # 17. je sobota, 19. pondelok
 
 
+BDENIE = "sensor.redimo_domov_bdenie"
+
+
+def bdie(dom, pokoj=0):
+    dom.zmen(BDENIE, "hore", pokoj=pokoj)
+
+
+def test_nocna_a_usporna_teplota_pocka_kym_je_niekto_hore():
+    d = dom_s_kurenim({BDENIE: {"stav": "hore", "atributy": {"pokoj": 0}}}, TERAZ.replace(hour=21, minute=50), zaciatok=False)
+    d.cakaj(3600)
+    assert d.teraz.hour == 22 and ma(d) == 21                              # noc sa mala začať o desiatej, dom ešte nespí
+    assert "Platí, kým sa dom neupokojí." in d.povedz(NASTAV, izba="spalna", stupne=22) and ma(d) == 22
+    d.zmen(BDENIE, "pokoj", pokoj=int(d.teraz.timestamp()))
+    d.cakaj(120)
+    assert ma(d) == 18                                                     # ručná zmena platila do noci, tá sa začala teraz
+    bdie(d, int(d.teraz.timestamp()))
+    d.cakaj(7200)
+    assert ma(d) == 18                                                     # kto sa v noci zobudí, plán nevráti
+    d.cakaj(((8 - d.teraz.hour) % 24) * 3600)
+    assert d.teraz.hour == 8 and ma(d) == 21                               # ráno prišlo na čas, úsporná cez deň zasa počká
+    d.zmen(BDENIE, "pokoj")
+    d.cakaj(120)
+    assert ma(d) == 18
+
+
 def test_noc_po_polnoci_patri_predoslemu_dnu():
     dom = dom_s_kurenim({"input_datetime.redimo_domov_kurenie_noc": "00:30:00"}, teraz=o(23, 50))
     assert ma(dom) == 21
@@ -474,6 +499,139 @@ def test_kotol_ktory_neprijal_povel_povie_raz():
     assert "neprijal povel" in dom.povedz(PRECO)
 
 
+@pytest.mark.parametrize("kotol", [KOTOL, "climate.vzor_hala"], ids=["vypinac", "termostat"])
+def test_kotol_sa_vypne_a_izby_kuria_aj_ked_hociktory_povel_skonci_chybou(kotol):
+    izby = (SPALNA, KUCHYNA)
+    vypni = ("climate.set_temperature" if kotol != KOTOL else "switch.turn_off", kotol)
+
+    def dej():
+        dom = s_kotlom({SPALNA: termostat(je=18), KUCHYNA: termostat(je=18, izba="kuchyna")}, kotol, zaciatok=False,
+                       stav="off" if kotol == KOTOL else termostat(je=22, ma=15, izba="chodba", max_temp=35))
+        dom.cakaj(240)
+        dom.podla_planu = [e for e in izby if ma(dom, e) == 21]
+        dom.poslane.clear()
+        for e in izby:                                      # dom prestane vidieť, koľko je v izbách, kotol nesmie bežať naslepo
+            dom.zmen(e, "unavailable")
+        dom.cakaj(66 * 60)
+        return dom
+
+    def slub(dom, povel):
+        skript, komu = povel or ("", None)
+        assert set(dom.podla_planu) >= set(izby) - {komu}
+        if komu == kotol and dom.states(kotol) in ("off", "heat") and vypni not in dom.poslane:
+            return                                          # kotol sa ani nezapol
+        assert dom.poslane.count(vypni) == (1 if komu != kotol else 2)
+        vypnuty = dom.states(kotol) == "off" if kotol == KOTOL else ma(dom, kotol) == 15
+        assert skript.startswith("script.") or any("kotol vypínam" in x for x in oznamy(dom)) is vypnuty, oznamy(dom)
+    p.kazdy_povel(dej, slub, okrem=[("persistent_notification.create", None)])
+
+
+def nemy(dom, entita, sluzba, **udaje):
+    """Zariadenie, ktoré na povel nikdy neodpovie. Služba naň čaká donekonečna."""
+    povodna = dom.sluzby.get(sluzba, lambda d, e, u: d._zmen(e, sluzba[-2:].strip("_") if e == KOTOL else d.states(e)))
+    dom.sluzby[sluzba] = lambda d, e, u: p.Trva(30 * 86400) if e == entita else povodna(d, e, u)
+
+
+@pytest.mark.parametrize("co, minut, text", [
+    ("okno", 35, "V spálni je vyše pol hodiny otvorené okno."), ("mlci", 65, "Termostat v spálni už hodinu neodpovedá"),
+    ("naslepo", 70, "Hodinu neviem, koľko je v miestnostiach, preto kotol vypínam."),
+    ("slepy", 65, "Termostat v spálni sa hodinu neozval, hoci kotol bežal.")])
+def test_oznam_ktory_neodisiel_pride_neskor_a_len_raz(co, minut, text):
+    """Za ohlásené platí, až keď sa hlásenie naozaj začalo. Nestratí sa ani to, čoho príčina trvala len chvíľu."""
+    dom = s_kotlom({SPALNA: termostat(je=18)})
+    dom.spadne = frozenset({("script.redimo_domov_povedz", None), ("script.redimo_domov_napis", None)})
+    if co == "okno":
+        dom.zmen(OKNO, "on")
+    elif co != "slepy":
+        dom.zmen(SPALNA, "unavailable")
+    dom.cakaj(minut * 60)
+    assert oznamy(dom) == []
+    dom.spadne = frozenset()
+    dom.cakaj(3 * 60)
+    dom.cakaj(3600)
+    assert len([x for x in oznamy(dom) if text in x]) == 1, oznamy(dom)
+
+
+def test_oznam_ktory_sa_neda_povedat_pride_hned_pisomne():
+    dom = dom_s_kurenim()
+    dom.spadne = frozenset({("script.redimo_domov_povedz", None)})
+    dom.zmen(OKNO, "on")
+    dom.cakaj(3600)
+    assert len([x for x in oznamy(dom) if "otvorené okno" in x]) == 1, oznamy(dom)
+
+
+def test_oznam_pride_raz_aj_ked_v_tej_istej_minute_skonci_rucna_zmena():
+    """Vymazanie ručnej zmeny spustí automatizáciu znova. Dovtedy musí byť zapísané aj to, čo už povedala."""
+    dom = dom_s_kurenim(teraz=TERAZ.replace(month=1, hour=21, minute=20))
+    dom.povedz(NASTAV, izba="spalna", stupne=20)
+    dom.cakaj((dom.teraz.replace(minute=30, second=0) - dom.teraz).total_seconds())
+    dom.zmen(OKNO, "on")
+    dom.cakaj(40 * 60)
+    assert len([x for x in oznamy(dom) if "otvorené okno" in x]) == 1 and dom.states(RUCNE) == ""
+
+
+def test_termostat_ktory_mlci_nezaberie_povely_ostatnym():
+    dom = dom_s_kurenim({KUCHYNA: termostat(izba="kuchyna")}, zaciatok=False)
+    dom.skripty["redimo_domov_kurenie_povel"]["max"] = 5    # skutočný strop by sa vyčerpal až o dva dni
+    nemy(dom, SPALNA, "climate.set_temperature")
+    dom.cakaj(6 * 3600)
+    assert ma(dom, KUCHYNA) == 18 and len(povely(dom, KUCHYNA)) == 2, "nočný povel už neprišiel"
+
+
+@pytest.mark.parametrize("kotol", [KOTOL, "climate.vzor_hala"], ids=["vypinac", "termostat"])
+def test_kotol_ktory_na_povel_neodpovie_dostane_dalsi_a_clovek_sa_to_dozvie(kotol):
+    dom = s_kotlom({SPALNA: termostat(je=18)}, kotol, zaciatok=False,
+                   stav="off" if kotol == KOTOL else termostat(je=22, ma=15, izba="chodba", max_temp=35))
+    nemy(dom, kotol, "switch.turn_on" if kotol == KOTOL else "climate.set_temperature")
+    dom.cakaj(40 * 60)
+    assert len([1 for _, d in dom.sluzby_volane("switch.turn_on", "climate.set_temperature") if d["entity_id"] == [kotol]]) == 3
+    assert [x for x in oznamy(dom) if "Kotol trikrát neprijal povel" in x]
+
+
+@pytest.mark.parametrize("porucha", ["spadne", "visi"])
+@pytest.mark.parametrize("kotol", [KOTOL, "climate.vzor_hala"], ids=["vypinac", "termostat"])
+def test_o_vypnuti_kotla_povie_az_ked_je_naozaj_vypnuty(kotol, porucha):
+    dom = s_kotlom({SPALNA: termostat(je=18)}, kotol,
+                   stav="off" if kotol == KOTOL else termostat(je=22, ma=15, izba="chodba", max_temp=35))
+
+    def bezi():
+        return zapnuty(dom) if kotol == KOTOL else ma(dom, kotol) == 30
+    assert bezi()
+    sluzba = "switch.turn_off" if kotol == KOTOL else "climate.set_temperature"
+    povodna = dom.sluzby.get(sluzba)
+    if porucha == "spadne":
+        dom.spadne = frozenset({(sluzba, kotol)})
+    else:
+        nemy(dom, kotol, sluzba)
+    dom.zmen(SPALNA, "unavailable")                         # dom prestane vidieť, koľko je v izbách
+    dom.cakaj(63 * 60)
+    assert (sluzba, kotol) in dom.poslane and bezi() and not [x for x in oznamy(dom) if "vypínam" in x], oznamy(dom)
+    dom.spadne = frozenset()
+    dom.sluzby.pop(sluzba, None)
+    if povodna:
+        dom.sluzby[sluzba] = povodna
+    dom.cakaj(12 * 60)
+    assert not bezi() and len([x for x in oznamy(dom) if "vypínam" in x]) == 1, oznamy(dom)
+
+
+def test_divne_udaje_cudzich_zariadeni_nezastavia_kotol_ani_plan():
+    """Všetko počíta jedna šablóna. Zariadenie s nečakaným atribútom v ktorejkoľvek izbe by inak nechalo kotol bežať."""
+    divne = [{}, {"max_temp": 30}, {"max_temp": "30", "temperature_unit": "°C"},
+             {"max_temp": 30, "temperature_unit": "°C", "temperature": "18", "current_temperature": "5", "hvac_modes": None},
+             {"max_temp": 30, "temperature_unit": "°C", "temperature": 20, "target_temp_step": "0.5", "min_temp": None}]
+    zoo = {f"climate.divne_{stav}_{i}": {"stav": stav, "oblast": "vzor_spalna" if i % 2 else "vzor_kuchyna", "atributy": a}
+           for i, a in enumerate(divne) for stav in ("heat", "auto", "off", "unavailable", "unknown")}
+    for druh, trieda in (("sensor", "temperature"), ("binary_sensor", "window")):
+        zoo |= {f"{druh}.divne_{i}": {"stav": stav, "oblast": "vzor_spalna",
+                                      "atributy": {"device_class": trieda, "unit_of_measurement": "°C"}}
+                for i, stav in enumerate(("unknown", "", "abc"))}
+    dom = s_kotlom({SPALNA: termostat(je=18), KUCHYNA: termostat(je=21, izba="kuchyna"), **zoo})
+    assert zapnuty(dom) and ma(dom) == ma(dom, KUCHYNA) == 21
+    zmeraj(dom, 22)
+    dom.cakaj(12 * 60)
+    assert not zapnuty(dom) and dom.povedz(PRECO).startswith("Nekúri sa, lebo v izbách je dosť teplo.")
+
+
 def test_kotol_cez_termostat():
     hala = "climate.vzor_hala"
     dom = s_kotlom({SPALNA: termostat(je=18)}, hala, termostat(je=22, ma=21, izba="kuchyna", max_temp=35))
@@ -539,7 +697,9 @@ def test_preco_je_tu_zima_je_o_izbe_a_preco_sa_nekuri_o_dome():
 def test_dom_bez_termostatov_to_povie_a_nic_nerobi():
     dom = Dom(p.chudobna(), moduly=("hlas", "kurenie"))
     dom.cakaj(300)
-    assert dom.volania == [] and dom.povedz(PRECO) == "Nevidím žiadny izbový termostat."
+    # Predstavenie asistentky, ktoré príde po piatich minútach, patrí modulu hlas.
+    assert not [s for _, s, _ in dom.volania if s.startswith("climate.") or "kurenie" in s]
+    assert dom.povedz(PRECO) == "Nevidím žiadny izbový termostat."
 
 
 # --- väzby na zvyšok systému ----------------------------------------------------------------------

@@ -551,7 +551,7 @@ def test_nedostupne_snimace_odchodu_neprekazaju():
 
 def test_televizor_z_profilu_bez_druhu_je_dokaz():
     d = profil()
-    h = dom(stavy(**{TV: vec("playing")}), p.uprav(d, roly={**d.roly, "tv.televizor": (TV,)}))
+    h = dom(stavy(**{TV: vec("playing")}), p.uprav(d, roly={**d.roly, "tv.televizory": (TV,)}))
     odidu(h)
     h.cakaj(30 * 60)
     assert h.states(PREC) == "off"
@@ -576,3 +576,229 @@ def test_nerozsvietene_svetlo_pri_prichode_prizna():
     h = dom(d=profil("tykanie"))
     h.pokazene.add(CHODBA)
     assert h.povedz("RedimoDomovOdchodPrisli") == "Vitaj doma. Nepodarilo sa mi rozsvietiť jedno svetlo."
+
+
+# --- chyba, ktorú continue_on_error nezachytí --------------------------------------------------
+
+DRUHE, DRUHA = "light.vzor_kuchyna_2", "media_player.vzor_hudba_2"
+
+
+def dva_z_kazdeho(**k):
+    """Dve svetlá, dva prehrávače a otvorené okno. Pokazené je vždy len jedno zariadenie, druhé musí poslúchnuť."""
+    s = stavy(**{OKNO: vec("on", "window", "Okno v kuchyni"), DRUHE: vec("on", oblast="vzor_kuchyna"),
+                 DRUHA: vec("playing", "speaker", atributy={"supported_features": 1})})
+    return dom(s, sluzby={"media_player.media_play": lambda h, e, d: h._zmen(e, "playing")}, **k)
+
+
+def ostatne(h, povel, stav, *entity):
+    """Majú všetky zariadenia okrem pokazeného tento stav?"""
+    assert {e: h.states(e) for e in entity if e != (povel or ("", None))[1]} == {
+        e: stav for e in entity if e != (povel or ("", None))[1]}
+
+
+def test_samocinny_odchod_aj_omyl_dokonci_nech_skonci_chybou_hociktory_povel():
+    def dej():
+        h = dva_z_kazdeho()
+        odidu(h)
+        h.cakaj(14 * 60)
+        v_aplikacii = [d for _, d in h.sluzby_volane("persistent_notification.create") if d["message"].startswith("Dom ")]
+        h.po = {e: h.states(e) for e in (PREC, PAMAT, SVETLO, DRUHE, HUDBA, DRUHA)}, len(spravy(h) + v_aplikacii)
+        h.zmen(POHYB, "on")
+        h.cakaj(60)
+        return h
+
+    def slub(h, povel):
+        po, sprav = h.po
+        komu = (povel or ("", None))[1]
+        assert (po[PREC], po[PAMAT]) == ("on", "prec_sam"), po
+        assert {e for e in (SVETLO, DRUHE) if po[e] != "off"} | {e for e in (HUDBA, DRUHA) if po[e] != "paused"} <= {komu}, po
+        assert sprav == 1 or povel == ("script.redimo_domov_napis", None), "nenapísala"
+        assert (h.states(PREC), h.states(PAMAT)) == ("off", "doma")
+        ostatne(h, povel, "on", SVETLO, DRUHE)
+        ostatne(h, povel, "playing", HUDBA, DRUHA)
+    p.kazdy_povel(dej, slub)
+
+
+def test_navrat_zapne_len_svetla_ktore_dom_zhasol_nech_je_v_udalosti_cokolvek():
+    """Udalosť odchodu vie poslať aj aplikácia v telefóne člena, ktorý bránu ani cudziu izbu ovládať nesmie."""
+    brana = "switch.vzor_brana"
+    h = dom(stavy(**{brana: "off", DRUHE: vec("off", oblast="vzor_kuchyna")}))
+    odidu(h)
+    h.cakaj(14 * 60)
+    assert h.states(PAMAT) == "prec_sam" and h.states(SVETLO) == "off"
+    h._udalost("redimo_domov_odchod", {"svetla": [brana, DRUHE, CHODBA]})
+    h.zmen(POHYB, "on")
+    h.cakaj(60)
+    assert {e: h.states(e) for e in (SVETLO, DRUHE, CHODBA, brana)} == {SVETLO: "on", DRUHE: "off", CHODBA: "off", brana: "off"}
+
+
+def test_prazdny_dom_prepnuty_rukou_nema_co_rozsvietit():
+    """Skript odchodu nebežal, dom teda nič nezhasol. Neplatí ani zoznam z predošlého odchodu."""
+    h = po_odchode()
+    h.povedz("RedimoDomovOdchodPrisli")
+    h.zmen(PREC, "on")
+    h._udalost("redimo_domov_odchod", {"stav": "prec_sam", "kedy": h.teraz.timestamp(), "svetla": [SVETLO]})
+    h.zmen(POHYB, "on")
+    h.cakaj(60)
+    assert h.states(PREC) == "off" and h.states(SVETLO) == "off"
+
+
+def test_povely_odchadzame_a_prisli_dokoncia_a_povedia_pravdu_nech_skonci_chybou_hociktory_povel():
+    def dej():
+        h = dva_z_kazdeho(teraz=p.TERAZ.replace(hour=10))
+        h.odpoved = h.povedz("RedimoDomovOdchodOdchadzame")
+        h.po = h.states(PREC), h.states(PAMAT)
+        h.zmen(DOVOLENKA, "on")
+        h.vitaj = h.povedz("RedimoDomovOdchodPrisli")
+        h.cakaj(70 * 60)                                      # po hodine sa opýta na dovolenku, raz
+        return h
+
+    def slub(h, povel):
+        komu = (povel or ("", None))[1]
+        assert h.po == ("on", "prec_povel") and h.odpoved.endswith("Otvorené ostalo: Okno v kuchyni."), (h.po, h.odpoved)
+        assert ("zhasnúť jedno svetlo" in h.odpoved) is (komu in (SVETLO, DRUHE)), h.odpoved
+        assert ("nepodarilo zastaviť" in h.odpoved) is (komu in (HUDBA, DRUHA)), h.odpoved
+        assert (h.states(PREC), h.states(PAMAT)) == ("off", "doma") and h.vitaj.startswith("Vitajte doma."), h.vitaj
+        assert ("rozsvietiť jedno svetlo" in h.vitaj) is (komu == CHODBA), h.vitaj
+        assert len({t for t, _ in ponuky(h)}) <= 1 and not h.stavy[PAMAT]["atributy"]["navrat"], "dovolenku pripomína dookola"
+    p.kazdy_povel(dej, slub)
+
+
+# --- kým povely odchodu bežia ------------------------------------------------------------------
+
+def pomale(caka, s=5):
+    """Svetlo aj prehrávač poslúchnu až o pár sekúnd. Služba na to buď čaká, alebo skončí hneď a stav príde neskôr."""
+    def povel(stav):
+        def sprav(h, e, d):
+            h.naplanuj(s, lambda: h._zmen(e, stav))
+            return p.Trva(s) if caka else None
+        return sprav
+    return {"homeassistant.turn_off": povel("off"), "media_player.media_pause": povel("paused"),
+            "media_player.turn_off": povel("off"), "media_player.media_stop": povel("idle"),
+            "media_player.media_play": lambda h, e, d: h._zmen(e, "playing")}
+
+
+def do_zhasinania(h):
+    """Dom sa po ohlásení sám rozhodol odísť a práve poslal povely."""
+    odidu(h)
+    for _ in range(20 * 60):
+        if h.sluzby_volane("homeassistant.turn_off"):
+            return
+        h.cakaj(1)
+    raise AssertionError("dom sa sám nevypol")
+
+
+OTVORENE = {OKNO: vec("on", "window", "Okno v kuchyni")}
+
+
+@pytest.mark.parametrize("caka", [True, False], ids=["sluzba_caka", "stav_pride_neskor"])
+def test_navrat_pocas_zhasinania_nenecha_dom_potme(caka):
+    h = dom(stavy(**OTVORENE, **{CHODBA: "on"}), sluzby=pomale(caka))
+    h._skript("script.redimo_domov_odchod_odchadzame", {})
+    h.cakaj(2)
+    h.povedz("RedimoDomovOdchodPrisli")
+    h.cakaj(30)
+    assert {e: h.states(e) for e in (CHODBA, SVETLO, HUDBA)} == {CHODBA: "on", SVETLO: "on", HUDBA: "playing"}
+    assert (h.states(PREC), h.states(PAMAT)) == ("off", "doma") and not spravy(h)
+
+
+@pytest.mark.parametrize("caka", [True, False], ids=["sluzba_caka", "stav_pride_neskor"])
+def test_omyl_pocas_zhasinania_vrati_aj_to_co_zhaslo_neskor(caka):
+    h = dom(stavy(**OTVORENE), sluzby=pomale(caka))
+    do_zhasinania(h)
+    h.cakaj(2)
+    h.zmen(POHYB, "on")
+    h.cakaj(15)
+    assert {e: h.states(e) for e in (SVETLO, HUDBA)} == {SVETLO: "on", HUDBA: "playing"}
+    h.cakaj(60)
+    assert (h.states(PREC), h.states(PAMAT)) == ("off", "doma") and not spravy(h)
+
+
+@pytest.mark.parametrize("caka", [True, False], ids=["sluzba_caka", "stav_pride_neskor"])
+def test_navrat_pocas_vypinania_vrati_televizor_aj_zastavenu_hudbu(caka):
+    """Povely už odišli, zariadenia poslúchnu až po návrate. Prehrávač, ktorý stíchol ešte pred ním, ostane ticho."""
+    sluzby, prazdny = pomale(caka), {"supported_features": 4096}
+    pomaly_stop = sluzby["media_player.media_stop"]
+    sluzby["media_player.media_stop"] = lambda h, e, d: h._zmen(e, "idle") if e == DRUHA else pomaly_stop(h, e, d)
+    h = dom(stavy(**{TV: vec("paused", "tv", atributy={"supported_features": 257}), HUDBA: vec("playing", atributy=prazdny),
+                     DRUHA: vec("playing", atributy=prazdny)}), sluzby=sluzby)
+    h._skript("script.redimo_domov_odchod_odchadzame", {})
+    h.cakaj(2)
+    assert h.states(DRUHA) == "idle" and h.states(HUDBA) == "playing"
+    h.povedz("RedimoDomovOdchodPrisli")
+    h.cakaj(30)
+    assert {e: h.states(e) for e in (TV, HUDBA, DRUHA)} == {TV: "on", HUDBA: "playing", DRUHA: "idle"}
+
+
+def restart(h):
+    """Home Assistant naštartoval: rozbehnuté skripty zanikli, pomocníci a pamäť ostali."""
+    h._behy, h._drzi = [], {}
+    for e, s in h.stavy.items():
+        s["zmenene"], s["stav"] = h.teraz, "off" if e.startswith("script.") else s["stav"]
+    h.start()
+
+
+@pytest.mark.parametrize("vrati_sa", [False, True], ids=["odisli", "vratili_sa"])
+def test_svetla_ktore_restart_nedal_zhasnut_zhasnu_a_po_navrate_uz_nie(vrati_sa):
+    """Povely zanikli s reštartom. Zhasne len to, čo ešte svieti od odchodu; čo si potom niekto rozsvieti, ostane."""
+    brana = "switch.vzor_brana"
+    h = dom(stavy(**{DRUHE: vec("on", oblast="vzor_kuchyna"), brana: "on"}), sluzby={"homeassistant.turn_off": lambda *a: None})
+    h._skript("script.redimo_domov_odchod_odchadzame", {})
+    h.cakaj(1)
+    h.sluzby.pop("homeassistant.turn_off")
+    h.zmen(DRUHE, "unavailable")                                     # po reštarte sa ozve až o chvíľu
+    restart(h)
+    zoznam = h.stavy[PAMAT]["atributy"]["nezhasnute"]
+    assert (h.states(PREC), h.states(SVETLO), set(zoznam)) == ("on", "on", {SVETLO, DRUHE})
+    h._udalost("redimo_domov_odchod", {"nezhasnute": [brana, *zoznam]})            # pamäť vie zapísať aj telefón člena
+    if vrati_sa:
+        h.povedz("RedimoDomovOdchodPrisli")
+    h.cakaj(70)
+    h.zmen(DRUHE, "on")
+    h.cakaj(70)
+    assert [h.states(e) for e in (SVETLO, DRUHE, brana)] == (["on"] * 3 if vrati_sa else ["off", "off", "on"])
+    h.zmen(SVETLO, "on")
+    h.cakaj(300)
+    assert h.states(SVETLO) == "on"
+
+
+def test_svetlo_ktore_nezhaslo_skusa_znova_a_co_si_rozsvietil_clovek_necha():
+    h = dom(stavy(**{DRUHE: vec("on", oblast="vzor_kuchyna")}))
+    h.pokazene.add(DRUHE)
+    h._skript("script.redimo_domov_odchod_odchadzame", {})
+    h.cakaj(3)
+    h.zmen(SVETLO, "on")                                             # ešte si obúva topánky
+    h.cakaj(120)
+    assert (h.states(SVETLO), h.states(DRUHE)) == ("on", "on")
+    h.pokazene.clear()
+    h.cakaj(60)
+    assert (h.states(SVETLO), h.states(DRUHE)) == ("on", "off")
+
+
+@pytest.mark.parametrize("vrati_sa", [False, True], ids=["odisli", "vratili_sa"])
+def test_odchod_nepretne_hlasenie_a_po_navrate_uz_nic_nezastavi(vrati_sa):
+    """Práve môže znieť poplach. Prehrávač sa pozastaví, až keď hlásenie skončí, a len keď je dom stále prázdny."""
+    def dlho(h, e, d):
+        h._zmen(e, "responding")
+        h.naplanuj(40, lambda: h._zmen(e, "idle"))
+    h = dom(sluzby={"assist_satellite.announce": dlho})
+    h._skript("script.redimo_domov_povedz", {"text": "Pozor, dym v kuchyni.", "naliehave": True})
+    h.cakaj(5)
+    h._skript("script.redimo_domov_odchod_odchadzame", {})
+    h.cakaj(10)
+    assert h.states(SVETLO) == "off" and h.states(HUDBA) == "playing", "hlásenie sa nesmie prerušiť"
+    if vrati_sa:
+        h.povedz("RedimoDomovOdchodPrisli")
+    h.cakaj(60)
+    assert h.states(HUDBA) == ("playing" if vrati_sa else "paused")
+
+
+def test_sprava_o_odchode_ktora_neodisla_pride_o_minutu():
+    h = dom(stavy(**OTVORENE))
+    h.spadne = frozenset({("script.redimo_domov_napis", None)})
+    h.povedz("RedimoDomovOdchodOdchadzame")
+    h.cakaj(150)
+    assert not spravy(h)
+    h.spadne = frozenset()
+    h.cakaj(300)
+    assert spravy(h) == ["Pri odchode: Otvorené ostalo: Okno v kuchyni."]

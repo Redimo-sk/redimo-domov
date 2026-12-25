@@ -1,5 +1,6 @@
 """Krok 14-siet, príkaz bin/domov siet, služba siete a jej ochrana. Stroj, knižnica aj pravidlá siete sú falošné."""
 import asyncio
+import base64
 import importlib.machinery
 import importlib.util
 import ipaddress
@@ -9,11 +10,13 @@ import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from rd import kroky as K
 from rd import skupina as S
+from rd import suhlasy
 from rd import zaloha as Z
 from rd.kroky import k03_trezor as k03
 from rd.kroky import k04_ha as k04
@@ -27,8 +30,10 @@ from test_siet_spojenie import Internet, Kniznica, zoznam
 from test_siet_vymena import ZACIATOK, Podpisany, Siet, kluc
 from test_siet_zapis import h32, kod, par, vydany
 
+from siet import clenovia
 from siet import most
 from siet import ochrana_siet as oc
+from siet import preukaz as pr
 from siet import skupina
 from siet import sluzba_siet as sl
 from siet import sluzba_skupiny as ss
@@ -41,20 +46,24 @@ TERAZ = int(datetime(2027, 1, 12, 12, tzinfo=timezone.utc).timestamp())
 PREUKAZ_CENTRALY = vydany("centrala", do="2031-01-01")
 UPLNE = {"hlavny": HLAVNY, "poverenia": [POVERENIE], "preukaz_centraly": PREUKAZ_CENTRALY, "zoznam": zoznam()}
 JEDNOTKA = f"/etc/systemd/system/{k14.SLUZBA}"
+SIETE = {k14.POUZIVATEL, k14.POUZIVATEL_PERA, k14.POUZIVATEL_RADY, k14.POUZIVATEL_PODPISU}
 
 
 # --- falošný stroj ------------------------------------------------------------------------------------------------
 
 
-TREZOR = {k14.TREZOR_KLUC: "siet_sietovy", S.TREZOR_KLUC: "skupina_ulozenie", Z.STARY_KOD: "skupina_stary_kod"}
+TREZOR = {k14.TREZOR_KLUC: "siet_sietovy", k14.TREZOR_PODPIS: "siet_podpisovy", S.TREZOR_KLUC: "skupina_ulozenie",
+          Z.STARY_KOD: "skupina_stary_kod"}
 
 
 class Mozog(Stroj):
     def __init__(self):
         self.meno, self.subory, self.volania, self.zapisy = "mozog", {}, [], []
         self.bezi, self.zapnute, self.pouzivatelia, self.prava, self.schemy = set(), set(), set(), {}, {1}
+        self.tabulky = set()
         self.trezor, self.ochrana, self.venv, self.pip_zlyha = {}, False, False, False
         self.v_skupine, self.vstupy, self.zlyhaj_po = False, [], None
+        self.hodiny, self.zmenene, self.start = 100, {}, {}         # kedy sa zmenil súbor a kedy naposledy naštartovala služba
         self.modul(True)
 
     def modul(self, zapnuty):
@@ -73,7 +82,12 @@ class Mozog(Stroj):
             (self.zapnute.add if co == "enable" else self.zapnute.discard)(j)
         if co in ("start", "restart"):
             assert j != k14.SLUZBA or self.ochrana, "služba sa pustila skôr než ochrana"
+            if co == "restart" or j not in self.bezi:
+                self.hodiny += 1
+                self.start[j] = self.hodiny
             self.bezi.add(j)
+        if co == "show":
+            return 0, f"{self.start.get(j, '')}\n"
         if co == "stop":
             self.bezi.discard(j)
         return 0, ""
@@ -95,12 +109,15 @@ class Mozog(Stroj):
             otazka = prikaz[-1]
             if "rd_schema" in otazka:
                 return "".join(f"{v}\n" for v in sorted(self.schemy))
+            if "table_schema" in otazka:
+                return "".join(f"{t}\n" for t in sorted(self.tabulky))
             if "tables_priv" in otazka:
                 return f"{self.prava.get(otazka.split(chr(39))[1], 0)}\n"
             return f"{int(self.v_skupine)}\n" if "skupina_nastavenie" in otazka else ""
-        for verzia, tabulka in ((3, "siet_zapisy"), (4, "skupina_listiny")):
+        for verzia, tabulka in ((3, "siet_zapisy"), (4, "skupina_listiny"), (6, "clenovia_ucty"), (9, "siet_navrhy")):
             if f"CREATE TABLE IF NOT EXISTS `{tabulka}`" in vstup:
                 self.schemy.add(verzia)
+        self.tabulky |= set(re.findall(r"CREATE TABLE IF NOT EXISTS `(\w+)`", vstup))
         for pouzivatel in re.findall(r"^CREATE USER IF NOT EXISTS '([\w-]+)'", vstup, re.M):
             self.prava[pouzivatel] = len(re.findall(r"^GRANT ", vstup, re.M))
         for pouzivatel in re.findall(r"^DROP USER IF EXISTS '([\w-]+)'", vstup, re.M):
@@ -157,6 +174,9 @@ class Mozog(Stroj):
                 del self.subory[c]
         elif prikaz[0] == "date":
             text = f"{TERAZ}\n"
+        elif prikaz[0] == "find":
+            kde = tuple(c for c in prikaz[1:prikaz.index("-type")])
+            text = "\n".join(c for c, kedy in self.zmenene.items() if c.startswith(kde) and kedy > int(prikaz[-1]))
         elif prikaz[0] == "test":
             kod_ = 0 if prikaz[2] in self.subory or (self.venv and prikaz[2].startswith(k14.VENV)) else 1
         return Vystup(kod_, text, "")
@@ -172,7 +192,14 @@ class Mozog(Stroj):
             if self.zlyhaj_po < 0:
                 raise ChybaPrikazu("prerušené")
         self.zapisy.append(cesta)
+        self.hodiny += 1
+        self.zmenene[cesta] = self.hodiny
         self.subory[cesta] = obsah.encode() if isinstance(obsah, str) else obsah
+
+    def so_starym(self):
+        """Služby, ktoré bežia, hoci sa ich program po štarte zmenil."""
+        novy = max(kedy for c, kedy in self.zmenene.items() if c.startswith((k14.ZAKLAD, k14.VYDANIE)))
+        return {j for j in k14.BEZIA if j in self.bezi and self.start[j] < novy}
 
     def zmeny(self):
         return [v for v in self.volania if not len_cita(v)]
@@ -191,6 +218,7 @@ def k(tmp_path, monkeypatch):
     monkeypatch.setattr(k14, "VERZIA_V_REPO", verzia)
     monkeypatch.setattr(k14, "ZAMOK_V_REPO", tmp_path / "iroh.lock")
     monkeypatch.setattr(k14.KROK, "cakaj", lambda sekund: None)
+    monkeypatch.setattr(suhlasy, "otazky", dict)            # otázky ostatných častí vydania sem nepatria
     kontext = K.Kontext({"mozog": Mozog()}, {}, None, hlasenia.append)
     kontext.hlasenia, kontext.zamok = hlasenia, tmp_path / "iroh.lock"
 
@@ -228,7 +256,8 @@ def test_vydanie_v_repozitari_zatial_nic_nespusta(k, monkeypatch):
     assert stav(k) == [(True, k14.BEZ_VYDANIA)]
     k14.KROK.sprav(k)
     assert s.zapisy == [] and s.zmeny() == [] and k.hlasenia == [k14.BEZ_VYDANIA]
-    # Súhlas sa dá dať už pri inštalácii, sieť sa potom zapne s vydaním, ktoré údaje prinesie.
+    assert "neskorším vydaním" in k14.BEZ_VYDANIA and "?" not in k14.BEZ_VYDANIA and suhlasy.cakaju(k) == {}
+    # Kto o súhlas stojí už teraz, dať ho môže. Sieť sa potom zapne s vydaním, ktoré údaje prinesie.
     assert k14.KROK.suhlas(k) == 0 and s.zapisy == [k14.SUHLAS] and not s.bezi
     k.vydanie()
     k14.KROK.sprav(k)
@@ -238,27 +267,56 @@ def test_vydanie_v_repozitari_zatial_nic_nespusta(k, monkeypatch):
 def test_bez_suhlasu_sa_nic_nenainstaluje_a_clovek_vidi_co_odchadza(k):
     s = k.stroje["mozog"]
     z = K.over_krok(k14.KROK, k)
-    assert [(x.ok, x.co) for x in z] == [(False, k14.BEZ_SUHLASU)]
-    for veta in ("Čo odchádza", "Čo neodchádza nikdy", "siet suhlasim", "modul vypni siet"):
+    assert [(x.ok, x.co) for x in z] == [(False, k14.BEZ_SUHLASU)] and K.kod(z) == 3
+    for veta in ("Čo odchádza", "Čo dom nikdy nepošle sám", "siet suhlasim", "modul vypni siet"):
         assert veta in z[0].rada
     k14.KROK.sprav(k)
-    assert s.zapisy == [] and s.zmeny() == [] and k.hlasenia == [k14.OBRAZOVKA]
+    assert s.zapisy == [] and s.zmeny() == [] and k14.BEZ_SUHLASU in k.hlasenia[0] and "siet stav" in k.hlasenia[0]
+
+
+class Pocitac(Stroj):
+    """Počítač pod strojmi, na ktorom už je doklad o odovzdaní."""
+    meno = "hostitel"
+
+    def spusti(self, prikaz, **_):
+        return Vystup(0 if prikaz == ["test", "-f", "/etc/redimo-domov/odovzdanie.html"] else 1, "", "")
+
+
+def test_dom_ktory_uz_clovek_prevzal_sa_na_siet_spyta_az_s_novou_verziou_a_nevyzera_pokazeny(k):
+    k.stroje["hostitel"] = Pocitac()
+    udaje = {p: None for p in ("hlavny", "poverenia", "preukaz_centraly", "zoznam")}
+    k.vydanie(**udaje)
+    assert stav(k) == [(True, k14.BEZ_VYDANIA)] and suhlasy.cakaju(k) == {}
+    k.vydanie()                                             # aktualizácia priniesla údaje centrály
+    k14.KROK.sprav(k)
+    z = K.over_krok(k14.KROK, k)
+    assert [(x.ok, x.co, x.priznaj) for x in z] == [(True, k14.BEZ_SUHLASU, True)] and not k.stroje["mozog"].bezi
+    assert suhlasy.cakaju(k) == {"siet": k14.PRVA_OTAZKA} and "siet stav" in k14.PRVA_OTAZKA
+    assert suhlasy.odpovedz(k, "siet", True, {}) == "14-siet"
+    assert k14.SLUZBA in k.stroje["mozog"].bezi and suhlasy.cakaju(k) == {}
 
 
 def test_nova_obrazovka_sa_pyta_znova(k, monkeypatch):
     s = zapoj(k)
-    monkeypatch.setattr(k14, "OBRAZOVKA_VERZIA", 2)
-    assert stav(k) == [(False, "Služba siete je ešte zapnutá, hoci bežať nemá."), (False, k14.BEZ_SUHLASU)]
+    monkeypatch.setattr(k14, "OBRAZOVKA_VERZIA", k14.OBRAZOVKA_VERZIA + 1)
+    assert stav(k) == [(True, k14.BEZ_SUHLASU), (False, "Služba siete je ešte zapnutá, hoci bežať nemá.")]
     k14.KROK.sprav(k)
-    assert not s.bezi - {k14.SLUZBA_OCHRANY} and stav(k) == [(False, k14.BEZ_SUHLASU)]
+    assert not s.bezi - {k14.SLUZBA_OCHRANY} and stav(k) == [(True, k14.BEZ_SUHLASU)]        # vydanie sa pre to nevráti
+    assert suhlasy.cakaju(k) == {"siet": k14.NOVA_OTAZKA}
+    moduly = SimpleNamespace(prepni=lambda *a: volby.append(a[1:]) or 0)
+    volby = []
+    assert suhlasy.odpovedz(k, "siet", False, {"09-moduly": moduly}) == "14-siet" and volby == [("siet", False)]
+    assert suhlasy.odpovedz(k, "siet", True, {}) == "14-siet"
+    assert k14.SLUZBA in s.bezi and suhlasy.cakaju(k) == {}
 
 
 def test_po_suhlase_siet_bezi_a_druhy_raz_sa_nic_nemeni(k):
     s = zapoj(k)
-    assert s.bezi == {k14.SLUZBA, k14.SLUZBA_OCHRANY, k14.CASOVAC} and s.zapnute == {k14.SLUZBA, k14.CASOVAC}
+    assert s.bezi == {*k14.BEZIA, k14.SLUZBA_OCHRANY} and s.zapnute == set(k14.BEZIA)
+    assert s.pouzivatelia == SIETE
     assert stav(k) == [(True, "Som uzol-bcdfghjklm. Poznám 12 uzlov.")]
     assert json.loads(s.subory[k14.VYDANIE])["verzia"] == "2027.1.3"
-    assert json.loads(s.subory[k14.SUHLAS]) == {"verzia": 1, "kedy": "2027-01-12T12:00:00Z"}
+    assert json.loads(s.subory[k14.SUHLAS]) == {"verzia": 2, "kedy": "2027-01-12T12:00:00Z"}
     for p in k14.PROGRAMY:
         assert s.subory[f"{k14.ZAKLAD}/{p}"] == (REPO / p).read_bytes()
     s.zapisy.clear()
@@ -288,13 +346,25 @@ def test_starsi_profil_bez_modulu_siet_rozhodne_az_suhlas(k):
     assert stav(k) == [(False, k14.BEZ_SUHLASU)]
 
 
+def test_tabulka_ktora_pribudla_do_starsej_schemy_sa_doplni(k):
+    """Dom má číslo schémy z prvej inštalácie. Podľa neho samého by novú tabuľku nikdy nedostal a krok by na nej padal."""
+    s = zapoj(k)
+    s.tabulky.discard("siet_rada")
+    assert not stav(k)[0][0]
+    k14.KROK.sprav(k)
+    assert "siet_rada" in s.tabulky and stav(k)[0][0]
+
+
 def test_tajomstvo_kluca_nikde_nie_je_a_databaza_len_tabulky_siete(k):
     s = zapoj(k)
-    assert [k14.SPUSTAC, "generuj", k14.TREZOR_KLUC] in s.volania
+    assert all([k14.SPUSTAC, "generuj", kluc] in s.volania for kluc in (k14.TREZOR_KLUC, k14.TREZOR_PODPIS))
     assert "tajne" not in str(s.volania) + str(k.hlasenia)
-    prvy, *prava = k14.prikazy_databazy()
-    assert "unix_socket" in prvy and "PASSWORD" not in prvy.upper()
-    tabuliek = k14.SCHEMA_SIETE.read_text(encoding="utf-8").count("CREATE TABLE")
+    prvy, odober, *prava = k14.prikazy_databazy()
+    assert "unix_socket" in prvy and "PASSWORD" not in prvy.upper() and odober.startswith("REVOKE ALL PRIVILEGES")
+    # Znenie, o ktorom rozhoduje človek, služba siete nenapíše ani neprepíše.
+    navrhy = {r.split("kardea.")[1].split(" ")[0]: r.split(" ON ")[0] for r in prava if "siet_navrhy" in r}
+    assert navrhy == {"siet_navrhy": "GRANT SELECT, UPDATE (stav, zapis, prekazka)", "siet_navrhy_obsah": "GRANT SELECT, DELETE"}
+    tabuliek = sum(x.read_text(encoding="utf-8").count("CREATE TABLE") for x in (k14.SCHEMA_SIETE, k14.SCHEMA_PERA))
     assert len(prava) == tabuliek > 0 and all(r.split(" ON ")[1].startswith("kardea.siet_") for r in prava)
 
 
@@ -310,6 +380,9 @@ def test_kniznica_len_s_odtlackami_a_po_zlyhani_znova(k):
     k14.KROK.sprav(k)
     pip = [v for v in s.volania if v[0].endswith("/pip")]
     assert len(pip) == 2 and "--require-hashes" in pip[-1] and s.subory[k14.ZAMOK] == k.zamok.read_bytes()
+    prikazy = [v[0] for v in s.volania]
+    potom = prikazy[len(prikazy) - prikazy[::-1].index(pip[-1][0]):]
+    assert potom[:2] == ["sync", "mv"]                                  # značka nesmie po výpadku prúdu prežiť knižnicu
     k14.KROK.sprav(k)
     assert len([v for v in s.volania if v[0].endswith("/pip")]) == 2
 
@@ -320,6 +393,7 @@ def test_kniznica_len_s_odtlackami_a_po_zlyhani_znova(k):
     (lambda s: s.stav_sluzby(posledna_vymena="2027-01-11T11:00:00Z"), "viac než deň"),
     (lambda s: s.stav_sluzby(posledna_vymena=None), "viac než deň"),
     (lambda s: s.stav_sluzby(caka={"pocet": 1, "od": "2027-01-03"}), "už 9 dní"),
+    (lambda s: s.stav_sluzby(navrhy={"pocet": 1, "od": "2027-01-03", "preco": "", "na_cloveka": 0}), "už 9 dní"),
     (lambda s: s.bezi.discard(k14.SLUZBA), "nebeží"),
     (lambda s: setattr(s, "ochrana", False), "Ochrana siete neplatí"),
     (lambda s: s.prava.clear(), "nie je pripravená"),
@@ -335,7 +409,8 @@ def test_kontrola_povie_co_nie_je_v_poriadku(k, zmena, co):
 
 @pytest.mark.parametrize("zmeny", (
     {"kto_som": None, "posledna_vymena": None, "vety": ["Ešte nemám preukaz siete."]},
-    {"caka": {"pocet": 1, "od": "2027-01-06"}}, {"caka": {"pocet": 1, "od": "zle"}}))
+    {"caka": {"pocet": 1, "od": "2027-01-06"}}, {"caka": {"pocet": 1, "od": "zle"}}, {"navrhy": None},
+    {"navrhy": {"pocet": 0, "od": None, "preco": "", "na_cloveka": 2}}))
 def test_co_clovek_vyriesit_nevie_alebo_este_nemusi_nie_je_chyba(k, zmeny):
     zapoj(k).stav_sluzby(**zmeny)
     assert all(ok for ok, _ in stav(k))
@@ -362,8 +437,9 @@ def v_skupine(k):
 
 def test_dom_ktory_je_sam_ma_len_programy_a_tabulky(k):
     s = zapoj(k)
-    assert s.schemy == {1, 3, 4} and f"{k14.ZAKLAD}/jadro/siet/sluzba_skupiny.py" in s.subory
-    assert s.pouzivatelia == {k14.POUZIVATEL} == set(s.prava) and s.trezor == {k14.TREZOR_KLUC: True}
+    assert s.schemy == {1, 3, 4, 6, 9} and f"{k14.ZAKLAD}/jadro/siet/sluzba_skupiny.py" in s.subory
+    assert s.pouzivatelia == SIETE and set(s.prava) == {k14.POUZIVATEL, k14.POUZIVATEL_RADY}
+    assert s.trezor == {k14.TREZOR_KLUC: True, k14.TREZOR_PODPIS: True}
     assert S.JEDNOTKA not in s.subory and S.SLUZBA not in s.bezi | s.zapnute
     assert stav(k) == [(True, "Som uzol-bcdfghjklm. Poznám 12 uzlov.")]
     s.zlyhaj_po = None
@@ -405,7 +481,8 @@ def test_dom_v_skupine_dostane_sluzbu_a_druhy_raz_sa_nic_nemeni(k):
     s.volania.clear()
     k14.KROK.sprav(k)
     assert s.zapisy == [] and [v for v in s.zmeny() if v[0] in ("systemctl", "mariadb", k14.SPUSTAC)] == [
-        [k14.SPUSTAC, "generuj", k14.TREZOR_KLUC], [k14.SPUSTAC, "napln"], ["systemctl", "start", k14.SLUZBA_OCHRANY]]
+        [k14.SPUSTAC, "generuj", k14.TREZOR_KLUC], [k14.SPUSTAC, "generuj", k14.TREZOR_PODPIS], [k14.SPUSTAC, "napln"],
+        ["systemctl", "start", k14.SLUZBA_OCHRANY]]
     assert "tajne" not in str(s.volania) + str(s.vstupy) + str(k.hlasenia)
 
 
@@ -425,7 +502,7 @@ def test_nasadenie_prerusene_hocikde_sa_dokonci_rovnako(k):
     def novy():
         s = k.stroje["mozog"] = Mozog()
         s.v_skupine = True
-        s.zapis(k14.SUHLAS, json.dumps({"verzia": 1}))
+        s.zapis(k14.SUHLAS, json.dumps({"verzia": k14.OBRAZOVKA_VERZIA}))
         return s
     vzor = novy()
     k14.KROK.sprav(k)
@@ -441,6 +518,51 @@ def test_nasadenie_prerusene_hocikde_sa_dokonci_rovnako(k):
         assert s.koniec() == ciel, n
 
 
+def test_po_prerusenej_aktualizacii_nebezi_stary_program(k, monkeypatch):
+    """Krok spadol až po výmene programov, opakovaný už nič nevymenil a služba bežala so starým až do pádu na novej tabuľke."""
+    s = zapoj(k)
+    s.volania.clear()
+    k14.KROK.sprav(k)
+    assert not [v for v in s.volania if v[:2] == ["systemctl", "restart"]] and not s.so_starym()       # bez zmeny nič neruší
+    program, udaje = f"{k14.ZAKLAD}/jadro/siet/pero.py", k14.VYDANIE
+    for n in range(12):
+        for stary in (program, udaje):
+            s.zapis(stary, b"{}")                                           # dom pred aktualizáciou, služby bežia
+            for j in k14.BEZIA:
+                s._systemctl("restart", j)
+            s.zlyhaj_po = n
+            try:
+                k14.KROK.sprav(k)
+            except ChybaPrikazu:
+                pass
+            s.zlyhaj_po = None
+            k14.KROK.sprav(k)
+            assert s.so_starym() == set(), (n, stary)
+
+
+def test_skupinu_z_formulara_zapne_a_uprace_spravca_stroja(k):
+    """Služba členov len zapíše, že sa skupina zmenila. Či má jej služba bežať, sa správca opýta databázy, nie toho súboru."""
+    s, restart = zapoj(k), ["systemctl", "try-restart", S.CLENOVIA]
+    s.subory[S.ZIADOST] = b"priprav\n"
+    S.vybav_ziadost(s)
+    assert s.trezor[S.TREZOR_KLUC] and S.TREZOR_SUBOR in s.subory and restart in s.volania and S.SLUZBA not in s.bezi
+    s.volania.clear()
+    S.vybav_ziadost(s)                                      # prerušené pred reštartom: služba si ho vypýta znova
+    assert restart in s.volania and [S.TREZOR, "generuj", S.TREZOR_KLUC] not in s.volania
+    s.subory[S.ZIADOST] = b"zosulad\n"
+    s.v_skupine = True
+    S.vybav_ziadost(s)
+    assert S.SLUZBA in s.bezi & s.zapnute
+    s.v_skupine = False
+    S.vybav_ziadost(s)
+    assert S.SLUZBA not in s.bezi | s.zapnute and not s.trezor[S.TREZOR_KLUC]
+    del s.subory[S.ZIADOST]
+    s.volania.clear()
+    S.vybav_ziadost(s)                                      # reštart služby členov súbor zmaže a pomocníka tým zobudí
+    assert s.volania == []
+    assert "/run/redimo-clenovia/skupina" == S.ZIADOST == clenovia.SKUPINA_ZIADOST
+
+
 def test_vypnutie_siete_uprace_skupinu_a_zapnutie_ju_vrati(k):
     s = v_skupine(k)
     pred = s.koniec()
@@ -449,7 +571,8 @@ def test_vypnutie_siete_uprace_skupinu_a_zapnutie_ju_vrati(k):
     assert "domácej skupiny je ešte zapnutá" in stav(k)[-1][1]
     k14.KROK.sprav(k)
     assert ("zosulad", None) in s.vstupy and s.volania.count([*S.SPUSTAC, "zosulad", "vypnuta"]) == 1
-    assert s.pouzivatelia == {k14.POUZIVATEL} == set(s.prava) and not s.trezor[S.TREZOR_KLUC] and s.trezor[k14.TREZOR_KLUC]
+    assert s.pouzivatelia == SIETE and set(s.prava) == {k14.POUZIVATEL, k14.POUZIVATEL_RADY}
+    assert not s.trezor[S.TREZOR_KLUC] and s.trezor[k14.TREZOR_KLUC] and s.trezor[k14.TREZOR_PODPIS]
     assert not {S.JEDNOTKA, S.STAV, S.TREZOR_SUBOR} & set(s.subory) and S.SLUZBA not in s.bezi | s.zapnute
     assert k.hlasenia[-1] == f"{k14.VYPNUTA} {S.OSTAVA}" and stav(k) == [(True, k14.VYPNUTA)]
     k14.KROK.sprav(k)
@@ -482,7 +605,7 @@ def test_po_odchode_uprace_nocny_beh(k):
     s.v_skupine = False
     s.bezi.discard(S.SLUZBA)
     assert Z.program_skupiny(k, "zaloha-treba").kod == 0
-    assert s.pouzivatelia == {k14.POUZIVATEL} and S.JEDNOTKA not in s.subory and not s.trezor[S.TREZOR_KLUC]
+    assert s.pouzivatelia == SIETE and S.JEDNOTKA not in s.subory and not s.trezor[S.TREZOR_KLUC]
 
 
 @pytest.mark.parametrize("zmeny, co", [
@@ -527,11 +650,16 @@ def domov(k, monkeypatch):
 
 def test_prikaz_siet(k, domov, capsys):
     s = k.stroje["mozog"]
-    assert domov(["siet", "stav"]) == 1 and k14.OBRAZOVKA in k.hlasenia[-1]
+    assert domov(["siet", "stav"]) == 1 and k.hlasenia == [k14.OBRAZOVKA, k14.BEZ_SUHLASU]
     assert domov(["siet", "suhlasim"]) == 0 and k14.SLUZBA in s.bezi
     s.stav_sluzby()
     assert domov(["siet", "stav", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["hlasenia"][-1] == "Som uzol-bcdfghjklm. Poznám 12 uzlov."
+    # Čo odchádza a čo nikdy, ukáže aj po súhlase. Pýtať sa už nemá na čo.
+    assert json.loads(capsys.readouterr().out)["hlasenia"] == [k14.CO_ODCHADZA, "Som uzol-bcdfghjklm. Poznám 12 uzlov."]
+    for veta in ("Čo odchádza", "Čo dom nikdy nepošle sám", "Kto čo vidí"):
+        assert veta in k14.CO_ODCHADZA
+    assert "24 hod" not in k14.OBRAZOVKA and "prehľad" not in k14.OBRAZOVKA         # text odíde, len keď ho človek schváli
+    assert k14.CO_ODCHADZA in k14.OBRAZOVKA and "úhlasím" not in k14.CO_ODCHADZA
     assert k14.NASTAVENIE not in s.subory                   # predvolene adresu nevidí nikto navyše
     k.zapis = k.hlasenia.append
     s.volania.clear()
@@ -543,15 +671,86 @@ def test_prikaz_siet(k, domov, capsys):
     assert domov(["siet", "priame"]) == 2 and domov(["siet", "stav", "zapnut"]) == 2
 
 
+def test_zapisy_do_siete_schvaluje_len_clovek_v_terminali(k, domov, capsys, monkeypatch, tmp_path):
+    s, videl = zapoj(k), []
+    povodne = s.spusti
+
+    def spusti(prikaz, *, vstup=None, **kw):
+        if prikaz[:3] != k14.SPUSTAC_PERA:
+            return povodne(prikaz, vstup=vstup, **kw)
+        videl.append((prikaz[3:], vstup, s.subory.get(prikaz[-1])))
+        return Vystup(0, "Hotovo.\n", "")
+    monkeypatch.setattr(s, "spusti", spusti)
+    monkeypatch.setattr(k14.git_domu, "program", lambda k, prikaz, vstup: (0, {}))
+    monkeypatch.setattr(s, "terminal", lambda prikaz: videl.append(prikaz[3:]) or 0, raising=False)
+    (tmp_path / "balik").write_bytes(b"obsah")
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False, read=lambda n: '{"druh": "sprava"}'))
+    assert domov(["siet", "odide"]) == 0 and "Hotovo." in capsys.readouterr().out
+    assert domov(["siet", "napis"]) == 0 and domov(["siet", "napis", str(tmp_path / "balik")]) == 0
+    assert videl[:2] == [(["odide"], None, None), (["napis"], '{"druh": "sprava"}', None)] and videl[2][2] == b"obsah"
+    assert not [c for c in s.subory if "balik" in c.rpartition("/")[2]]                 # balík po sebe nič nenechá
+    videl.clear()
+    assert domov(["siet", "posli", "1"]) == domov(["siet", "preukaz", "v" * 22]) == 3 and videl == []
+    assert "len človek" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    for zapis, vyzva in ((["v" * 22], "v" * 22), (["--", "v" * 22], "v" * 22), (["-" + "v" * 21], "-" + "v" * 21),
+                         (["--", "--" + "v" * 20], "--" + "v" * 20)):       # výzva je náhodná, začať sa smie aj pomlčkou
+        assert domov(["siet", "preukaz", *zapis]) == 0 and videl.pop() == ["ziadost", vyzva]
+    for zle in (["ukaz"], ["ukaz", "x"], ["preukaz"], ["odide", "1"]):
+        assert domov(["siet", *zle]) == 2
+    s.bezi.discard(k14.PERO)
+    assert domov(["siet", "odide"]) == 1 and "ešte nebeží" in capsys.readouterr().err
+
+
+def test_clovek_vidi_cele_znenie_aj_zmeny_balika_a_az_potom_rozhodne(k, domov, capsys, monkeypatch):
+    s, videl, balik = zapoj(k), [], base64.b64encode(b"obsah balika").decode()
+    navrh = {"druh": "riesenie", "telo": {"nazov": "Dobeh čerpadla", "popis": "Text\u202eobrátený"}, "balik": balik, "odtlacok": "o" * 64}
+    povodne, kontrola = s.spusti, [(0, {"opis": "Opis", "subory": [["M", "jadro/a.py"], ["A", "b.md"]], "rozdiel": "+nový riadok"})]
+
+    def spusti(prikaz, **kw):
+        if prikaz[:3] != k14.SPUSTAC_PERA:
+            return povodne(prikaz, **kw)
+        videl.append(prikaz[3:])
+        return Vystup(0, json.dumps(navrh) if prikaz[3] == "znenie" else "Schválené.", "")
+
+    def program(k, prikaz, vstup):
+        assert (prikaz, vstup) == ("skontroluj", {"balik": balik})
+        return kontrola[-1]
+    monkeypatch.setattr(s, "spusti", spusti)
+    monkeypatch.setattr(k14.git_domu, "program", program)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    odpovede = ["nie", "áno"]
+
+    def otazka(text):
+        obrazovka = capsys.readouterr().out
+        assert all(x in obrazovka for x in ("Dobeh čerpadla", "zmenený: jadro/a.py", "nový: b.md", "+nový riadok", "Text\\u202eobrátený"))
+        assert "Napíšte áno" in text and videl == [["znenie", "1"]]
+        return odpovede.pop(0)
+    monkeypatch.setattr("builtins.input", otazka)
+    assert domov(["siet", "posli", "1"]) == 1 and videl == [["znenie", "1"]]
+    videl.clear()
+    assert domov(["siet", "posli", "1"]) == 0 and videl[1:] == [["posli", "1", "o" * 64]]
+    kontrola.append((1, {"vety": ["V súbore b.md je údaj, ktorý do siete nesmie."]}))       # druhá otázka by zlyhala, odpoveď už nie je
+    videl.clear()
+    assert domov(["siet", "posli", "1"]) == 1 and videl == [["znenie", "1"]] and "nesmie" in capsys.readouterr().err
+    assert domov(["siet", "ukaz", "1"]) == 1
+
+
 def test_so_zapnutym_modulom_a_vypnutou_sietou_prikaz_poradi(k, domov):
     k.stroje["mozog"].modul(False)
     assert domov(["siet", "suhlasim"]) == 1 and "modul zapni siet" in k.hlasenia[-1]
     assert k.stroje["mozog"].zapisy == []
 
 
-def test_obrazovku_ukaze_stav_aj_ked_vydanie_siet_este_nema(k, domov):
+def test_stav_povie_co_by_odchadzalo_aj_ked_siet_este_nie_je_alebo_je_vypnuta(k, domov):
     k.vydanie(hlavny=None)
-    assert domov(["siet", "stav"]) == 0 and k.hlasenia == [k14.OBRAZOVKA, k14.BEZ_VYDANIA]
+    assert domov(["siet", "stav"]) == 0 and k.hlasenia == [k14.CO_ODCHADZA, k14.BEZ_VYDANIA]
+    k.hlasenia.clear()
+    k.vydanie()
+    k.stroje["mozog"].modul(False)
+    assert domov(["siet", "stav"]) == 0 and k.hlasenia == [k14.CO_ODCHADZA, k14.VYPNUTA]
 
 
 # --- jednotka systemd -----------------------------------------------------------------------------------------------------
@@ -651,11 +850,22 @@ def test_podsunuta_domaca_adresa_sa_nepusti(monkeypatch):
     domaca = ".".join(("192", "168", "1", "1"))
     monkeypatch.setattr(oc.socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", (x, 443)) for x in (domaca, "198.51.100.7")])
     assert oc.preloz("rele1.redimo.sk") == adresy("198.51.100.7")
+    # Skúšobná centrála býva vo vnútornej sieti. Pustí ju len skúšobný počítač s jej vlastným poverením.
+    skusobne = {"skusobny": True, "poverenia": [{"uzol": pr.SKUSOBNY_UZOL}]}
+    assert oc.laboratorium(skusobne) and set(oc.preloz("rele1.redimo.sk", True)) == set(adresy(domaca, "198.51.100.7"))
+    assert not any(oc.laboratorium(x) for x in ({}, {**skusobne, "skusobny": False}, {**UPLNE, "skusobny": True}))
 
     def bez_internetu(*a, **k):
         raise OSError
     monkeypatch.setattr(oc.socket, "getaddrinfo", bez_internetu)
     assert oc.preloz("rele1.redimo.sk") == []
+    # Po zapnutí počítača preklad mien chvíľu nejde, potom sa pravidlá dokončia bez časovača.
+    odpovede, pauzy = [[], [], [], adresy("198.51.100.7")], []
+    monkeypatch.setattr(oc, "preloz", lambda m, vnutorne: odpovede.pop(0) if odpovede else [])
+    monkeypatch.setattr(oc.time, "sleep", pauzy.append)
+    assert oc.adresy(["rele1.redimo.sk", "siet.redimo.sk"]) == set(adresy("198.51.100.7")) and pauzy == [oc.PAUZA]
+    assert oc.adresy(["rele1.redimo.sk"]) == set() and len(pauzy) == oc.POKUSY and oc.adresy([]) == set()
+    assert oc.SKUSOBNY_UZOL == pr.SKUSOBNY_UZOL
     linkova = "::".join(("fe80", "1"))
     assert oc.prekladace(f"search doma\nnameserver 192.0.2.1\nnameserver {linkova}%eth0\nnameserver x\n") == adresy(
         "192.0.2.1", linkova)
@@ -676,7 +886,7 @@ def test_nastav_nacita_pravidla_len_ked_neplatia(tmp_path, monkeypatch, capsys):
         monkeypatch.setattr(oc, meno, tmp_path / meno)
     monkeypatch.setattr(oc, "nft", nft)
     monkeypatch.setattr(oc, "_uid", lambda: 998)
-    monkeypatch.setattr(oc, "preloz", lambda m: adresy("198.51.100.7"))
+    monkeypatch.setattr(oc, "preloz", lambda m, vnutorne: adresy("198.51.100.7"))
     (tmp_path / "RESOLV").write_text("nameserver 192.0.2.1\n")
     (tmp_path / "VYDANIE").write_text(json.dumps(UPLNE))
     assert oc.main(["over"]) == 1 and oc.main(["nastav"]) == 0 and oc.main(["over"]) == 0
@@ -737,7 +947,7 @@ def test_uzol_bez_preukazu_caka_a_nikoho_nevola(tmp_path):
     a.sklad.db.zmen("DELETE FROM siet_preukazy")
     assert asyncio.run(a.kolo()) == 0
     stav_ = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))
-    assert stav_["kto_som"] is None and "nemám preukaz" in stav_["vety"][0]
+    assert stav_["kto_som"] is None and "nemám preukaz" in stav_["vety"][0] and "siet preukaz" in stav_["vety"][0]
     assert a.vymena.odpovedz(kluc("b"), b"{}") is None
     a.sklad.pridaj_preukaz(vydany("a", do="2031-01-01"))            # preukaz príde za behu
     a.zaklad()
@@ -767,6 +977,7 @@ def test_kolo_vymeni_zapise_stav_a_nedostupni_ho_nezdrzia(tmp_path):
         return a, dobre
     a, dobre = asyncio.run(beh())
     assert dobre == 2 and len(s.uzly["c"].sklad.dennik(kod("a"))) == 1
+    assert a.strop.na_den == vy.PRENOS_DENNE - 2 * sl.REZIA_RELE        # spojenia s relé sú v tom istom strope
     stav_ = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))
     assert stav_["kto_som"] == kod("a") and stav_["posledna_vymena"] == "2027-01-12T12:00:00Z" and stav_["uzlov"] == 4
     assert stav_["caka"] == {"pocet": 1, "od": "2027-01-01"} and stav_["prenos"]["spolu"] > 0
@@ -802,6 +1013,10 @@ def test_tep_posle_raz_denne_len_uzol_ktory_moze_byt_v_rade(tmp_path):
     s.cas += timedelta(hours=1)
     a._tep()
     assert prvy["cas"] == "2027-01-12T12:00:00Z" and a.sklad.tep(kod("a")) == prvy
+    u = svet.uzavierka("2027-01-12")
+    a.sklad.pridaj_uzavierku(u, u["den"])
+    a._tep()
+    assert a.sklad.tep(kod("a"))["uzavierka"][0] == u["cislo"]          # po novej uzávierke znova, do rady ide, kto ju pozná
     s.cas += timedelta(hours=12)
     a._tep()
     assert a.sklad.tep(kod("a"))["cas"][:10] == "2027-01-13"
@@ -831,6 +1046,52 @@ def test_chyba_kola_sluzbu_nezastavi_a_obsah_nejde_do_zaznamu(tmp_path, capsys):
         raise OperationalError
     with pytest.raises(OperationalError):               # spojenie s databázou obnoví až nový štart služby
         asyncio.run(a._slucka(bez_databazy, 0.001))
+    kola.clear()
+
+    async def subeh():
+        kola.append(1)
+        raise OperationalError(1020, "obsah") if len(kola) == 1 else asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):         # súbeh s iným procesom nie je stratené spojenie
+        asyncio.run(a._slucka(subeh, 0.001))
+
+
+@pytest.mark.parametrize("bezia, vrati", (("bc", 2), ("", 0)))
+def test_vlastny_zapis_ktory_nikto_nema_sa_ponukne_znova_skor(tmp_path, bezia, vrati):
+    """Po výpadku linky sa kolo podarí s centrálou, no iný dom zápis nemá. Čakalo by sa celých desať minút."""
+    svet = Podpisany("abc")
+    s, internet = Siet(svet, ["centrala", *"abc"]), Internet()
+    s.uzly["a"].sklad.vloz(*svet.zapis("a"))
+
+    async def beh():
+        a = sluzba(tmp_path, s, kniznica=Kniznica(internet, kluc("a")))
+        ulohy = await a.otvor_cesty()
+        for m in ("centrala", *bezia):
+            c = sp.CestaIroh(b"s" * 32, ["https://rele1.redimo.sk"], kniznica=Kniznica(internet, kluc(m)))
+            await c.spusti([])
+            ulohy.append(asyncio.create_task(c.prijimaj({sp.OZNACENIE_SIETE: s.uzly[m].odpovedz})))
+        a.spojenia.cas_spojenia = 0.2
+        dobre = await a.kolo()
+        for u in ulohy:
+            u.cancel()
+        return dobre
+    dobre = asyncio.run(beh())
+    assert len(s.uzly["centrala"].sklad.dennik(kod("a"))) == 1 and (dobre > 0) is (vrati > 0)
+
+
+@pytest.mark.parametrize("dobre, cakaj", [(0, sl.INTERVAL_BEZ_NIKOHO), (2, sl.INTERVAL), (None, sl.INTERVAL)])
+def test_ked_sa_kolo_nepodarilo_s_nikym_skusi_sa_skor(tmp_path, monkeypatch, dobre, cakaj):
+    a, pauzy = sluzba(tmp_path, Siet(Podpisany(), "a")), []
+
+    async def kolo():
+        return dobre
+
+    async def spi(sekund):
+        pauzy.append(sekund)
+        raise asyncio.CancelledError
+    monkeypatch.setattr(sl.asyncio, "sleep", spi)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(a._slucka(kolo, sl.INTERVAL))
+    assert 0.9 * cakaj <= pauzy[0] <= 1.1 * cakaj
 
 
 def test_skupina_ide_tym_istym_spojenim_a_stav_o_nej_mlci(tmp_path):

@@ -1,4 +1,6 @@
 language: sk
+expansion_rules:
+  redimo_domov_dohlad_dvere: "(dvere|okná|dvere a okná|okná a dvere|či je zatvorené|čo ostalo otvorené)"
 intents:
   RedimoDomovDohladStav:
     data:
@@ -17,3 +19,16 @@ intents:
           - "[áno|dobre|ok] [už] o tom [už] viem [ďakujem]"
           - "[áno|dobre|ok] beriem [to] na vedomie"
           - "[áno|dobre|ok] už to riešim"
+  RedimoDomovDohladNocZapni:
+    data:
+      - sentences:
+          - "(kontroluj|stráž|skontroluj) [mi|nám] [každý] [večer|na noc|pred spaním] <redimo_domov_dohlad_dvere> (večer|na noc|pred spaním)"
+          - "(kontroluj|stráž) [mi|nám] (večer|na noc|pred spaním) <redimo_domov_dohlad_dvere>"
+          - "píš [mi|nám] [každý] (večer|na noc) čo ostalo otvorené"
+          - "(zapni|spusti) (večernú|nočnú) kontrolu (dverí|okien|dverí a okien)"
+  RedimoDomovDohladNocVypni:
+    data:
+      - sentences:
+          - "(nekontroluj|nestráž) [mi|nám] [už] [večer|na noc|pred spaním] <redimo_domov_dohlad_dvere> [večer|na noc|pred spaním]"
+          - "nepíš [mi|nám] [už] [večer|na noc] čo ostalo otvorené"
+          - "(vypni|zruš|skonči) (večernú|nočnú) kontrolu (dverí|okien|dverí a okien)"
