@@ -7,6 +7,7 @@ import asyncio
 import importlib
 import json
 import re
+import secrets
 import sys
 from types import SimpleNamespace
 
@@ -847,6 +848,58 @@ def test_ziadost_pocka_na_prvy_telefon(monkeypatch):
         await potvrd(ha)
         assert mozog.stav.skupina
     beh(monkeypatch, skuska, ha)
+
+
+def test_povel_do_ineho_domu_potvrdi_len_ten_kto_ho_dal(monkeypatch):
+    """Dom, kde je človek prihlásený, mu ukáže presne to, čo podpíše. O vykonaní rozhodne cieľový dom."""
+    chata = "d_" + "b" * 20
+
+    def povel(mozog, ciel="lock.vchod"):
+        p = {"id": secrets.token_hex(16), "osoba": mozog.clen("peter"), "odkial": "telefon", "sluzba": "lock.unlock", "ciel": ciel,
+             "udaje": {}, "kedy": cas()}
+        mozog.j._vloz_povel("von", chata, p)
+        assert mozog.k.povely() == []                                       # kým cieľový dom nepovie, že čaká, telefón mlčí
+        mozog.j._prijmi_povel_vysledok(chata, {"id": p["id"], "stav": "telefon", "odpoved": "Čaká."})
+        return p
+
+    async def skuska(ha, domov, mozog):
+        mozog.j.nastav("byvale", {chata: "Chata"})
+        peter, p = mozog.clen("peter"), povel(mozog)
+        await mozog.tik()
+        await mozog.tik()
+        z, = ziadosti_v_telefone(ha, "telefon-peter")
+        assert z["text"].startswith("Chata: odomknúť lock.vchod.") and "najviac 2 minúty" in z["text"] and z["timeout"] <= 120
+        assert {o["komu"] for o in ha.oznamy} == {"telefon-peter"}
+        ano = znacka(ha, telefon="telefon-peter")
+        await tukni(ha, ano, JANA)                                          # ani správca nepotvrdí povel, ktorý nedal
+        odmietne("kto", mozog.k.potvrd_povel, p["id"], mozog.clen("jana"), "cislo-telefon-jana")
+        assert mozog.j.povel(p["id"])["potvrdil"] is None
+        await tukni(ha, ano, PETER)
+        await ha.dokonci()
+        r = mozog.j.povel(p["id"])
+        odpoved = json.loads(mozog.db.jeden("SELECT podpis FROM skupina_podpisy WHERE id=%s", r["id"])["podpis"])
+        kluc = next(k for k in mozog.stav.kluce.values() if k.osoba == peter)
+        assert r["potvrdil"] == peter and cl.over_potvrdenie(
+            kluc.verejny, None, sk.zapis.z_b64url(sk.vyzva_na_povel(chata, mozog.j.ja, p)), odpoved)
+        assert mozog.k.ucty()[peter]["telefony"] == ["cislo-telefon-peter"]
+        texty = [o["text"] for o in ha.oznamy if o["komu"] == "telefon-peter" and o["text"] != "clear_notification"]
+        assert "Chata ešte overí vaše právo" in texty[-1] and not any("Hotovo" in x for x in texty)
+        assert not any(o["komu"] == "telefon-jana" and "odomknúť" in o["text"] for o in ha.oznamy)
+
+        p = povel(mozog, "lock.garaz")                                      # zamietnutý
+        await mozog.tik()
+        await tukni(ha, znacka(ha, False, telefon="telefon-peter"), PETER)
+        await ha.dokonci()
+        assert mozog.j.povel(p["id"])["stav"] == "odmietnuty" and mozog.k.povely() == []
+        p = povel(mozog, "lock.sklad")                                      # potvrdený neskoro
+        await mozog.tik()
+        ano = znacka(ha, telefon="telefon-peter")
+        await ha.posun(121)
+        await tukni(ha, ano, PETER)
+        await ha.dokonci()
+        posledny = [o["text"] for o in ha.oznamy if o["text"] != "clear_notification"][-1]
+        assert mozog.j.povel(p["id"])["potvrdil"] is None and posledny.startswith("Táto žiadosť už neplatí")
+    beh(monkeypatch, skuska)
 
 
 def test_prikaz_mozgu_prijme_len_od_mozgu(monkeypatch):

@@ -297,6 +297,7 @@ class FalosnyHa:
         self.ponuka = {"light.vzor": {"conversation": True}}
         self.registre = [{"entity_id": "light.vzor", "unique_id": "redimo_domov_cudzie", "platform": "hue"}]
         self.volania, self.subory, self.zapis_ok = [], {}, True
+        self.nerozumie, self.divna_odpoved = set(), None            # vzorové vety, ktoré Home Assistant nespozná
         self.vynecha = set()                  # čo má v zápise chybu a Home Assistant to pri načítaní preskočí
         self.dnes, self.stara_integracia = None, False              # z čoho integrácia skladá súhrn dňa pre AI
         self.hlas = None                                            # z ktorých prirodzených hlasov smie integrácia vyberať
@@ -357,6 +358,14 @@ class FalosnyHa:
             raise m.ChybaHa("Unknown command.")
         if cast and not polia:
             return copy.deepcopy(getattr(self, cast))
+        if typ == "conversation/agent/homeassistant/debug":                   # len rozpozná, nič nevykoná
+            if self.stara_integracia:
+                raise m.ChybaHa("Unknown command.")
+            if self.divna_odpoved is not None:
+                return self.divna_odpoved
+            zamery = {v["veta"]: v["zamer"] for c in m.MODULY.glob("*/vzorky.json")
+                      for v in json.loads(c.read_text(encoding="utf-8")) if v["zamer"]}
+            return {"results": [None if s in self.nerozumie else {"intent": {"name": zamery[s]}, "match": True} for s in polia["sentences"]]}
         self.volania.append((typ, polia))
         if cast:
             setattr(self, cast, copy.deepcopy(polia["nastavenie"]))
@@ -699,6 +708,53 @@ def test_skutocne_moduly_dostanu_hlas_asistentky(tmp_path, monkeypatch):
     assert "entity_id: tts.vzor" in ha.subory["packages/redimo_domov_hlas.yaml"]
     assert ha.stavy["input_datetime.redimo_domov_noc_od"] == "22:00:00"
     assert ha.ponuka["script.redimo_domov_povedz"] == {"conversation": True}
+
+
+def test_vydanie_po_ktorom_dom_prestal_rozumiet_vete_neprejde(tmp_path, monkeypatch):
+    """Pokazená veta sama nič nezhodí, preto ju dom hľadá: porovná, čomu rozumel pred zmenou. Vetu, ktorej nerozumel nikdy, nehlási."""
+    monkeypatch.setattr(m, "zvuky_domacnosti", lambda *a: {})
+    monkeypatch.setattr(m, "PAUZA", 0)
+    shutil.copytree(m.MODULY, tmp_path / "moduly")
+    ha, vety = FalosnyHa(), tmp_path / "moduly" / "hlas" / "vety.yaml.tpl"
+    ha.nerozumie = {"kto si"}
+
+    def nasad(menit=True, clovek=True):
+        kod, z = asyncio.run(m.priprav(menit, PROFIL, "vzor", ha, ha.nastav, m.nacitaj_moduly(tmp_path / "moduly"), tmp_path / "stav.json",
+                                       clovek=clovek))
+        return next((x for x in z if x["id"] == "vety"), None)
+
+    def nove_vydanie():
+        vety.write_text(vety.read_text(encoding="utf-8").replace("|robot|", "|robot|android|", 1), encoding="utf-8")
+    assert nasad()["ok"] and nasad()["ok"] and nasad(menit=False) is None
+    nove_vydanie()
+    assert nasad()["ok"]                                                       # nové vydanie, všetkému rozumie ďalej
+    ha.nerozumie |= {"si robot", "si človek"}
+    assert nasad()["ok"]                                                       # vetu vzalo domácnosti meno zariadenia, nie vydanie
+    ha.nerozumie = {"kto si"}
+    assert nasad()["ok"]
+    nove_vydanie()
+    ha.nerozumie |= {"si robot", "si človek"}
+    pred = (tmp_path / "stav.json").read_text(encoding="utf-8")
+    assert not any(nasad(clovek=False)["ok"] for _ in range(3))                # aktualizácia krok opakuje, súhlasiť za človeka nesmie
+    assert json.loads((tmp_path / "stav.json").read_text(encoding="utf-8"))["vety"] == json.loads(pred)["vety"]
+    z = nasad()
+    assert not z["ok"] and "prestal rozumieť vete „si " in z["co"] and "spolu 2" in z["co"]
+    assert nasad()["ok"]                                                       # to isté po druhý raz: človek zmenu prijal
+    nove_vydanie()
+    ha.nerozumie = set()
+    assert nasad(clovek=False)["ok"]
+    stav = json.loads((tmp_path / "stav.json").read_text(encoding="utf-8"))
+    stav["vety"]["rozumie"]["si robot"] = "InyZamer"
+    (tmp_path / "stav.json").write_text(json.dumps(stav), encoding="utf-8")
+    nove_vydanie()
+    ha.nerozumie = {"si robot"}
+    assert nasad()["ok"]                                                       # vydanie dalo tej istej vete iný význam
+    for ha.divna_odpoved in ({"results": ["ok"]}, {"results": []}, {}, "ok"):
+        nove_vydanie()
+        assert nasad()["ok"]                                                   # zvláštna odpoveď krok nezastaví
+    ha.stara_integracia = True
+    nove_vydanie()
+    assert nasad()["ok"]                                                       # ani verzia, ktorá ladiacu otázku nemá
 
 
 def test_prikazovy_riadok(monkeypatch, capsys, tmp_path):

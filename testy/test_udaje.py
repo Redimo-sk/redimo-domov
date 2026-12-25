@@ -12,7 +12,9 @@ import io
 import json
 import os
 import re
+import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 import zipfile
@@ -283,6 +285,14 @@ def domov(dom, monkeypatch):
 
 
 # --- súpis ---------------------------------------------------------------------------------------
+
+def test_program_na_stroji_mozog_ma_pri_sebe_vsetko_co_potrebuje(tmp_path):
+    """Beží v izolovanom režime a vidí len súbory, ktoré doň dal bin/domov. Chýbajúci by výpis zastavil až u človeka."""
+    for meno in U.PROGRAMY:
+        shutil.copy(REPO / "jadro" / "kardea" / "bin" / meno, tmp_path)
+    v = subprocess.run([sys.executable, "-I", "-B", str(tmp_path / "kardea_udaje.py")], capture_output=True)
+    assert v.returncode == 2 and b"kardea_udaje.py spolu" in v.stderr, v.stderr
+
 
 def test_kazda_tabulka_je_v_supise_aj_v_dokumente():
     # Tabuľky vznikajú len v schema/ a v trezore. Podpisovač má vlastný súbor, do databázy domácnosti nepíše.

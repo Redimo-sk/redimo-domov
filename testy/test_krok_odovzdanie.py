@@ -495,7 +495,33 @@ def test_mena_z_profilu_nic_nevykonaju(dom):
 def test_karticka_nesuba_co_nie_je_overene():
     text = (REPO / "docs/karticka.html").read_text(encoding="utf-8")
     assert "V tejto miestnosti počúva Kardea, hlasová asistentka s umelou inteligenciou." in text
-    assert "Ozve sa po oslovení." in text and "size: A6" in text and "Mikrofón" not in text
+    assert "Ozve sa po oslovení." in text and "size: A6" in text
+    assert "V dome sú mikrofóny. Nehovoríte s človekom, ale s umelou inteligenciou" in text
+    assert "Mikrofón vypnete prepínačom na jednotke." in text and "Keď má domácnosť účet umelej inteligencie" in text
+
+
+@pytest.mark.parametrize("ucty, suhlas, udaje", [
+    ("žiadny", True, "Čo poviete, spracuje dom sám a nikam to neposiela."),
+    ("Anthropic", True, "Jednoduché povely spracuje dom sám. Čomu nerozumie, na to cez internet odpovedá umelá inteligencia, ktorú "
+                        "poskytuje Anthropic. Zvuk prepisuje na text dom sám."),
+    ("Mistral, Anthropic", False, "Jednoduché povely spracuje dom sám. Čomu nerozumie, na to cez internet odpovedá umelá "
+                                  "inteligencia, ktorú poskytuje Mistral alebo Anthropic. Zvuk po oslovení prepisuje na text Mistral."),
+    ("Mistral, Google", True, "Jednoduché povely spracuje dom sám. Čomu nerozumie, na to cez internet odpovedá umelá inteligencia, "
+                              "ktorú poskytuje Mistral alebo Google. Zvuk po oslovení prepisuje na text Mistral alebo Google. "
+                              "Text odpovedí môže nahlas čítať Google.")])
+def test_karticka_domu_pomenuje_komu_ide_rec(dom, ucty, suhlas, udaje):
+    dom.mozog.ucty = f"Účty AI: {ucty}"
+    dom.mozog.profil(suhlasy={"prirodzeny_hlas": suhlas})
+    dom.sprav()
+    text = dom.h.subory[k13.KARTICKA_HTML].decode()
+    Citac(text)
+    assert f'<p id="udaje">{udaje}</p>' in text and "Keď má domácnosť účet" not in text and "Mikrofón vypnete" in text
+
+
+def test_karticku_na_tlac_da_jeden_prikaz_aj_na_stranke_domov(dom):
+    prikaz = "scp root@ADRESA:/etc/redimo-domov/karticka.html karticka.html"
+    assert f"`{prikaz}`" in dom.sprav() and any(prikaz in h for h in dom.hlasenia)
+    assert prikaz.encode() in dom.mozog.subory[k13.DOKLAD_MOZOG]                 # odtiaľ ide do časti Pomoc
 
 
 # --- skúška s človekom ------------------------------------------------------------------------------

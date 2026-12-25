@@ -1,6 +1,7 @@
 """Modul závlaha vo virtuálnom čase: voda sa vždy zavrie, v zime nepotečie a hlas ju bez človeka nepustí."""
 import asyncio
 from datetime import datetime, timedelta, timezone
+from types import MappingProxyType
 from urllib.parse import unquote
 
 import pytest
@@ -555,6 +556,72 @@ def test_hlas_vodu_pusti_az_po_potvrdeni_clovekom(monkeypatch):
         assert not h.tecie() and h.tieklo() == 600
         with pytest.raises(ValueError):
             await povedz_polej(ha, ts, minuty=90)
+    dom_s_hlasom(monkeypatch, skuska, "ventily")
+
+
+MENA = {"zavlaha": {"okruhy": [{"entita": T, "tvary": ["predný záhon"]}, {"entita": Z, "tvary": ["sad", "stromy"]}]}}
+
+
+def s_menami(udaje=None, **k):
+    return Zahrada({f"input_text.{M}_okruh_2_nazov": "Záhony"}, udaje_modulov=MappingProxyType(udaje or MENA), **k)
+
+
+def test_poleje_len_okruh_ktory_clovek_povedal_menom():
+    h = s_menami()
+    assert h.spusti(M + "_ziadost", okruh="sad", minuty=5) == {"smie": True, "text": "Záhony, päť minút"}
+    assert h.spusti(M + "_ziadost", okruh="záhony")["text"] == "Záhony, desať minút"             # aj názov z Home Assistanta
+    assert h.spusti(M + "_pusti_vodu", okruh="predný záhon", minuty=2)["text"] == "Polejem: Okruh 1, dve minúty."
+    h.cakaj(400)
+    assert (h.tieklo(T), h.tieklo(Z)) == (120, 0)
+
+
+def test_neznamy_a_vypnuty_okruh_sa_nepoleje_a_povie_sa_preco():
+    h = s_menami(zapnute=(1,))
+    assert h.spusti(M + "_ziadost", okruh="skleník") == {
+        "smie": False, "text": "Okruh skleník nepoznám. Mám okruhy Okruh 1 a Záhony."}
+    veta = "Okruh Záhony je v nastavení vypnutý, preto ho nepolejem."
+    assert h.spusti(M + "_ziadost", okruh="sad") == {"smie": False, "text": veta}
+    assert h.spusti(M + "_pusti_vodu", okruh="sad")["text"] == veta
+    h.cakaj(60)
+    assert not h.priebeh
+
+
+def test_mena_okruhov_su_vo_vetach_a_ine_veci_dom_nepolieva():
+    vety = p.vypln(s_menami().profil, "zavlaha", ("hlas", "zavlaha"))[1]
+    tvary = {v if isinstance(v, str) else v["in"] for v in vety["lists"][M + "_okruh"]["values"]}
+    assert {"predný záhon", "sad", "stromy"} <= tvary and "kvety" not in tvary
+    pytest.importorskip("hassil")
+    from hassil.intents import Intents
+    from hassil.recognize import recognize_all
+
+    def rozumie(udaje, veta):
+        z = Intents.from_dict(p.vypln(s_menami(udaje).profil, "zavlaha", ("hlas", "zavlaha"))[1])
+        vysledky = [{k: e.value for k, e in r.entities.items()} for r in recognize_all(veta, z, language="sk")]
+        return [v for n, v in enumerate(vysledky) if v not in vysledky[:n]]                       # tá istá vec viac cestami
+    assert rozumie(MENA, "polej predný záhon") == [{"okruh": "predný záhon"}]
+    assert {"okruh": "sad", "minuty": 10} in rozumie(MENA, "polievaj sad desať minút")
+    assert rozumie(MENA, "polej záhradu") == [{}] and not rozumie(MENA, "polej kvety")
+    travnik = {"zavlaha": {"okruhy": [{"entita": T, "tvary": ["trávnik"]}]}}                     # potom to nie je celá záhrada
+    assert rozumie(travnik, "polej trávnik") == [{"okruh": "trávnik"}] and rozumie(MENA, "polej trávnik") == [{}]
+
+
+@pytest.mark.parametrize("okruhy", [[{"entita": "valve.vzor_iny", "tvary": ["sad"]}], [{"entita": T, "tvary": "sad"}],
+                                    [{"entita": T, "tvary": ["sad"]}, {"entita": Z, "tvary": ["Sad"]}],
+                                    [{"entita": T, "tvary": ["trávnik"]}, {"entita": Z, "tvary": ["travnik"]}]])
+def test_chyba_v_menach_okruhov_sa_vypise_slovami(okruhy):
+    with pytest.raises(km.ChybaModulu, match="moduly/zavlaha.json opravte okruh"):
+        s_menami({"zavlaha": {"okruhy": okruhy}})
+
+
+def test_okruh_menom_potvrdzuje_clovek_tiez(monkeypatch):
+    async def skuska(ha, domov, modul, h, ts):
+        assert await povedz_polej(ha, ts, okruh="okruh 1", minuty=3) == modul.vybavenie.zi.POSLANA
+        h.cakaj(30)
+        assert not h.priebeh and ts.ziadosti_v_telefone(ha)[0]["titul"] == "Poliať záhradu: Okruh 1, tri minúty?"
+        await ts.tukni(ha, ts.znacka(ha))
+        h.cakaj(300)
+        assert (h.tieklo(T), h.tieklo(Z)) == (180, 0)
+        assert (await povedz_polej(ha, ts, okruh="skleník")).startswith("Okruh skleník nepoznám.")
     dom_s_hlasom(monkeypatch, skuska, "ventily")
 
 

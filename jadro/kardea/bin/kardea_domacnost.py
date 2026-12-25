@@ -29,7 +29,7 @@ PREMENNA_CESTA = "KARDEA_DOMACNOST"
 ZNAME_MODULY = (
     "hlas", "svetla", "hudba", "budik", "rano_vecer", "kurenie", "portal",
     "pamat", "kamery", "tv", "zavlaha", "agenti", "kanal", "odchod", "dohlad", "siet", "samokontrola",
-    "nakup", "casovac", "spotrebice", "vzduch",
+    "nakup", "casovac", "spotrebice", "vzduch", "otazky",
 )
 ZNAME_ROLY_OSOB = ("vlastnik", "dospely", "dieta", "host")
 ZNAME_OSLOVENIA = ("vykanie", "tykanie")

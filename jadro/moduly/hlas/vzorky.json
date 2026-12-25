@@ -31,6 +31,11 @@
   {"veta": "ty si robot alebo človek", "zamer": "RedimoDomovHlasKtoSom"},
   {"veta": "si človek alebo robot", "zamer": "RedimoDomovHlasKtoSom"},
   {"veta": "hovorím s človekom", "zamer": "RedimoDomovHlasKtoSom"},
+  {"veta": "kto si", "zamer": "RedimoDomovHlasKtoSom"},
+  {"veta": "a kto si ty", "zamer": "RedimoDomovHlasKtoSom"},
+  {"veta": "nahrávaš ma", "zamer": "RedimoDomovHlasSukromie"},
+  {"veta": "počúvaš nás stále", "zamer": "RedimoDomovHlasSukromie"},
+  {"veta": "kam posielaš moje slová", "zamer": "RedimoDomovHlasSukromie"},
   {"veta": "odomkni predné dvere", "zamer": "RedimoDomovPoziadaj", "hodnoty": {"co": "odomkni"}},
   {"veta": "odomkni", "zamer": "RedimoDomovPoziadaj", "hodnoty": {"co": "odomkni"}},
   {"veta": "otvor garáž", "zamer": "RedimoDomovPoziadaj", "hodnoty": {"co": "otvor", "zariadenie": "garáž"}},
@@ -64,5 +69,14 @@
   {"veta": "koľko dní mám dovolenky", "zamer": null},
   {"veta": "stíš hudbu", "zamer": null},
   {"veta": "je doma nejaký človek", "zamer": null},
-  {"veta": "zapni robota", "zamer": null}
+  {"veta": "zapni robota", "zamer": null},
+  {"veta": "zopakuj to", "zamer": "RedimoDomovHlasZnova"},
+  {"veta": "zopakuj mi to ešte raz", "zamer": "RedimoDomovHlasZnova"},
+  {"veta": "povedz to znova", "zamer": "RedimoDomovHlasZnova"},
+  {"veta": "čo si povedala", "zamer": "RedimoDomovHlasZnova"},
+  {"veta": "čo si to hovorila", "zamer": "RedimoDomovHlasZnova"},
+  {"veta": "nerozumel som", "zamer": "RedimoDomovHlasZnova"},
+  {"veta": "nepočula som ťa", "zamer": "RedimoDomovHlasZnova"},
+  {"veta": "zopakuj pesničku", "zamer": null},
+  {"veta": "povedz všetkým, že je večera", "zamer": null}
 ]

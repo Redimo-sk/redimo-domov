@@ -24,8 +24,8 @@ a nevypne alarm, takú žiadosť musí potvrdiť človek.
 > kúrení alebo poplachoch.
 
 ## Čo má vedieť
-- **Rozumieť po slovensky.** Jednoduché povely aj bez internetu, hlasom vtedy menej presne. Na voľný rozhovor treba vlastný účet
-  AI, zvyčajne platený.
+- **Rozumieť po slovensky.** Bežné povely a otázky aj bez internetu a bez účtu AI, hlasom vtedy menej presne. Na voľný rozhovor treba
+  vlastný účet AI, zvyčajne platený.
 - **Postarať sa o každodenné veci.** Svetlá, budík, kúrenie, ráno a večer, odchod z domu, pripomienky, nákupný zoznam, minútky,
   upozornenia na vodu, mrazničku, dobehnutú práčku či otvorené okno.
 - **Povedať, čo sa deje.** Čo je v dome v neporiadku, čo dnes urobil sám a prečo, a koľko približne stojí AI.
@@ -40,13 +40,13 @@ a nevypne alarm, takú žiadosť musí potvrdiť človek.
 |---|---|
 | Inštalátor po krokoch, trezor na heslá, profil domácnosti | celá inštalácia prešla na virtuálnom počítači s Proxmoxom asi za hodinu, v skutočnej domácnosti ešte nie |
 | Záloha, obnova a návrat domu po výpadku prúdu | vyskúšané na tom istom virtuálnom počítači, aj keď prúd vypadol uprostred zálohy |
-| Slovenské povely, hlásenia, svetlá, budík, kúrenie, ráno a večer, odchod, dohľad, pamäť asistentky, súhrn dňa, nákupný zoznam, minútky, vzduch, televízor, hudba, závlaha, kamery | vyskúšané v Home Assistante s vymyslenými zariadeniami, so skutočnými ešte nie |
-| Spotrebiče, opakované pripomienky, „čo je v neporiadku“ a náklady na AI | napísané, v Home Assistante sa ešte skúšajú |
+| Slovenské povely, hlásenia, svetlá, budík, kúrenie, ráno a večer, odchod, dohľad, pamäť asistentky, súhrn dňa, nákupný zoznam, minútky, vzduch, televízor, hudba, závlaha, kamery, spotrebiče, opakované pripomienky, členovia domácnosti, „čo je v neporiadku“, náklady na AI, bežné otázky bez účtu AI, jas a farba svetiel hlasom | vyskúšané v Home Assistante s vymyslenými zariadeniami, so skutočnými ešte nie |
+| Prirodzený hlas cez účet AI | vyskúšaný s programom, ktorý účet AI nahrádzal, so skutočným účtom ešte nie |
 | Potvrdzovanie dverí, brány a alarmu | vyskúšané v Home Assistante s vymyslenými zariadeniami, na skutočnom telefóne ešte nie |
 | Agent AI, ktorý v domácnosti ostáva a navrhuje zmeny | napísané, krok inštalácie prešiel, skutočný agent AI v ňom ešte nepracoval |
-| Samočinné aktualizácie a výpis údajov domácnosti | napísané, na hotovej inštalácii ešte neskúšané |
+| Samočinné aktualizácie a výpis údajov domácnosti | vyskúšané na virtuálnom počítači, v skutočnej domácnosti ešte nie |
 | Podpora cez Redimo ID | napísané, ešte nebeží |
-| Sieť domácností | dva naše skúšobné domy si v nej 25. 12. 2026 vymenili správy, aj keď bol jej hlavný server vypnutý; pre vás ešte nebeží |
+| Sieť domácností | dva naše skúšobné domy si v nej 25. 12. 2026 vymenili správy, aj keď bol jej hlavný server vypnutý; zatiaľ sa do nej vstupuje len na pozvánku a požiadať o ňu sa ešte nedá |
 | Pripojené služby a servery | krok inštalácie prešiel, so skutočnou službou ešte nie |
 | Aplikácia do telefónu a na tablet na stene | obrazovky sú hotové, telefón sa k domu zatiaľ nepripojí, prihlásenie ešte preverujeme |
 | Portál | pripravujeme |
@@ -65,9 +65,11 @@ Dokumenty opisujú, ako má Redimo Domov fungovať. Viaceré sú návrhy a do ve
 
 ## Súkromie
 - Vaša domácnosť neposiela Redimu rozhovory, zvuk ani obraz.
-- Ak si pripojíte účet AI, hlas a text rozhovoru spracúva jeho poskytovateľ podľa svojich podmienok. Keď to na odpoveď treba, dostane
-  aj stav zariadenia alebo zapamätanú vetu. Krátky súhrn dňa, v ktorom je aj to, kto je doma, dostane, len keď to povolíte. Všetko
-  vymenúva [docs/UDAJE.md](docs/UDAJE.md).
+- Ak si pripojíte účet AI, jeho poskytovateľ spracúva podľa svojich podmienok vety, ktorým dom sám nerozumie, celý ten rozhovor, názov
+  domácnosti, oslovenia ľudí a názvy zariadení. Keď to na odpoveď treba, dostane aj stav zariadenia alebo zapamätanú vetu.
+- Zvuk hlasových povelov ostáva doma. Poskytovateľ AI ho dostane, len keď povolíte prepis reči cez svoj účet. Osobitný súhlas treba aj
+  na prirodzený hlas, vtedy dostane text odpovedí a hlásení, a na krátky súhrn dňa, v ktorom je aj to, kto je doma. Všetko vymenúva
+  [docs/UDAJE.md](docs/UDAJE.md).
 - Agent AI, ktorý dom stavia, má počas práce prístup k počítaču. Čo pritom číta, spracúva jeho poskytovateľ. Po inštalácii mu
   prístup odoberiete.
 - Podpora je na začiatku vypnutá. Keď si ju zapnete, Redimo dostane vašu otázku, číslo verzie, dotknutú časť, čo ste už skúsili, záznam
@@ -76,7 +78,7 @@ Dokumenty opisujú, ako má Redimo Domov fungovať. Viaceré sú návrhy a do ve
 - Sieť domácností sa zapne, len keď s ňou súhlasíte, a vypnúť ju môžete kedykoľvek. Text do nej odíde, až keď schválite jeho presné
   znenie. Potom ho majú všetky domácnosti v sieti aj Redimo a späť sa spoľahlivo vziať nedá. Samy odchádzajú len technické správy bez
   vášho textu. Vašu internetovú adresu ostatné domácnosti nevidia, kým si sami nezapnete priame spojenie. Vidia ju servery Redima, cez
-  ktoré sa dom pripája.
+  ktoré sa dom pripája. Ako dlho môže ostať v ich záznamoch, hovorí [návod](docs/NAVOD-CLOVEK.md#sieť-domácností).
 
 Podrobne to opisujú [docs/KANAL.md](docs/KANAL.md) a [docs/SIET.md](docs/SIET.md).
 

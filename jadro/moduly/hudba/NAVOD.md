@@ -20,6 +20,7 @@
 „Pusti Rádio Expres.“ „Pusti rádio v kuchyni.“ „Vypni rádio všade.“ „Pusti hudbu“ hrá vaše pesničky v náhodnom poradí.
 
 - Keď izbu nepoviete, platí tá, v ktorej ste. Ak v nej nič nehrá, „stíš“ či „zastav hudbu“ platí pre izbu, kde hrá.
+- „Vypni to“, „zastav to“, „stíš to“ a „zosilni“ platia pre to, čo v izbe ide: hudbu, a keď nehrá, televízor.
 - „Ďalšia“ pustí pri rádiu nasledujúcu stanicu, pri vašej hudbe inú pesničku. Platí všade, kde hrá to isté.
 - Stanice na začiatku: Rádio Slovensko, Regina, Devín, FM, Expres, Európa 2, Melody, Rock, Fun rádio a Vlna.
 

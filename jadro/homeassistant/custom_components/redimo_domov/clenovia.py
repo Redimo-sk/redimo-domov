@@ -33,6 +33,7 @@ from .vybavenie import MENO, tlacidla_oznamu
 _LOGGER = logging.getLogger(__name__)
 DOMENA = "redimo_domov"
 PLATNOST = 300                                  # sekúnd na potvrdenie zmeny
+PLATNOST_POVELU = 120                           # a povelu do iného domu
 NAJVIAC = 30                                    # zmien za desať minút, prvé nastavenie rodiny ich má viac
 CAKAJ = 30                                      # sekúnd na odpoveď stroja mozog
 ODSTUP = 10                                     # po zmene zariadení sa oprávnenia prepočítajú naraz
@@ -241,24 +242,28 @@ class Clenovia:
 
     # --- žiadosť o potvrdenie ------------------------------------------------------------------------------------
 
-    async def ziadaj(self, id: str, veta: str, osoby: list, miestna: bool = False) -> Zmena:
-        """Pošle žiadosť na telefóny práve týchto ľudí. Každý telefón má vlastné tajné tlačidlá, iný ich nepozná."""
+    async def ziadaj(self, id: str, veta: str, osoby: list, miestna: bool = False, sekund: int | None = None) -> Zmena:
+        """Pošle žiadosť na telefóny práve týchto ľudí. Každý telefón má vlastné tajné tlačidlá, iný ich nepozná. `sekund` má
+        povel do iného domu, ktorý čaká kratšie než zmena v domácnosti."""
         komu = {c["osoba"]: (c, t) for o in osoby if (c := self.podla_cisla(o)) and self.je_platny(c) and (t := self.telefony(c))}
         if not komu or self._vybavenie() is None:
             raise zi.Odmietnutie(BEZ_TELEFONU)
         zmena = Zmena(id, veta, asyncio.get_running_loop().create_future(), miestna)
         z = self.ziadosti.prijmi(zmena, "Home Assistant", None)
+        plati = PLATNOST if sekund is None else max(1, min(sekund, PLATNOST_POVELU))
+        z.do -= PLATNOST - plati
+        dokedy, nadpis = (("5 minút", "Potvrďte zmenu v domácnosti") if sekund is None else
+                          ("najviac 2 minúty", "Potvrďte povel do iného domu"))
         ulohy = []
         for osoba, (c, telefony) in komu.items():
-            text = f"{veta} Platí 5 minút. Ak ste o to nežiadali, zamietnite to."
+            text = f"{veta} Platí {dokedy}. Ak ste o to nežiadali, zamietnite to."
             if not c["telefony"]:
                 text += " Toto zariadenie si dom zapamätá ako váš telefón na potvrdzovanie, nepotvrdzujte na spoločnom tablete."
             for telefon, cislo in telefony.items():
                 znacky = self.ziadosti.pridaj_osobu(z, (osoba, cislo), c["ucet"])
                 z.telefony.append(telefon)
-                ulohy.append(self._vybavenie()._posli(telefon, text, "Potvrďte zmenu v domácnosti",
-                                                      tlacidla_oznamu(z, znacky, PLATNOST)))
-        async_call_later(self.hass, PLATNOST, partial(self._vyprsala, z))
+                ulohy.append(self._vybavenie()._posli(telefon, text, nadpis, tlacidla_oznamu(z, znacky, plati)))
+        async_call_later(self.hass, plati, partial(self._vyprsala, z))
         if not any(await asyncio.gather(*ulohy)) and self.ziadosti.ukonci(z):
             await self._zrus(zmena)
             raise zi.Odmietnutie("Žiadosť sa do telefónu nepodarilo poslať. Skontrolujte jeho internet a upozornenia a skúste to "
@@ -311,7 +316,9 @@ class Clenovia:
             return True
         self._uzavri(z.ciel, True, z.ciel.text)
         async_log_entry(self.hass, MENO, f"{z.ciel.text} Potvrdenie: {c['meno']}.", DOMENA)
-        await self._napis([c], f"Hotovo. {z.ciel.text}")
+        await self._napis([c], udaje.get("veta") or f"Hotovo. {z.ciel.text}")
+        if udaje.get("veta"):                           # povel do iného domu: rozhodne on a jeho správcom to povie sám
+            return True
         # O každej zmene vedia všetci správcovia, aby zneužitý telefón jedného z nich neostal bez povšimnutia.
         await self._napis([s for s in self.spravcovia() if s["osoba"] != osoba], f"{z.ciel.text} Potvrdenie: {c['meno']}.")
         if self.snimka["treba_novy_kod"]:
@@ -320,10 +327,10 @@ class Clenovia:
             await self.skus_ziadat(**dalsia)
         return True
 
-    async def skus_ziadat(self, id: str, veta: str, osoby: list) -> None:
+    async def skus_ziadat(self, id: str, veta: str, osoby: list, sekund: int | None = None) -> None:
         """Žiadosť, ktorú nezačal formulár: nový správca má prijať správu, do skupiny sa hlási dom, dom má nový počítač."""
         try:
-            await self.ziadaj(id, veta, osoby)
+            await self.ziadaj(id, veta, osoby, sekund=sekund)
         except zi.Odmietnutie as e:
             self._neposlane[id] = veta, osoby
             _LOGGER.warning("Žiadosť o potvrdenie sa zatiaľ neposlala: %s", e)
@@ -553,6 +560,6 @@ _ws_zmena = websocket_api.require_admin(websocket_api.websocket_command({
     _len_mozog(lambda c, m: c.prijmi_snimku(m["snimka"]))))
 _ws_ziadost = websocket_api.require_admin(websocket_api.websocket_command({
     probatio.Required("type"): f"{DOMENA}/clenovia_ziadost", probatio.Required("ziadost"): str, probatio.Required("veta"): str,
-    probatio.Required("osoby"): [str]})(
-    _len_mozog(lambda c, m: c.hass.async_create_task(c.skus_ziadat(m["ziadost"], m["veta"], m["osoby"])))))
+    probatio.Required("osoby"): [str], probatio.Optional("sekund"): int})(
+    _len_mozog(lambda c, m: c.hass.async_create_task(c.skus_ziadat(m["ziadost"], m["veta"], m["osoby"], m.get("sekund"))))))
 PRIKAZY = (_ws_pripoj, _ws_odpoved, _ws_zmena, _ws_ziadost)

@@ -41,7 +41,7 @@ vtedy, keď je doma pokoj.
 `zavlaha`, `agenti`, `kanal`, `odchod` (odchod a príchod), `dohlad` (upozornenia na vodu, mrazničku, batérie, okná),
 `siet` (sieť domácností), `samokontrola` (či hlas funguje, čo je v neporiadku, čo dom urobil sám a koľko stojí AI),
 `nakup` (nákupný zoznam), `casovac` (minútky), `spotrebice` (práčka, sušička, umývačka, vysávač), `vzduch` (vlhkosť, ventilátor,
-čistička). Domácnosť si zapne, čo chce. Vypnutý modul nič nespúšťa a nič nevyžaduje.
+čistička), `otazky` (odpovede na bežné otázky bez AI). Domácnosť si zapne, čo chce. Vypnutý modul nič nespúšťa a nič nevyžaduje.
 
 Väčšina modulov je balík pre Home Assistant v `jadro/moduly/<modul>/` a nasadí ju krok `09-moduly`. Domácnosť môže modul upraviť
 alebo pridať vlastný medzi doplnkami ([MODULY.md](MODULY.md)). `kanal` a `siet` balík nemajú, pripravia ich kroky `11-kanal` a

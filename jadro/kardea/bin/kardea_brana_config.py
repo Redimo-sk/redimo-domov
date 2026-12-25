@@ -125,6 +125,11 @@ def hlas(nastavenie: dict) -> dict | None:
     return next(({"ucet": POSKYTOVATELIA[kluc][0], **h} for kluc, h in HLASY.items() if f"os.environ/{kluc}" in ucty), None)
 
 
+def rozhovor(nastavenie: dict) -> bool:
+    """Je za voľným rozhovorom účet domácnosti, alebo len pevná odpoveď?"""
+    return any(z["model_name"] == "kardea-auto" and "mock_response" not in z["litellm_params"] for z in nastavenie["model_list"])
+
+
 def zostav(kluce, stare: dict | None = None) -> dict:
     """Nastavenie pre prítomné účty. `stare` je dnešné nastavenie, z neho sa drží model pamäte."""
     modely, zalohy = [], []

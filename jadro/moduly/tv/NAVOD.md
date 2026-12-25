@@ -5,10 +5,12 @@
 
 Podľa toho, čo váš televízor vie, aj:
 - „Zapni televízor.“ „Vypni televízor o hodinu.“
-- „Stíš televízor“ zníži hlasitosť na polovicu. „Hlasitosť televízora na dvadsať.“
+- „Stíš televízor“ zníži hlasitosť na polovicu, „Zosilni televízor“ pridá desať. „Hlasitosť televízora na dvadsať.“
 - „Zastav televízor.“ „Pokračuj v televízore.“
 - „Prepni na HDMI dva.“ „Prepni na Netflix.“ Pri inom názve povedzte aj slovo televízor: „Prepni televízor na
   konzolu.“
+
+„Vypni to“, „stíš to“ a „zosilni“ platia pre televízor, keď v izbe ide on a nie hudba.
 
 Povel platí pre televízor v izbe, kde ste ho povedali. Keď v nej nie je, platí pre prvý televízor zo zoznamu.
 

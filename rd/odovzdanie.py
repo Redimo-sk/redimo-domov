@@ -23,7 +23,7 @@ MENA_MODULOV = {"hudba": "hudba", "budik": "budík", "rano_vecer": "ráno a več
                 "portal": "portál", "pamat": "pamäť", "kamery": "kamery", "tv": "televízor", "zavlaha": "závlaha",
                 "agenti": "agenti domácnosti", "odchod": "odchod a príchod", "dohlad": "dohľad", "siet": "sieť domácností",
                 "samokontrola": "samokontrola", "nakup": "nákupný zoznam", "casovac": "minútky",
-                "spotrebice": "spotrebiče a vysávač", "vzduch": "vzduch a vlhkosť"}
+                "spotrebice": "spotrebiče a vysávač", "vzduch": "vzduch a vlhkosť", "otazky": "odpovede na otázky"}
 
 # Druh citlivého zariadenia: čo treba potvrdiť, čo ide hneď a skúšobná veta.
 CITLIVE = {

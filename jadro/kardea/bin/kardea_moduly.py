@@ -55,7 +55,7 @@ from kardea_ha_priprava import CLOVEK, ETC, ChybaHa, Ha, zistenie
 from kardea_ha_subory import MENO_ZVUKU, ODMIETOL, ZVUK_NAJVIAC, ZVUKY, Miesto, chyba_zvuku
 # Cestu k triedeniu a sviatkom pripravil kardea_ha_poistky vyššie.
 from sviatky import PEVNE, velkonocna_nedela
-from triedenie import (CINNOSTI, DOMENY, NEVIDNO, OHREV, SPOLOCNE_VETVE, Dom, _akcie, _texty, odtlacok, povolene_skripty,
+from triedenie import (CINNOSTI, DOMENY, NEVIDNO, OHREV, SPOLOCNE_VETVE, Dom, _akcie, _norm, _texty, odtlacok, povolene_skripty,
                        volane_skripty)
 
 # V repozitári sú moduly v jadro/moduly, na stroji mozog v /opt/kardea/moduly.
@@ -70,6 +70,7 @@ MAKRA = JADRO / "homeassistant" / "sablony"
 POISTKY = "redimo_domov_poistky.yaml"
 BDENIE = "redimo_domov_bdenie.yaml"           # je niekto hore? spoločný stav pre všetky moduly
 MAKRA_SUBOR = "redimo_domov.jinja"
+MENINY = "rano_vecer/meniny.tpl"              # kalendár menín, ktorý smie čítať aj iný modul
 PREDPONA = "redimo_domov_"
 DOPLNOK = "doplnok_"                          # začiatok id vlastného modulu domácnosti
 ZAKLAD = "hlas"                               # spoločný základ: jeho veci nemajú v mene id modulu
@@ -177,7 +178,7 @@ class Modul:
 @dataclass(frozen=True)
 class Hlas:
     """Hlas asistentky a miestny náhradný hlas, None znamená, že ho domácnosť nemá. Ponuka sú prirodzené hlasy na výber;
-    prizvuk, keď žiaden z nich nie je slovenský."""
+    prizvuk, keď žiaden z nich nie je slovenský; rozhovor je účet AI, bez neho na všetko odpovedajú len vety modulov."""
     entita: str | None = None
     jazyk: str | None = None
     volby: Mapping | None = None
@@ -185,6 +186,7 @@ class Hlas:
     miestny_jazyk: str | None = "sk_SK"
     ponuka: tuple = ()
     prizvuk: bool = False
+    rozhovor: bool = True
 
 
 # --- modul.json --------------------------------------------------------------------------------
@@ -525,6 +527,11 @@ def slova(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s-]", " ", _cista(text)).split())
 
 
+def zhoda(text: str) -> str:
+    """Podľa čoho Home Assistant porovnáva mená: „Predný záhon“ a „predny-zahon“ sú preňho to isté."""
+    return "_".join(re.findall(r"[a-z0-9]+", _norm(text)))
+
+
 def pady(meno: str) -> dict:
     """Ako sa ohýba oslovenie: koho („zobuď Janu, Petra“) a všetky tvary, ktoré dom pozná. Pri mene na -er a -el je možné
     „Petra“ aj „Olivera“, preto pozná oba. Čo ohnúť nevie, ostane v základnom tvare."""
@@ -554,14 +561,20 @@ def _len_bezpecne(x):
     return Markup(text)
 
 
+def _spolocna_sablona(meno: str) -> str | None:
+    return (MODULY / meno).read_text(encoding="utf-8") if meno == MENINY else None
+
+
 def _prostredie(priecinok: Path) -> jinja2.Environment:
     # Úprava aj vetva mohli prísť z iného domu, šablóna sa preto nesmie dostať k samotnému programu.
+    # Zdieľa sa len kalendár menín, aby ho modul otazky nemusel mať druhý raz.
+    zdroje = jinja2.ChoiceLoader([jinja2.FileSystemLoader(str(priecinok)), jinja2.FunctionLoader(_spolocna_sablona)])
     p = jinja2.sandbox.SandboxedEnvironment(
-        loader=jinja2.FileSystemLoader(str(priecinok)), undefined=jinja2.StrictUndefined, autoescape=True,
+        loader=zdroje, undefined=jinja2.StrictUndefined, autoescape=True,
         finalize=_len_bezpecne, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True,
         variable_start_string="[[", variable_end_string="]]", block_start_string="[%", block_end_string="%]",
         comment_start_string="[#", comment_end_string="#]")
-    p.filters.update(y=_y, slova=slova, kod=kod, pady=pady)
+    p.filters.update(y=_y, slova=slova, kod=kod, pady=pady, zhoda=zhoda)
     return p
 
 
@@ -752,6 +765,8 @@ def skontroluj_balik(modul: Modul, balik: dict) -> set:
 ODKAZ = re.compile(r"(\{[^{}]*\}|<[^<>]*>)")
 Z_HOME_ASSISTANTA = {"area", "floor", "name"}
 POLIA_VETY = {"sentences", "slots", "requires_context", "excludes_context"}
+# Čo Home Assistant povie, keď vete nerozumie. Platí pre celý dom, preto to smie zmeniť len jeden modul.
+CHYBOVY_MODUL = "otazky"
 
 
 def bez_diakritiky(text: str) -> str:
@@ -774,10 +789,19 @@ def _hodnota_zoznamu(v) -> list:
     return [v] if druha["in"] == v["in"] else [v, druha]
 
 
+def _chybove_vety(modul: str, odpovede) -> dict:
+    """Vety, ktorými dom prizná, že nerozumel. Home Assistant ich číta ako šablónu, preto smú byť len holý text."""
+    chyby = odpovede.get("errors") if isinstance(odpovede, dict) and set(odpovede) == {"errors"} else None
+    if modul != CHYBOVY_MODUL or not isinstance(chyby, dict) or not chyby or not all(
+            re.fullmatch(r"[a-z_]+", str(k)) and isinstance(v, str) and v.strip() and "{" not in v for k, v in chyby.items()):
+        raise ChybaModulu(f"responses smie mať len modul {CHYBOVY_MODUL} a v nich len errors s holým textom")
+    return {"errors": chyby}
+
+
 def dopln_vety(modul: str, vety: dict) -> dict:
     """Skontroluje vety modulu a ku každej s diakritikou pridá variant bez nej."""
-    if set(vety) - {"language", "intents", "lists", "expansion_rules"} or vety.get("language") != "sk":
-        raise ChybaModulu("vety smú mať len language: sk, intents, lists a expansion_rules")
+    if set(vety) - {"language", "intents", "lists", "expansion_rules", "responses"} or vety.get("language") != "sk":
+        raise ChybaModulu("vety smú mať len language: sk, intents, lists, expansion_rules a modul otazky aj responses")
     pravidla, zoznamy = vety.get("expansion_rules") or {}, vety.get("lists") or {}
     for meno in {*pravidla, *zoznamy}:
         if not patri(modul, meno):
@@ -796,6 +820,8 @@ def dopln_vety(modul: str, vety: dict) -> dict:
     for d in data:
         d["sentences"] = list(dict.fromkeys(v for s in d["sentences"] for v in (s, _druha(s, menene))))
     vysledok = {"language": "sk", "intents": vety["intents"]}
+    if "responses" in vety:
+        vysledok["responses"] = _chybove_vety(modul, vety["responses"])
     if zoznamy:
         vysledok["lists"] = {m: {**z, "values": [x for v in z["values"] for x in _hodnota_zoznamu(v)]} if "values" in z else z
                              for m, z in zoznamy.items()}
@@ -806,9 +832,9 @@ def dopln_vety(modul: str, vety: dict) -> dict:
 
 # --- súbory pre Home Assistant -----------------------------------------------------------------
 
-# Na tieto vety odpovedá integrácia redimo_domov: žiadosť musí potvrdiť človek a nové zariadenie zaraďuje ona. V intent_script byť
-# nesmú.
-Z_INTEGRACIE = {ZAKLAD: {"RedimoDomovPoziadaj", "RedimoDomovZabezpec", "RedimoDomovNoveKde"},
+# Na tieto vety odpovedá integrácia redimo_domov: žiadosť musí potvrdiť človek, nové zariadenie zaraďuje ona a len ona vie, čo
+# v miestnosti naposledy zaznelo. V intent_script byť nesmú.
+Z_INTEGRACIE = {ZAKLAD: {"RedimoDomovPoziadaj", "RedimoDomovZabezpec", "RedimoDomovNoveKde", "RedimoDomovHlasZnova"},
                 "zavlaha": {"RedimoDomovZavlahaPolej"}}
 
 
@@ -1118,6 +1144,14 @@ async def hlas_asistentky(ha) -> Hlas:
     return Hlas(entita, p.get("tts_language"), {"voice": p["tts_voice"]} if p.get("tts_voice") else {}, miestny, jazyk)
 
 
+def ma_rozhovor() -> bool:
+    """Má domácnosť účet AI? Keď sa to nedá zistiť, je to áno, aby moduly rozhovoru nebrali pozdravy."""
+    try:
+        return kardea_brana_config.rozhovor(json.loads(Path(kardea_brana_config.CIEL).read_text(encoding="utf-8")))
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+
+
 def ucet_hlasu() -> dict | None:
     """Prirodzený hlas cez účet, ktorý má domácnosť v bráne modelov."""
     try:
@@ -1166,8 +1200,8 @@ async def chybajuce_entity(ha, profil, moduly: dict, plan: Plan) -> list:
 
 
 def nacitaj_stav(cesta: Path) -> dict:
-    """Čo program už raz nastavil alebo ponúkol, odtlačky skriptov pre AI a nasadené doplnky s ich zvukmi. Pokazený
-    súbor je ako žiadny.
+    """Čo program už raz nastavil alebo ponúkol, odtlačky skriptov pre AI, nasadené doplnky s ich zvukmi a vety, ktorým dom
+    rozumel. Pokazený súbor je ako žiadny.
 
     Staršie vydanie odtlačky nemalo, vtedy je „skripty“ None.
     """
@@ -1175,9 +1209,11 @@ def nacitaj_stav(cesta: Path) -> dict:
         dane = json.loads(cesta.read_text(encoding="utf-8"))
         return {**{k: [str(x) for x in dane[k]] for k in ("nastavene", "ponuknute")},
                 "skripty": povolene_skripty(dane) if "skripty" in dane else None,
-                "doplnky": {i: [str(z) for z in zvuky] for i, zvuky in dict(dane.get("doplnky", {})).items()}}
+                "doplnky": {i: [str(z) for z in zvuky] for i, zvuky in dict(dane.get("doplnky", {})).items()},
+                "vety": {"odtlacky": [str(o) for o in dict(dane.get("vety", {})).get("odtlacky", [])],
+                         "rozumie": {str(v): str(z) for v, z in dict(dict(dane.get("vety", {})).get("rozumie", {})).items()}}}
     except (OSError, ValueError, KeyError, TypeError):
-        return {"nastavene": [], "ponuknute": [], "skripty": {}, "doplnky": {}}
+        return {"nastavene": [], "ponuknute": [], "skripty": {}, "doplnky": {}, "vety": {"odtlacky": [], "rozumie": {}}}
 
 
 def zapis_stav(cesta: Path, stav: dict) -> None:
@@ -1393,6 +1429,42 @@ async def po_vetve(ha, menit: bool, ulozene: dict, mena: set) -> dict:
                     + (f", okrem: {', '.join(nejde)}. Nastavte ich v Home Assistante." if nejde else "."))
 
 
+def vety_na_skusku(moduly: dict, plan: Plan, subory: dict) -> dict:
+    """Vzorové vety z vydania, v ktorých nie je izba, meno ani iná hodnota: {veta: zámer}. Od domácnosti preto nezávisia."""
+    von = {}
+    for m in (moduly[i] for i in plan.nasadit if not moduly[i].mimo_vydania and subory.get(cesty(i)["vety"])):
+        zamery = set(yaml.safe_load(subory[cesty(m.id)["vety"]])["intents"])
+        with contextlib.suppress(FileNotFoundError):
+            von.update({v["veta"]: v["zamer"] for v in json.loads((m.cesta / "vzorky.json").read_text(encoding="utf-8"))
+                        if v["zamer"] in zamery and not v.get("hodnoty")})
+    return von
+
+
+async def skus_vety(ha, vety: dict, odtlacok_viet: str, cesta: Path, clovek: bool = True) -> dict:
+    """Po nasadení dom skúsi vety z vydania. Ladiaca otázka Home Assistanta vetu len rozpozná, nič nevykoná. Neúspech je iba veta,
+    ktorej tento dom ešte pred zmenou rozumel: pokazené vydanie sa tak samo vráti skôr, než si to niekto všimne, a veta, ktorá sa
+    bije s menom zariadenia, aktualizáciu nezastaví. Ten istý obsah pri druhom nasadení už platí, človek ho tak vie prijať.
+    Aktualizácia neúspešný krok opakuje sama, jej opakovanie súhlas nie je."""
+    stav = nacitaj_stav(cesta)
+    pred = stav["vety"]
+    try:
+        o = await ha.zavolaj("conversation/agent/homeassistant/debug", cas=300, sentences=list(vety), language="sk")
+        rozumie = {veta: zamer for (veta, zamer), r in zip(vety.items(), o["results"], strict=True)
+                   if r and r.get("match") and (r.get("intent") or {}).get("name") == zamer}
+    except Exception:                         # skúška je navyše; čo Home Assistant nevie alebo povie inak, nasadenie nezastaví
+        return zistenie("vety", True, "Vety sa tu skúšobne rozpoznať nedajú, preto ich dom po nasadení neskúšal.")
+    nove = odtlacok_viet not in pred["odtlacky"]
+    chyba = [v for v, zamer in pred["rozumie"].items() if nove and vety.get(v) == zamer and v not in rozumie]
+    if clovek or not chyba:
+        zapis_stav(cesta, {**stav, "vety": {"odtlacky": [*pred["odtlacky"][-1:], odtlacok_viet] if chyba else [odtlacok_viet],
+                                           "rozumie": pred["rozumie"] if chyba else rozumie}})
+    if chyba:
+        ine = "" if len(chyba) == 1 else f" a ešte ďalším, spolu {len(chyba)}"
+        return zistenie("vety", False, f"Dom po tejto zmene prestal rozumieť vete „{chyba[0]}“{ine}.", RADA_VYDANIE)
+    return zistenie("vety", True, "Dom rozumie vetám, ktorým rozumel doteraz." if pred["rozumie"] else
+                    "Dom si zapamätal, ktorým vetám rozumie, a po ďalšej zmene ich znova vyskúša.")
+
+
 async def po_zapise(ha, menit: bool, moduly: dict, plan: Plan, mena: set, cesta: Path, stav: dict) -> list:
     nasadene = [moduly[i] for i in plan.nasadit]
     drzi = [moduly[i] for i in plan.caka]
@@ -1411,7 +1483,7 @@ async def po_zapise(ha, menit: bool, moduly: dict, plan: Plan, mena: set, cesta:
 
 
 async def priprav(menit: bool, profil, token: str, spojenie=Ha, zapis=None, moduly=None, cesta: Path = STAV,
-                  doplnky: Path = DOPLNKY) -> tuple[int, list]:
+                  doplnky: Path = DOPLNKY, clovek: bool = True) -> tuple[int, list]:
     try:
         zapis = zapis or importlib.import_module("kardea_ha_subory").nastav
         moduly, vynechane = pridaj_doplnky(profil, nacitaj_moduly() if moduly is None else moduly, doplnky)
@@ -1423,7 +1495,7 @@ async def priprav(menit: bool, profil, token: str, spojenie=Ha, zapis=None, modu
             stav = nacitaj_stav(cesta)
             zaniknute = _zaniknute(stav, so_zvukmi, vynechane)
             hlasy, o_hlase = await prirodzeny_hlas(ha, menit, profil)
-            obsah = _obsah(profil, replace(await hlas_asistentky(ha), **hlasy), zaniknute)
+            obsah = _obsah(profil, replace(await hlas_asistentky(ha), **hlasy, rozhovor=ma_rozhovor()), zaniknute)
             # Čo vypadne až teraz, vypadne aj so zvukmi a tie z nižšej vrstvy ešte nikto nevyrobil.
             moduly, plan, ((subory, mena, skripty, pre_ai), zvuky) = bez_chybnych(profil, so_zvukmi, lambda m, plan: (
                 obsah(m, plan), vyrobene if m == so_zvukmi else zvuky_domacnosti(m, plan)))
@@ -1458,6 +1530,9 @@ async def priprav(menit: bool, profil, token: str, spojenie=Ha, zapis=None, modu
                 nasadene.update({i: s for i, s in stav["doplnky"].items() if i in plan.caka})
                 z += await po_zapise(ha, menit, moduly, plan, mena, cesta, {**stav, "skripty": pre_ai, "doplnky": nasadene})
                 z += await suhrn_dna(ha, menit, podklady_dna(profil, plan.nasadit))
+                if menit and (skusane := vety_na_skusku(moduly, plan, subory)):
+                    texty = json.dumps({c: t for c, t in sorted(subory.items()) if c.startswith("custom_sentences/")})
+                    z.append(await skus_vety(ha, skusane, hashlib.sha256(texty.encode()).hexdigest(), cesta, clovek))
                 if ulozene:
                     z.append(await po_vetve(ha, menit, ulozene, mena))
     except (ChybaModulu, kardea_vetva.ChybaVetvy) as e:
@@ -1556,6 +1631,8 @@ def main(argv: list) -> int:
         except (ChybaModulu, ValueError, OSError) as e:
             print(e, file=sys.stderr)
             return 1
+    sam = argv == ["nastav", "aktualizacia"]
+    argv = argv[:1] if sam else argv
     ktore = argv[1:] if argv[:1] == ["odstav"] and all(map(kardea_domacnost.je_modul, argv[1:])) else []
     if len(argv) != 1 + len(ktore) or argv[0] not in ("zoznam", "over", "nastav", "odstav"):
         print("Použitie: kardea_moduly.py zoznam | over | nastav | doplnok <id>", file=sys.stderr)
@@ -1567,7 +1644,7 @@ def main(argv: list) -> int:
         else:
             token = (ETC / "ha_token").read_text(encoding="utf-8").strip()
             kod, z = asyncio.run(odstav(profil, token, moduly=ktore) if argv[0] == "odstav"
-                                 else priprav(argv[0] == "nastav", profil, token))
+                                 else priprav(argv[0] == "nastav", profil, token, clovek=not sam))
     except ChybaModulu as e:
         kod, z = 3, [zistenie("moduly", False, str(e), RADA_VYDANIE)]
     except (kardea_domacnost.ChybaProfilu, OSError) as e:

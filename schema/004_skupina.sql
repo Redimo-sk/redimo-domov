@@ -112,6 +112,13 @@ CREATE TABLE IF NOT EXISTS `skupina_povely` (
   KEY `ix_stav` (`stav`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
+-- Tabulka `skupina_podpisy`: podpis z telefonu k citlivemu povelu do ineho domu, kym ho cielovy dom nedostane
+CREATE TABLE IF NOT EXISTS `skupina_podpisy` (
+  `id` char(32) NOT NULL,
+  `podpis` text NOT NULL CHECK (json_valid(`podpis`)),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
 -- Tabulka `skupina_ziadosti`: listiny, ktore cakaju na potvrdenie spravcu v telefone
 CREATE TABLE IF NOT EXISTS `skupina_ziadosti` (
   `id` char(32) NOT NULL,

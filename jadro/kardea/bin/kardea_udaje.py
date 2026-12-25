@@ -160,6 +160,7 @@ MIMO = {
     "siet_rada": "schránka rady siete: podpisy a týždenné kľúče, ktoré po čase samy zmiznú",
     **dict.fromkeys(("skupina_domy", "skupina_cudzie", "skupina_dorucene"), _INE_DOMY),
     "skupina_ziadosti": "zmena, ktorá čaká na potvrdenie najviac niekoľko dní",
+    "skupina_podpisy": "podpis povelu do iného domu, najviac deň po tom, čo ho dom dostane",
     **dict.fromkeys(("skupina_zalohy", "skupina_kusky"), "zašifrované zálohy, prečíta ich len dom, ktorému patria"),
     "trezor_domov": "len mená položiek v súbore tajomstva",
     **dict.fromkeys(("trezor_domov_historia", "trezor_domov_audit"), "staršie hodnoty tajomstiev a kedy sa menili"),

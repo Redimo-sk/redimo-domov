@@ -477,6 +477,7 @@ def test_na_suhlas_sa_spyta_jednou_otazkou(dom, monkeypatch, tmp_path):
     # Čo ešte čaká, povie prehľad podľa profilu. Keď stroj mozog neodpovedá, zvyšok prehľadu to nezdrží.
     (tmp_path / "ZMENY.md").write_text("Súhlas: pocasie: Smie si dom pýtať počasie z internetu?\n", encoding="utf-8")
     monkeypatch.setattr("rd.suhlasy.REPO", tmp_path)
+    monkeypatch.setattr("rd.kroky.k14_siet.KROK.caka_na_suhlas", lambda *a: "")            # sieť má vlastné testy
     assert dom.a().prehlad().udaje["suhlas"] == {}
     dom.mozog.citaj = lambda cesta: b'{"moduly": {}}'
     p = dom.a().prehlad()

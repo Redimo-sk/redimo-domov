@@ -292,8 +292,8 @@ class Sluzba:
         if self.podpisovac is None:
             return
         try:
-            if self.sklad._pise != self.vymena.uzol:
-                await self._zisti_koniec()
+            if self.sklad._pise != self.vymena.uzol or self._moj_koniec() != _json_subor(self.cesta_konca):
+                await self._zisti_koniec()          # aj keď sa zo zálohy vrátila databáza a služba pritom bežala
             if self.pero.odosli(self.vymena.uzol, self.podpisovac):
                 self.vymena.zmena()
                 self._zapis_koniec()
@@ -309,8 +309,9 @@ class Sluzba:
 
     async def _zisti_koniec(self):
         """Po reštarte služby stačí vlastný záznam v pamäti stroja, po riadnom reštarte počítača pečať. Inak sa treba opýtať iných
-        uzlov: keby bol počítač obnovený zo zálohy, denník by sa rozdvojil."""
-        if self._moj_koniec() in (_json_subor(self.cesta_konca), self._pecat):
+        uzlov: keby bol počítač obnovený zo zálohy, denník by sa rozdvojil. Kým sa to nezistí, dom nepíše ani nepečatí."""
+        self.sklad._pise, pecat, self._pecat = None, self._pecat, None
+        if self._moj_koniec() in (_json_subor(self.cesta_konca), pecat):
             self.sklad._pise = self.vymena.uzol
             self._zapis_koniec()
             return

@@ -14,7 +14,11 @@
 
    Hlasitosť a stíšenie spred budíka drží sensor.redimo_domov_budik_predtym, prežije reštart. Dvojica je [hlasitosť, stíšený]:
      videne            čo reproduktor naposledy hlásil, keď na ňom budík nehral; vypnutý prehrávač totiž nehlási nič
-     povodne           pre každú miestnosť reproduktory, na ktorých budík hral, a čo sa na nich má vrátiť #]
+     povodne           pre každú miestnosť reproduktory, na ktorých budík hrá, a čo sa na nich má vrátiť
+     nase              posledné hlasitosti, ktoré na reproduktore nastavil budík; iná je od človeka
+     vracia            reproduktory, na ktorých budík skončil a hlasitosť sa ešte vracia: h je dvojica, ktorá sa má vrátiť, nase
+                       hlasitosti po budíku, od kedy skončil, najviac dokedy sa to skúša, obsah čo vtedy hral. Po uplynutí času
+                       alebo keď začne hrať hudba, záznam ostane len ako pamäť pre ďalší budík, kým hlasitosť niekto nezmení. #]
 [% set svetla = roly("budik.svetlo") %]
 [% set vas = ("ťa" if profil.asistentka.oslovovanie == "tykanie" else "vás") | safe %]
 [% set skontroluj = "skontroluj" if profil.asistentka.oslovovanie == "tykanie" else "skontrolujte" %]
@@ -22,11 +26,12 @@
 [% set mate = ("máš" if profil.asistentka.oslovovanie == "tykanie" else "máte") | safe %]
 [% set povedz_slovo = "povedz" if profil.asistentka.oslovovanie == "tykanie" else "povedzte" %]
 [% set kalendare = roly("kalendar.rodina") %]
-[% set ns = namespace(izby={}, mena={}, oblasti={}, satelity={}, hovoria={}, ine=[]) %]
+[% set ns = namespace(izby={}, mena={}, oblasti={}, satelity={}, hovoria={}, pri={}, ine=[]) %]
 [% for m in profil.miestnosti %]
 [% set _ = ns.oblasti.update({m.id: m.oblast_ha or ""}) %]
 [% set _ = m.satelit and ns.satelity.update({m.id: m.satelit}) %]
 [% set _ = ns.hovoria.update({m.id: [m.satelit, m.reproduktor] | select | list}) %]
+[% set _ = m.satelit and m.reproduktor and ns.pri.update({m.reproduktor: ns.pri.get(m.reproduktor, []) + [m.satelit]}) %]
 [% set _ = m.hlasenia and m.reproduktor and m.reproduktor not in roly("budik.reproduktor") and ns.ine.append({"p": m.reproduktor, "izba": "", "m": m.id}) %]
 [% endfor %]
 [% for e in roly("budik.reproduktor") %]
@@ -180,14 +185,52 @@ zazvoni: >-
 [% macro uroven() %](cielova * 0.2 ** (1 - [1, (now().timestamp() - zaciatok) / nabeh] | min)) | round(3)[% endmacro %]
 [# Reproduktory, na ktorých hral budík izba, a čo sa na nich má vrátiť. #]
 [% macro povodne() %]((state_attr('sensor.redimo_domov_budik_predtym', 'povodne') or {}).get(izba) or {})[% endmacro %]
-[# Reproduktory, ktorým treba vrátiť hlasitosť: v prvom kole všetky, potom len tie, čo hlásia inú, než mali pred budíkom. #]
-[% macro nevratene(kolo) %]
-{%- set ns = namespace(z=[]) -%}
-{%- for e, v in [[ povodne() ]].items() if [[ kolo ]] == 1 or (v[1] and state_attr(e, 'is_volume_muted') == false)
-    or (v[0] is not none and (state_attr(e, 'volume_level') | float(v[0]) - v[0]) | abs > 0.05) -%}
-{%- set ns.z = ns.z + [e] -%}
-{%- endfor -%}
-{{ ns.z }}
+[% macro pamat(co) %](state_attr('sensor.redimo_domov_budik_predtym', '[[ co ]]') or {})[% endmacro %]
+[# Reproduktory, na ktorých sa hlasitosť ešte vracia. #]
+[% macro vracane() %]([[ pamat("vracia") ]].items() | selectattr('1.najviac', 'gt', now().timestamp()) | map(attribute=0) | list)[% endmacro %]
+[# Je hlasitosť h v zozname? Prehrávače ju zaokrúhľujú na celé percentá. #]
+[% macro blizko(h, zoznam) %]([[ zoznam | safe ]] | select('number') | select('ge', [[ h | safe ]] - 0.015) | select('le', [[ h | safe ]] + 0.015) | list | length > 0)[% endmacro %]
+[# V dome, kde nemá čo hovoriť, modul hlas tieto skripty nemá. #]
+[% macro poplach_ide() %][% if ns.hovoria.values() | select | list %](is_state('script.redimo_domov_povedz_poplach', 'on') or is_state('script.redimo_domov_povedz_neskor', 'on'))[% else %]false[% endif %][% endmacro %]
+[# Môže na prehrávači z premennej prehravac znieť hlásenie, ktoré nepatrí budíku? Povel stop by ho zrušil. Prehrávač, ktorý povely
+   prijíma neskoro, ho ešte ani nemusí hlásiť, preto rozhodujú skripty. Vetu budíka zruší modul hlas sám. Keď sa v izbe práve
+   rozpráva jednotka, reproduktor nehovorí. #]
+[% macro cudzie_hlasenie() %]
+([[ poplach_ide() ]] or (is_state('script.redimo_domov_povedz', 'on') and is_state('script.redimo_domov_budik_hovor', 'off')
+ and [[ ns.pri | y ]].get(prehravac, []) | select('is_state', ['listening', 'processing', 'responding']) | list | length == 0))
+[%- endmacro %]
+[# Ako je na tom vracanie hlasitosti na prehrávači p so záznamom r:
+     clovek   hlási hlasitosť, ktorú nenastavil budík ani vracanie
+     caka     prehrávač neodpovedá, ešte neprijal predošlý povel, znie poplach alebo zatiaľ nie je jasné, čo hrá
+     hotovo   má, čo mal pred budíkom, a nič po budíku na ňom nehrá
+     hudba    hrá niečo, čo budík nepustil
+     zvysok   stále hrá to, čo pustil budík
+     vrat     hlasitosť alebo stíšenie treba poslať znova #]
+[% macro vracanie_def() %]
+{%- macro vracanie(p, r) -%}
+{%- set h = state_attr(p, 'volume_level') -%}
+{%- set hra = states(p) in ['playing', 'buffering'] -%}
+{%- set obsah = state_attr(p, 'media_content_id') | default('', true) | string -%}
+{%- set hudba = (state_attr('sensor.redimo_domov_hudba_stav', 'prehravace') or {}).get(p) or {} -%}
+{%- set nova = hudba.get('stav') in ['pusta', 'hra'] and hudba.get('od', 0) >= r.od | int -%}
+{%- set hovori = hra and not nova and ('/tts_proxy/' in obsah
+    or [[ (["script.redimo_domov_povedz"] + pripravuju) | y ]] | select('is_state', 'on') | list | length > 0) -%}
+{%- set od = states[p].last_changed.timestamp() if hra else 0 -%}
+{%- set zvysok = hra and not nova and not hovori and ('redimo_domov/budik.wav' in obsah or (obsah == r.obsah and od <= r.od)) -%}
+{%- set nejasne = hra and not nova and not hovori and not zvysok and obsah == '' and now().timestamp() - od < 15 -%}
+{%- set vratena = (r.h[0] is none or h is none or [[ blizko("h", "[r.h[0]]") ]])
+    and not (r.h[1] and state_attr(p, 'is_volume_muted') == false) -%}
+{#- Poplach si hlasitosť mení sám a po sebe ju vráti, za zmenu človeka sa preto brať nesmie. -#}
+{%- if states(p) in ['unavailable', 'unknown'] or [[ poplach_ide() ]] -%}caka
+{%- elif h is not none and r.h[0] is not none and not [[ blizko("h", "(r.nase + [r.h[0]])") ]] -%}clovek
+{#- Povel, ktorý ešte čaká v prehrávači, zmenu človeka nezakryje, preto až tu. -#}
+{%- elif is_state('script.redimo_domov_budik_zvuk', 'on') or nejasne or (hovori and vratena) -%}caka
+{%- elif zvysok -%}zvysok
+{%- elif vratena -%}hotovo
+{%- elif hra and not hovori -%}hudba
+{%- else -%}vrat
+{%- endif -%}
+{%- endmacro -%}
 [% endmacro %]
 [# Má miestnosť práve čím hovoriť? Vstup je meno premennej. #]
 [% macro ma_hlas(kam) %]([[ ns.hovoria | y ]].get([[ kam ]], []) | reject('is_state', 'unavailable') | reject('is_state', 'unknown') | list | length > 0)[% endmacro %]
@@ -220,12 +263,24 @@ zazvoni: >-
   timeout: 2
   continue_on_timeout: true
 [% endmacro %]
-[# Stíši prehrávač z premennej prehravac. Prvý povel ide vždy, aj keď ešte nehrá: pokyn na hranie mohol odísť pred chvíľou. #]
+[# Vráti prehrávaču z premennej prehravac dvojicu z premennej predtym. #]
+[% macro vrat_zvuk() %]
+- if: "{{ predtym[0] is not none }}"
+  then:
+    [[ zvuk("hlasitost", "predtym[0]") | trim | indent(4) ]]
+- if: "{{ predtym[1] }}"
+  then:
+    [[ zvuk("stisit", "true") | trim | indent(4) ]]
+[% endmacro %]
+[# Stíši prehrávač z premennej prehravac. Prvý povel ide aj vtedy, keď ešte nehrá: pokyn na hranie mohol odísť pred chvíľou. Kým
+   ho prehrávač neprijme, ďalšie sa neposielajú. Prišli by neskoro a zastavili by, čo si medzitým niekto pustil. #]
 [% macro stichni() %]
 - repeat:
     for_each: ["media_player.media_stop", "media_player.media_pause", "media_player.turn_off"]
     sequence:
-      - if: "{{ repeat.index == 1 or states(prehravac) in ['playing', 'buffering'] }}"
+      - if: >-
+          {{ (repeat.index == 1 or (states(prehravac) in ['playing', 'buffering'] and is_state('script.redimo_domov_budik_povel', 'off')))
+             and not [[ cudzie_hlasenie() | trim | indent(13) ]] }}
         then:
           - action: script.turn_on
             target:
@@ -242,14 +297,13 @@ zazvoni: >-
 [% macro povedz(kam) %]
 - action: script.turn_on
   target:
-    entity_id: script.redimo_domov_povedz
+    entity_id: script.redimo_domov_budik_hovor
   data:
     variables:
       text: "{{ vstavaj }}"
       miestnost: "{{ [[ kam ]] }}"
-      naliehave: true
-      plati_kym: "{{ [[ ZVONI ]] }}"
-      plati_od: "{{ zaciatok }}"
+      izba: "{{ izba }}"
+      zaciatok: "{{ zaciatok }}"
 [% endmacro %]
 [# Práve môže znieť poplach, melódia ho nepretne. Budenie počká najviac minútu. #]
 [% macro pocka_na_hlasenie() %]
@@ -261,7 +315,7 @@ zazvoni: >-
    staršie hlásenie neplatí. #]
 [% macro povedz_a_pockaj() %]
 [[ povedz("kam") | trim ]]
-- wait_template: "{{ not is_state('script.redimo_domov_povedz', 'on') }}"
+- wait_template: "{{ not is_state('script.redimo_domov_budik_hovor', 'on') and not is_state('script.redimo_domov_povedz', 'on') }}"
   timeout: 90
   continue_on_timeout: true
 [% endmacro %]
@@ -404,7 +458,7 @@ input_datetime:
 [% endfor %]
 
 template:
-  # videne aj povodne sa dopĺňajú po reproduktoroch. Prázdne povodne miestnosť vymaže.
+  # Všetko sa dopĺňa po reproduktoroch. Prázdne povodne miestnosť vymaže, vracia vymaže reproduktor s hodnotou none.
   - triggers:
       - trigger: event
         event_type: redimo_domov_budik_predtym
@@ -421,6 +475,11 @@ template:
             {%- set izba, nove = trigger.event.data.get('izba', ''), trigger.event.data.get('povodne') or {} -%}
             {%- set spolu = dict((doteraz.get(izba) or {}).items() | list + nove.items() | list) if nove else {} -%}
             {{ dict(doteraz.items() | list + [(izba, spolu)]) if izba else doteraz }}
+          nase: >-
+            {{ dict((this.attributes.get('nase') or {}).items() | list + (trigger.event.data.get('nase') or {}).items() | list) }}
+          vracia: >-
+            {%- set doteraz, nove = this.attributes.get('vracia') or {}, trigger.event.data.get('vracia') or {} -%}
+            {{ dict(dict(doteraz.items() | list + nove.items() | list).items() | rejectattr(1, 'none') | list) }}
 [% if kalendare %]
   # Voľno zo spoločných kalendárov: pre každý, kedy sa ho podarilo prečítať, a deň -> komu voľno patrí. Prázdne meno znamená
   # všetkým.
@@ -1300,46 +1359,58 @@ script:
         continue_on_error: true
         target:
           entity_id: "input_boolean.redimo_domov_budik_zvoni_{{ izba }}"
-      # Zisťuje sa až teraz: kým budík zvonil, mohol pribudnúť ďalší reproduktor. Zmeškaný budík nestíši nič.
-      - repeat:
-          for_each: "{{ [[ povodne() ]] | list if ako != 'zmeskany' else [] }}"
-          sequence:
-            - variables:
-                prehravac: "{{ repeat.item }}"
-            [[ stichni() | trim | indent(12) ]]
-      # Hlasitosť sa vracia hneď. Povel budíka, ktorý prehrávač vykoná neskoro, by však nechal jeho hlasitosť natrvalo, preto sa
-      # overí, až keď dobehne hlas aj melódia, ktoré sa ešte len pripravovali. Tie sa zastavia samy. Hrubý krok hlasitosti nevadí.
-      - repeat:
-          sequence:
-            - variables:
-                kolo: "{{ repeat.index }}"
-            - repeat:
-                for_each: >-
-                  [[ nevratene("kolo") | trim | indent(18) ]]
-                sequence:
-                  - variables:
-                      prehravac: "{{ repeat.item }}"
-                      predtym: "{{ [[ povodne() ]][prehravac] }}"
-                  - if: "{{ predtym[0] is not none }}"
-                    then:
-                      [[ zvuk("hlasitost", "predtym[0]") | trim | indent(22) ]]
-                  - if: "{{ predtym[1] }}"
-                    then:
-                      [[ zvuk("stisit", "true") | trim | indent(22) ]]
-            [[ zvuk_hotovy() | trim | indent(12) ]]
-            - wait_template: >-
-                {{ [[ pripravuju | y ]] | select('is_state', 'on') | list | length == 0 }}
-              timeout: 5
-              continue_on_timeout: true
-          until: >-
-            {%- set vracia -%}
-            [[ nevratene("2") | trim | indent(12) ]]
-            {%- endset -%}
-            {{ repeat.index >= 3 or vracia | trim == '[]' }}
+      # Zisťuje sa až teraz: kým budík zvonil, mohol pribudnúť ďalší reproduktor. Na ktorom zvoní aj budík inej miestnosti, tomu
+      # hlasitosť vráti až ten.
+      - variables:
+          hrali: "{{ [[ povodne() ]] }}"
+          vracia: >-
+            {%- set ns = namespace(ine=[], z=[]) -%}
+            {%- for id_, co in [[ pamat("povodne") ]].items()
+                if id_ != izba and is_state('input_boolean.redimo_domov_budik_zvoni_' ~ id_, 'on') -%}
+            {%- set ns.ine = ns.ine + co | list -%}
+            {%- endfor -%}
+            {%- for e, v in hrali.items() if e not in ns.ine -%}
+            {%- set ns.z = ns.z + [(e, {'h': v, 'nase': [[ pamat("nase") ]].get(e) or [],
+                'od': teraz, 'najviac': teraz + 300, 'obsah': state_attr(e, 'media_content_id') | default('', true) | string})] -%}
+            {%- endfor -%}
+            {{ dict(ns.z) }}
+      # Zapíše sa skôr, než odíde prvý povel, aby to prežilo aj reštart uprostred.
       - event: redimo_domov_budik_predtym
         event_data:
           izba: "{{ izba }}"
           povodne: {}
+          nase: "{{ dict.fromkeys(vracia, []) }}"
+          vracia: "{{ vracia }}"
+      # Zmeškaný budík nestíši nič.
+      - repeat:
+          for_each: "{{ hrali | list if ako != 'zmeskany' else [] }}"
+          sequence:
+            - variables:
+                prehravac: "{{ repeat.item }}"
+            [[ stichni() | trim | indent(12) ]]
+      # Hlasitosť sa vracia hneď a jedným povelom, len poplach, hudba a zmena človeka majú prednosť. Či ju prehrávač naozaj má,
+      # stráži skript vracaj na pozadí, aby na pomalý prehrávač nikto nečakal.
+      - repeat:
+          for_each: >-
+            [[ vracanie_def() | trim | indent(12) ]]
+            {%- set ns = namespace(z=[]) -%}
+            {%- for p, r in vracia.items() if vracanie(p, r) | trim in ['vrat', 'zvysok'] -%}
+            {%- set ns.z = ns.z + [p] -%}
+            {%- endfor -%}
+            {{ ns.z }}
+          sequence:
+            - variables:
+                prehravac: "{{ repeat.item }}"
+                predtym: "{{ hrali[prehravac] }}"
+            [[ vrat_zvuk() | trim | indent(12) ]]
+      - action: script.turn_on
+        target:
+          entity_id: script.redimo_domov_budik_vracaj
+      # Hlas a melódia, ktoré sa ešte len pripravovali, sa zastavia samy. Ranný prehľad chvíľu počká, aby nezastavili jeho.
+      - wait_template: >-
+          {{ [[ pripravuju | y ]] | select('is_state', 'on') | list | length == 0 }}
+        timeout: 5
+        continue_on_timeout: true
       - if: "{{ ako in ['clovek', 'sam'] }}"
         then:
           - event: redimo_domov_budik_zastaveny
@@ -1357,6 +1428,68 @@ script:
                 Budík{{ ' ' ~ miesto_budika if miesto_budika }} zvonil {{ pocet_slovom(states('input_number.redimo_domov_budik_trvanie') | int(15), 'minútu', 'minúty', 'minút', 'z') }}, preto som ho vypla.
               miestnost: "{{ izby[izba].miestnost or izba }}"
 
+  # Vracia hlasitosť po budíku, kým ju prehrávač naozaj nemá, najviac päť minút. Niektoré prehrávače po každej novej skladbe
+  # aj desiatky sekúnd neprijmú nijaký povel. Naraz čaká vždy len jeden: povel, ktorý by prišiel po človeku, by mu hlasitosť
+  # prepísal. Záznamy drží snímač, preto po reštarte pokračuje.
+  redimo_domov_budik_vracaj:
+    alias: "Redimo Domov: vracanie hlasitosti po budíku"
+    mode: queued
+    max: 2
+    max_exceeded: silent
+    sequence:
+      - wait_template: "{{ [[ vracane() ]] | length > 0 }}"
+        timeout: 3
+        continue_on_timeout: true
+      - repeat:
+          while: "{{ [[ vracane() ]] | length > 0 }}"
+          sequence:
+            - repeat:
+                for_each: "{{ [[ vracane() ]] }}"
+                sequence:
+                  - variables:
+                      prehravac: "{{ repeat.item }}"
+                      r: "{{ [[ pamat("vracia") ]].get(prehravac) or {} }}"
+                      predtym: "{{ r.get('h') or [none, false] }}"
+                      hlasi: "{{ [state_attr(prehravac, 'volume_level'), state_attr(prehravac, 'is_volume_muted') == true] }}"
+                      co: >-
+                        [[ vracanie_def() | trim | indent(24) ]]
+                        {{ vracanie(prehravac, r) | trim if r else '' }}
+                  - choose:
+                      - conditions: "{{ co == 'hotovo' }}"
+                        sequence:
+                          - event: redimo_domov_budik_predtym
+                            event_data:
+                              vracia: "{{ {prehravac: none} }}"
+                              videne: "{{ {prehravac: hlasi} if hlasi[0] is not none else {} }}"
+                      # Odteraz sa stráži hlasitosť človeka. Povel, ktorý ešte čaká v prehrávači, by ju inak zmenil.
+                      - conditions: "{{ co == 'clovek' }}"
+                        sequence:
+                          - event: redimo_domov_budik_predtym
+                            event_data:
+                              vracia: "{{ {prehravac: dict(r, h=[hlasi[0], false], nase=r.nase + [predtym[0]])} }}"
+                      - conditions: "{{ co == 'hudba' }}"
+                        sequence:
+                          - event: redimo_domov_budik_predtym
+                            event_data:
+                              vracia: "{{ {prehravac: dict(r, najviac=0)} }}"
+                      - conditions: "{{ co in ['vrat', 'zvysok'] }}"
+                        sequence:
+                          - if: "{{ co == 'zvysok' and is_state('script.redimo_domov_budik_povel', 'off') }}"
+                            then:
+                              [[ stichni() | trim | indent(30) ]]
+                          - if: "{{ not [[ poplach_ide() ]] }}"
+                            then:
+                              [[ vrat_zvuk() | trim | indent(30) ]]
+            - wait_template: >-
+                [[ vracanie_def() | trim | indent(16) ]]
+                {%- set ns = namespace(dalej=[[ vracane() ]] | length == 0) -%}
+                {%- for p in [[ vracane() ]] if vracanie(p, [[ pamat("vracia") ]][p]) | trim in ['hotovo', 'clovek'] -%}
+                {%- set ns.dalej = true -%}
+                {%- endfor -%}
+                {{ ns.dalej }}
+              timeout: 5
+              continue_on_timeout: true
+
   # Hrá na jednom reproduktore, kým budík niekto nevypne alebo kým reproduktor hrať neprestane.
   redimo_domov_budik_hraj:
     alias: "Redimo Domov: budík na reproduktore"
@@ -1369,6 +1502,9 @@ script:
           - variables:
               predtym: >-
                 {%- set ns = namespace(z=[state_attr(prehravac, 'volume_level'), state_attr(prehravac, 'is_volume_muted')]) -%}
+                {#- Po predošlom budíku sa ešte nevrátila, platí tá spred neho. Inú si medzitým nastavil človek. -#}
+                {%- set r = [[ pamat("vracia") ]].get(prehravac) -%}
+                {%- if r and (ns.z[0] is none or [[ blizko("ns.z[0]", "r.nase") ]]) -%}{%- set ns.z = r.h -%}{%- endif -%}
                 {#- Keď na ňom už hrá budík inej miestnosti, hlasitosť je jeho, nie domácnosti. -#}
                 {%- for ine in (state_attr('sensor.redimo_domov_budik_predtym', 'povodne') or {}).values() if prehravac in ine -%}
                 {%- set ns.z = ine[prehravac] -%}
@@ -1395,6 +1531,7 @@ script:
                   povodne: >-
                     {{ {prehravac: [predtym[0] if predtym[0] is not none else state_attr(prehravac, 'volume_level'),
                                     (predtym[1] if predtym[1] is not none else state_attr(prehravac, 'is_volume_muted')) == true]} }}
+                  vracia: "{{ {prehravac: none} }}"
               - wait_template: "{{ prehravac in [[ povodne() ]] }}"
                 timeout: 3
                 continue_on_timeout: true
@@ -1511,6 +1648,20 @@ script:
               timeout: 20
               continue_on_timeout: true
 
+  # Veta budíka v jednej miestnosti. Kým beží, vie sa, že hovorí budík. Po vypnutí budíka ju modul hlas zruší, aj keď ešte čaká.
+  redimo_domov_budik_hovor:
+    alias: "Redimo Domov: veta budíka"
+    mode: parallel
+    max: 10
+    sequence:
+      - action: script.redimo_domov_povedz
+        data:
+          text: "{{ text }}"
+          miestnost: "{{ miestnost }}"
+          naliehave: true
+          plati_kym: "{{ [[ ZVONI ]] }}"
+          plati_od: "{{ zaciatok }}"
+
   # Povel pre jeden reproduktor. Beží na pozadí, aby pokazený reproduktor nezdržal zvonenie.
   redimo_domov_budik_povel:
     alias: "Redimo Domov: povel pre reproduktor"
@@ -1552,6 +1703,13 @@ script:
       - if: "{{ state_attr(prehravac, 'is_volume_muted') == true }}"
         then:
           [[ zvuk("stisit", "false") | trim | indent(10) ]]
+      - variables:
+          nase: "{{ [[ pamat("nase") ]].get(prehravac) or [] }}"
+      - if: "{{ nase[-1:] != [hlasitost] }}"
+        then:
+          - event: redimo_domov_budik_predtym
+            event_data:
+              nase: "{{ {prehravac: (nase + [hlasitost])[-3:]} }}"
       [[ zvuk("hlasitost", "hlasitost") | trim | indent(6) ]]
       [[ zvuk_hotovy() | trim | indent(6) ]]
       - condition: template
@@ -1649,7 +1807,7 @@ automation:
     max_exceeded: silent
     triggers:
       - trigger: time_pattern
-        minutes: "7"
+        minutes: 7
       - trigger: homeassistant
         event: start
       - trigger: state
@@ -1762,10 +1920,13 @@ automation:
       nove: >-
         {%- set videne = state_attr('sensor.redimo_domov_budik_predtym', 'videne') or {} -%}
         {%- set hra = (state_attr('sensor.redimo_domov_budik_predtym', 'povodne') or {}).values() | map('list') | sum(start=[]) -%}
+        {%- set vracia = [[ pamat("vracia") ]] -%}
         {%- set ns = namespace(z=[]) -%}
-        {%- for e in [[ vsetky | y ]] if e not in hra and state_attr(e, 'volume_level') is not none -%}
+        {%- for e in [[ vsetky | y ]] if e not in hra + [[ vracane() ]] and state_attr(e, 'volume_level') is not none -%}
         {%- set v = [state_attr(e, 'volume_level'), state_attr(e, 'is_volume_muted') == true] -%}
-        {%- if videne.get(e) != v -%}{%- set ns.z = ns.z + [(e, v)] -%}{%- endif -%}
+        {%- if (e not in vracia and videne.get(e) != v) or (e in vracia and not [[ blizko("v[0]", "(vracia[e].nase + [vracia[e].h[0]])") ]]) -%}
+        {%- set ns.z = ns.z + [(e, v)] -%}
+        {%- endif -%}
         {%- endfor -%}
         {{ dict(ns.z) }}
     conditions:
@@ -1774,6 +1935,27 @@ automation:
       - event: redimo_domov_budik_predtym
         event_data:
           videne: "{{ nove }}"
+          # Hlasitosť po budíku, ktorá sa nevrátila včas, medzitým niekto zmenil. Pôvodná už neplatí.
+          vracia: "{{ dict.fromkeys(nove, none) }}"
+
+  - id: redimo_domov_budik_vracanie
+    alias: "Budík: dokončiť vracanie hlasitosti"
+    description: "Keď sa vracanie hlasitosti po budíku prerušilo, napríklad reštartom, pokračuje v ňom."
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: automation_reloaded
+      - trigger: time_pattern
+        minutes: "/1"
+    conditions:
+      - "{{ [[ vracane() ]] | length > 0 and is_state('script.redimo_domov_budik_vracaj', 'off') }}"
+    actions:
+      - action: script.turn_on
+        target:
+          entity_id: script.redimo_domov_budik_vracaj
 
 [# Reproduktor je v izbe jeden, preto má jednu automatizáciu pre všetky svoje budíky. Zvoní ten, ktorému prišiel čas najskôr.
    Ďalší príde na rad, len čo tento skončí; na tú istú minútu zvonia spolu. #]

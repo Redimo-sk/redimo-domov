@@ -93,7 +93,7 @@ intents:
           - "(stíš|stíšte) {redimo_domov_hudba_izba:izba} [trochu|trošku|ešte] <redimo_domov_hudba_zvuk>"
           - "{redimo_domov_hudba_izba:izba} (stíš|stíšte) [trochu|trošku|ešte] [<redimo_domov_hudba_zvuk>]"
           - "[<redimo_domov_hudba_hraj>] [trochu|trošku|ešte] tichšie [{redimo_domov_hudba_izba:izba}]"
-          - "(zníž|znížte|uber|uberte) [trochu|trošku|ešte] hlasitosť [hudby|muziky|rádia] [{redimo_domov_hudba_izba:izba}]"
+          - "(zníž|znížte|uber|uberte) [trochu|trošku|ešte] hlasitosť [{redimo_domov_hudba_coho:co}] [{redimo_domov_hudba_izba:izba}]"
         slots: {smer: tichsie}
       - sentences:
           - "(zosilni|zosilnite) [trochu|trošku|ešte] [<redimo_domov_hudba_zvuk>] [trochu|trošku|ešte] \
@@ -101,18 +101,27 @@ intents:
           - "(zosilni|zosilnite) {redimo_domov_hudba_izba:izba} [trochu|trošku|ešte] <redimo_domov_hudba_zvuk>"
           - "{redimo_domov_hudba_izba:izba} (zosilni|zosilnite) [trochu|trošku|ešte] [<redimo_domov_hudba_zvuk>]"
           - "[<redimo_domov_hudba_hraj>] [trochu|trošku|ešte] hlasnejšie [{redimo_domov_hudba_izba:izba}]"
-          - "(zvýš|zvýšte|pridaj|pridajte) [trochu|trošku|ešte] hlasitosť [hudby|muziky|rádia] [{redimo_domov_hudba_izba:izba}]"
+          - "(zvýš|zvýšte|pridaj|pridajte) [trochu|trošku|ešte] hlasitosť [{redimo_domov_hudba_coho:co}] [{redimo_domov_hudba_izba:izba}]"
         slots: {smer: hlasnejsie}
       - sentences:
-          - "[<redimo_domov_hudba_nastav>] hlasitosť [hudby|muziky|rádia] [{redimo_domov_hudba_izba:izba}] [na] \
+          - "[<redimo_domov_hudba_nastav>] hlasitosť [{redimo_domov_hudba_coho:co}] [{redimo_domov_hudba_izba:izba}] [na] \
              <redimo_domov_hudba_kolko>"
-          - "[<redimo_domov_hudba_nastav>] hlasitosť [hudby|muziky|rádia] [na] <redimo_domov_hudba_kolko> \
+          - "[<redimo_domov_hudba_nastav>] hlasitosť [{redimo_domov_hudba_coho:co}] [na] <redimo_domov_hudba_kolko> \
              {redimo_domov_hudba_izba:izba}"
-          - "<redimo_domov_hudba_nastav> {redimo_domov_hudba_izba:izba} hlasitosť [hudby|muziky|rádia] [na] \
+          - "<redimo_domov_hudba_nastav> {redimo_domov_hudba_izba:izba} hlasitosť [{redimo_domov_hudba_coho:co}] [na] \
              <redimo_domov_hudba_kolko>"
-          - "{redimo_domov_hudba_izba:izba} [<redimo_domov_hudba_nastav>] hlasitosť [hudby|muziky|rádia] [na] \
+          - "{redimo_domov_hudba_izba:izba} [<redimo_domov_hudba_nastav>] hlasitosť [{redimo_domov_hudba_coho:co}] [na] \
              <redimo_domov_hudba_kolko>"
         slots: {smer: presne}
+  # „To“ je, čo v izbe práve ide: hudba alebo televízor.
+  RedimoDomovHudbaTo:
+    data:
+      - sentences:
+          - "(vypni|vypnite) to [{redimo_domov_hudba_izba:izba}]"
+        slots: {povel: vypni}
+      - sentences:
+          - "(zastav|zastavte|pozastav|pozastavte|stopni|stopnite) [to] [{redimo_domov_hudba_izba:izba}]"
+        slots: {povel: zastav}
   RedimoDomovHudbaZastav:
     data:
       - sentences:
@@ -146,14 +155,19 @@ expansion_rules:
   redimo_domov_hudba_dalsiu: "((ďalšia|ďalšiu|nasledujúca|nasledujúcu) \
      [pesnička|pesničku|skladba|skladbu|stanica|stanicu]|inú (pesničku|skladbu|stanicu))"
   # Čo sa má stíšiť, sa vymenúva, aby „stíš budík“ ostalo budíku a „stíš televízor“ televízoru.
-  redimo_domov_hudba_zvuk: "(to|hudbu|muziku|rádio|pesničku|zvuk|hlasitosť)"
-  redimo_domov_hudba_hraj: "(hraj|hrajte|daj|dajte|pusti|pustite) [to|hudbu|muziku|rádio]"
+  # Kto povie „hudbu“, myslí hudbu. Kto povie „to“, myslí aj televízor.
+  redimo_domov_hudba_zvuk: "(to|zvuk|hlasitosť|{redimo_domov_hudba_ktoru:co})"
+  redimo_domov_hudba_hraj: "(hraj|hrajte|daj|dajte|pusti|pustite) [to|{redimo_domov_hudba_ktoru:co}]"
   redimo_domov_hudba_nastav: "(nastav|nastavte|daj|dajte|zmeň|zmeňte)"
   redimo_domov_hudba_kolko: "{redimo_domov_hudba_uroven:uroven}[ percent| percentá| %|%]"
   redimo_domov_hudba_vypni: "(vypni|vypnite|zastav|zastavte|stopni|stopnite|ukonči|ukončite)"
   redimo_domov_hudba_co_vypnut: "[to|tú|túto] (hudbu|muziku|rádio|pesničku|pesničky|prehrávanie)"
   redimo_domov_hudba_o: "(o|za) {redimo_domov_hudba_minuty:minuty}"
 lists:
+  redimo_domov_hudba_ktoru:
+    values: [{in: "(hudbu|muziku|rádio|pesničku)", out: hudba}]
+  redimo_domov_hudba_coho:
+    values: [{in: "(hudby|muziky|rádia)", out: hudba}]
   redimo_domov_hudba_stanica:
     values: [[ ns.stanice | y ]]
   redimo_domov_hudba_uroven:

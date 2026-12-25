@@ -1,6 +1,52 @@
 {
-  "hlavny": null,
-  "poverenia": [],
-  "preukaz_centraly": null,
-  "zoznam": null
+  "hlavny": "2aNxv9-2YLCzgFBKGxiEgnl-qirj5nbSYcvtavF9Jdk",
+  "poverenia": [
+    {
+      "v": 1,
+      "uzol": "uzol-kbxdhhhldd",
+      "pracovny": "QGJX4Kp6GPut43QdWoGLCNcasWeWI6CUEs0nF9CXfY0",
+      "seria": 1,
+      "od_uzavierky": 0,
+      "stare_plati": true,
+      "sig": "jxdiRVOzuiAFlil7mUAt/j3oT/yw3kIZHXBAy03iod2yTZ9PoGclsbwC2aiNlc6yhA+87qYInBFqVetTU8tsAw=="
+    }
+  ],
+  "preukaz_centraly": {
+    "v": 1,
+    "uzol": "uzol-kbxdhhhldd",
+    "podpisovy": "i6mjH8LU-wNgiltR-P4ej2qnBpZCBIYqQYcaNgsYuGk",
+    "sietovy": "KsF-rCFBGMMZjjaXRPgDU_1mrsEn8u1cdlmKCjzm_8M",
+    "obnovovaci": "n1nrU7MVo3tBaV-RBK7u8yY_FUZc0eYP7fvPufOKZ4M",
+    "hlas": false,
+    "rada": false,
+    "uschova": false,
+    "prezyvka": null,
+    "sol": "8ckrRYmUDvD5YtvAqTcwPg",
+    "seria": 1,
+    "od_uzavierky": 0,
+    "plati_do": "2027-12-25",
+    "vydavatel": [
+      {
+        "kid": "vSzpVar5IJUDzMZI61e71-dg2KNHGopdlh3ozvEj9hQ",
+        "sig": "8i+8krjH6h5EfmqB04PGYSEKrRRI+ouM/QvDliufIEdmZd928Kg5PLBKCw5W0dH46Dh71qoULIyBj15wuHkoAg=="
+      }
+    ]
+  },
+  "zoznam": {
+    "v": 1,
+    "seria": 1,
+    "centrala": "https://siet.redimo.sk",
+    "rele": [
+      {
+        "adresa": "https://rele1.redimo.sk",
+        "prevadzkuje": "redimo"
+      },
+      {
+        "adresa": "https://rele2.invalid",
+        "prevadzkuje": "zmluva"
+      }
+    ],
+    "kid": "vSzpVar5IJUDzMZI61e71-dg2KNHGopdlh3ozvEj9hQ",
+    "sig": "Z83RRx32ghfv4sMCrWFYaXMszv4NbLWE5nG6UVRzpmePJ3u3JZ1nVRF6iLw2vFohLyYG0we4H2a76bpRG63yBA=="
+  }
 }

@@ -67,6 +67,7 @@ Použitie:
   domov siet precitaj [druh]      otázky, odpovede a riešenia zo siete ako JSON, napríklad druh sprava alebo riesenie
   domov skupina stav [dom]        domy skupiny, alebo posledný známy stav iného domu a jeho vek
   domov skupina zaloz | odid      založí domácu skupinu alebo z nej tento dom odíde, potvrdí to správca v telefóne
+  domov skupina odober <dom>      vyradí zo skupiny iný, napríklad ukradnutý dom, potvrdí to správca v telefóne
   domov skupina pridaj            kód pre ďalší dom, 10 minút a na jeden raz; v tom dome: skupina pridaj --kod
   domov skupina vypni|zapni <položka>    čo tento dom s ostatnými zdieľa
   domov skupina zaloha            zašifrovaná záloha tohto domu pre dva iné domy skupiny
@@ -89,7 +90,7 @@ Použitie:
   domov sluzba stav               pripojené služby v domácej sieti a čo smú o dome vedieť (krok 17-sluzby)
   domov sluzba pridaj <adresa>    pripojí službu kódom z jej obrazovky, potvrdí to správca v telefóne; len človek v termináli
   domov sluzba odober <meno>      dom službe už nič nepovie a zabudne jej kľúč
-  domov licencia                  autor, licencia a záruka
+  domov licencia                  autor, licencia a záruka, autori súčastí (--vsetko: súpis všetkých súčastí a licencií)
   každý príkaz aj s --json: na štandardný výstup ide len JSON, vety pre človeka na chybový výstup
 
 Návratové kódy: 0 v poriadku, 1 kontrola neprešla a treba niečo opraviť, 2 chybné použitie,
@@ -286,6 +287,7 @@ def prikaz_sprav(args) -> int:
               file=sys.stderr)
         return 2
     kontext = vytvor_kontext()
+    kontext.nastavenie["aktualizacia"] = args.tento_strom          # tak krok spúšťa len aktualizácia
     try:
         zistenia = K.sprav(args.krok, kontext, extra_cesta(), nanecisto=args.nasucho)
     except K.NesplneneZavislosti as e:
@@ -918,10 +920,11 @@ def _doplnok_bezi(kontext, vstup: str) -> bool:
 
 def prikaz_skupina(args) -> int:
     """Domáca skupina. O práve rozhodujú podpísané listiny na stroji mozog, tu sa len odovzdá, čo človek chce."""
-    s_hodnotou, nepovinna = ("vypni", "zapni", "vydaj-zalohu", "vezmi", "napis", "hotovo"), ("stav", "obnov", "ulohy")
+    s_hodnotou, nepovinna = ("odober", "vypni", "zapni", "vydaj-zalohu", "vezmi", "napis", "hotovo"), ("stav", "obnov", "ulohy")
     if ((args.co in s_hodnotou and args.hodnota is None) or (args.co not in s_hodnotou + nepovinna and args.hodnota is not None)
             or (args.kod and args.co != "pridaj") or (args.co == "obnov" and args.hodnota not in (None, "dokonci"))):
-        print("Použitie: bin/domov skupina stav [dom] | zaloz | pridaj [--kod] | odid | vypni|zapni <položka> | zaloha | "
+        print("Použitie: bin/domov skupina stav [dom] | zaloz | pridaj [--kod] | odid | odober <dom> | "
+              "vypni|zapni <položka> | zaloha | "
               "vydaj-zalohu <dom> | obnov [dokonci] | ulohy [číslo] | vezmi <číslo> | napis <číslo>|nova|navrh|verejne | "
               "hotovo <číslo>.", file=sys.stderr)
         return 2
@@ -1041,8 +1044,10 @@ def prikaz_sluzba(args) -> int:
 
 def prikaz_licencia(args) -> int:
     """Autor, licencia a záruka. AGPL-3.0 žiada, aby sa k nim človek dostal priamo z programu."""
+    from rd import licencie
     with open(os.path.join(STROM, "NOTICE"), encoding="utf-8") as f:
         text = f.read()
+    text += "\n" + (licencie.supis(STROM) if args.vsetko else f"{licencie.autori(STROM)}\n{licencie.CELY}")
     if args.json:
         vypis_json({"id": "licencia", "text": text})
     else:
@@ -1128,7 +1133,7 @@ def main(argv=None) -> int:
     pod.choices["siet"].add_argument("co", choices=("stav", "suhlasim", "rada", "priame", "dobrovolnicke", "preukaz", "napis",
                                                     "odide", "ukaz", "posli", "zahod", "precitaj"))
     pod.choices["siet"].add_argument("hodnota", nargs="?", help="zapnut alebo vypnut, výzva z portálu, číslo zápisu, balík, druh")
-    pod.choices["skupina"].add_argument("co", choices=("stav", "zaloz", "pridaj", "odid", "vypni", "zapni", "zaloha",
+    pod.choices["skupina"].add_argument("co", choices=("stav", "zaloz", "pridaj", "odid", "odober", "vypni", "zapni", "zaloha",
                                                        "vydaj-zalohu", "obnov", "ulohy", "vezmi", "napis", "hotovo"))
     pod.choices["skupina"].add_argument("hodnota", nargs="?", help="dom, položka alebo číslo úlohy")
     pod.choices["skupina"].add_argument("--kod", action="store_true", help="zadať kód, ktorý vydal druhý dom")
@@ -1147,6 +1152,7 @@ def main(argv=None) -> int:
     pod.choices["git"].add_argument("--opis", metavar="<veta>", help="čo ponúkaná zmena robí, bez mien a adries")
     pod.choices["sluzba"].add_argument("co", choices=("stav", "pridaj", "odober"))
     pod.choices["sluzba"].add_argument("hodnota", nargs="?", help="adresa z obrazovky služby, pri odober jej meno")
+    pod.choices["licencia"].add_argument("--vsetko", action="store_true", help="všetky súčasti iných autorov a texty licencií")
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:2] == ["siet", "preukaz"] and re.fullmatch(r"-[\w-]{21}", "".join(argv[2:])):
         argv.insert(2, "--")            # výzva je náhodná, pomlčka na začiatku z nej voľbu nerobí

@@ -1,0 +1,33 @@
+{
+  "id": "otazky",
+  "nazov": "Otázky",
+  "popis": "Odpovie na bežné otázky o dome, počasí a dni aj bez internetu a bez účtu AI. Nič nezapína ani nemení.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {"rola": "pocasie.teplota", "domena": ["sensor", "weather"], "povinna": false, "viac": true,
+     "otazka": "Ktorý teplomer alebo predpoveď ukazuje teplotu vonku?"},
+    {"rola": "pocasie.domov", "domena": "weather", "povinna": false, "viac": false,
+     "otazka": "Ktorá predpoveď počasia platí pre váš dom?"},
+    {"rola": "pocasie.dazd", "domena": ["binary_sensor", "weather"], "povinna": false, "viac": true,
+     "otazka": "Podľa čoho sa pozná, že prší? Dažďový snímač alebo predpoveď počasia."},
+    {"rola": "chladenie.mraznicka", "domena": "sensor", "povinna": false, "viac": true,
+     "otazka": "Ktorý teplomer je v mrazničke?"},
+    {"rola": "chladenie.chladnicka", "domena": "sensor", "povinna": false, "viac": true,
+     "otazka": "Ktorý teplomer je v chladničke?"},
+    {"rola": "dvere.vchod", "domena": "binary_sensor", "povinna": false, "viac": true,
+     "otazka": "Ktorý snímač je na vchodových dverách?"},
+    {"rola": "dvere.garaz", "domena": ["binary_sensor", "cover"], "povinna": false, "viac": true,
+     "otazka": "Podľa čoho sa pozná, že je garáž otvorená?",
+     "nove": {"binary_sensor": ["garage_door"]}},
+    {"rola": "kalendar.rodina", "domena": "calendar", "povinna": false, "viac": true,
+     "otazka": "Ktorý kalendár má domácnosť spoločný?"},
+    {"rola": "kalendar.osobne", "domena": "calendar", "povinna": false, "viac": true,
+     "otazka": "Ktoré osobné kalendáre smie dom čítať nahlas, keď to zapnete?"},
+    {"rola": "dom.nehlasit",
+     "domena": ["binary_sensor", "sensor", "cover", "lock", "valve", "switch", "alarm_control_panel"],
+     "povinna": false, "viac": true,
+     "otazka": "Čo smie ostať otvorené alebo zapnuté a nechcete o tom počuť?"}
+  ],
+  "nastavenia": [],
+  "pre_ai": []
+}

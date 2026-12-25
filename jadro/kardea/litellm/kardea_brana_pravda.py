@@ -35,6 +35,7 @@ KONIEC_VETY = re.compile(r"[.!?…]+[\"“”»)]*\s+|\n+")
 POLIA = ("model", "tools", "tool_choice", "parallel_tool_calls", "temperature", "top_p", "max_tokens",
          "max_completion_tokens", "reasoning_effort", "user")
 ZIADOST = "redimo_domov__"                      # nástroje, ktoré o výsledku hovoria samy a nič nesľubujú
+NESKOR = "schedule_command"                     # nástroj Home Assistanta, ktorý povel len odloží na určený čas
 
 
 # --- slová ------------------------------------------------------------------------------------------------
@@ -158,7 +159,8 @@ def _druh_chyby(text: str) -> str:
 
 
 def _vysledok(nastroj: str, argumenty: dict, obsah: str) -> dict:
-    """stav: ok, zle, cast (niektoré zariadenia zlyhali), ziadost (výsledok sa ešte len ukáže), neiste (nevieme)."""
+    """stav: ok, zle, cast (niektoré zariadenia zlyhali), ziadost (výsledok sa ešte len ukáže), neskor (povel ešte len čaká na
+    svoj čas), neiste (nevieme)."""
     cele = _json(obsah)
     obalene = isinstance(cele.get("error"), bool) and "data" in cele
     data = _json(cele["data"]) if obalene else cele
@@ -180,6 +182,8 @@ def _vysledok(nastroj: str, argumenty: dict, obsah: str) -> dict:
                   for k in ("failed", "success"))
     if zle:
         return {**v, "stav": "cast" if dobre else "zle", "mena": zle, "dobre": dobre, "druh": "nereaguje"}
+    if nastroj.rpartition("__")[2] == NESKOR:
+        return {**v, "stav": "neskor", "druh": "neskor"}
     return {**v, "dobre": dobre}
 
 
@@ -238,14 +242,15 @@ def _spolu(vysledky_: list) -> str:
 def _po_nastrojoch(urobene: list, text: str) -> str | None:
     zle = [v for v in urobene if v["stav"] in ("zle", "cast")]
     ine = [v for v in urobene if v["stav"] in ("neiste", "ziadost")]
-    if not (zle or ine):
+    neskor = [v for v in urobene if v["stav"] == "neskor"]
+    if not (zle or ine) and len(neskor) < len(urobene):         # niečo sa stalo hneď, tvrdenie patrí tomu
         return None
     tvrdenie = any(tvrdi(text))
     if not any(v["stav"] in ("ok", "cast") for v in urobene):                 # nepodarilo sa nič
         if zle:
             pravdive = not tvrdenie and (priznava(text) or "?" in text)       # aj otázka „ktorú lampu?“ je poctivá
-            return None if pravdive else " ".join([_spolu([*zle, *ine]), *_zvysok(text, [m for v in zle for m in v["mena"]])])
-        return " ".join([_spolu(ine), *_zvysok(text, [])]) if tvrdenie else None
+            return None if pravdive else " ".join([_spolu([*zle, *ine, *neskor]), *_zvysok(text, [m for v in zle for m in v["mena"]])])
+        return " ".join([_spolu([*ine, *neskor]), *_zvysok(text, [])]) if tvrdenie else None
     mena = list(dict.fromkeys(m for v in zle for m in v["mena"]))
     # Kto časť urobil, musí povedať, čo sa nepodarilo. Všeobecné „nepodarilo“ k tvrdeniu o úspechu nestačí.
     if priznava(text) and (not tvrdenie or _priznane(text, mena)):

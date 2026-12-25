@@ -146,7 +146,8 @@ Zmenu, ktorá niečo citeľne zhorší alebo odoberie, Redimo oznámi vopred a d
 5. Urobí snímku strojov a zapamätá si časovače a služby počítača.
 6. Spustí kroky novej verzie z jej vlastného priečinka v poradí závislostí. Idú všetky hotové kroky, to, od čoho závisia, a
    nové kroky, ktoré už majú na čom stáť, aj uprostred poradia. Nový krok, ktorý potrebuje človeka, vydanie nezdrží a počká.
-7. Skontroluje, či je všetko hotové ako predtým. **Až potom novú verziu zapne.**
+7. Skontroluje, či je všetko hotové ako predtým. Patrí k tomu aj reč: krok `09-moduly` skúsi vzorové vety z vydania ladiacou otázkou,
+   ktorá nič nevykoná, a chybou je veta, ktorej dom pred zmenou rozumel. **Až potom novú verziu zapne.**
 8. Keď čokoľvek z toho neprejde, vráti snímku strojov, časovače aj služby počítača, skontroluje dom a povie to človeku.
    Neúspešnú verziu už sama neskúša.
 

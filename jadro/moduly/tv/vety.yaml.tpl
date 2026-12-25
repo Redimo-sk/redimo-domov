@@ -49,6 +49,9 @@ intents:
       - sentences:
           - "(vypni|vypnite) [mi|nám] [už] <redimo_domov_tv_ho>"
           - "<redimo_domov_tv_ho> (vypni|vypnite)"
+[% if not profil.modul("hudba") %]
+          - "(vypni|vypnite) to"
+[% endif %]
   RedimoDomovTvVypniO:
     data:
       - sentences:
@@ -61,6 +64,24 @@ intents:
           - "(stíš|stíšte|stlm|stlmte) [mi|nám] [trochu] [zvuk] (<redimo_domov_tv_ho>|<redimo_domov_tv_jeho>)"
           - "(zníž|znížte|uber|uberte) [trochu] (hlasitosť|zvuk) <redimo_domov_tv_jeho>"
           - "(daj|dajte) <redimo_domov_tv_ho> [trochu] (tichšie|potichšie)"
+[# Modul Hudba, ktorému chýba rola, ostáva v dome nasadený aj so svojimi vetami. Preto rozhoduje profil, nie modul("hudba").
+   Keď v profile je, holé vety patria jemu a televízor v izbe si nájde sám. #]
+[% if not profil.modul("hudba") %]
+          - "(stíš|stíšte) [to|zvuk] [trochu]"
+          - "[daj|dajte] [to] [trochu] (tichšie|potichšie)"
+          - "(zníž|znížte|uber|uberte) [trochu] hlasitosť"
+[% endif %]
+  RedimoDomovTvZosilni:
+    data:
+      - sentences:
+          - "(zosilni|zosilnite) [mi|nám] [trochu] [zvuk] (<redimo_domov_tv_ho>|<redimo_domov_tv_jeho>)"
+          - "(zvýš|zvýšte|pridaj|pridajte) [trochu] (hlasitosť|zvuk) <redimo_domov_tv_jeho>"
+          - "(daj|dajte) <redimo_domov_tv_ho> [trochu] hlasnejšie"
+[% if not profil.modul("hudba") %]
+          - "(zosilni|zosilnite) [to|zvuk] [trochu]"
+          - "[daj|dajte] [to] [trochu] hlasnejšie"
+          - "(zvýš|zvýšte|pridaj|pridajte) [trochu] hlasitosť"
+[% endif %]
   RedimoDomovTvHlasitost:
     data:
       - sentences:
@@ -73,7 +94,6 @@ intents:
           - "(zastav|zastavte|pozastav|pozastavte) <redimo_domov_tv_ho>"
           - "(zastav|zastavte|pozastav|pozastavte) [to] (v|na) <redimo_domov_tv_nom>"
           - "(zastav|zastavte|pozastav|pozastavte) [ten] (film|seriál)"
-[# Modul Hudba, ktorému chýba rola, ostáva v dome nasadený aj so svojimi vetami. Preto rozhoduje profil, nie modul("hudba"). #]
 [% if not profil.modul("hudba") %]
           - "(zastav|zastavte|pozastav|pozastavte) [to]"
 [% endif %]

@@ -15,9 +15,10 @@ from pathlib import Path
 from rd.stroj import ChybaPrikazu
 
 REPO = Path(__file__).resolve().parents[1]
-RE_VEC = re.compile(r"([a-z][a-z0-9_]{1,39}): (\S[^;]{8,198}\?)")
+RE_VEC = re.compile(r"([a-z][a-z0-9_]{1,39}): (\S[^;]{8,298}\?)")
 ZIADNY = "žiadny"
 SIET = "siet"
+INY_KROK = {"prepis_uctom": "08-hlas"}       # ostatné odpovede prejaví krok 09-moduly
 
 
 def rozbor(hodnota: str) -> dict:
@@ -79,7 +80,7 @@ def odpovedz(k, vec: str, ano: bool, kroky: dict) -> str:
         profil["suhlasy"][vec] = ano
         if je_modul(vec):
             profil["moduly"][vec] = ano
-        kod, krok = domacnost.zapis_profil(k, s, profil), "09-moduly"
+        kod, krok = domacnost.zapis_profil(k, s, profil), INY_KROK.get(vec, "09-moduly")
     if kod:
         raise ChybaPrikazu("Odpoveď sa nezapísala.")
     return krok

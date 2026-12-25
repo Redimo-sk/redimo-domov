@@ -261,6 +261,19 @@ OK, ZLE = K.Zistenie(True, "a"), K.Zistenie(False, "b", "Opravte to.")
 CAKA, SIET = K.Zistenie(False, "c", "Urobte to.", K.CLOVEK), K.Zistenie(False, "d", "Počkajte.", K.INTERNET)
 
 
+def test_krok_vie_ci_ho_spusta_clovek_alebo_aktualizacia(monkeypatch, capsys):
+    """Aktualizácia neúspešný krok zopakuje. Krok, ktorý druhé spustenie berie ako súhlas človeka, to musí rozoznať."""
+    domov, videne = _spustac(), []
+    k = K.Krok()
+    k.id, k.nazov, k.clovek, k.over = "01-a", "Krok", "Prehľad.", lambda _: [OK]
+    k.sprav = lambda s_cim: videne.append(s_cim.nastavenie["aktualizacia"])
+    monkeypatch.setattr(domov.K, "nacitaj_kroky", lambda *a: {"01-a": k})
+    monkeypatch.setattr(domov, "vytvor_kontext", kontext)
+    monkeypatch.setattr(K, "zapis_stav", lambda *a: None)
+    assert domov.main(["sprav", "01-a"]) == domov.main(["sprav", "01-a", "--json", "--tento-strom"]) == 0
+    assert videne == [False, True]
+
+
 @pytest.mark.parametrize("zistenia, kod", [
     ([OK], 0), ([], 1), ([OK, ZLE], 1), ([OK, CAKA], 3), ([CAKA, ZLE], 1), ([CAKA, SIET], 1), ([SIET], 1)])
 def test_kod_3_len_ked_sa_caka_uz_len_na_cloveka(zistenia, kod, monkeypatch, capsys):

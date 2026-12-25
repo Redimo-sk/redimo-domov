@@ -9,8 +9,8 @@ Väčšinu práce urobí váš agent. Je to program s umelou inteligenciou, napr
 zadáte heslá a poviete, ako u vás doma žijete.
 
 **Čo ešte nemáme vyskúšané:** skutočné zariadenia, potvrdzovanie na skutočnom telefóne, rozpoznávanie reči na bežnom počítači, prácu
-skutočného agenta AI v domácnosti a obnovu celého domu na inom počítači. Sieť domácností a domáca skupina v tejto verzii ešte
-nebežia. Vlastná aplikácia má hotové obrazovky, telefón sa k nej zatiaľ nepripojí. Portál ešte len pripravujeme.
+skutočného agenta AI v domácnosti a obnovu celého domu na inom počítači. Do siete domácností sa zatiaľ vstupuje len na pozvánku a
+domáca skupina ešte nebeží. Vlastná aplikácia má hotové obrazovky, telefón sa k nej zatiaľ nepripojí. Portál ešte len pripravujeme.
 
 ## 1. Pripravte počítač
 - Vyberte počítač podľa [POZIADAVKY.md](POZIADAVKY.md) a pripojte ho káblom k routeru.
@@ -54,7 +54,7 @@ Do rozhovoru s agentom ich nepíšte. Patria do konzoly, čo je okno s textom pr
    je v poriadku. Stlačte Enter a na ďalšiu výzvu ju vložte ešte raz.
 
 Pri inštalácii vám konzola ukáže aj dva **obnovovacie kódy**, trezora a domácnosti. Nie sú rovnaké a nemá ich nikto okrem vás.
-Každý si odpíšte, kým ho vidíte, a odložte mimo domu.
+Každý si odpíšte, kým ho vidíte, a odložte mimo domu. Konzola potom chce jeho poslednú skupinu znakov, aby bolo isté, že ho máte.
 
 ## Hlasová jednotka v izbe
 Jednotka je mikrofón s reproduktorom, napríklad Home Assistant Voice Preview Edition. Nie je povinná, povely sa dajú
@@ -77,10 +77,32 @@ nechá. Keď agent navrhne doplniť profil, potvrďte ho, aby dom v izbe aj hlá
 4. Odpojte ju na chvíľu od napájania a znova zapojte.
 5. Ak stále nič, povedzte agentovi. Keď budete chcieť, prehrá na nej skúšobný zvuk. Bez vášho súhlasu ho neprehrá.
 
+## Čo vie dom aj bez účtu AI
+Na bežné otázky a povely odpovie dom sám, aj keď nejde internet. Hlasom vtedy rozumie menej presne.
+Vyskúšali sme to v Home Assistante s vymyslenými zariadeniami. Napríklad:
+- „Koľko je hodín?“ „Kto má dnes meniny?“ „Aká je teplota v obývačke?“ „Je niekde otvorené okno?“ „Kto je doma?“
+- „Zhasni v kuchyni.“ „Rozsvieť v spálni na päťdesiat percent.“ „Vypni všetko.“ Vypne svetlá, televízor a hudbu, nič iné.
+- „Pripomeň mi zajtra o ôsmej zavolať mame.“ „Daj minútku na päť minút.“ „Zopakuj to.“
+
+Čo dom nemá čím zistiť, to povie, napríklad keď v izbe nie je teplomer. Predpoveď počasia je z internetu. Kto je doma a čo je
+v spoločnom kalendári, povie každému, kto sa opýta, aj návšteve. Ďalšie príklady vám dá na otázku „Čo vieš?“ Na voľný rozhovor treba účet AI.
+
+**Keď si účet AI pripojíte,** jeho poskytovateľ dostane vety, ktorým dom sám nerozumie, a celý ten rozhovor. K tomu názov domácnosti,
+oslovenia ľudí a názvy zariadení s miestnosťami. Stav zariadenia alebo zapamätanú vetu dostane, len keď ich AI potrebuje na odpoveď.
+Spracúva to podľa svojich podmienok a používanie si zvyčajne účtuje podľa spotreby. Všetko vymenúva [UDAJE.md](UDAJE.md).
+
+**Zvuk povelov ostáva doma.** Prepisuje ho dom a pomýli si asi každé desiate slovo. Na konci inštalácie alebo po aktualizácii sa vás
+opýta, či smie povely prepisovať váš účet AI. Ten im rozumie spoľahlivejšie. K poskytovateľovi potom odíde zvuk každého povelu aj to,
+čo jednotka začuje, keď po odpovedi ešte počúva. Kým neodpoviete, platí nie. S účtom Anthropic prepisuje vždy dom, lebo ten prepis
+reči nemá.
+
+Rozhodnutie zmeníte kedykoľvek. V Proxmoxe vyberte svoj počítač, potom Shell, a napíšte `cd /opt/redimo-domov`. Prepis cez účet
+povolíte príkazom `bin/domov suhlas prepis_uctom ano`, vypnete ho príkazom `bin/domov suhlas prepis_uctom nie`.
+
 ## Nové zariadenie
 Zariadenie pridajte v Home Assistante podľa jeho pokynov. Ostatné urobí dom, agenta ani novú verziu na to netreba:
-1. Do piatich minút vám do telefónu príde otázka, napríklad „Pribudlo: svetlo Lampa. V ktorej miestnosti je?“ Ťuknite na
-   miestnosť. Keď ju medzi tlačidlami nevidíte, zvoľte Iná miestnosť a napíšte ju.
+1. Do piatich minút vám aplikácia Home Assistant v telefóne ukáže otázku, napríklad „Pribudlo: svetlo Lampa. V ktorej miestnosti
+   je?“ Ťuknite na miestnosť. Keď ju medzi tlačidlami nevidíte, zvoľte Iná miestnosť a napíšte ju.
 2. Odpovedať môžete aj hlasom: „Nové svetlo je v kuchyni.“ Všetky miestnosti naraz sú v Home Assistante: Nastavenia, Systém,
    Opravy.
 3. Hlas ho pozná hneď a do minúty aj moduly. Pri snímači pohybu sa dom ešte opýta, či má rozsvecovať svetlo.
@@ -93,7 +115,8 @@ zariadenie nepoužívaj“, dom sa naň už nespýta. Zámok, bránu, alarm, kam
 Čas, od ktorého dom večer zhasína, stišuje alebo uberá z tepla, znamená „najskôr od“. Kým pozeráte film, chodíte po dome alebo sa
 s ním rozprávate, nič sám nezmení a dokončí to, až keď dom utíchne.
 - „Dobrú noc“ znamená, že sa už spí a čakať netreba. „Som hore“ alebo „nechaj svietiť“ ho zdrží ďalšie tri hodiny.
-- V izbe bez snímača pohybu dom nevie, či v nej niekto potichu nečíta. Pred zhasnutím sa preto raz spýta správou do telefónu.
+- V izbe bez snímača pohybu dom nevie, či v nej niekto potichu nečíta. Pred zhasnutím sa preto raz
+  spýta správou v aplikácii Home Assistant v telefóne.
 - Keď niektorý snímač pohybu neodpovedá, dom nevie, či ešte niekto nespí. Raz za noc sa preto spýta a utíchne, až keď sa štvrť
   hodiny nikto neozve. Cez deň vtedy neuberá nič, kým nie je isté, že ste všetci odišli.
 - Čo si sami vypýtate, platí presne: „Vypni televízor o hodinu“ na nič nečaká. Ani mráz, strop teploty a voda nie.
@@ -156,19 +179,20 @@ ktorý v tom dome máte. K domu sa telefón dostane z jeho Wi-Fi. Odinakiaľ len
 internetu, Redimo Domov ho nenastavuje.
 
 ## Sieť domácností
-Domácnosti sa v nej delia o skúsenosti a osvedčené riešenia. Vaša v nej vystupuje len pod kódom, nie pod menom. **V tejto verzii
-ešte nebeží a nič neodchádza.** Príde s neskorším vydaním. Dom vám vtedy ukáže celý text o nej a opýta sa vás, bez vášho súhlasu
-sa nespustí.
+Domácnosti sa v nej delia o skúsenosti a osvedčené riešenia. Vaša v nej vystupuje len pod kódom, nie pod menom. **Zatiaľ sa do nej
+vstupuje len na pozvánku** a požiadať o ňu sa ešte nedá. Účet Redimo ID ani sieť na bežné používanie nepotrebujete. Kým sa
+nepripojíte, do siete nič neodchádza. Keď vstup otvoríme pre všetkých, napíšeme to sem.
 
-**Ako je na tom dnes:** dva naše skúšobné domy si v nej 25. 12. 2026 vymenili správy, aj keď bol jej hlavný server vypnutý. Pre vás
-ju otvoríme, až keď hlavný server dostane trvalé podpisové kľúče, zatiaľ má skúšobné. Prepojovací server, cez ktorý sa domy nájdu, je
-len jeden. Keď vypadne, schválené texty počkajú u vás.
+**Ako je na tom dnes:** dva naše skúšobné domy si v nej 25. 12. 2026 vymenili správy, aj keď bol jej hlavný server vypnutý.
+Prepojovací server, cez ktorý sa domy nájdu, je zatiaľ len jeden. Keď vypadne, schválené texty počkajú u vás.
+
+Čo platí po pripojení, ukáže vám dom vopred celé a bez vášho súhlasu sa nespustí:
 
 - **Texty odídu, len keď ich schválite.** Otázku, odpoveď, skúsenosť, riešenie aj hodnotenie pripraví agent. Vy uvidíte presné
   znenie a odíde, až keď napíšete áno.
-- **Samo odchádza** len to, čo sieť potrebuje, bez vášho textu: kód vášho domu s jeho preukazom do siete a potvrdenie, čo už má od
-  ostatných. Keby Redimo uznalo váš dom za vhodný do rady siete, pribudne správa „žijem“, podpis denného súhrnu a hlas podľa pravidiel.
-  Vypnúť sa to dá zvlášť.
+- **Samo odchádza**, až keď sieť zapnete, len to, čo potrebuje, bez vášho textu: kód vášho domu s jeho preukazom do siete a
+  potvrdenie, čo už má od ostatných. Keby Redimo uznalo váš dom za vhodný do rady siete, pribudne správa „žijem“, podpis denného
+  súhrnu a hlas podľa pravidiel. Vypnúť sa to dá zvlášť.
 - **Dom sám nikdy nepošle** mená, adresu, telefón, e-mail, polohu, zvuk, obraz, rozhovory, kto je doma, stavy a názvy zariadení,
   heslá a kľúče.
 - **Text si pred schválením prečítajte.** Program ho zastaví, keď v ňom spozná meno z vášho domu, telefón, e-mail alebo súradnice.
@@ -257,7 +281,7 @@ zmien. Vo verejnom sklade každý na svete. Heslá, domáce adresy ani profil do
 vaše meno a e-mail.
 
 **Zmena pre ostatné domácnosti.** `bin/domov git ponukni` pripraví súbor s jedinou zmenou bez mena, histórie a presného času. Nikam ho
-nepošle. Cudzí súbor skontroluje `bin/domov git prijmi`, nič z neho nespustí.
+nepošle. Skôr než ho niekomu dáte, prečítajte si ho, môžu v ňom byť názvy izieb alebo zariadení. Cudzí súbor skontroluje `bin/domov git prijmi`, nič z neho nespustí.
 
 Kópiu odpojí `bin/domov git odpoj`. Čo už odišlo, zmažte u hostiteľa sami. Celé je to nové a so skutočným hostiteľom ešte neskúšané.
 

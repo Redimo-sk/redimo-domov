@@ -416,11 +416,16 @@ async def nastavenie(ha, menit: bool, adresa: str, kluc: str, text: str, modely:
 
 async def priprav(menit: bool, profil, token: str, kluc: str, modely: set, text: str, spojenie=HaNastavenia) -> tuple[int, list]:
     tajomstva = {m: h for m, h in (("token", token), ("brana", kluc)) if h}
-    if not profil.modul("hlas"):
+    # Zvuk povelov odíde z domu, len keď to človek povolil. Bez odpovede prepisuje dom sám, aj po aktualizácii.
+    doma = MODEL_PREPIS in modely and profil.modul("hlas") and not profil.suhlas("prepis_uctom")
+    if doma or not profil.modul("hlas"):
         modely = modely - {MODEL_PREPIS}
     try:
         async with spojenie(profil.adresa("ha"), tajomstva) as ha:
             z = await nastavenie(ha, menit, profil.adresa("mozog"), kluc, text, modely)
+        if doma and not any(x["id"] == "prepis" for x in z):
+            z.append(zistenie("prepis", True, "Reč prepisuje dom sám, zvuk povelov ostáva doma. Účet AI rozumie spoľahlivejšie, "
+                              "povolíte ho príkazom bin/domov suhlas prepis_uctom ano."))
     except ChybaHa as e:
         return 3, [zistenie("spojenie", False, f"Rozhovor sa nedá nastaviť: {e}.", RADA_BRANA)]
     except Exception as e:                    # sieť alebo výpadok; do výpisu ide len druh chyby

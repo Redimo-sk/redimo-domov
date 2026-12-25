@@ -462,6 +462,7 @@ def test_ticho_skonci_rozhovor_bez_slov():
 
 VETA = ("Ešte sa predstavím. Som Kardea, hlasová asistentka s umelou inteligenciou. Môžem sa mýliť, "
         "dôležité veci si preto overte.")
+CELA = VETA + " Pamäť mám vypnutú."                                        # prvá v dome; tu beží len modul hlas
 ZNAME, IZBY = "input_text.redimo_domov_predstavenie_osoby", "input_text.redimo_domov_predstavenie_izby"
 RANO = TERAZ.replace(day=15, hour=8)
 
@@ -496,18 +497,18 @@ def bez_jednotky(profil=None):
 def test_po_prvom_rozhovore_sa_v_miestnosti_predstavi_raz():
     dom = hlasny()
     rozhovor(dom)
-    assert povedane(dom) == [("kuchyna", VETA)] and napisane(dom) == []
+    assert povedane(dom) == [("kuchyna", CELA)] and napisane(dom) == []
     rozhovor(dom)                                                        # druhý rozhovor už nie
-    assert povedane(dom) == [("kuchyna", VETA)]
+    assert povedane(dom) == [("kuchyna", CELA)]
     rozhovor(dom, "obyvacka")                                            # v ďalšej miestnosti áno
-    assert povedane(dom) == [("kuchyna", VETA), ("obyvacka", VETA)]
+    assert povedane(dom) == [("kuchyna", CELA), ("obyvacka", VETA)]
 
 
 def test_meno_a_tykanie_z_profilu():
     profil = vzor()
     dom = hlasny(uprav(profil, asistentka=uprav(profil.asistentka, meno="Iris", oslovovanie="tykanie")))
     rozhovor(dom)
-    assert povedane(dom) == [("kuchyna", VETA.replace("Kardea", "Iris").replace("overte", "over"))]
+    assert povedane(dom) == [("kuchyna", CELA.replace("Kardea", "Iris").replace("overte", "over"))]
 
 
 def test_hlasenie_domu_nie_je_rozhovor():
@@ -526,7 +527,7 @@ def test_necaka_do_reci_ked_jednotka_hned_pocuva_dalej():
     assert povedane(dom) == []
     dom.zmen(satelit, "idle")                                            # človek už nič nepovedal
     dom.cakaj(10)
-    assert povedane(dom) == [("kuchyna", VETA)]
+    assert povedane(dom) == [("kuchyna", CELA)]
 
 
 def test_ked_jednotka_neskonci_nic_si_nepoznaci():
@@ -546,7 +547,7 @@ def test_v_noci_a_v_tichu_pocka_na_rozhovor_cez_den(teraz, ticho):
     assert dom.states(IZBY).split()[0] == "?kuchyna" and len(dom.states(IZBY).split()) == 2
     rano = pokracuje(dom, teraz=RANO)
     rozhovor(rano)
-    assert povedane(rano) == [("kuchyna", VETA)] and rano.states(IZBY) == "kuchyna"
+    assert povedane(rano) == [("kuchyna", CELA)] and rano.states(IZBY) == "kuchyna"
     rano.cakaj(90000)
     assert napisane(rano) == []
 
@@ -558,12 +559,12 @@ def test_po_dni_cakania_to_napise_raz():
     dom.cakaj(23 * 3600)
     assert napisane(dom) == []
     dom.cakaj(2 * 3600)
-    assert napisane(dom) == [VETA] and povedane(dom) == []
+    assert napisane(dom) == [CELA] and povedane(dom) == []
     assert sorted(dom.states(IZBY).split()) == ["kuchyna", "obyvacka"]
     dom.cakaj(90000)
     dom.zmen("input_boolean.redimo_domov_ticho", "off")
     rozhovor(dom)
-    assert napisane(dom) == [VETA] and povedane(dom) == []
+    assert napisane(dom) == [CELA] and povedane(dom) == []
 
 
 def test_cakajuca_miestnost_ostane_ked_druha_uz_pocula():
@@ -571,7 +572,7 @@ def test_cakajuca_miestnost_ostane_ked_druha_uz_pocula():
     rozhovor(dom, "obyvacka")
     rano = pokracuje(dom, teraz=RANO)
     rozhovor(rano)
-    assert povedane(rano) == [("kuchyna", VETA)]
+    assert povedane(rano) == [("kuchyna", CELA)]
     assert "?obyvacka" in rano.states(IZBY).split() and "@" in rano.states(IZBY)
 
 
@@ -584,7 +585,7 @@ def test_po_pribudnuti_osoby_sa_predstavi_znova_v_kazdej_miestnosti():
     assert povedane(novy) == []                                          # čaká na rozhovor
     for izba in ("kuchyna", "obyvacka", "kuchyna"):
         rozhovor(novy, izba)
-    assert povedane(novy) == [("kuchyna", VETA), ("obyvacka", VETA)]
+    assert povedane(novy) == [("kuchyna", CELA), ("obyvacka", VETA)]
     assert novy.states(ZNAME) == "jana peter ema novy"
 
 
@@ -608,21 +609,21 @@ def test_dom_bez_jednotky_to_dostane_raz_pisomne():
     dom.zmen("media_player.vzor_reproduktor_kuchyna", "playing")
     dom.start()
     dom.cakaj(90000)
-    assert napisane(dom) == [VETA] and povedane(dom) == []
+    assert napisane(dom) == [CELA] and povedane(dom) == []
     po_restarte = pokracuje(dom)
     po_restarte.start()
     po_restarte.cakaj(600)
     assert napisane(po_restarte) == []
     novy = pokracuje(po_restarte, s_novou_osobou(dom.profil))
     novy.cakaj(600)
-    assert napisane(novy) == [VETA]
+    assert napisane(novy) == [CELA]
 
 
 def test_po_nasadeni_to_napise_hned():
     dom = hlasny(bez_jednotky())
     dom._udalost("automation_reloaded", {})
     dom._bez()
-    assert napisane(dom) == [VETA]
+    assert napisane(dom) == [CELA]
 
 
 def test_bez_nacitanych_pomocnikov_nic_neposle():
@@ -644,7 +645,7 @@ def test_nedorucene_predstavenie_nie_je_vybavene():
     rozhovor(dom)
     assert dom.states(IZBY).startswith("?kuchyna @")                     # nezaznelo, po dni príde písomne
     dom.cakaj(25 * 3600)
-    assert napisane(dom) == [VETA] and dom.states(IZBY) == "kuchyna"
+    assert napisane(dom) == [CELA] and dom.states(IZBY) == "kuchyna"
 
 
 def test_predstavenie_ktore_sa_nezacalo_posielat_nie_je_vybavene():
@@ -656,7 +657,7 @@ def test_predstavenie_ktore_sa_nezacalo_posielat_nie_je_vybavene():
     assert napisane(dom) == [] and "@pisane" not in dom.states(IZBY)
     dom.skripty["redimo_domov_napis"]["max"] = strop
     dom.cakaj(1200)
-    assert napisane(dom) == [VETA] and dom.states(IZBY) == "@pisane"
+    assert napisane(dom) == [CELA] and dom.states(IZBY) == "@pisane"
 
 
 def test_velka_domacnost_sa_predstavi_v_kazdej_miestnosti():
@@ -702,10 +703,99 @@ def test_dlhe_zoznamy_sa_zmestia_do_pomocnikov():
 def test_predstavenie_sa_neda_vypnut_ani_nastavit():
     balik = p.vypln(vzor(), "hlas")[0]
     automatizacie = {a["id"]: a for a in balik["automation"]}
-    assert len(balik["input_text"]) == 2 and set(automatizacie) == {
+    assert len(balik["input_text"]) == 3 and set(automatizacie) == {
         "redimo_domov_predstavenie", "redimo_domov_jednotka_strazca", "redimo_domov_nerozumela"}
     assert automatizacie["redimo_domov_predstavenie"]["initial_state"] is True
     assert not [e for e, _ in p.nacitane()["hlas"].nastavenia if "predstav" in e]
+
+
+def test_v_dome_s_pamatou_raz_povie_co_si_pamata_a_kto_to_vypne():
+    for oslovovanie, sloveso in (("vykanie", "požiadate"), ("tykanie", "požiadaš")):
+        profil = uprav(vzor(), asistentka=uprav(vzor().asistentka, oslovovanie=oslovovanie))
+        cele = next(a for a in p.vypln(profil, "hlas", ("hlas", "pamat"))[0]["automation"]
+                    if a["id"] == "redimo_domov_predstavenie")["variables"]["cele"]
+        assert cele.endswith(f" Pamätám si len to, o čo ma {sloveso} slovami zapamätaj si. Na povel zabudni to zmažem. Celú pamäť "
+                             "vypne správca domácnosti, je to modul Pamäť a pripomienky.")
+
+
+JEJ, JEHO, CAKA = "notify.vzor_jana", "notify.vzor_novy", "input_text.redimo_domov_predstavenie_telefon"
+
+
+def s_telefonmi(profil=None, stav="unknown", **pamat):
+    """Jana a nový člen majú telefón, ktorý dom pozná podľa ich polohy."""
+    profil = profil or vzor()
+    profil = uprav(profil, roly={**profil.roly, "oznamenia.telefony": (JEJ, JEHO)})
+    dom = hlasny(profil, sluzby={"notify.send_message": lambda *_: None}, **pamat)
+    for e, kto, s in ((JEJ, "jana", "unknown"), (JEHO, "novy", stav), (profil.osoby[0].pritomnost, "jana", "home"),
+                      ("device_tracker.vzor_novy", "novy", "home")):
+        dom.stavy[e] = dom._stav({"stav": s, "zariadenie": kto})
+    return dom
+
+
+def s_novym(dom, stav="unknown"):
+    novy = uprav(dom.profil.osoby[1], id="novy", pritomnost="device_tracker.vzor_novy")
+    return s_telefonmi(uprav(dom.profil, osoby=(*dom.profil.osoby, novy)), stav,
+                       **{k.replace(".", "__"): dom.states(k) for k in (ZNAME, IZBY)})
+
+
+def do_telefonu(dom):
+    return [(d["entity_id"][0], d["message"]) for _, d in dom.sluzby_volane("notify.send_message")]
+
+
+def test_novy_clen_to_dostane_raz_do_svojho_telefonu():
+    dom = s_telefonmi()
+    dom.cakaj(1200)
+    assert do_telefonu(dom) == [] and dom.states(ZNAME) == "jana peter ema"         # pri zakladaní domu sa predstaví nahlas
+    novy = s_novym(dom)
+    novy.cakaj(3600)
+    assert do_telefonu(novy) == [(JEHO, CELA)] and novy.states(CAKA) == ""
+
+
+def test_v_dome_bez_jednotky_to_novy_clen_nedostane_dvakrat_a_ostatni_znova():
+    dom = s_telefonmi(bez_jednotky())
+    dom.cakaj(1200)
+    assert do_telefonu(dom) == [(JEJ, CELA), (JEHO, CELA)]                         # prvý raz píše všetkým telefónom domu
+    novy = s_novym(dom)
+    novy.cakaj(3600)
+    assert do_telefonu(novy) == [(JEHO, CELA)] and novy.states(CAKA) == ""
+
+
+def test_novy_clen_pocka_kym_jeho_telefon_ide():
+    dom = s_telefonmi()
+    dom.cakaj(600)
+    novy = s_novym(dom, "unavailable")
+    novy.cakaj(1800)
+    assert do_telefonu(novy) == [] and napisane(novy) == [] and novy.states(CAKA) == "novy"
+    novy.zmen(JEHO, "unknown")
+    novy.cakaj(3600)
+    assert do_telefonu(novy) == [(JEHO, CELA)] and novy.states(CAKA) == ""
+
+
+NAHRAVKY = "Nahrávky si neukladám. Počúvam, až keď ma oslovíte, a niekedy ešte chvíľu po odpovedi. "
+HISTORIA = " Text povelov ostáva doma v histórii Home Assistanta, zvyčajne desať dní."
+
+
+@pytest.mark.parametrize("stavy, stred", [
+    ({}, "Všetko, čo poviete, spracuje dom sám a nikam to neposiela."),
+    ({"stt.faster_whisper": "unknown", "conversation.home_assistant": "unknown"},
+     "Všetko, čo poviete, spracuje dom sám a nikam to neposiela."),
+    ({"conversation.kardea": "unavailable"}, "Cez internet posielam poskytovateľovi umelej inteligencie vety, ktorým sama "
+                                             "nerozumiem. Kto to je, nájdete na stránke Domov v časti Pomoc."),
+    ({"stt.vzor": "unknown", "conversation.kardea": "unknown"},
+     "Cez internet posielam poskytovateľovi umelej inteligencie zvuk na prepis a vety, ktorým sama nerozumiem. Kto to je, "
+     "nájdete na stránke Domov v časti Pomoc.")])
+def test_kam_idu_slova_sedi_s_tym_co_dom_pouziva(stavy, stred):
+    dom = hlasny()
+    dom.stavy.update({e: dom._stav(s) for e, s in stavy.items()})
+    assert dom.povedz("RedimoDomovHlasSukromie") == NAHRAVKY + stred + HISTORIA
+
+
+def test_priznava_aj_text_odpovedi_pre_prirodzeny_hlas():
+    dom = hlasny(uprav(vzor(), suhlasy={"prirodzeny_hlas": True}), hlas=p.km.Hlas("tts.redimo_domov_hlas", "sk-SK", {},
+                                                                                 ponuka=("Sulafat", "Aoede", "Kore")))
+    assert "svojich odpovedí" not in dom.povedz("RedimoDomovHlasSukromie")
+    dom.zmen("input_select.redimo_domov_hlas", "Aoede")
+    assert "poskytovateľovi umelej inteligencie text svojich odpovedí." in dom.povedz("RedimoDomovHlasSukromie")
 
 
 def test_na_otazku_kto_to_je_povie_pravdu():
@@ -713,20 +803,31 @@ def test_na_otazku_kto_to_je_povie_pravdu():
 
 
 # hassil tu nemusí byť, preto stačí preklad vzoru na regulárny výraz s voľnými medzerami.
-def test_vety_na_otazku_kto_to_je():
-    vety = p.vypln(vzor(), "hlas")[1]
+def vzory(zamer, nasadene=None):
+    vety = p.vypln(vzor(), "hlas", nasadene)[1]
 
     def vyraz(veta):
         veta = re.sub(r"<(\w+)>", lambda m: vety["expansion_rules"][m[1]], veta)
         return veta.replace("(", "(?:").replace("[", "(?:").replace("]", ")?").replace(" ", " ?")
 
-    vzory = [vyraz(v) for d in vety["intents"]["RedimoDomovHlasKtoSom"]["data"] for v in d["sentences"]]
+    return [vyraz(v) for d in vety["intents"][zamer]["data"] for v in d["sentences"]]
+
+
+@pytest.mark.parametrize("zamer, musi", [
+    ("RedimoDomovHlasKtoSom", {"si človek", "si robot", "si umelá inteligencia", "s kým sa rozprávam", "kto si"}),
+    ("RedimoDomovHlasSukromie", {"nahrávaš ma", "kam posielaš moje slová"})])
+def test_vety_na_otazku_kto_to_je(zamer, musi):
     vzorky = json.loads((p.nacitane()["hlas"].cesta / "vzorky.json").read_text("utf-8"))
-    assert {"si človek", "si robot", "si umelá inteligencia", "s kým sa rozprávam"} <= {
-        v["veta"] for v in vzorky if v["zamer"] == "RedimoDomovHlasKtoSom"}
+    assert musi <= {v["veta"] for v in vzorky if v["zamer"] == zamer}
     for v in vzorky:
         for text in (v["veta"], km.bez_diakritiky(v["veta"])):
-            assert any(re.fullmatch(x, text) for x in vzory) == (v["zamer"] == "RedimoDomovHlasKtoSom"), text
+            assert any(re.fullmatch(x, text) for x in vzory(zamer)) == (v["zamer"] == zamer), text
+
+
+def test_kde_su_moje_slova_ma_vzdy_prave_jeden_modul():
+    def rozumie(nasadene):
+        return any(re.fullmatch(x, "kde sú moje slová") for x in vzory("RedimoDomovHlasSukromie", nasadene))
+    assert rozumie(("hlas",)) and not rozumie(("hlas", "pamat"))
 
 
 # --- svetlá na povel ---------------------------------------------------------------------------

@@ -368,7 +368,7 @@ class Kniha:
     def _navrh_skupiny(self, kto, co) -> dict:
         cl._len_vlastnik(self.j.domacnost().stav, kto, self.j.cas)
         if co == "odid":
-            self.j._potrebujem_skupinu()
+            self.j.potrebujem_vstup()
         elif not self.siet():
             raise ChybaSiete("siet", BEZ_SIETE)
         polia, veta = (({"skupina": "nova"}, "Založiť domácu skupinu.") if co == "zaloz" else
@@ -379,9 +379,15 @@ class Kniha:
         """Žiadosti, ktoré pripravila domáca skupina alebo príkaz: nový dom, vstup, nový počítač. Potvrdí ich ktorýkoľvek
         správca, že je aj druhý dom jeho, len človek sám."""
         spravcovia = sorted(self.j.domacnost().stav.spravcovia()) if self.j.ja and self.ma_kluce() else []
-        ziadosti = [{**z, "polia": json.loads(z["polia"])} for z in self.j.ziadosti()] if spravcovia else []
+        ziadosti = [{**z, "polia": json.loads(z["polia"])} for z in self.j.ziadosti()] \
+            if spravcovia and not self.j.nezladeny() else []        # obnovený počítač by teraz potvrdenie aj tak neprijal
         return [{"id": z["id"], "veta": z["popis"], "druh": z["druh"], "polia": z["polia"],
                  "osoby": [z["polia"]["osoba"]] if z["druh"] == "moj_dom" else spravcovia} for z in ziadosti]
+
+    def povely(self) -> list:
+        """Citlivé povely, ktoré človek dal do iného domu skupiny. Potvrdí ich len on, na svojom telefóne a do dvoch minút."""
+        domove = {k.osoba for k in self.j.domacnost().stav.kluce.values() if k.adresa is None} if self.j.ja else ()
+        return [p for p in self.j.povely_na_potvrdenie() if p["osoba"] in domove]
 
     # --- potvrdenie -------------------------------------------------------------------------------------------------
 
@@ -411,6 +417,17 @@ class Kniha:
         self.j.uprac()
         return self._dalsie(n.po)
 
+    def potvrd_povel(self, id: str, osoba: str, telefon: str) -> str:
+        """Podpis odíde do cieľového domu. O tom, či sa povel vykoná, rozhodne ten."""
+        prvy, v = self._over_telefon(osoba, telefon), self.j.vyzva_povelu(id, "von")
+        if v["povel"]["osoba"] != osoba:
+            raise ChybaSiete("kto", "Túto žiadosť má potvrdiť iný človek.")
+        podpis = self.podpis(osoba, zapis.z_b64url(v["vyzva"]))
+        with self.j.db.transakcia():
+            self.j.odosli_potvrdenie(id, osoba, podpis)
+            self._uloz_ucty(prvy)
+        return f"Potvrdenie odchádza. {self.j.nazov(v['dom'])} ešte overí vaše právo, výsledok vám napíšem."
+
     def _dalsie(self, po) -> list:
         """Zmena už platí. Keď sa ďalšia žiadosť nedá pripraviť, človek ju dostane neskôr z formulára."""
         von = []
@@ -435,12 +452,15 @@ class Kniha:
         """Žiadosť skupiny platí dlhšie než upozornenie, preto skončí, až keď ju človek zamietne. Len potvrdenie nového
         počítača čaká ďalej, bez neho ho ostatné domy neuznajú."""
         self._navrhy.pop(id, None)
+        if zamietnuta:
+            self.j.zamietni_povel(id)
         z = next((z for z in self.cakaju() if z["id"] == id), None) if zamietnuta else None
         if z is None or z["druh"] == "umiestnenie":
             return
         with self.j.db.transakcia():
             self.j.db.zmen("DELETE FROM skupina_ziadosti WHERE id=%s", id)
-            if z["druh"] == "dom_skupiny" or z["polia"].get("skupina") not in (None, "nova"):
+            pridava = z["druh"] == "dom_skupiny" and z["polia"].get("stav") != "zrusene"
+            if pridava or z["polia"].get("skupina") not in (None, "nova"):
                 self.j.nastav("parovanie", None)        # inak by si spojený dom hneď vypýtal potvrdenie znova
 
     # --- založenie a obnova v konzole -------------------------------------------------------------------------------
@@ -500,6 +520,8 @@ class Sluzba:
             if co == "navrh":
                 udaje = k.navrhni(m["kto"], m["druh"], m["polia"])
                 self._ponuknute.add(udaje["id"])        # Home Assistant ju pošle sám, druhýkrát netreba
+            elif co == "potvrd" and k.j.povel(m["id"]):
+                udaje = {"veta": k.potvrd_povel(m["id"], m["osoba"], m["telefon"])}
             elif co == "potvrd":
                 udaje = {"dalsie": k.potvrd(m["id"], m["osoba"], m["telefon"])}
             elif co == "zrus":
@@ -591,6 +613,10 @@ class Sluzba:
             if z["id"] not in self._ponuknute:
                 self._ponuknute.add(z["id"])
                 await posli("clenovia_ziadost", ziadost=z["id"], veta=z["veta"], osoby=z["osoby"])
+        for p in self.kniha.povely():
+            if p["id"] not in self._ponuknute:
+                self._ponuknute.add(p["id"])
+                await posli("clenovia_ziadost", ziadost=p["id"], veta=p["veta"], osoby=[p["osoba"]], sekund=p["sekund"])
         self._zapis_stav(True)
 
     def _zapis_stav(self, spojene: bool) -> None:

@@ -524,7 +524,7 @@ def test_novy_dom_ma_od_prveho_dna_zapnute_co_vie_a_vie_na_to_zariadenia(tmp_pat
     n = navrh(plny_dom())
     assert {m for m, v in n["domacnost"]["moduly"].items() if v} == {
         "hlas", "svetla", "kurenie", "siet", "dohlad", "rano_vecer", "odchod", "pamat", "samokontrola", "budik", "hudba", "tv",
-        "nakup", "casovac", "spotrebice", "vzduch"}
+        "nakup", "casovac", "spotrebice", "vzduch", "otazky"}
     izby = {"svetla.spalna", "svetla.obyvacia_izba", "svetla.horna_chodba", "svetla.predsien"}
     assert {k: v for k, v in n["roly"].items() if k not in izby and not k.startswith("termostat.")} == {
         "oznamenia.telefony": ["notify.vzor_mobil"], "tv.televizory": ["media_player.vzor_tv"],
@@ -553,7 +553,8 @@ def test_novy_dom_ma_od_prveho_dna_zapnute_co_vie_a_vie_na_to_zariadenia(tmp_pat
 def test_prazdny_dom_ma_len_co_zariadenia_nepotrebuje():
     n = navrh(dom({"Obývačka": []}))
     assert {m for m, v in n["domacnost"]["moduly"].items() if v} == {"hlas", "siet", "dohlad", "rano_vecer", "odchod", "pamat",
-                                                                     "samokontrola", "nakup", "casovac", "vzduch"}
+                                                                     "samokontrola", "nakup", "casovac", "vzduch",
+                                                                     "otazky"}
     assert n["roly"] == {} and idcka(n) == {"nazov-domacnosti"}
 
 
@@ -604,6 +605,17 @@ def test_modul_ktory_profil_nepozna_sa_beziacemu_domu_raz_ponukne(tmp_path):
     prijmi(tmp_path, n, casovac=False)                                                  # minútky nechcel, druhýkrát sa neponúkajú
     n = navrh(dom({"Spálňa": []}), existujuci=tmp_path)
     assert n["domacnost"]["moduly"]["nakup"] and not n["domacnost"]["moduly"]["casovac"] and not n["otazky"]
+
+
+def test_odpovede_na_otazky_sa_beziacemu_domu_len_ponuknu(tmp_path):
+    prijmi(tmp_path, navrh(dom({"Spálňa": []})))
+    subor = tmp_path / "domacnost.json"
+    dom_json = json.loads(subor.read_text(encoding="utf-8"))
+    del dom_json["moduly"]["otazky"]                                                    # profil staršieho vydania
+    subor.write_text(json.dumps(dom_json), encoding="utf-8")
+    assert not kd.nacitaj(tmp_path).modul("otazky")
+    n = navrh(dom({"Spálňa": []}), existujuci=tmp_path)
+    assert idcka(n) == {"novinky"} and "odpovede na bežné otázky" in n["otazky"][0]["otazka"]
 
 
 def test_prvy_reproduktor_a_televizor_po_prijati_profilu_ponuknu_budik_hudbu_a_tv(tmp_path):

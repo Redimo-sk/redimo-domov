@@ -4,6 +4,8 @@
 Podpíše len zápis, ktorého presné znenie schválil človek. Uzávierky podpisuje bez schválenia každej
 zvlášť, ale len do čísla, po ktoré to človek dovolil. Rovnako súhrny úseku, keď uzol vyjde do výboru. Na jedno číslo
 zápisu, jedno hlasovanie a jedno číslo uzávierky podpíše jediné znenie: najprv si ho trvalo zapíše, až potom podpíše.
+Že je jeho záznam zo staršej zálohy, sám nespozná. Služba siete ho preto po štarte počítača aj po obnove databázy požiada
+o podpis, až keď sa o konci denníka dohodne s inými uzlami (`sluzba_siet.py`, `_zisti_koniec`).
 
 Beží ako vlastný používateľ. Cez miestny soket s ním hovoria dvaja rôzni používatelia a rozozná ich
 jadro systému, nie správa: služba siete smie len žiadať o podpis, schvaľovať smie len aplikácia

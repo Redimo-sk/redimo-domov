@@ -16,6 +16,13 @@
                              {"in": "pol hodiny", "out": 30}, {"in": "polhodinu", "out": 30},
                              {"in": "trištvrte hodiny", "out": 45}, {"in": "hodinu", "out": 60},
                              {"in": "jednu hodinu", "out": 60}, {"in": "1 hodinu", "out": 60}]) %]
+[# Mená okruhov sú v moduly/zavlaha.json. „Polej trávnik“ patrí celej záhrade, len kým sa tak nevolá niektorý okruh. #]
+[% set mena = namespace(z=[]) %]
+[% for o in profil.udaje("zavlaha").get("okruhy", []) if o is mapping %]
+[% for tvar in o.get("tvary", []) if tvar is string and tvar | slova | trim %]
+[% set _ = mena.z.append(tvar | slova | lower | trim) %]
+[% endfor %]
+[% endfor %]
 language: sk
 expansion_rules:
   redimo_domov_zavlaha_co: "(závlahu|polievanie|zavlažovanie)"
@@ -24,7 +31,16 @@ intents:
   RedimoDomovZavlahaPolej:
     data:
       - sentences:
-          - "(polej|polejte|zalej|zalejte|polievaj) [mi|nám] (záhradu|trávnik) [na] [{redimo_domov_zavlaha_minuty:minuty}]"
+[% if "záhradu" not in mena.z %]
+          - "(polej|polejte|zalej|zalejte|polievaj|polievajte) [mi|nám] záhradu [na] [{redimo_domov_zavlaha_minuty:minuty}]"
+[% endif %]
+[% if "trávnik" not in mena.z %]
+          - "(polej|polejte|zalej|zalejte|polievaj|polievajte) [mi|nám] trávnik [na] [{redimo_domov_zavlaha_minuty:minuty}]"
+[% endif %]
+[% if mena.z %]
+          - "(polej|polejte|zalej|zalejte|polievaj|polievajte) [mi|nám] [okruh] {redimo_domov_zavlaha_okruh:okruh} \
+             [na] [{redimo_domov_zavlaha_minuty:minuty}]"
+[% endif %]
           - "(zapni|zapnite|spusti|spustite|pusti|pustite) <redimo_domov_zavlaha_co> [na] [{redimo_domov_zavlaha_minuty:minuty}]"
   # „Zastav vodu“ patrí modulu hlas, zatvára hlavný uzáver.
   RedimoDomovZavlahaZastav:
@@ -49,5 +65,9 @@ intents:
       - sentences:
           - "(zapni|zapnite|nastav) zimný režim (závlahy|závlahe|polievania)"
 lists:
+[% if mena.z %]
+  redimo_domov_zavlaha_okruh:
+    values: [[ mena.z | y ]]
+[% endif %]
   redimo_domov_zavlaha_minuty:
     values: [[ ns.minuty | y ]]

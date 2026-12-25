@@ -392,6 +392,76 @@ def test_hlasitost_ktora_sa_nezmenila_prizna():
     assert d.povel("Hlasitost", smer="tichsie") == "Hlasitosť v kuchyni sa mi nepodarilo zmeniť."
 
 
+# --- „to“ je, čo v izbe práve ide --------------------------------------------------------------
+
+TV, TV2 = "media_player.vzor_tv", "media_player.vzor_tv2"
+
+
+def s_televizorom(stav="playing", izba="kuchyna", druhy=None, roly=(TV, TV2)):
+    """Dom s hudbou aj televízorom. Televízor je zvyčajne v izbe, kde povel zaznel."""
+    def tv(stav, izba):
+        return {"stav": stav, "oblast": f"vzor_{izba}", "atributy": {"device_class": "tv", "supported_features": 1 | 4 | 256,
+                                                                     "volume_level": 0.4, "is_volume_muted": False}}
+    d = Dom({TV: tv(stav, izba), TV2: tv(*(druhy or ("off", "obyvacka")))}, moduly=("hlas", "tv", "hudba"),
+            profil=p.uprav(p.vzor(), roly={"tv.televizory": roly}))
+    d.skutocna |= {TV: 0.4, TV2: 0.4}
+    return d
+
+
+@pytest.mark.parametrize("zamer, sloty, odpoved, stav, zvuk", [
+    ("To", {"povel": "vypni"}, "Vypla som televízor v kuchyni.", "off", None),
+    ("To", {"povel": "zastav"}, "Zastavila som to.", "paused", 0.4),
+    ("Hlasitost", {"smer": "tichsie"}, "Stíšila som televízor v kuchyni.", "playing", 0.2),
+    ("Hlasitost", {"smer": "hlasnejsie"}, "Zosilnila som televízor v kuchyni.", "playing", 0.5),
+    ("Hlasitost", {"smer": "presne", "uroven": 30}, "Hlasitosť televízora je tridsať.", "playing", 0.3)])
+def test_to_je_televizor_ked_v_izbe_hudba_nehra(zamer, sloty, odpoved, stav, zvuk):
+    d = s_televizorom()
+    assert d.povel(zamer, **sloty) == odpoved
+    assert (d.states(TV), d.stavy[TV]["atributy"]["volume_level"]) == (stav, zvuk) and not d.hlasitosti()
+
+
+def test_to_je_hudba_ked_v_izbe_hra_a_televizor_ostane():
+    d = hra(s_televizorom())
+    assert d.povel("Hlasitost", smer="tichsie") == "Hlasitosť v kuchyni je štyridsať."
+    assert d.povel("To", povel="vypni") == "Hudba v kuchyni je vypnutá." and d.states(TV) == "playing"
+    assert d.povel("To", povel="vypni") == "Vypla som televízor v kuchyni."                     # druhé „vypni to“ je už len televízor
+
+
+def test_kto_povie_hudbu_tomu_dom_nestisi_televizor():
+    d = s_televizorom()
+    assert d.povel("Hlasitost", smer="tichsie", co="hudba") == "Teraz nič nehrá."
+    assert d.povel("Zastav") == "Teraz nič nehrá." and d.stavy[TV]["atributy"]["volume_level"] == 0.4
+
+
+def test_ked_v_izbe_nejde_nic_plati_jediny_televizor_a_pri_viacerych_sa_nehada():
+    d = s_televizorom(izba="obyvacka")
+    assert d.povel("To", povel="vypni", izba="kuchyna") == "V kuchyni teraz nič nehrá." and d.states(TV) == "playing"
+    inde = "Tu nič nehrá, televízor ide v inej miestnosti. Povedzte aj miestnosť."
+    assert d.povel("To", povel="vypni") == inde and d.states(TV) == "playing"                    # veta z kuchyne obývačku nevypne
+    assert d.povel("To", povel="vypni", odkial="") == "Vypla som televízor v obývačke."      # z telefónu izbu nevie
+    assert d.povel("To", povel="vypni") == "Teraz nič nehrá."
+    d = s_televizorom(izba="obyvacka", druhy=("on", "spalna"))
+    assert d.povel("To", povel="vypni", odkial="") == "Zapnutých je viac televízorov. Povedzte aj miestnosť."
+    assert d.povel("To", povel="vypni", izba="spalna") == "Vypla som televízor v spálni." and d.states(TV) == "playing"
+
+
+def test_film_na_televizore_ktory_je_aj_reproduktorom_nie_je_hudba():
+    d = Dom(moduly=("hlas", "tv", "hudba"), profil=p.uprav(p.vzor(), roly={"tv.televizory": (KUCHYNA,)}))
+    d.prerus(KUCHYNA, "playing")
+    assert d.povel("To", povel="vypni") == "Vypla som televízor."
+    d = Dom(moduly=("hlas", "tv", "hudba"), profil=p.uprav(p.vzor(), roly={"tv.televizory": (KUCHYNA,)}))
+    assert hra(d).povel("To", povel="vypni") == "Hudba v kuchyni je vypnutá."
+
+
+def test_vypni_to_v_dome_bez_televizora_a_pri_budiku():
+    d = hra(Dom())
+    assert d.povel("To", povel="vypni") == "Hudba v kuchyni je vypnutá."
+    assert d.povel("To", povel="vypni") == "Teraz nič nehrá."
+    d = s_budikom()
+    d.cakaj(120)
+    assert d.states(ZVONI) == "on" and "Práve zvoní budík." in d.povel("To", povel="vypni") and d.states(ZVONI) == "on"
+
+
 # --- stíšenie pri rozhovore --------------------------------------------------------------------
 
 def test_pri_rozhovore_stisi_a_potom_vrati():

@@ -36,13 +36,47 @@
             svetlo: "{{ repeat.item }}"
             sluzba: [[ sluzba | safe ]]
 [% endmacro %]
+[# Svetlá z plánu, ktoré ešte nehlásia, čo mali dostať. Bielu si farebné svetlo skladá samo, vtedy sa pozerá na odtieň. #]
+[% macro nesplnene() %]
+{%- set ns = namespace(z=[]) -%}
+{%- for e, chcem in plan.items() -%}
+{%- set hs = state_attr(e, 'hs_color') or [0, 101] -%}
+{%- set k = state_attr(e, 'color_temp_kelvin') | float(0) -%}
+{%- set rozdiel = (hs[0] - chcem.get('hs_color', [0])[0]) | abs -%}
+{%- set sedi = (state_attr(e, 'brightness') | float(-9) / 2.55 - chcem.brightness_pct) | abs <= 3 if 'brightness_pct' in chcem
+    else ([rozdiel, 360 - rozdiel] | min <= 15 and 40 <= hs[1] <= 100 if 'hs_color' in chcem
+    else ((k - chcem.color_temp_kelvin) | abs <= 0.15 * k if k else hs[1] <= 10 or 15 <= hs[0] <= 50 and hs[1] <= 75
+          or 190 <= hs[0] <= 270 and hs[1] <= 30)) -%}
+{%- if not is_state(e, 'on') or not (sedi or state_attr(e, 'assumed_state')) -%}{%- set ns.z = ns.z + [e] -%}{%- endif -%}
+{%- endfor -%}
+[% endmacro %]
+[# Stavy, v ktorých televízor nebeží, a prehrávače, ktoré vypína ich vlastný modul. #]
+[% set nebezi = ["off", "standby", "unavailable", "unknown"] %]
+[% set maju_modul = ((roly("tv.televizory") if modul("tv") else []) | list)
+                    + ((profil.miestnosti | map(attribute="reproduktor") | select | list) if modul("hudba") else []) %]
 [# Svetlo môže zhasnúť až o niekoľko sekúnd. Počká na to, aby bolo vidno, či medzitým niekto neprišiel. #]
 [% macro pocka_na_zhasnutie(zoznam) %]
 - wait_template: "{{ [[ zoznam ]] | select('is_state', 'on') | list | length == 0 }}"
   timeout: 15
   continue_on_timeout: true
 [% endmacro %]
+[# Tvary mien jednotlivých svetiel z moduly/svetla.json. Chybný riadok zastaví nasadenie a jeho text sa vypíše. #]
+[% set moje = namespace(chyby=[]) %]
+[% for s in profil.udaje("svetla").get("svetla", []) %]
+[% set s = s if s is mapping else {} %]
+[% if not (s.get("entita") is string and s.entita.startswith(("light.", "switch.")) and s.get("tvary") is iterable
+           and s.tvary is not string and s.tvary | select("string") | list) %]
+[% set _ = moje.chyby.append("V súbore moduly/svetla.json opravte svetlo „" ~ s.get("entita", "bez mena") ~ "“: potrebuje " ~
+                             "entita, napríklad light.lampa, a tvary, zoznam mien, ktorými ho voláte.") %]
+[% endif %]
+[% endfor %]
+[% set tyka = profil.asistentka.oslovovanie == "tykanie" %]
+[% set bez_izby = ("Povedz" if tyka else "Povedzte") ~ " aj miestnosť, napríklad " ~
+                  (profil.miestnosti | map(attribute="kde") | list + ["v kuchyni"])[0] ~ "." %]
 # Modul svetla, vznikol z profilu domácnosti. Ručné zmeny sa prepíšu.
+[% for chyba in moje.chyby %]
+# [[ {}[chyba] ]]
+[% endfor %]
 input_boolean:
 [% if ns.pohyb %]
   redimo_domov_svetla_pohyb:
@@ -213,10 +247,256 @@ script:
     alias: "Redimo Domov: prepni svetlo"
     mode: parallel
     max: 100
+    # Každá vlastnosť má vlastné pole, nie jednu šablónu: takto vie povel pred spustením prečítať aj strážca.
     sequence:
-      - action: "{{ sluzba }}"
-        target:
-          entity_id: "{{ svetlo }}"
+      - choose:
+[% for pole in ["brightness_pct", "color_temp_kelvin", "hs_color"] %]
+          - conditions: "{{ '[[ pole ]]' in (udaje | default({}, true)) }}"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ svetlo }}"
+                data:
+                  [[ pole ]]: "{{ udaje.[[ pole ]] }}"
+[% endfor %]
+        default:
+          - action: "{{ sluzba }}"
+            target:
+              entity_id: "{{ svetlo }}"
+
+  # Jas a farba izby alebo jedného svetla. Povel je jas (hodnota v percentách), viac, menej alebo farba (hodnota je jej meno).
+  # S rozsviet sa zapne aj svetlo, ktoré jas alebo farbu nevie. Vráti vetu o tom, čo svetlá naozaj hlásia.
+  redimo_domov_svetla_nastav:
+    alias: "Redimo Domov: jas a farba svetiel"
+    mode: queued
+    max: 5
+    sequence:
+      - variables:
+          farby: {modra: [240, 100], cervena: [0, 100], zelena: [120, 100], zlta: [60, 100], oranzova: [30, 100],
+                  fialova: [280, 100], ruzova: [330, 60], tyrkysova: [174, 72]}
+          biele: {tepla: 2700, biela: 4000, studena: 6000}
+          kam: "{% from 'redimo_domov.jinja' import miesto %}{{ miesto(izba | default('', true) or odkial | default('', true)) }}"
+          jedno: "{{ svetlo | default('', true) }}"
+          chce_zapnut: "{{ rozsviet | default(false) | bool(false) }}"
+          svetla: >-
+            {%- from 'redimo_domov.jinja' import svetla_domu -%}
+            {{ ([jedno] if states[jedno] is not none else []) if jedno else (svetla_domu(kam).split(',') | select | list if kam else []) }}
+          zive: "{{ svetla | reject('is_state', ['unavailable', 'unknown']) | list }}"
+          # Kto má rozsvietenú jednu lampu, chce zmeniť tú. Povel „rozsvieť“ platí pre celú izbu.
+          ciele: "{{ zive if chce_zapnut else (zive | select('is_state', 'on') | list or zive) }}"
+          tma: "{{ povel == 'menej' and zive | select('is_state', 'on') | list | length == 0 }}"
+          # Svetlo -> čo má dostať. Čo povel nevie, v pláne nie je. Ráta sa vopred, aby sa skupina a jej svetlá nezmenili dvakrát.
+          plan: >-
+            {%- set ns = namespace(z={}) -%}
+            {%- for e in ciele if not tma -%}
+            {%- set rezimy = state_attr(e, 'supported_color_modes') or [] -%}
+            {%- set farebne = rezimy | select('in', ['hs', 'xy', 'rgb', 'rgbw', 'rgbww']) | list | length > 0 -%}
+            {%- set bol = (state_attr(e, 'brightness') | float(0) / 2.55) if is_state(e, 'on') else 0 -%}
+            {%- set udaje = none -%}
+            {%- if povel == 'farba' -%}
+            {%- if hodnota in farby and farebne -%}{%- set udaje = {'hs_color': farby[hodnota]} -%}
+            {%- elif hodnota in biele and (farebne or 'color_temp' in rezimy) -%}
+            {%- set k = [biele[hodnota], state_attr(e, 'min_color_temp_kelvin') | int(0)] | max -%}
+            {%- set udaje = {'color_temp_kelvin': [k, state_attr(e, 'max_color_temp_kelvin') | int(0) or k] | min} -%}
+            {%- endif -%}
+            {%- elif rezimy | reject('in', ['onoff', 'unknown']) | list -%}
+            {%- set chcem = bol + 20 if povel == 'viac' else ((bol - 20 if bol > 25 else bol / 2) if povel == 'menej'
+                else hodnota | float(0)) -%}
+            {%- set udaje = {'brightness_pct': [100, [1, chcem | round(0) | int] | max] | min} -%}
+            {%- endif -%}
+            {%- if udaje is not none -%}{%- set ns.z = dict(ns.z, **{e: udaje}) -%}{%- endif -%}
+            {%- endfor -%}
+            {{ ns.z }}
+          nevedia: "{{ [] if tma else ciele | reject('in', plan) | list }}"
+          zapnut: "{{ nevedia | reject('is_state', 'on') | list if chce_zapnut else [] }}"
+      - repeat:
+          for_each: "{{ plan | list }}"
+          sequence:
+            - action: script.turn_on
+              target:
+                entity_id: script.redimo_domov_svetla_prepni
+              data:
+                variables:
+                  svetlo: "{{ repeat.item }}"
+                  sluzba: light.turn_on
+                  udaje: "{{ plan[repeat.item] }}"
+      [[ prepni("zapnut", "homeassistant.turn_on") | trim | indent(6) ]]
+      - wait_template: >-
+          [[ nesplnene() | trim | indent(10) ]]
+          {{ ns.z | length == 0 and zapnut | reject('is_state', 'on') | list | length == 0 }}
+        timeout: 5
+        continue_on_timeout: true
+      - variables:
+          nejde: >-
+            [[ nesplnene() | trim | indent(12) ]]
+            {{ ns.z }}
+          vysledok:
+            ok: "{{ plan | length > 0 and nejde | length == 0 }}"
+            veta: >-
+              {%- from 'redimo_domov.jinja' import kde as kde_je, zoznam_slovom, pocet_slovom -%}
+              {%- macro ktore(zoznam) -%}
+              {%- set mena = zoznam | map('state_attr', 'friendly_name') | select | list -%}
+              {{- zoznam_slovom(mena) if mena | length == zoznam | length and zoznam | length < 4
+                  else pocet_slovom(zoznam | length, 'svetlo', 'svetlá', 'svetiel') -}}
+              {%- endmacro -%}
+              {%- set mena = {'modra': 'na modro', 'cervena': 'na červeno', 'zelena': 'na zeleno', 'zlta': 'na žlto',
+                  'oranzova': 'na oranžovo', 'fialova': 'na fialovo', 'ruzova': 'na ružovo', 'tyrkysova': 'na tyrkysovo',
+                  'biela': 'na bielo', 'tepla': 'teplou bielou', 'studena': 'studenou bielou'} -%}
+              {%- set tu = '' if jedno else ' ' ~ kde_je(kam) -%}
+              {%- set hotove = plan | reject('in', nejde) | list -%}
+              {%- set ns = namespace(vety=[], jasy=[]) -%}
+              {%- for e in hotove if povel != 'farba' -%}{%- set ns.jasy = ns.jasy + [plan[e].brightness_pct] -%}{%- endfor -%}
+              {%- set jasy = ns.jasy | unique | list -%}
+              {%- if not kam and not jedno -%}
+              Neviem, v ktorej miestnosti. {{ [[ bez_izby | y ]] }}
+              {%- elif not svetla -%}Nevidím{{ tu }} žiadne svetlo.
+              {%- elif not zive -%}{{ 'Svetlo' if svetla | length == 1 else 'Svetlá' }}{{ tu }} {{ 'neodpovedá' if svetla | length == 1 else 'neodpovedajú' }}.
+              {%- elif tma -%}{{ ('Svetlo' ~ tu ~ ' nesvieti.') if zive | length == 1 else 'Svetlá' ~ tu ~ ' nesvietia.' }}
+              {%- else -%}
+              {%- if hotove -%}
+              {%- set jedine = hotove | length == 1 -%}
+              {%- set podmet = state_attr(jedno, 'friendly_name') or 'Svetlo' if jedno else ('Svetlo' if jedine else 'Svetlá') ~ tu -%}
+              {%- set ako = mena.get(hodnota | default('')) if povel == 'farba' else ('naplno' if jasy == [100]
+                  else 'na ' ~ pocet_slovom(jasy[0], 'percento', 'percentá', 'percent') if jasy | length == 1
+                  else ('silnejšie' if povel == 'viac' else 'slabšie')) -%}
+              {%- set ns.vety = ns.vety + [podmet ~ (' svieti ' if jedine else ' svietia ') ~ ako ~ '.'] -%}
+              {%- endif -%}
+              {%- if nejde -%}
+              {%- set ns.vety = ns.vety + [('Farbu' if povel == 'farba' else 'Nový jas') ~ ' nepotvrdilo: ' ~ ktore(nejde) ~ '.'] -%}
+              {%- endif -%}
+              {%- if nevedia -%}
+              {%- set tmave = zapnut | reject('is_state', 'on') | list -%}
+              {%- set veta = ktore(nevedia) ~ (' nevedia meniť ' if 1 < nevedia | length < 5 else ' nevie meniť ')
+                  ~ ('jas' if povel != 'farba' else ('teplotu svetla' if hodnota in biele else 'farbu')) -%}
+              {%- set ns.vety = ns.vety + [veta[:1] | upper ~ veta[1:] ~ (', a ani sa nezaplo.' if tmave
+                  else (', preto len ' ~ ('svietia.' if 1 < nevedia | length < 5 else 'svieti.') if chce_zapnut else '.'))] -%}
+              {%- endif -%}
+              {{ ns.vety | join(' ') }}
+              {%- if zive | length < svetla | length -%}
+[[ nedostupne() | indent(14, true) ]]
+              {%- endif -%}
+              {%- endif -%}
+      - stop: "Hotovo."
+        response_variable: vysledok
+
+  # Svetlá, televízor a všetko, čo hrá. Zásuvky, kúrenie, spotrebiče, sieť ani alarm tu nikdy nie sú.
+  redimo_domov_svetla_vypni_vsetko:
+    alias: "Redimo Domov: vypni všetko"
+    mode: queued
+    max: 3
+    sequence:
+      - variables:
+          svetla: "{% from 'redimo_domov.jinja' import svetla_domu %}{{ svetla_domu().split(',') | select | list }}"
+          nechat: >-
+            {{ [[ nechat | y ]] | select('in', svetla) | list }}
+          zhasnut: "{{ svetla | reject('in', nechat) | select('is_state', 'on') | list }}"
+          televizory: >-
+            {{ [[ (roly("tv.televizory") if modul("tv") else []) | y ]] | reject('is_state', [[ nebezi | y ]]) | list }}
+          budi: >-
+            {{ states.input_boolean | selectattr('entity_id', 'search', '^input_boolean[.]redimo_domov_budik_zvoni_')
+               | selectattr('state', 'eq', 'on') | list | length > 0 }}
+          # Prehrávače v izbách domu, ktoré nemá na starosti modul tv ani hudba. Čo v žiadnej izbe nie je, môže hrať inde. Hlasová
+          # jednotka práve odpovedá a budík má svoju vetu.
+          ine: >-
+            {%- set ns = namespace(z=[], jednotky=[]) -%}
+            {%- for s in states.assist_satellite if device_id(s.entity_id) -%}
+            {%- set ns.jednotky = ns.jednotky + [device_id(s.entity_id)] -%}
+            {%- endfor -%}
+            {%- for s in states.media_player if s.entity_id not in [[ maju_modul | y ]] and not budi
+                and device_id(s.entity_id) not in ns.jednotky and not is_hidden_entity(s.entity_id)
+                and area_id(s.entity_id) in [[ profil.miestnosti | map(attribute="oblast_ha") | select | list | y ]]
+                and (s.state in ['playing', 'buffering', 'paused']
+                     or s.attributes.get('device_class') == 'tv' and s.state not in [[ nebezi | y ]]) -%}
+            {%- set ns.z = ns.z + [s.entity_id] -%}
+            {%- endfor -%}
+            {{ ns.z }}
+          vysledok_hudby: {}
+      [[ prepni("zhasnut", "homeassistant.turn_off") | trim | indent(6) ]]
+      - repeat:
+          for_each: "{{ ine }}"
+          sequence:
+            - variables:
+                vie: "{{ state_attr(repeat.item, 'supported_features') | int(0) }}"
+            - action: script.turn_on
+              target:
+                entity_id: script.redimo_domov_svetla_prepni
+              data:
+                variables:
+                  svetlo: "{{ repeat.item }}"
+                  sluzba: >-
+                    {{ 'media_player.turn_off' if vie | bitwise_and(256) else ('media_player.media_stop'
+                       if vie | bitwise_and(4096) else 'media_player.media_pause') }}
+[% if modul("tv") %]
+[% for tv in roly("tv.televizory") %]
+      - if: "{{ '[[ tv ]]' in televizory }}"
+        then:
+          - action: script.redimo_domov_tv_urob_[[ tv.split(".")[1] ]]
+            continue_on_error: true
+            data:
+              povel: vypni
+[% endfor %]
+[% endif %]
+[% if modul("hudba") %]
+      - action: script.redimo_domov_hudba_kde
+        continue_on_error: true
+        data:
+          miestnost: dom
+          hrajuce: true
+        response_variable: hra
+      - variables:
+          repy: "{{ (hra.repy if hra is mapping else []) | reject('in', televizory) | list }}"
+      # Volá sa aj s prázdnym zoznamom. Čo by vrátila v podmienke, to by sa za ňu nedostalo.
+      - action: script.redimo_domov_hudba_skonci
+        continue_on_error: true
+        data:
+          repy: "{{ repy }}"
+          aj_cudzie: true
+        response_variable: vysledok_hudby
+[% else %]
+      - variables:
+          repy: []
+[% endif %]
+      - wait_template: >-
+          {{ zhasnut | select('is_state', 'on') | list | length == 0
+             and ine | select('is_state', ['playing', 'buffering', 'on']) | list | length == 0 }}
+        timeout: 5
+        continue_on_timeout: true
+      - variables:
+          vysledok:
+            veta: >-
+              {%- from 'redimo_domov.jinja' import zoznam_slovom, pocet_slovom -%}
+              {%- set svietia = zhasnut | select('is_state', 'on') | list -%}
+              {%- set ostali = nechat | select('is_state', 'on') | map('state_attr', 'friendly_name') | select | list -%}
+              {%- set tv = televizory + ine | select('is_state_attr', 'device_class', 'tv') | reject('in', televizory) | list -%}
+              {%- set tv_ide = tv | reject('is_state', [[ nebezi | y ]]) | list -%}
+              {%- set prehravace = ine | reject('in', tv) | list -%}
+              {%- set hraju = prehravace | select('is_state', ['playing', 'buffering', 'on']) | list -%}
+              {%- set h = vysledok_hudby if vysledok_hudby is mapping else {} -%}
+              {%- set hudba_ide = hraju or h.get('nezastavene') or (repy | length > 0 and h | length == 0) -%}
+              {%- set ns = namespace(vypla=[], nejde=[], vety=[]) -%}
+              {%- if zhasnut and not svietia -%}{%- set ns.vypla = ns.vypla + ['svetlá'] -%}{%- endif -%}
+              {%- if svietia -%}
+              {%- set ns.nejde = ns.nejde + [pocet_slovom(svietia | length, 'svetlo', 'svetlá', 'svetiel')] -%}
+              {%- endif -%}
+              {%- if tv_ide -%}{%- set ns.nejde = ns.nejde + ['televízor'] -%}
+              {%- elif tv -%}{%- set ns.vypla = ns.vypla + ['televízor' if tv | length == 1 else 'televízory'] -%}{%- endif -%}
+              {%- if hudba_ide -%}{%- set ns.nejde = ns.nejde + ['hudbu'] -%}
+              {%- elif (prehravace or repy) and not h.get('po_hlaseni') and not (budi and not prehravace) -%}
+              {%- set ns.vypla = ns.vypla + ['hudbu'] -%}
+              {%- endif -%}
+              {%- if ns.vypla -%}{%- set ns.vety = ns.vety + ['Vypla som ' ~ zoznam_slovom(ns.vypla) ~ '.'] -%}{%- endif -%}
+              {%- if ns.nejde -%}
+              {%- set ns.vety = ns.vety + ['Nepodarilo sa mi vypnúť ' ~ zoznam_slovom(ns.nejde) ~ '.'] -%}
+              {%- endif -%}
+              {%- if h.get('po_hlaseni') -%}{%- set ns.vety = ns.vety + ['Hudba skončí hneď po hlásení.'] -%}{%- endif -%}
+              {%- if budi -%}
+              {%- set ns.vety = ns.vety + ['Zvoní budík. [[ ("Vypneš" if tyka else "Vypnete") | safe ]] ho vetou: vypni budík.'] -%}
+              {%- endif -%}
+              {%- if ostali -%}{%- set ns.vety = ns.vety + ['Svietiť ostáva ' ~ zoznam_slovom(ostali) ~ '.'] -%}{%- endif -%}
+              {{ ns.vety | join(' ') or 'Nič nesvieti ani nehrá.' }}
+[[ nedostupne() | indent(14, true) ]]
+      - stop: "Hotovo."
+        response_variable: vysledok
 
 automation:
 [% if prazdny_dom %]
@@ -493,6 +773,31 @@ automation:
 
 [% endfor %]
 intent_script:
+[% for zamer in ["Jas", "Farba"] %]
+  RedimoDomovSvetla[[ zamer ]]:
+    action:
+      - action: script.redimo_domov_svetla_nastav
+        data:
+          povel: "{{ povel | default('farba') }}"
+          hodnota: "{{ farba | default(hodnota | default(0)) }}"
+          rozsviet: "{{ rozsviet is defined }}"
+          svetlo: "{{ svetlo | default('') }}"
+          izba: "{{ izba | default('') }}"
+          odkial: "{{ preferred_area_id | default('') }}"
+        response_variable: vysledok
+      - stop: "Hotovo."
+        response_variable: vysledok
+    speech:
+      text: "{{ action_response.veta if action_response else 'Svetlo sa mi nepodarilo nastaviť.' }}"
+[% endfor %]
+  RedimoDomovSvetlaVypniVsetko:
+    action:
+      - action: script.redimo_domov_svetla_vypni_vsetko
+        response_variable: vysledok
+      - stop: "Hotovo."
+        response_variable: vysledok
+    speech:
+      text: "{{ action_response.veta if action_response else 'Neviem, či sa všetko vyplo.' }}"
   RedimoDomovSvetlaZhasniVsetky:
     action:
       - action: script.redimo_domov_svetla_zhasni

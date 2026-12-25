@@ -145,6 +145,10 @@ def automatizacia(**polia):
     ("pole switch", "template: [{switch: [{name: A, unique_id: redimo_domov_tv, turn_on: [{action: lock.unlock}]}]}]"),
     ("pole actions", "template: [{triggers: [{trigger: sun}], actions: [{action: lock.unlock}], sensor: []}]"),
     ("obrázok", "template: [{sensor: [{name: A, unique_id: a, state: a, attributes: {entity_picture: '{{ x }}'}}]}]"),
+    *(("druh snímača", f"template: [{{{druh}: [{{name: A, unique_id: a, state: 'on', {pole}}}]}}]") for druh, pole in (
+        ("binary_sensor", "device_class: moisture"), ("binary_sensor", "device_class: window"), ("sensor", "device_class: battery"),
+        ("sensor", "device_class: temperature"), ("binary_sensor", "device_class: '{{ x }}'"),
+        ("binary_sensor", "attributes: {device_class: smoke}"), ("sensor", "attributes: {Device_Class: '{{ x }}'}"))),
     ("chybnú šablónu", "intent_script: {RedimoDomovTvA: {speech: {text: '{% endset %}{{ adresa }}{% set odpoved_vetvy %}'}}}"),
     ("pole use_blueprint", automatizacia(use_blueprint={"path": "otvor.yaml"})),
     ("spustiť len stav", automatizacia(triggers=[{"trigger": "webhook", "webhook_id": "x"}])),

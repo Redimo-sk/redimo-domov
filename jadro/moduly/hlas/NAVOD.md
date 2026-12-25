@@ -4,8 +4,8 @@
 Dom vám povie, čo treba vedieť: v jednej izbe alebo všade. Keď má byť ticho, správu len napíše. Hlásenia používajú aj
 ostatné moduly, preto tento modul nechajte zapnutý.
 
-- Po prvom rozhovore v izbe začujete: „Ešte sa predstavím. Som Kardea, hlasová asistentka s umelou inteligenciou. Môžem
-  sa mýliť, dôležité veci si preto overte.“
+- Po prvom rozhovore sa Kardea raz predstaví: je umelá inteligencia, môže sa mýliť, čo si pamätá a kto to vypne. V ďalšej izbe
+  povie raz len to prvé. Novému členovi domácnosti to raz napíše do telefónu.
 - V izbe sa ozve hlasová jednotka, a keď ju izba nemá alebo nefunguje, jej reproduktor.
 - Keď hlasová jednotka ostane visieť v počúvaní alebo odpovedi dlhšie než dve minúty, dom ju znovu načíta, najviac
   dvakrát za hodinu. Keď to nepomôže, napíše vám to.
@@ -46,10 +46,10 @@ nevie, to Kardea prizná.
 „Nové svetlo je v kuchyni.“ „Zaraď novú zásuvku do spálne.“ „Nové zariadenie nepoužívaj.“
 
 „Zapni tichý režim.“ „Už hovor zase nahlas.“ „Ideme na dovolenku.“ „Vrátili sme sa z dovolenky.“
-
+„Kto si?“ „Si človek?“ „Nahrávaš ma?“ „Kde sú moje slová?“ Odpovie aj bez internetu a podľa toho, čo dom naozaj používa.
+„Zopakuj to.“ „Čo si povedala?“ Povie znova, čo v tej izbe naposledy zaznelo, najviac desať minút staré.
 „Počúvaj aj po odpovedi.“ „Počúvaj, len keď sa opýtaš.“ „Nepočúvaj bez oslovenia.“ „Ticho.“ „To je všetko.“
 „Predstav hlasy.“ „Druhý hlas.“ „Hovor miestnym hlasom.“
-
 „Vypni súhrn dňa.“ „Zapni súhrn dňa.“ Platí to pre rozhovor s AI, keď ste ho povolili.
 
 „Odomkni predné dvere.“ „Otvor garáž.“ „Vypni alarm.“ „Zapni bojler.“ Toto dom nikdy neurobí sám. Pošle žiadosť do

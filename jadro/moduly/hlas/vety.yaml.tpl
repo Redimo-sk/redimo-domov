@@ -8,8 +8,20 @@ intents:
     data:
       - sentences:
           - "[a] [ty] si [ty] [naozaj|skutočne|vôbec] [skutočný|skutočná|živý|živá|ozajstný|ozajstná] <redimo_domov_kto> [(alebo|či) <redimo_domov_kto>]"
+          - "[a] kto [vlastne] (si|ste) [ty|vy]"
           - "[a] s kým [to] (sa [to] rozprávam|hovorím) [to]"
           - "[a] (hovorím|rozprávam sa) [to] s (človekom|robotom|strojom|počítačom|umelou inteligenciou)"
+  RedimoDomovHlasSukromie:
+    data:
+      - sentences:
+          - "[a] [ty] (nahrávaš|nahrávate|odpočúvaš|odpočúvate) [ma|nás] [teraz|stále|tu]"
+          - "[a] (počúvaš|počúvate) [ma|nás] (stále|celý čas|aj teraz)"
+          - "[a] (kam|komu) (idú|posielaš|posielate) (moje|naše) (slová|rozhovory|nahrávky)"
+          - "[a] (ukladáš|ukladáte) si (moje|naše) (slová|rozhovory|nahrávky)"
+[# Na otázku „kde sú …“ odpovedá modul pamat, tieto slová z nej pozná sám. #]
+[% if not modul("pamat") %]
+          - "[a] kde (sú|máš|máte) (moje|naše) (slová|rozhovory|nahrávky)"
+[% endif %]
   RedimoDomovHlasSomHore:
     data:
       - sentences:
@@ -63,6 +75,16 @@ intents:
           - "<redimo_domov_nove> (nepoužívaj|nezaraďuj|nechcem|nechceme)"
           - "(nepoužívaj|nezaraďuj|nechcem|nechceme) <redimo_domov_nove>"
         slots: {izba: "-"}
+  # Čo v miestnosti naposledy zaznelo, vie len integrácia redimo_domov. V intent_script to nie je.
+  RedimoDomovHlasZnova:
+    data:
+      - sentences:
+          - "(zopakuj|zopakujte) [mi|nám] [to] [ešte raz|znova|znovu]"
+          - "(povedz|povedzte) [mi|nám] to (znova|znovu|ešte raz)"
+          - "čo si [mi|nám] [to] [teraz|práve] (povedala|hovorila|vravela)"
+          - "čo ste [mi|nám] [to] [teraz|práve] (povedali|hovorili)"
+          - "(nerozumel|nerozumela|neporozumel|neporozumela) som [ti|vám|tomu]"
+          - "(nepočul|nepočula) som [ťa|vás|to]"
   # Slovo „nič“ pozná Home Assistant sám.
   RedimoDomovHlasKoniec:
     data:

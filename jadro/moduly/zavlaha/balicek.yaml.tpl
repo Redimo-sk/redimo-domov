@@ -11,6 +11,21 @@
 [% endfor %]
 [% set okruhy = ns.okruhy %]
 [% set entity = okruhy | map(attribute="entita") | list %]
+[# Ako okruhy volajú ľudia, je v moduly/zavlaha.json: tvar mena -> číslo okruhu. Dom mená sám neskloňuje. #]
+[% set tvary = namespace(z={}, chyby=[]) %]
+[% for o in profil.udaje("zavlaha").get("okruhy", []) %]
+[% set o = o if o is mapping else {} %]
+[% set mena = o.get("tvary", []) %]
+[% set mena = [] if mena is string or mena is not iterable else mena | select("string") | map("slova") | map("lower") | map("trim") | select | list %]
+[% if o.get("entita") not in entity or not mena or mena | map("zhoda") | select("in", tvary.z | map("zhoda") | list) | list %]
+[% set _ = tvary.chyby.append("V súbore moduly/zavlaha.json opravte okruh „" ~ o.get("entita", "bez mena") ~ "“: potrebuje " ~
+                              "entita z roly zavlaha.okruhy a tvary, zoznam mien, ktoré nemá iný okruh ani bez dĺžňov a mäkčeňov.") %]
+[% else %]
+[% for meno in mena %]
+[% set _ = tvary.z.update({meno: entity.index(o.entita) + 1}) %]
+[% endfor %]
+[% endif %]
+[% endfor %]
 [# Oslovenie v tvare, ktorý si domácnosť zvolila. #]
 [% set tyka = profil.asistentka.oslovovanie == "tykanie" %]
 [% set chces = ("chceš" if tyka else "chcete") | safe %]
@@ -118,14 +133,31 @@ Vonku {{ 'boli' if t.endswith('stupne') else ('bol' if t.endswith('stupeň') els
 [% endmacro %]
 [# --- Kroky skriptov a automatizácií. Parameter „premenna“ je meno premennej Home Assistanta alebo číslo. --- #]
 [# Prečo sa teraz vodu pustiť nedá, do premennej odmietnutie. Prázdny text znamená, že sa to dá. #]
+[# vyber je číslo okruhu, ktorý človek povedal menom. 0 sú všetky zapnuté, -1 znamená, že taký okruh v dome nie je. #]
 [% macro odmietni() %]
 - variables:
     dlzka: "{{ [60, minuty | default(0, true) | int(0)] | min }}"
+    ktory: "{{ okruh | default('', true) | string | trim }}"
+    vyber: >-
+      [[ stav() | trim | indent(6) ]]
+      {%- set n = namespace(z=0) -%}
+      {%- for meno, cislo in [[ tvary.z | y ]].items() if ktory and meno | slugify == ktory | slugify -%}
+      {%- set n.z = cislo -%}
+      {%- endfor -%}
+      {%- for meno in z.mena -%}
+      {%- if ktory and not n.z and meno | slugify == ktory | slugify -%}{%- set n.z = loop.index -%}{%- endif -%}
+      {%- endfor -%}
+      {{ (n.z or -1) if ktory else 0 }}
     odmietnutie: >-
       [[ stav() | trim | indent(6) ]]
+      {%- from 'redimo_domov.jinja' import zoznam_slovom -%}
       {%- set kod = z.brani or ('' if z.zapnute else 'ziadny_okruh') -%}
       {%- set hodnota = z.hodnota -%}
-      {%- if not kod and (z.fronta or z.bezia) -%}
+      {%- if vyber == -1 -%}Okruh {{ ktory }} nepoznám. {{ 'Mám okruh ' if z.mena | length == 1 else 'Mám okruhy ' }}
+      {{- zoznam_slovom(z.mena) }}.
+      {%- elif not kod and vyber and vyber not in z.zapnute -%}
+      Okruh {{ z.mena[vyber - 1] }} je v nastavení vypnutý, preto ho nepolejem.
+      {%- elif not kod and (z.fronta or z.bezia) -%}
       Už polievam. Ak [[ chces ]] začať odznova, [[ povedz ]] najprv: zastav závlahu.
       {%- else -%}
       [[ veta_kodu() | trim | indent(6) ]]
@@ -136,7 +168,7 @@ Vonku {{ 'boli' if t.endswith('stupne') else ('bol' if t.endswith('stupeň') els
 [[ stav() | trim ]]
 {%- from 'redimo_domov.jinja' import pocet_slovom, zoznam_slovom -%}
 {%- set d = namespace(mena=[], minuty=[]) -%}
-{%- for n in z.zapnute -%}
+{%- for n in z.zapnute if not vyber or n == vyber -%}
 {%- set d.mena = d.mena + [z.mena[n - 1]] -%}{%- set d.minuty = d.minuty + [dlzka or z.minuty[n - 1]] -%}
 {%- endfor -%}
 {%- set m = d.minuty[0] if d.minuty | unique | list | length == 1 else 0 -%}
@@ -197,7 +229,7 @@ Vonku {{ 'boli' if t.endswith('stupne') else ('bol' if t.endswith('stupeň') els
     nova_fronta: >-
       [[ stav() | trim | indent(6) ]]
       {%- set f = namespace(z=[]) -%}
-      {%- for n in z.zapnute -%}
+      {%- for n in z.zapnute if not vyber | default(0) or n == vyber -%}
       {%- set m = [60, [[ premenna ]] | int(0)] | min -%}
       {%- set f.z = f.z + [n ~ ':' ~ (m if m > 0 else z.minuty[n - 1])] -%}
       {%- endfor -%}
@@ -269,6 +301,10 @@ as_timestamp(state_attr('script.redimo_domov_[[ skript ]]', 'last_triggered'), 0
   response_variable: vysledok
 [% endmacro %]
 # Modul zavlaha, vznikol z profilu domácnosti. Ručné zmeny sa prepíšu.
+[# Neznámy kľúč zastaví nasadenie a jeho text sa vypíše, tak sa človek dozvie, čo opraviť. #]
+[% for chyba in tvary.chyby %]
+# [[ {}[chyba] ]]
+[% endfor %]
 input_boolean:
 [% for id, kedy in dni.items() %]
   redimo_domov_zavlaha_[[ id ]]: {name: [[ ("Polievať " ~ kedy) | y ]], icon: "mdi:calendar-check"}
@@ -486,6 +522,11 @@ script:
         description: "Koľko minút má tiecť každý okruh, 1 až 60. Bez hodnoty platí nastavenie okruhu."
         selector:
           number: {min: 1, max: 60, unit_of_measurement: min}
+      okruh:
+        name: "Okruh"
+        description: "Meno jedného okruhu. Bez hodnoty sa polejú všetky zapnuté."
+        selector:
+          text:
     sequence:
       [[ odmietni() | trim | indent(6) ]]
       - if: "{{ odmietnutie != '' }}"
@@ -509,6 +550,11 @@ script:
         description: "Koľko minút má tiecť každý okruh, 1 až 60. Bez hodnoty platí nastavenie okruhu."
         selector:
           number: {min: 1, max: 60, unit_of_measurement: min}
+      okruh:
+        name: "Okruh"
+        description: "Meno jedného okruhu. Bez hodnoty sa polejú všetky zapnuté."
+        selector:
+          text:
     sequence:
       [[ odmietni() | trim | indent(6) ]]
       - variables:

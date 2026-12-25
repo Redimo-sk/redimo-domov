@@ -1,7 +1,8 @@
 # Svetlá
 
 ## Čo to robí
-- Rozumie vetám o všetkých svetlách naraz, o poschodí a o tom, čo ešte svieti.
+- Rozumie vetám o všetkých svetlách naraz, o poschodí a o tom, čo ešte svieti. Nastaví jas aj farbu izby.
+- Na „Vypni všetko“ vypne svetlá, televízor a hudbu. Kúrenia, zásuviek, spotrebičov, siete ani alarmu sa nedotkne.
 - Keď všetci odídu, po desiatich minútach zhasne, čo ostalo svietiť. Čo sa zapne až po odchode, nechá svietiť.
 - V noci zhasne zabudnuté svetlá, najskôr v čase, ktorý nastavíte, a až keď už nikto nie je hore. Kým pozeráte film alebo
   chodíte po dome, počká. V izbe bez snímača pohybu sa raz za noc spýta správou do telefónu, počká štvrť hodiny a zhasne, len
@@ -14,9 +15,15 @@ Prázdny dom sa nezhasína, keď dom nevie, či ste doma, a izba s pohybom, keď
 
 ## Čo povedať
 „Zhasni všetky svetlá.“ „Zhasni všetko.“ „Zapni svetlá na prízemí.“ „Je zapnuté svetlo v spálni?“ „Ktoré svetlá svietia?“
+„Rozsvieť v spálni na päťdesiat percent.“ „Stlm svetlo v obývačke.“ „Viac svetla v kuchyni.“ „Rozsvieť v kuchyni naplno.“
+„Zmeň farbu svetla v obývačke na modrú.“ „Daj teplé svetlo v kuchyni.“ „Vypni všetko.“
+
+Bez miestnosti platí tá, v ktorej to poviete. Keď v izbe niečo svieti, mení sa len to; „rozsvieť“ platí pre celú izbu. Svetlo,
+ktoré jas alebo farbu nevie, to povie a zapne sa len na „rozsvieť“.
+
 Keď sa chystá zhasínať a vy ste ešte hore: „Nechaj svietiť.“ „Ešte som hore.“
 
-„Zhasni všetko“ znamená len svetlá. Televízor ani iné zariadenia to nevypne.
+„Zhasni všetko“ znamená len svetlá. Televízor a hudbu vypne až „Vypni všetko“.
 
 ## Čo nastaviť
 | Kde | Čo | Na začiatku |
@@ -37,6 +44,10 @@ Tieto veci povedzte svojmu agentovi, zapíše ich do `roly.json` v profile domá
 | `svetla.jas_kuchyna` | snímač jasu v izbe |
 | `svetla.nezhasinat` | čo má svietiť, aj keď sa zhasína celý dom, napríklad akvárium |
 | `svetla.nocne` | nočné svetielko, ktoré má svietiť do rána |
+
+Jedno svetlo menom: „Nastav nočnú lampu na dvadsať percent.“ Dom mená neskloňuje. Tvar, ktorý hovoríte, pridajte svetlu
+v Home Assistante ako alias, alebo ho agent zapíše do `moduly/svetla.json`, potom platí vo všetkých vetách vyššie:
+`{"svetla": [{"entita": "light.nocna_lampa", "tvary": ["nočnú lampu"]}]}`
 
 - Poschodia sa nastavujú v Home Assistante: Nastavenia, Oblasti. Volajte ich Prízemie, Poschodie alebo Podkrovie.
 - Prázdny dom sa pozná, len keď má každý člen domácnosti v profile svoju prítomnosť, napríklad telefón. Kým ju niekto

@@ -8,6 +8,7 @@ je porucha domu a krok to tak aj povie.
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -36,7 +37,14 @@ from rd.stroj import ChybaPrikazu, Nasucho
 from rd.vydanie import ChybaVydania
 
 DOKLAD_MD = "/etc/redimo-domov/odovzdanie.md"
-KARTICKA_HTML = "/etc/redimo-domov/karticka.html"      # pre hostí, s menom asistentky z profilu
+KARTICKA_HTML = "/etc/redimo-domov/karticka.html"      # pre hostí, podľa profilu a účtov AI
+KARTICKA_PRIKAZ = f"scp root@ADRESA:{KARTICKA_HTML} karticka.html"
+# Doklad je aj na stránke Domov v časti Pomoc, návod na kartičku je preto aj tam.
+KARTICKA_NAVOD = (
+    ("h2", "Kartička pre hostí"),
+    ("p", "Povie návšteve, že v dome sú mikrofóny, že hovorí s umelou inteligenciou, čo z domu odchádza a ako mikrofón vypnúť."),
+    ("p", f"Vo svojom počítači otvorte príkazový riadok a napíšte `{KARTICKA_PRIKAZ}`. Namiesto ADRESA patrí adresa, na ktorej "
+          "otvárate Proxmox, bez `https` a čísla za dvojbodkou. Súbor potom otvorte v prehliadači a vytlačte."))
 DOKLAD_MOZOG = "/etc/kardea/odovzdanie.md"             # odtiaľ ho číta program pre Home Assistant
 VYSLEDKY = "/var/lib/redimo-domov/odovzdanie.json"
 POMOC = "/opt/kardea/bin/kardea_ha_pomoc.py"
@@ -102,6 +110,27 @@ def zapni_vydanie(k, cas) -> str:
 
 def verzia_stromu() -> str:
     return (REPO / "VERZIA").read_text(encoding="utf-8").strip()
+
+
+def udaje_na_karticke(f: O.Fakty) -> str:
+    """Čo z reči hosťa odchádza z domu a ku komu."""
+    if not f.ucty:
+        return "Čo poviete, spracuje dom sám a nikam to neposiela."
+    prepis = [u for u in f.ucty if u in O.S_PREPISOM]
+    veta = ("Jednoduché povely spracuje dom sám. Čomu nerozumie, na to cez internet odpovedá umelá inteligencia, ktorú poskytuje "
+            f"{' alebo '.join(f.ucty)}. ")
+    veta += f"Zvuk po oslovení prepisuje na text {' alebo '.join(prepis)}." if prepis else "Zvuk prepisuje na text dom sám."
+    hlas = next((u for u in ("Google", "Mistral") if u in f.ucty), "")          # poradie má kardea_brana_config.HLASY
+    if hlas and (f.profil.get("suhlasy") or {}).get("prirodzeny_hlas") is True:
+        veta += f" Text odpovedí môže nahlas čítať {hlas}."
+    return veta
+
+
+def karticka(f: O.Fakty) -> str:
+    """Kartička podľa toho, čo dom naozaj používa. V docs/ je všeobecná."""
+    sablona = O.karticka((REPO / "docs" / "karticka.html").read_text(encoding="utf-8"), f)
+    pred, znacka, zvysok = sablona.partition('<p id="udaje">')
+    return pred + znacka + html.escape(udaje_na_karticke(f), quote=False) + "</p>" + zvysok.partition("</p>")[2]
 
 
 class Odovzdanie(Krok):
@@ -189,11 +218,10 @@ class Odovzdanie(Krok):
     def _doklady(self, k) -> list:
         """Čo má kde byť: (stroj, cesta, text, práva, vlastník)."""
         f = self._fakty(k)
-        bloky = O.doklad(f)
+        bloky = [*O.doklad(f), *KARTICKA_NAVOD]
         h, md = k.stroje["hostitel"], O.markdown(bloky)
-        karticka = O.karticka((REPO / "docs" / "karticka.html").read_text(encoding="utf-8"), f)
         return [(h, DOKLAD_HTML, O.html(bloky), 0o644, "root:root"), (h, DOKLAD_MD, md, 0o644, "root:root"),
-                (h, KARTICKA_HTML, karticka, 0o644, "root:root"),
+                (h, KARTICKA_HTML, karticka(f), 0o644, "root:root"),
                 (self._mozog(k), DOKLAD_MOZOG, md, 0o640, "root:kardea")]
 
     # --- kontrola (len číta) ----------------------------------------------------
@@ -317,7 +345,8 @@ class Odovzdanie(Krok):
                 s.zapis(cesta, text, prava=prava, vlastnik=vlastnik)
         self._stranka(k, h)
         k.zapis(f"Doklad pre človeka je v {DOKLAD_HTML}. Skopírujte mu ho, nech si ho prečíta a vytlačí. "
-                f"Kartička k hlasovej jednotke pre hostí je v {KARTICKA_HTML}.")
+                f"Kartička k hlasovej jednotke pre hostí je v {KARTICKA_HTML}. Na tlač ju do iného počítača skopíruje "
+                f"{KARTICKA_PRIKAZ}")
         k.zapis("Keď agent skončí, človek mu odoberie prístup:\n" + "\n".join(
             f"{i}. {x.replace('`', '')}" for i, x in enumerate(O.ODOBRATIE, 1)))
 

@@ -15,7 +15,8 @@
 
 „Polej záhradu.“ „Polej záhradu desať minút.“ Toto funguje, len keď správca povolil `ventily` v časti `citlive` súboru
 `domacnost.json`. Voda ani potom nepotečie hneď: do telefónu príde žiadosť, čo sa má poliať, a potvrdiť ju treba do minúty.
-Poleje všetky zapnuté okruhy, každý zadaný počet minút, a na dážď sa nepozerá. Bez hlasu to isté urobí skript „Závlaha: pusti
+„Polej predný záhon.“ „Polievaj sad desať minút.“ poleje len ten okruh, keď ho dom pozná menom, pozri nižšie. Bez mena
+poleje všetky zapnuté okruhy, každý zadaný počet minút, a na dážď sa nepozerá. Bez hlasu to isté urobí skript „Závlaha: pusti
 vodu“ v Home Assistante.
 
 „Zastav závlahu“ zatvorí všetky okruhy, aj tie pustené rukou, a nepotvrdzuje sa. „Zatvor vodu“ je iný povel, týka sa uzáveru
@@ -43,6 +44,9 @@ Tieto veci povedzte svojmu agentovi, zapíše ich do `roly.json` v profile domá
 | `zavlaha.dazd` | dažďový snímač |
 | `zavlaha.pocasie` | počasie: dážď, predpoveď a teplota; bez neho závlaha teplotu nepozná a mráz nestráži |
 | `zavlaha.vlhkost_pody` | snímače vlhkosti pôdy v percentách |
+
+Mená, ktorými okruhy voláte, zapíše agent do `moduly/zavlaha.json` presne v tvare, v akom ich hovoríte. Dom ich sám neskloňuje:
+`{"okruhy": [{"entita": "valve.predny_zahon", "tvary": ["predný záhon"]}, {"entita": "valve.sad", "tvary": ["sad"]}]}`
 
 - Nový okruh pridajte na koniec zoznamu. Nastavenia patria k poradiu, inak by sa pomiešali.
 - Na stránke Domov je prvých dvanásť okruhov, ďalšie nastavíte v Home Assistante.

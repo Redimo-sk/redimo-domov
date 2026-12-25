@@ -56,7 +56,8 @@ KOD_POKUSOV = 5
 PAROVANIE = timedelta(days=1)       # dokedy po zadaní kódu stihnú potvrdiť obaja správcovia
 OZNAM_PLATI = timedelta(days=1)
 POVEL_PLATI = 2 * MINUTA            # povel, ktorý prišiel neskoro, by človeka prekvapil
-POTVRDENIE_PLATI = 10 * MINUTA
+POTVRDENIE_PLATI = 2 * MINUTA        # toľko má človek na potvrdenie citlivého povelu v telefóne
+VYKONANIE = 10 * MINUTA             # po tomto čase sa prerušené vykonanie prizná ako neisté
 MAX_LISTIN, MAX_RETAZI = 2000, 64
 MAX_ZLADENIE = 160 * 1024           # bajtov listín v jednej správe
 KUSOK = 28 * 1024
@@ -68,6 +69,10 @@ MESIAC_TICHA = ZABUDNI - timedelta(days=1)              # o deň skôr, než by 
 MRAZ = 50                           # desatiny stupňa Celzia
 SLABA_BATERIA = 20                  # percent
 TREBA_CLOVEKA = 3
+PAMAT = ("pamat", "o_cloveku", "poucenia")              # čo človek vie v dome zmazať a iný dom o tom vie
+ODOBRATY = ("Dom {} je odobratý zo skupiny a jeho počítač sa už k ostatným domom nedostane; ak ho ukradli, vymeňte heslá, "
+            "ktoré boli len v tom dome.")
+NIE_JE_DNU = "Dom, z ktorého povel prišiel, už v skupine nie je. Nič sa nestalo."
 
 
 # --- položky ---------------------------------------------------------------------------------------------------
@@ -301,6 +306,17 @@ _POVEL = {
         and (isinstance(h, bool) or _cele(-proto.MAX_CISLO, proto.MAX_CISLO)(h) or _r(200)(h)) for k, h in x.items()),
     "kedy": _CAS}
 HOTOVE = ("vykonany", "odmietnuty", "neuspel", "vyprsal")
+_POTVRDENIE = {k: cl._TVAR_PODPISU[k] for k in ("kluc", "klient", "overovac", "sig")}
+CITLIVE_VYPNUTE = ("Citlivé zariadenia tohto domu sa z iného domu neovládajú. Jeho správca to vie povoliť príkazom "
+                   "bin/domov suhlas citlive_z_domu ano.")
+SLOVAMI = {"unlock": "odomknúť", "lock": "zamknúť", "open": "otvoriť", "open_cover": "otvoriť", "close_cover": "zatvoriť",
+           "open_valve": "otvoriť", "close_valve": "zatvoriť", "turn_on": "zapnúť", "turn_off": "vypnúť",
+           "alarm_disarm": "vypnúť alarm"}
+
+
+def vyzva_na_povel(ciel: str, zdroj: str, povel: dict) -> str:
+    """Výzva, ktorú podpíše telefón. Patrí presne k tomuto povelu, k domu, ktorý ho vykoná, aj k domu, z ktorého prišiel."""
+    return proto.b64url(hashlib.sha256(b"redimo-domov-povel/v1\n" + proto.canonical([ciel, zdroj, povel])).digest())
 
 # --- správy medzi domami ----------------------------------------------------------------------------------------------------
 
@@ -321,6 +337,7 @@ TVARY_SPRAV = {
               "kedy": _CAS, "plati_do": _CAS},
     "oznam_vysledok": {"id": _HEX32, "stav": proto._jedno("doruceny", "nejde")},
     "povel": {"povel": proto._objekt(**_POVEL)},
+    "povel_potvrdenie": {"id": _HEX32, "odpoved": proto._objekt(**_POTVRDENIE)},
     "povel_vysledok": {"id": _HEX32, "stav": proto._jedno("telefon", *HOTOVE), "odpoved": proto._retazec},
     "kusok": {"zaloha": zapis.ID, "kedy": _CAS, "kuskov": _cele(1, MAX_KUSKOV), "poradie": _cele(0, MAX_KUSKOV - 1),
               "obsah": _bajty},
@@ -340,7 +357,7 @@ _TVAR_ZLADENIA = {
         for d, u in x.items())}
 _TVAR_KODU = {"v": _cele(1, 1), "druh": proto._jedno("dom", "obnova"), "dom": cl.DOMACNOST, "uzol": zapis.UZOL,
               "nazov": _r(80), "skupina": _null(cl.SKUPINA), "zaloha": _null(zapis.ID), "kuskov": _cele(0, MAX_KUSKOV),
-              "kedy": _null(_CAS), "kusok": _null(_cele(0, MAX_KUSKOV)), "obsah": _null(_bajty)}
+              "kedy": _null(_CAS), "kusok": _null(_cele(0, 2 * MAX_KUSKOV)), "obsah": _null(_bajty)}
 
 
 # --- jadro: listiny, položky, oznamy, povely a zálohy v databáze -----------------------------------------------------------------
@@ -477,7 +494,7 @@ class Jadro:
 
     # --- potvrdenie správcu v telefóne ---
 
-    POPISY = {"skupina": "vstup alebo odchod zo skupiny", "dom_skupiny": "pridanie domu do skupiny",
+    POPISY = {"skupina": "vstup alebo odchod zo skupiny", "dom_skupiny": "pridanie alebo odobratie domu",
               "polozka": "zapnutie alebo vypnutie položky", "moj_dom": "aj druhý dom je môj",
               "umiestnenie": "domácnosť beží na novom počítači"}
 
@@ -512,6 +529,17 @@ class Jadro:
             raise ChybaSiete("skupina", "Tento dom ešte nie je v skupine. Založte ju, alebo ho pridajte do existujúcej.")
         return s
 
+    def potrebujem_vstup(self) -> None:
+        """Odísť musí aj dom, ktorý zo skupiny odobrali alebo ho ešte neprijali. Inak by sa nemal ako pridať znova."""
+        if self.ja is None or not self.domacnost().stav.skupina:
+            self._potrebujem_skupinu()
+
+    def odobraty(self) -> bool:
+        """Odobrali tento dom zo skupiny, hoci z nej sám neodišiel?"""
+        self._nacitaj()
+        l = next((l for l in reversed(self._sk.listiny) if l["domacnost"] == self.ja), None) if self._sk else None
+        return bool(l) and (l["stav"], l["suhlas"]) == ("zrusene", self._retaze[self.ja].stav.skupina[1])
+
     def ziadosti(self) -> list:
         return self.db.riadky("SELECT id, druh, polia, popis, plati_do FROM skupina_ziadosti WHERE plati_do>%s ORDER BY plati_do",
                               self.cas)
@@ -537,6 +565,8 @@ class Jadro:
             if r["druh"] == "dom_skupiny":
                 s = self._potrebujem_skupinu().prijmi(listina, self.cas)
                 self._uloz_retaz(s.cislo, s.listiny)
+                if zaznam["stav"] == "zrusene":
+                    self.nastav("povedz_zmenu", [d for d in ostatne if d != zaznam["domacnost"]])
             elif r["druh"] == "moj_dom":
                 self._potrebujem_skupinu().s_suhlasom(listina, self.cas)
                 self._uloz_suhlas(listina)
@@ -553,6 +583,9 @@ class Jadro:
         """Listiny vlastnej domácnosti, ktoré človek práve potvrdil. Platia všetky, alebo žiadna. Uzol, z ktorého sa
         domácnosť odsťahovala, nové neprijíma; obnova kódom smie byť prvý krok na novom počítači."""
         d = self.domacnost()
+        if self.nezladeny():
+            raise ChybaSiete("zladenie", "Tento počítač ešte od domu, ktorý zálohu vydal, nevie, čo sa v domácnosti zmenilo po "
+                             "zálohe. Nechajte ho zapnutý a pripojený a o minútu to skúste znova.")
         for l in listiny:
             novy = d.prijmi(l, self.cas)
             if not (d.bezi_tu() or novy.bezi_tu() or l.get("druh") == "obnova"):
@@ -560,6 +593,17 @@ class Jadro:
             d = novy
         self._uloz_retaz(d.cislo, d.listiny)
         return d
+
+    def nezladeny(self) -> bool:
+        """Obnovený počítač, ktorému ešte iný dom nedoplnil listiny novšie než záloha. Keby teraz niečo podpísal, vznikli by dve
+        verzie domácnosti, ostatné domy by ho neuznali a vrátil by sa aj človek, ktorého medzitým niekto odobral."""
+        return (self.nastavenie("obnovena") or {}).get("zladena") is False
+
+    def _over_zladenie(self, hlavy: dict) -> None:
+        """`hlavy` prišli od domu, ktorý vydal kód. Keď jeho posledná listina tejto domácnosti je aj tu, nič nechýba."""
+        o, moje, (n, id) = self.nastavenie("obnovena"), self.domacnost().listiny, hlavy.get(self.ja, (0, None))
+        if 0 < n <= len(moje) and cl.id_listiny(moje[n - 1]) == id:
+            self.nastav("obnovena", {**o, "zladena": True})
 
     def _suhlasy(self) -> list:
         return [json.loads(r["listina"]) for r in self.db.riadky("SELECT listina FROM skupina_suhlasy ORDER BY id")]
@@ -594,8 +638,71 @@ class Jadro:
         if dom == self.ja:
             return self.nastavenie("nazov") or dom
         r = self.db.jeden("SELECT telo FROM skupina_cudzie WHERE dom=%s AND polozka=%s", dom, SLUZOBNA)
+        if r and r["telo"]:
+            return json.loads(r["telo"])["nazov"]
         par = self.parovanie()
-        return json.loads(r["telo"])["nazov"] if r and r["telo"] else par["nazov"] if par and par["dom"] == dom else dom
+        return par["nazov"] if par and par["dom"] == dom else self.nastavenie("byvale", {}).get(dom, dom)
+
+    def najdi_dom(self, text, medzi) -> str:
+        """Číslo domu podľa čísla alebo názvu. Dva domy s rovnakým názvom rozlíši len číslo."""
+        zhoda = [d for d in medzi if text == d] or [d for d in medzi if text == self.nazov(d)]
+        if len(zhoda) > 1:
+            raise ChybaSiete("dom", f"Tak sa volajú viaceré domy. Zadajte číslo domu: {', '.join(zhoda)}.")
+        if not zhoda:
+            raise ChybaSiete("dom", "Taký dom v skupine nie je. Mená domov ukáže bin/domov skupina stav.")
+        return zhoda[0]
+
+    # --- odobratie iného domu ---
+
+    def na_odobratie(self, text) -> str:
+        """Číslo domu, o ktorom rozhoduje správca tohto domu, alebo veta, kde a ako to urobiť."""
+        s = self._potrebujem_skupinu()
+        d = self.najdi_dom(text, s.zlozenie())
+        if d == self.ja:
+            raise ChybaSiete("dom", "Toto je dom, v ktorom príkaz zadávate. Zo skupiny odíde príkazom bin/domov skupina odid. "
+                             "Keď jeho počítač ukradli, odoberte ho z iného domu.")
+        rozhoduje = next(x for x in s.zlozenie() if x != d)
+        if rozhoduje != self.ja:
+            raise ChybaSiete("dom", f"O odobratí domu {self.nazov(d)} rozhoduje správca domu {self.nazov(rozhoduje)}. "
+                             f"Spustite tam bin/domov skupina odober {d}.")
+        return d
+
+    def _byvale(self) -> None:
+        """Názvy domov, ktoré v skupine už nie sú, si pamätá do konca lehoty na výmaz. O odobratom dome raz napíše."""
+        zname, lehoty = self.nastavenie("byvale", {}), self._sk.zmazat_do() if self._sk else {}
+        nove = {d: zname.get(d) or self.nazov(d)[:80] for d, do in lehoty.items() if do > self.cas and d != self.ja}
+        for d in sorted(set(nove) - set(zname)) if self.skupina() else ():
+            self._napis_o_odobrati(d, nove[d])
+        if nove != zname:
+            self.nastav("byvale", nove or None)
+
+    def _novina_od(self) -> str:
+        """Čo sa skončilo pred vstupom alebo obnovou tohto domu, už ľudia vedia alebo sa ich netýka. Nepíše sa to znova."""
+        return max(self.domacnost().stav.skupina_kedy or "", (self.nastavenie("obnovena") or {}).get("od", ""))
+
+    def _napis_o_odobrati(self, dom, nazov) -> None:
+        """Dom, ktorý rozhodol, napíše svojim správcom, ostatné len tým, ktorých on nepozná."""
+        l = next((l for l in reversed(self._sk.listiny) if l["domacnost"] == dom), None)
+        prvy, osoby = self.skupina().zlozenie()[0], self.domacnost().stav.spravcovia()
+        if prvy != self.ja:
+            osoby = osoby - self._retaze[prvy].stav.spravcovia()
+        if l and l["stav"] == "zrusene" and l["kedy"] >= self._novina_od() and osoby:
+            self._vloz_oznam("", secrets.token_hex(16), sorted(osoby), ODOBRATY.format(nazov), True, self.cas,
+                             _cas(self.teraz() + OZNAM_PLATI))
+
+    def _po_odchode(self) -> None:
+        """Čo dom poslal pred odchodom, sa už nevykoná ani nedoručí. Povel, ktorý mal ísť jemu, na neho nečaká."""
+        dnu = set(self.ostatne())
+        for r in self.db.riadky("SELECT DISTINCT dom FROM skupina_povely WHERE stav IN ('caka','odoslany','telefon')"):
+            if r["dom"] not in dnu:
+                self.db.zmen("UPDATE skupina_povely SET stav='odmietnuty', odpoved=%s WHERE smer='dnu' AND dom=%s "
+                             "AND stav IN ('caka','telefon')", NIE_JE_DNU, r["dom"])
+                self.db.zmen("UPDATE skupina_povely SET stav='vyprsal', odpoved=%s WHERE smer='von' AND dom=%s "
+                             "AND stav IN ('caka','odoslany','telefon')",
+                             "Ten dom už v skupine nie je, neviem, či povel vykonal.", r["dom"])
+        for r in self.db.riadky("SELECT DISTINCT zdroj FROM skupina_oznamy WHERE stav='novy' AND zdroj<>''"):
+            if r["zdroj"] not in dnu:
+                self.db.zmen("UPDATE skupina_oznamy SET stav='nejde' WHERE stav='novy' AND zdroj=%s", r["zdroj"])
 
     # --- kľúč skupiny ---
 
@@ -724,7 +831,8 @@ class Jadro:
                 return
         elif stary["cislo"] >= m["cislo"]:
             return
-        nove = stary["nove"] if stary else int(m["polozka"] == "poplachy" and m["telo"] is not None)
+        nove = stary["nove"] if stary else int(m["polozka"] == "poplachy" and m["telo"] is not None and
+                                               (m["telo"]["do"] is None or m["telo"]["do"] >= self._novina_od()))
         self.db.zmen("REPLACE INTO skupina_cudzie (dom, polozka, kluc, osoba, cislo, kedy, prijate, nove, telo) "
                      "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", *kde, m["cislo"], m["kedy"], self.cas, nove,
                      None if m["telo"] is None else _json(m["telo"]))
@@ -737,11 +845,15 @@ class Jadro:
         if d is None or (d.stav.skupina and self._sk is None):
             return
         with self.db.transakcia():
+            self._byvale()                              # názov je v kópii, ktorú zvyšok zmaže
+            self._po_odchode()
             self._po_vypnuti()
             for r in self.db.riadky("SELECT DISTINCT dom, polozka, osoba FROM skupina_cudzie"):
                 if r["polozka"] != "riesenia" and not self._smie(r["dom"], self.ja, r["polozka"], r["osoba"]):
-                    self.db.zmen("DELETE FROM skupina_cudzie WHERE dom=%s AND polozka=%s AND osoba=%s",
-                                 r["dom"], r["polozka"], r["osoba"])
+                    # Z pamäte bývalého domu ostanú do konca lehoty čísla zmazaných viet, aby ich jeho záloha nevrátila.
+                    znacky = r["polozka"] in PAMAT and r["dom"] in self.nastavenie("byvale", {})
+                    self.db.zmen("DELETE FROM skupina_cudzie WHERE dom=%s AND polozka=%s AND osoba=%s"
+                                 + (" AND telo IS NOT NULL" if znacky else ""), r["dom"], r["polozka"], r["osoba"])
             for r in self.db.riadky("SELECT DISTINCT dom, polozka, osoba FROM skupina_dorucene"):
                 if not self._smie(self.ja, r["dom"], r["polozka"], r["osoba"]):
                     self.db.zmen("DELETE FROM skupina_dorucene WHERE dom=%s AND polozka=%s AND osoba=%s",
@@ -755,6 +867,8 @@ class Jadro:
             self._uprac_zalohy()
             for t in ("skupina_oznamy", "skupina_povely", "skupina_ziadosti"):
                 self.db.zmen(f"DELETE FROM {t} WHERE plati_do<%s", _cas(self.teraz() - timedelta(days=30)))
+            self.db.zmen("DELETE FROM skupina_podpisy WHERE id NOT IN (SELECT id FROM skupina_povely WHERE smer='von' "
+                         "AND stav='telefon')")
 
     def _po_vypnuti(self) -> None:
         """Dom s vypnutou sieťou sa nedozvie, kto zo skupiny odišiel. Údaje ostatných preto zmaže v tej istej lehote."""
@@ -815,6 +929,11 @@ class Jadro:
                                 "AND plati_do>%s", dom, self.cas):
             yield True, {"t": "povel", "povel": json.loads(r["povel"])}, lambda r=r: self.db.zmen(
                 "UPDATE skupina_povely SET stav='odoslany' WHERE smer='von' AND id=%s AND stav='caka'", r["id"])
+        for r in self.db.riadky("SELECT p.id, x.podpis FROM skupina_povely p JOIN skupina_podpisy x ON x.id=p.id WHERE p.smer='von' "
+                                "AND p.dom=%s AND p.stav='telefon' AND p.oznamene=0 AND p.plati_do>%s", dom, self.cas):
+            yield True, {"t": "povel_potvrdenie", "id": r["id"], "odpoved": json.loads(r["podpis"])
+                         }, lambda r=r: self.db.zmen("UPDATE skupina_povely SET oznamene=1 WHERE smer='von' AND id=%s "
+                                                     "AND stav='telefon'", r["id"])
         for r in self.db.riadky("SELECT id, stav, odpoved FROM skupina_povely WHERE smer='dnu' AND dom=%s AND oznamene=0 "
                                 "AND stav IN ('telefon','vykonany','odmietnuty','neuspel','vyprsal')", dom):
             yield True, {"t": "povel_vysledok", "id": r["id"], "stav": r["stav"], "odpoved": r["odpoved"]
@@ -822,7 +941,9 @@ class Jadro:
                                                      "AND stav=%s", r["id"], r["stav"])
 
     def prednost_caka(self) -> bool:
-        """Je poplach, oznam alebo povel, s ktorým sa nemá čakať na pravidelnú výmenu?"""
+        """Je poplach, oznam, povel alebo odobratie domu, s ktorým sa nemá čakať na pravidelnú výmenu?"""
+        if any(self.zije(d) for d in set(self.nastavenie("povedz_zmenu", [])) & set(self.ostatne())):
+            return True                                 # kým to dom nevie, berie odobratý počítač ako svoj
         return any(p for d in self.ostatne() for p, _, _ in (next(self.na_odoslanie(d), (False, 0, 0)),))
 
     # --- prijatie správy ---
@@ -898,23 +1019,73 @@ class Jadro:
             self._vloz_povel("dnu", dom, m["povel"])
 
     def _prijmi_povel_vysledok(self, dom, m) -> None:
-        self.db.zmen("UPDATE skupina_povely SET stav=%s, odpoved=%s WHERE smer='von' AND id=%s AND dom=%s "
-                     "AND stav IN ('caka','odoslany','telefon','vyprsal')", m["stav"], m["odpoved"][:400], m["id"], dom)
+        if m["stav"] == "telefon":                      # opakovaná správa nesmie prepísať potvrdenie, ktoré čaká na odoslanie
+            self.db.zmen("UPDATE skupina_povely SET stav='telefon', odpoved=%s, plati_do=%s WHERE smer='von' AND id=%s AND dom=%s "
+                         "AND stav IN ('caka','odoslany') AND plati_do>%s",                    # neskorá správa povel neoživí
+                         m["odpoved"][:400], _cas(self.teraz() + POTVRDENIE_PLATI), m["id"], dom, self.cas)
+            return
+        self.db.zmen("UPDATE skupina_povely SET stav=%s, odpoved=%s, oznamene=CASE WHEN potvrdil IS NULL THEN oznamene ELSE 1 END "
+                     "WHERE smer='von' AND id=%s AND dom=%s AND stav IN ('caka','odoslany','telefon','vyprsal')",
+                     m["stav"], m["odpoved"][:400], m["id"], dom)
+
+    def _prijmi_povel_potvrdenie(self, dom, m) -> None:
+        """Podpis z telefónu človeka, ktorý povel dal, cez dom, kde je prihlásený. Či sa povel naozaj vykoná, rozhodne `povely()`.
+        Podpis, ktorý nesedí, povel nezruší."""
+        r = self.povel(m["id"], "dnu")
+        if r is None or r["dom"] != dom or r["stav"] != "telefon" or r["plati_do"] <= self.cas:
+            return
+        povel, s = json.loads(r["povel"]), self.skupina().domy[dom].stav
+        k = s.kluce.get(m["odpoved"]["kluc"])
+        if (k is None or k.osoba != povel["osoba"] or k.adresa not in (None, s.adresa) or not cl.over_potvrdenie(
+                k.verejny, k.adresa, zapis.z_b64url(vyzva_na_povel(self.ja, dom, povel)), m["odpoved"])):
+            return
+        self.db.zmen("UPDATE skupina_povely SET potvrdil=%s WHERE smer='dnu' AND id=%s AND stav='telefon' AND potvrdil IS NULL",
+                     k.osoba, m["id"])
 
     def stav_povelu(self, id: str, z: str, na: str, odpoved: str = "") -> bool:
         """Prechod len z očakávaného stavu, aby sa povel nevykonal dvakrát."""
         return self.db.zmen("UPDATE skupina_povely SET stav=%s, odpoved=%s, oznamene=0 WHERE smer='dnu' AND id=%s "
                             "AND stav=%s", na, odpoved[:400], id, z) == 1
 
-    def vyzva_povelu(self, id: str) -> dict:
-        """Čo má človek potvrdiť v telefóne pri citlivom poveli."""
-        r = self.povel(id, "dnu")
+    def vyzva_povelu(self, id: str, smer: str = "dnu") -> dict:
+        """Čo má človek potvrdiť v telefóne pri citlivom poveli. `von` je povel, ktorý odišiel z tohto domu."""
+        r = self.povel(id, smer)
         if r is None or r["stav"] != "telefon" or r["plati_do"] <= self.cas:
             raise ChybaSiete("povel", "Tento povel už na potvrdenie nečaká. Zadajte ho znova.")
         povel = json.loads(r["povel"])
-        odtlacok = hashlib.sha256(b"redimo-domov-povel/v1\n" + proto.canonical([self.ja, r["dom"], povel])).digest()
-        return {"id": id, "povel": povel, "dom": r["dom"], "vyzva": proto.b64url(odtlacok),
+        domy = (self.ja, r["dom"]) if smer == "dnu" else (r["dom"], self.ja)
+        return {"id": id, "povel": povel, "dom": r["dom"], "vyzva": vyzva_na_povel(*domy, povel),
                 "adresa": self.domacnost().stav.adresa}
+
+    def veta_povelu(self, dom: str, p: dict) -> str:
+        """Čo sa má stať, presne podľa povelu. Číslo zariadenia je pri mene preto, že dve sa môžu volať rovnako."""
+        tabulka, kde = ("skupina_vlastne", ()) if dom == self.ja else ("skupina_cudzie", (dom,))
+        r = self.db.jeden(f"SELECT telo FROM {tabulka} WHERE polozka='zariadenia' AND kluc=%s" + (" AND dom=%s" if kde else ""),
+                          p["ciel"] or "", *kde)
+        co = SLOVAMI.get(p["sluzba"].partition(".")[2], p["sluzba"])
+        kto = f"{json.loads(r['telo'])['nazov']} ({p['ciel']})" if r and r["telo"] else p["ciel"] or ""
+        udaje = "".join(f", {k} {h}" for k, h in sorted(p["udaje"].items()))
+        return f"{self.nazov(dom)}: {co} {kto}{udaje}."
+
+    def povely_na_potvrdenie(self) -> list:
+        """Citlivé povely z tohto domu, ktoré iný dom prijal a čaká na telefón človeka, ktorý ich dal."""
+        return [{"id": r["id"], "osoba": p["osoba"], "veta": self.veta_povelu(r["dom"], p),
+                 "sekund": int((_datum(r["plati_do"]) - self.teraz()).total_seconds())}
+                for r in self.db.riadky("SELECT * FROM skupina_povely WHERE smer='von' AND stav='telefon' AND potvrdil IS NULL "
+                                        "AND plati_do>%s ORDER BY kedy", self.cas) for p in (json.loads(r["povel"]),)]
+
+    def odosli_potvrdenie(self, id: str, osoba: str, odpoved: dict) -> None:
+        """Podpis človeka čaká, kým ho cieľový dom nedostane. Platí na jeden raz."""
+        pr._over_tvar(_POTVRDENIE, odpoved, "potvrdenie")
+        with self.db.transakcia():
+            if self.db.zmen("UPDATE skupina_povely SET potvrdil=%s, oznamene=0 WHERE smer='von' AND id=%s "
+                            "AND stav='telefon' AND potvrdil IS NULL AND plati_do>%s", osoba, id, self.cas) != 1:
+                raise ChybaSiete("povel", "Tento povel už na potvrdenie nečaká. Zadajte ho znova.")
+            self.db.zmen("INSERT INTO skupina_podpisy (id, podpis) VALUES (%s,%s)", id, _json(odpoved))
+
+    def zamietni_povel(self, id: str) -> None:
+        self.db.zmen("UPDATE skupina_povely SET stav='odmietnuty', odpoved='V telefóne ste to zamietli. Nič sa nestalo.' "
+                     "WHERE smer='von' AND id=%s AND stav='telefon' AND potvrdil IS NULL", id)
 
     # --- záloha u iných domov ---
 
@@ -1097,7 +1268,8 @@ class Jadro:
         if not kandidati or self.kluc in kandidati:
             raise ChybaSiete("kod", "Dom, ktorý kód vydal, sa v sieti nenašiel. Skontrolujte kód, alebo použite QR.")
         if druh == "dom" and self.domacnost().stav.skupina:
-            raise ChybaSiete("skupina", "Tento dom už v skupine je. Najprv z nej odíďte.")
+            raise ChybaSiete("skupina", "Tento dom zo skupiny odobrali. Najprv zadajte bin/domov skupina odid, po potvrdení "
+                             "si vypýtajte nový kód." if self.odobraty() else "Tento dom už v skupine je. Najprv z nej odíďte.")
         self.nastav("parovanie", {"smer": "zadal", "druh": druh, "do": _cas(self.teraz() + KOD_PLATI), "kto": None, "dom": None,
                                   "nazov": "", "kontrolne": "", "zaloha": None, "uzol": None, "kedy": None, "skupina": None,
                                   "kandidati": {k: self._zamkni(_kluc_kodu(tajna, k)) for k in kandidati}})
@@ -1126,8 +1298,8 @@ class Jadro:
         self.nastav("parovanie", p)
         if druh == "dom":
             self._uloz_uzol(dom, m["uzol"], kto)
-        elif self.nastavenie("obnovena"):                   # obnovený dom zadal nový kód, správca ho potvrdí znova
-            self.nastav("obnovena", {"od": p["kedy"], "do": p["do"]})
+        elif smer == "zadal" and self.nastavenie("obnovena"):       # obnovený dom zadal nový kód, správca ho potvrdí znova
+            self.nastav("obnovena", {"od": p["kedy"], "do": p["do"], "zladena": False})
         return p
 
     def odpovedz_na_kod(self, kto: str, bajty: bytes):
@@ -1165,10 +1337,49 @@ class Jadro:
         if z is None:
             return self._moja_vizitka("obnova")
         kusok = m["kusok"]
-        k = None if kusok is None else self.db.jeden(
-            "SELECT obsah FROM skupina_kusky WHERE zaloha=%s AND poradie=%s", z["zaloha"], kusok)
+        k = None if kusok is None else {"obsah": self._zmazane_domu(p["dom"], kusok - z["kuskov"])} if kusok >= z["kuskov"] else \
+            self.db.jeden("SELECT obsah FROM skupina_kusky WHERE zaloha=%s AND poradie=%s", z["zaloha"], kusok)
         return self._moja_vizitka("obnova", dom=p["dom"], zaloha=z["zaloha"], kuskov=z["kuskov"], kedy=z["kedy"], kusok=kusok,
                                   obsah=base64.b64encode(k["obsah"]).decode("ascii") if k else None)
+
+    def _zmazane_domu(self, dom, cast: int) -> bytes:
+        """Kúsky za koncom zálohy: ktoré vety pamäte ten dom zmazal, len čísla bez textu, od najnovšej. Za posledným je prázdny."""
+        casti, velkost = [[]], 2
+        for r in self.db.riadky("SELECT polozka, kluc, cislo FROM skupina_cudzie WHERE dom=%s AND telo IS NULL "
+                                "AND polozka IN (%s,%s,%s) ORDER BY cislo DESC", dom, *PAMAT):
+            x = [r["polozka"], r["kluc"], r["cislo"]]
+            n = len(proto.canonical(x)) + 1
+            if velkost + n > KUSOK:
+                casti.append([])
+                velkost = 2
+            casti[-1].append(x)
+            velkost += n
+        return proto.canonical(casti[cast] if cast < len(casti) else [])
+
+    def prijmi_zmazane(self, obsah: str | None, cast: int) -> bool:
+        """Uloží sa pred obnovou, použije ho `po_obnove`. Vráti, či treba pýtať ďalší kúsok. Nečitateľný zoznam zálohu nepokazí,
+        človek sa však dozvie, že chýba."""
+        try:
+            x = proto.nacitaj_prisne(base64.b64decode(obsah or "").decode("utf-8"))
+        except (ChybaSiete, ValueError):
+            return False
+        if not proto._zoznam(0, KUSOK, lambda z: isinstance(z, list) and len(z) == 3 and z[0] in PAMAT and _r(190)(z[1])
+                             and zapis.CISLO(z[2]))(x):
+            return False
+        with self.db.transakcia():
+            self.nastav("zmazane", (self.nastavenie("zmazane", []) if cast else []) + x)
+            self.nastav("zmazane_cele", not x)
+        return bool(x) and cast < MAX_KUSKOV
+
+    def vynechaj_zmazane(self) -> int:
+        """Čo človek zmazal po zálohe, sa s ňou nevráti. Maže len vetu, ktorú dom v čase zálohy zdieľal a potom prestal."""
+        n = 0
+        for polozka, kluc, cislo in self.nastavenie("zmazane", []):
+            if self.db.jeden("SELECT kluc FROM skupina_vlastne WHERE polozka=%s AND kluc=%s AND telo IS NOT NULL AND cislo<%s",
+                             polozka, kluc, cislo):
+                druh, _, id = kluc.rpartition("/")
+                n += self.db.zmen(f"DELETE FROM {'znalosti' if druh == 'znalost' else 'poznatky'} WHERE id=%s", id)
+        return n
 
     @staticmethod
     def _zabal_kod(kluc, od, komu, m) -> bytes:
@@ -1198,23 +1409,33 @@ class Jadro:
         byvali = {*self.nastavenie("rozlucka", {}), *(self._sk.zmazat_do() if self._sk else ())}
         return (dom, False) if dom in byvali else (None, False)
 
-    def _retaze_pre(self, dom: str, clen: bool) -> dict:
-        """Čo tento dom smie dostať: člen všetko, bývalý len listinu, ktorou skončil, pozývajúci moju reťaz."""
+    def _retaze_pre(self, dom: str, clen: bool, hlavy=None) -> dict:
+        """Čo tento dom smie dostať: člen všetko, bývalý len listinu, ktorou skončil, pozývajúci moju reťaz. Počítač, ktorý sa
+        obnovuje, len pokračovanie reťazí, ktorých začiatok ukázal, teda zálohu už otvoril."""
         self._nacitaj()
         p, von = self.parovanie(), {}
+        if not clen and p and p["dom"] == dom and (p["smer"], p["druh"]) == ("vydal", "obnova"):
+            jeho = {dom: self._retaze[dom].listiny} if dom in self._retaze else {}
+            jeho |= self._retaze_pre(dom, True) if dom in self.ostatne() else self._koniec_v_skupine(dom)
+            return {k: l for k, l in jeho.items() if (h := (hlavy or {}).get(k)) and h[0] <= len(l)
+                    and cl.id_listiny(l[h[0] - 1]) == h[1]}
         if clen:
             von = {d: r.listiny for d, r in self._retaze.items()}
             von[self._sk.cislo] = self._sk.listiny
         elif dom in self.nastavenie("rozlucka", {}) or (p and p["dom"] == dom and p["smer"] == "zadal"):
             von = {self.ja: self._retaze[self.ja].listiny} if self.ja in self._retaze else {}
-        elif self._sk and dom in self._sk.zmazat_do():
-            konce = [i for i, l in enumerate(self._sk.listiny) if l["domacnost"] == dom and l["stav"] == "zrusene"]
-            von = {self._sk.cislo: self._sk.listiny[:konce[-1] + 1]} if konce else {}
+        else:
+            von = self._koniec_v_skupine(dom)
         return {k: l for k, l in von.items() if l}
+
+    def _koniec_v_skupine(self, dom: str) -> dict:
+        konce = [i for i, l in enumerate(self._sk.listiny) if l["domacnost"] == dom and l["stav"] == "zrusene"] \
+            if self._sk and dom in self._sk.zmazat_do() else ()
+        return {self._sk.cislo: self._sk.listiny[:konce[-1] + 1]} if konce else {}
 
     def zladenie(self, dom: str, clen: bool, od_neho=None) -> dict:
         """Správa so stavom reťazí a s tým, čo druhému podľa jeho poslednej správy chýba."""
-        moje, retaze, zostava = self._retaze_pre(dom, clen), [], MAX_ZLADENIE
+        moje, retaze, zostava = self._retaze_pre(dom, clen, od_neho and od_neho["hlavy"]), [], MAX_ZLADENIE
         hlavy = {k: [len(l), cl.id_listiny(l[-1])] for k, l in moje.items()}
         if dom in self._retaze:
             hlavy[dom] = [len(self._retaze[dom].listiny), self._retaze[dom].hlava]
@@ -1249,16 +1470,20 @@ class Jadro:
 
     def spracuj_zladenie(self, dom: str, clen: bool, kto: str, m: dict) -> None:
         p = self.parovanie()
-        pozvany = bool(p and p["smer"] == "zadal" and p["kto"] == kto)
+        spojeny = bool(p and p["kto"] == kto)
+        pozvany = spojeny and p["smer"] == "zadal"
         nove = {x["retaz"]: x for x in m["retaze"]}
         for retaz, x in nove.items():
-            if cl.DOMACNOST(retaz) and (clen or pozvany or retaz == dom):
+            # Počítač odobratého domu môže mať niekto iný. Jeho listiny by neskôr zavreli cestu novému počítaču.
+            if cl.DOMACNOST(retaz) and (clen or pozvany or (spojeny and retaz == dom)):
                 self._dopln_retaz(retaz, x)
         for retaz, x in nove.items():
             if cl.SKUPINA(retaz) and (clen or pozvany):
                 self._dopln_skupinu(retaz, x)
         for l in m["suhlasy"] if clen else ():
             self._skus_suhlas(dom, l)
+        if pozvany and self.ja and self.nezladeny():
+            self._over_zladenie(m["hlavy"])
         self._uzavri_parovanie(dom, kto)
         rozlucka = self.nastavenie("rozlucka", {})
         if dom in rozlucka and m["hlavy"].get(self.ja) == [len(self.domacnost().listiny), self.domacnost().hlava]:
@@ -1267,6 +1492,9 @@ class Jadro:
             self.uprac()
         self.obnov_kluc()
         if clen and dom in self.ostatne():
+            nevie = self.nastavenie("povedz_zmenu", [])
+            if dom in nevie and m["hlavy"].get(self._sk.cislo) == [len(self._sk.listiny), self._sk.hlava]:
+                self.nastav("povedz_zmenu", [d for d in nevie if d != dom] or None)
             self._prijmi_kluc(m)
             self._prijmi_uzly(m["uzly"])
 
@@ -1527,6 +1755,7 @@ class Rozhovor:
         kluc, p = j._kluc_parovania(kto), j.parovanie()
         kusok = self._chyba(p)
         while True:
+            posledny = kusok
             m = j._moja_vizitka(p["druh"], kusok=kusok)
             dnu = yield _KODOM + j._zabal_kod(kluc, j.kluc, kto, m)
             o = j._rozbal_kod(kluc, kto, j.kluc, dnu[1:]) if dnu[:1] == _KODOM else None
@@ -1536,19 +1765,24 @@ class Rozhovor:
                 j.dokonci_zadanie(kto, o, kluc)
             if p["druh"] != "obnova" or not o["zaloha"]:
                 return True
+            if posledny is not None and posledny >= o["kuskov"]:      # záloha je tu celá, toto je zoznam zmazaných viet
+                if not j.prijmi_zmazane(o["obsah"], posledny - o["kuskov"]):
+                    return True
+                kusok = posledny + 1
+                continue
             if o["obsah"] is not None:
                 with j.db.transakcia():
                     j.prijmi_kusok(o["dom"], o["dom"], o["zaloha"], o["kedy"], o["kuskov"], o["kusok"], o["obsah"])
             kusok = self._chyba(j.parovanie(), o)
-            if kusok is None or kusok >= o["kuskov"]:
+            if kusok is None or kusok > o["kuskov"]:
                 return True
 
     def _chyba(self, p, o=None):
         zaloha = o["zaloha"] if o else p["zaloha"]
         if p["druh"] != "obnova" or not zaloha:
             return None
-        r = self.jadro.db.jeden("SELECT hotovo, stav FROM skupina_zalohy WHERE zaloha=%s", zaloha)
-        return 0 if r is None else None if r["stav"] == "cela" else r["hotovo"]
+        r = self.jadro.db.jeden("SELECT hotovo, stav, kuskov FROM skupina_zalohy WHERE zaloha=%s", zaloha)
+        return 0 if r is None else r["kuskov"] if r["stav"] == "cela" else r["hotovo"]
 
 
 # --- domáca polovica ------------------------------------------------------------------------------------------------------------------
@@ -1557,12 +1791,13 @@ class Rozhovor:
 class Domaca:
     """`zdroje` sú {položka: funkcia bez argumentov}: None = zdroj teraz nevie, {} = nič nie je. `napis(osoby, text)`
     a `povedz(text)` vrátia, či sa správa dostala k ľuďom. `vykonaj(povel)` vráti (ok, veta). `citliva(povel)`
-    a `miestnost(entita)` povedia, čo o zariadení vie tento dom."""
+    a `miestnost(entita)` povedia, čo o zariadení vie tento dom. `citlive_z_domu` je súhlas domácnosti s tým, že citlivé
+    zariadenie smie ovládať aj človek z iného domu skupiny, keď to potvrdí v telefóne."""
 
     def __init__(self, jadro: Jadro, *, zdroje, napis, povedz, vykonaj, citliva=lambda p: True, miestnost=lambda e: None,
-                 obsluzi=lambda: True):
+                 obsluzi=lambda: True, citlive_z_domu=False):
         self.j, self.zdroje, self.napis, self.povedz, self.vykonaj = jadro, zdroje, napis, povedz, vykonaj
-        self.citliva, self.miestnost, self.obsluzi = citliva, miestnost, obsluzi
+        self.citliva, self.miestnost, self.obsluzi, self.citlive_z_domu = citliva, miestnost, obsluzi, citlive_z_domu
         self._zbierane, self._tik, self._od, self._bez, self.chyby = {}, None, None, None, {}
 
     def tik(self) -> None:
@@ -1754,27 +1989,51 @@ class Domaca:
                 j.stav_povelu(r["id"], r["stav"], "vyprsal", "Povel prišiel neskoro alebo ho nikto nepotvrdil. Nič sa nestalo.")
             elif r["stav"] == "caka":
                 self._rozhodni(r["id"], r["dom"], json.loads(r["povel"]))
+            elif r["potvrdil"]:
+                self._po_potvrdeni(r["id"], r["dom"], json.loads(r["povel"]))
         j.db.zmen("UPDATE skupina_povely SET stav='vyprsal', odpoved='Druhý dom sa neozval, neviem, či povel vykonal.' "
-                  "WHERE smer='von' AND stav IN ('caka','odoslany') AND plati_do<=%s", _cas(j.teraz() - MINUTA))
+                  "WHERE smer='von' AND stav IN ('caka','odoslany','telefon') AND plati_do<=%s", _cas(j.teraz() - MINUTA))
         j.db.zmen("UPDATE skupina_povely SET stav='neuspel', oznamene=0, odpoved='Vykonanie sa prerušilo, stav nepoznám.' "
-                  "WHERE smer='dnu' AND stav='vykonava' AND plati_do<=%s", _cas(j.teraz() - POTVRDENIE_PLATI))
+                  "WHERE smer='dnu' AND stav='vykonava' AND plati_do<=%s", _cas(j.teraz() - VYKONANIE))
+        self._povedz_vysledok()
+
+    def _povedz_vysledok(self) -> None:
+        """Kto povel potvrdil v telefóne, dozvie sa, ako dopadol. V `oznamene` je 1 odoslané potvrdenie a 2 povedaný výsledok."""
+        j = self.j
+        for r in j.db.riadky("SELECT * FROM skupina_povely WHERE smer='von' AND potvrdil IS NOT NULL AND oznamene<2 "
+                             "AND stav IN ('vykonany','odmietnuty','neuspel','vyprsal')"):
+            veta = f"{j.veta_povelu(r['dom'], json.loads(r['povel']))} {r['odpoved']}"
+            if self.napis([r["potvrdil"]], veta) or r["plati_do"] <= _cas(j.teraz() - VYKONANIE):
+                j.db.zmen("UPDATE skupina_povely SET oznamene=2 WHERE smer='von' AND id=%s AND stav=%s", r["id"], r["stav"])
 
     def _rozhodni(self, id, dom, p) -> None:
         j, dovod, citlivy = self.j, self._nesmie(dom, p), False
         if dovod is None and p["odkial"] != "agent":
             citlivy = p["ciel"] is None or PRAVO_OBLASTI[p["ciel"].partition(".")[0]] == "citlive" or self.citliva(p) is not False
-            if citlivy and not self._smie_potvrdit(p["osoba"], p):
-                dovod = "Na citlivé zariadenie v tomto dome nemáte právo."
+            dovod = self._nesmie_citlive(p) if citlivy else None
         if dovod:
             j.stav_povelu(id, "caka", "odmietnuty", dovod)
         elif citlivy:
             with j.db.transakcia():
                 if j.stav_povelu(id, "caka", "telefon", "Čaká na potvrdenie v telefóne."):
                     j.db.zmen("UPDATE skupina_povely SET plati_do=%s WHERE smer='dnu' AND id=%s", _cas(j.teraz() + POTVRDENIE_PLATI), id)
-                    j.oznam(f"Z domu {j.nazov(dom)} prišla žiadosť: {p['sluzba']} {p['ciel'] or ''}. Potvrďte ju v telefóne.",
-                            [p["osoba"]], naliehave=True)
         elif j.stav_povelu(id, "caka", "vykonava"):
             self._sprav(id, p)
+
+    def _nesmie_citlive(self, p):
+        if not self.citlive_z_domu:
+            return CITLIVE_VYPNUTE
+        return None if self._smie_potvrdit(p["osoba"], p) else "Na citlivé zariadenie v tomto dome nemáte právo."
+
+    def _po_potvrdeni(self, id, dom, p) -> None:
+        """Potvrdenie prišlo cez dom, v ktorom je človek prihlásený. Práva sa posúdia znova, medzitým sa mohli zmeniť."""
+        j = self.j
+        if dovod := self._nesmie(dom, p) or self._nesmie_citlive(p):
+            j.stav_povelu(id, "telefon", "odmietnuty", dovod)
+        elif j.stav_povelu(id, "telefon", "vykonava"):
+            self._sprav(id, p)
+            j.oznam(f"{j.veta_povelu(j.ja, p)} Povel prišiel z domu {j.nazov(dom)} a človek ho potvrdil v telefóne. "
+                    f"{j.povel(id, 'dnu')['odpoved']}")
 
     def _sprav(self, id, p) -> None:
         try:
@@ -1785,6 +2044,8 @@ class Domaca:
 
     def _nesmie(self, dom, p):
         """Dôvod odmietnutia, alebo None. Rozhodujú práva tohto domu, nie to, čo o človeku tvrdí odosielateľ."""
+        if dom not in self.j.ostatne():
+            return NIE_JE_DNU
         if p["odkial"] == "agent":
             return None if p["sluzba"] in AGENT_SMIE else "Agent iného domu smie len opravy a aktualizácie modulov."
         if p["osoba"] is None:
@@ -1805,11 +2066,11 @@ class Domaca:
         """Potvrdenie z telefónu člena tohto domu, ktorý má na citlivé veci právo. Platí na jeden raz."""
         j = self.j
         v, d = j.vyzva_povelu(id), j.domacnost()
-        pr._over_tvar({k: t for k, t in cl._TVAR_PODPISU.items() if k in ("kluc", "klient", "overovac", "sig")}, odpoved, "potvrdenie")
+        pr._over_tvar(_POTVRDENIE, odpoved, "potvrdenie")
         osoba, kluc = d.kto_je(odpoved["kluc"], j.cas), d.stav.kluce.get(odpoved["kluc"])
         if osoba is None or not cl.over_potvrdenie(kluc.verejny, kluc.adresa, zapis.z_b64url(v["vyzva"]), odpoved):
             raise ChybaSiete("podpis", "Potvrdenie k tomuto povelu nepatrí. Otvorte ho v telefóne znova.")
-        if not self._smie_potvrdit(osoba, v["povel"]) or self._nesmie(v["dom"], v["povel"]):
+        if not self._smie_potvrdit(osoba, v["povel"]) or self._nesmie(v["dom"], v["povel"]) or not self.citlive_z_domu:
             raise ChybaSiete("pravo", "Na toto zariadenie nemáte právo. Požiadajte správcu domu.")
         if not j.stav_povelu(id, "telefon", "vykonava"):
             raise ChybaSiete("povel", "Tento povel už na potvrdenie nečaká. Zadajte ho znova.")
@@ -2110,6 +2371,9 @@ def over_archiv(archiv: bytes) -> list:
 def vety_stavu(j: Jadro, dom: str | None = None) -> list:
     """Bez domu prehľad skupiny, s domom jeho posledný známy stav a vek každého údaja."""
     s = j.skupina()
+    if j.odobraty():
+        return ["Tento dom správca zo skupiny odobral. Keď ho chcete vrátiť, zadajte tu bin/domov skupina odid a potom ho pridajte "
+                "ako nový dom.", *_cakajuce(j)]
     if s is None:
         return _cakajuce(j) or [
             "Tento dom nie je v domácej skupine a jej služba je vypnutá; skupinu založí bin/domov skupina zaloz, do existujúcej "
@@ -2125,15 +2389,16 @@ def vety_stavu(j: Jadro, dom: str | None = None) -> list:
             r = domy.get(d)
             v.append(f"{j.nazov(d)} ({d}): " + ("ešte sa neozval." if not r or not r["naposledy"] else
                      f"{'žije' if j.zije(d) else 'neozýva sa'}, naposledy {_vek(j.teraz(), r['naposledy'])}."))
+        lehoty = s.zmazat_do()
+        v += [f"{j.nazov(d)} ({d}) už v skupine nie je a nič od neho neprijímam. Jeho zálohu tu držím najviac do "
+              f"{_ukaz_cas(cl.posun(lehoty[d], timedelta(days=-1)))}." for d in j.nastavenie("byvale", {}) if d in lehoty]
         if j.domacnost().stav.vypnute:
             v.append(f"Vypnuté položky: {', '.join(sorted(j.domacnost().stav.vypnute))}.")
         v.append(stav_zaloh(j)["skupina"]["popis"])
         v += [f"Neodišlo {co}: {dovod}. Heslá patria do trezora." if "heslo" in dovod else f"Neodišlo {co}: {dovod}."
               for co, dovod in sorted(j.nastavenie("zastavene", {}).items())]
         return v + _cakajuce(j)
-    d = next((x for x in j.ostatne() if dom in (x, j.nazov(x))), None)
-    if d is None:
-        raise ChybaSiete("dom", "Taký dom v skupine nie je. Mená domov ukáže bin/domov skupina stav.")
+    d = j.najdi_dom(dom, j.ostatne())
     r = j.domy().get(d)
     v = [f"Kópia údajov domu {j.nazov(d)}, nie tohto domu. Naposledy sa ozval "
          f"{_vek(j.teraz(), r['naposledy']) if r and r['naposledy'] else 'nikdy'}."]
@@ -2232,7 +2497,7 @@ class HaDoma:
 TREZOR = Path("/run/kardea/trezor")
 PROGRAMY_DOMU = "/opt/kardea/bin"
 VERZIA = "/opt/kardea/VERZIA"
-PRIKAZY = ("stav", "zaloz", "pridaj", "zadaj-kod", "odid", "vypni", "zapni", "potvrdenie", "potvrd", "udrzba", "zosulad",
+PRIKAZY = ("stav", "zaloz", "pridaj", "zadaj-kod", "odid", "odober", "vypni", "zapni", "potvrdenie", "potvrd", "udrzba", "zosulad",
            "zaloha-uloz", "zaloha-treba", "zaloha-stav", "zaloha-rozbal", "vydaj-zalohu", "obnov", "po-obnove", *spol.PRIKAZY)
 
 
@@ -2327,8 +2592,12 @@ def prikaz(j: Jadro, co: str, arg: str | None = None, vstup: str = "", *, kluc_t
         return 0, vety_stavu(j, arg)
     if co == "zaloz":
         return _zmena(j, "skupina", {"skupina": "nova"}, "Založiť domácu skupinu.")
+    if co == "odober":
+        d = j.na_odobratie(arg)
+        return _zmena(j, "dom_skupiny", {"domacnost": d, "stav": "zrusene"}, f"Odobrať zo skupiny dom {j.nazov(d)}. Nový kľúč "
+                      "skupiny nedostane a nič od neho sa už neprijme.")
     if co == "odid":
-        j._potrebujem_skupinu()
+        j.potrebujem_vstup()
         return _zmena(j, "skupina", {"skupina": None}, "Odísť zo skupiny. Ostatné domy zmažú údaje tohto domu a dostanú nový kľúč.")
     if co in ("vypni", "zapni"):
         return _zmena(j, "polozka", {"polozka": _polozka_z(arg), "zapnute": co == "zapni", "osoba": None},
@@ -2339,7 +2608,7 @@ def prikaz(j: Jadro, co: str, arg: str | None = None, vstup: str = "", *, kluc_t
                    "Platí 10 minút a na jeden raz. Sám nič neotvorí, vstup potom potvrdí správca oboch domov.",
                    *_qr(k["qr"]), f"Text QR kódu: {k['qr']}"]
     if co == "vydaj-zalohu":
-        d = next((x for x in j.ostatne() if arg in (x, j.nazov(x))), arg)
+        d = j.najdi_dom(arg, [*j.ostatne(), *j.nastavenie("byvale", {})])
         k = j.vytvor_kod("obnova", d)
         return 0, [f"Kód na obnovu domu {j.nazov(d)}: {k['kod']}", "Na novom počítači spustite bin/domov skupina obnov a vložte "
                    "celý text QR kódu. Krátky kód pozná len počítač, ktorý už v sieti domácností bol.",
@@ -2361,9 +2630,9 @@ def prikaz(j: Jadro, co: str, arg: str | None = None, vstup: str = "", *, kluc_t
         j.potvrd(arg or "", _odpoved_telefonu(vstup))
         return 0, ["Potvrdené."]
     if co == "po-obnove":
-        id = po_obnove(j, arg)
+        id, vety = po_obnove(j, arg)
         return TREBA_CLOVEKA, ["Domácnosť je obnovená. " + (
-            f"Žiadosť {id} čaká na potvrdenie správcu v telefóne." if id else NEPOZNAJU)]
+            f"Žiadosť {id} čaká na potvrdenie správcu v telefóne." if id else NEPOZNAJU), *vety]
     if co == "udrzba":
         return _ohlas_udrzbu(j, arg, spanok)
     if co == "zosulad":
@@ -2457,14 +2726,33 @@ NEPOZNAJU = ("Ostatné domy tento počítač nepoznajú. V inom dome spustite bi
 
 
 def po_obnove(j: Jadro, dom: str):
-    """Databáza je späť. Domácnosť na novom počítači platí, až keď to správca potvrdí v telefóne. Vráti číslo žiadosti."""
+    """Databáza je späť. Domácnosť na novom počítači platí, až keď to správca potvrdí v telefóne. Vráti číslo žiadosti a vety
+    o tom, čo sa zo zálohy zámerne nevrátilo alebo nepokračuje."""
     if j.ja not in (None, dom):
         raise ChybaSiete("domacnost", "Na tomto počítači už je iná domácnosť. Nič sa nezmenilo.")
-    p = j.parovanie() or {"kedy": j.cas, "do": j.cas}
-    j.nastav("dom", dom)
-    j.nastav("obnovena", {"od": p["kedy"], "do": p["do"]})
+    p, vety = j.parovanie() or {"kedy": j.cas, "do": j.cas}, []
+    with j.db.transakcia():                 # služba skupiny už beží, preto dom dostane číslo až spolu s ostatným
+        if n := j.vynechaj_zmazane():
+            vety.append(f"Z pamäte domu som vynechal, čo ste po tejto zálohe zmazali. Počet viet: {n}.")
+        if not j.nastavenie("zmazane_cele"):
+            vety.append("Od druhého domu nemám celý zoznam toho, čo ste po tejto zálohe zmazali, niektoré vety sa preto mohli vrátiť. "
+                        "Pozrite si pamäť domu: bin/domov pamat.")
+        vety += _zastav_rozbehnute(j)
+        j.nastav("dom", dom)
+        j.nastav("obnovena", {"od": p["kedy"], "do": p["do"], "zladena": False})
     j._podpis_listin = None
-    return pripomen_umiestnenie(j)
+    return pripomen_umiestnenie(j), vety
+
+
+def _zastav_rozbehnute(j: Jadro) -> list:
+    """Čo v čase zálohy čakalo na odoslanie, mohlo medzitým odísť zo starého počítača. Preto to znova neodíde samo. Správy pre
+    podporu tu nie sú: majú stále číslo, podľa ktorého ich Redimo spozná."""
+    j.db.zmen("UPDATE skupina_oznamy SET stav='nejde', oznamene=1 WHERE stav='novy'")
+    j.db.zmen("UPDATE skupina_povely SET stav='vyprsal', oznamene=1, odpoved='Dom sa medzitým obnovil zo zálohy, neviem, či sa "
+              "povel vykonal.' WHERE stav IN ('caka','odoslany','telefon','vykonava')")
+    n = j.db.zmen("UPDATE siet_navrhy SET stav='caka', prekazka='' WHERE stav='schvaleny'")
+    return [f"Na vaše rozhodnutie znova čakajú zápisy do siete domácností, ktoré starý počítač už mohol odoslať. Počet: {n}. Ukáže "
+            "ich bin/domov siet odide."] if n else []
 
 
 def _potvrdeny_pocitac(j: Jadro, od: str) -> bool:
@@ -2496,7 +2784,7 @@ def domaca(j: Jadro, token: str) -> Domaca:
     if not j.nastavenie("nazov"):
         j.nastav("nazov", _riadok(profil.nazov, 80))
     return Domaca(j, zdroje=zdroje_domu(j, profil, ha.stavy, verzia), napis=ha.napis, povedz=ha.povedz, vykonaj=ha.vykonaj,
-                  citliva=citliva_podla_profilu(profil))
+                  citliva=citliva_podla_profilu(profil), citlive_z_domu=profil.suhlas("citlive_z_domu"))
 
 
 def kluc_na_zalohu(obnova: bool) -> bytes:

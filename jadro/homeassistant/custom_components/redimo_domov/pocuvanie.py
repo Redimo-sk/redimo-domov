@@ -10,6 +10,9 @@ skončiť rozhovor.
 
 Zvuk ani slová človeka sa tu neukladajú. Posledná odpoveď domu ostane len v pamäti, aby AI po zlom prepise vedela, na čo sa
 pýtala. Na zbernicu udalostí nejde, tú vidí každá integrácia.
+
+„Zopakuj to“ povie ešte raz, čo v tej istej miestnosti naposledy zaznelo: odpoveď jednotky alebo hlásenie domu, najviac desať
+minút staré. Čo dom napísal do telefónu alebo čo sa niekto pýtal v aplikácii, sa sem vôbec nedostane, preto to nemôže prezradiť.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ from homeassistant.components import conversation
 from homeassistant.components.assist_pipeline import async_get_pipeline
 from homeassistant.components.assist_satellite.entity import AssistSatelliteEntity
 from homeassistant.core import callback
-from homeassistant.helpers import entity_registry as er, intent
+from homeassistant.helpers import device_registry as dr, entity_registry as er, intent
 
 from .triedenie import _norm
 from .vybavenie import je_ticho
@@ -36,6 +39,12 @@ ZNOVA = 60                                                  # sekúnd, kým sa s
 VIE_ZACAT = 2                                               # AssistSatelliteEntityFeature.START_CONVERSATION
 MIESTNA = "conversation.home_assistant"                     # s ňou Home Assistant začať počúvať sám nedovolí
 ZAMER_KONIEC = "RedimoDomovHlasKoniec"                      # modul hlas: vypne zvoniaci budík, inak nič
+ZAMER_ZNOVA = "RedimoDomovHlasZnova"                        # vety má modul hlas
+PAMATA_SI = 600                                             # sekúnd, kým sa posledná odpoveď smie zopakovať
+CAKA_NAJVIAC = 20                                           # hlásení, o ktorých ešte nevieme, či zazneli
+HLASENIE, ZAZNELO = "redimo_domov_povedz_izba", "redimo_domov_povedane"
+NIC_NEZAZNELO = "Za posledných desať minút som tu nič nepovedala."
+LEN_V_IZBE = "Zopakovať viem len to, čo zaznelo v miestnosti s hlasovou jednotkou."
 # Celá veta z týchto slov rozhovor skončí. „Ticho v obývačke“ ani „nič nesvieti“ medzi ne nepatria.
 KONIEC = {"ticho", "nic", "uz nic", "nic viac", "uz nic viac", "to je vsetko", "to je uz vsetko", "staci", "uz staci", "dost",
           "koniec", "nechaj to", "nechaj to tak", "dakujem", "vdaka", "dakujem to je vsetko", "dakujem uz nic", "dakujem nic",
@@ -72,8 +81,11 @@ class Rozhovor:
 
 
 class Pocuvanie:
-    def __init__(self, hass):
-        self.hass, self._rozhovory = hass, {}
+    def __init__(self, hass, miestnosti=dict):
+        self.hass, self._rozhovory, self._miestnosti = hass, {}, miestnosti        # miestnosti() je oblasť → miestnosť z profilu
+        self._zaznelo: dict = {}                    # miesto → (kedy, čo tam naposledy zaznelo)
+        self._znova: dict = {}                      # miesto → čo sa tam práve opakuje, aby sa to nezapísalo ako nové
+        self._hlasenia: dict = {}                   # (hlásenie, id miestnosti) → text, kým sa nevie, či zaznel
 
     def nasad(self) -> None:
         """Obalí tri funkcie Home Assistanta. Ktorá v ňom chýba alebo berie niečo iné, než poznáme, tá ostane, aká je."""
@@ -87,6 +99,57 @@ class Pocuvanie:
                 setattr(kde, meno, obal(povodna))
             else:
                 _LOGGER.warning("Tento Home Assistant má %s inak, než poznám. Rozhovor ostáva, aký v ňom je", meno)
+
+        intent.async_register(self.hass, ZamerZnova(self))
+        self.hass.bus.async_listen("call_service", self._hlasi)
+        self.hass.bus.async_listen(ZAZNELO, self._ohlasene)
+
+    # --- zopakuj to ------------------------------------------------------------------------------------------------------
+
+    def _miesto(self, eid: str | None = None, zariadenie: str | None = None) -> str | None:
+        """Oblasť jednotky. Jednotka, ktorú nikto do oblasti nezaradil, je miestom sama pre seba."""
+        if eid:
+            zaznam = er.async_get(self.hass).async_get(eid)
+            return (er.async_get_effective_area_id(self.hass, zaznam) or zaznam.device_id) if zaznam else None
+        zaznam = dr.async_get(self.hass).async_get(zariadenie) if zariadenie else None
+        return (dr.async_get_effective_area_id(self.hass, zaznam) or zariadenie) if zaznam else None
+
+    def _zapamataj(self, miesto: str | None, text: str) -> None:
+        if miesto and text and text not in (NIC_NEZAZNELO, self._znova.pop(miesto, None)):
+            self._zaznelo[miesto] = self.hass.loop.time(), text
+
+    @callback
+    def _hlasi(self, udalost) -> None:
+        """Text hlásenia pre jednu miestnosť. Či naozaj zaznel, povie až modul hlas."""
+        d = udalost.data
+        udaje = d.get("service_data") or {}
+        ciele = udaje.get("entity_id") or []
+        ciele = [ciele] if isinstance(ciele, str) else ciele
+        if d.get("domain") != "script" or d.get("service") != HLASENIE and "script." + HLASENIE not in ciele:
+            return
+        udaje = udaje.get("variables") or udaje
+        if udaje.get("hovor") and udaje.get("izba") and udaje.get("sprava"):
+            self._hlasenia[str(udaje["hovor"]), udaje["izba"]] = str(udaje["sprava"])
+            while len(self._hlasenia) > CAKA_NAJVIAC:
+                self._hlasenia.pop(next(iter(self._hlasenia)))
+
+    @callback
+    def _ohlasene(self, udalost) -> None:
+        d = udalost.data
+        text = self._hlasenia.pop((str(d.get("hovor")), d.get("izba")), None)
+        if text and d.get("ok") is True:
+            self._zapamataj(next((o for o, m in self._miestnosti().items() if m["id"] == d["izba"]), None), text)
+
+    def zopakuj(self, zariadenie: str | None) -> str:
+        miesto = self._miesto(zariadenie=zariadenie)
+        if miesto is None:
+            return LEN_V_IZBE
+        kedy, text = self._zaznelo.get(miesto, (float("-inf"), ""))
+        if self.hass.loop.time() - kedy > PAMATA_SI:
+            self._zaznelo.pop(miesto, None)
+            return NIC_NEZAZNELO
+        self._znova[miesto] = text
+        return text
 
     def _obal_udalosti(self, povodna):
         @callback
@@ -163,6 +226,7 @@ class Pocuvanie:
         elif druh == "intent-end":
             vystup = data["intent_output"]
             r.odpoved = str(((vystup["response"].get("speech") or {}).get("plain") or {}).get("speech") or "").strip()
+            self._zapamataj(self._miesto(jednotka.entity_id), r.odpoved)
             r.pokracuje = vystup["continue_conversation"] = self._dalej(jednotka, r, bool(vystup["continue_conversation"]))
         elif druh == "error":
             r.bez_textu = data.get("code") == "stt-no-text-recognized" and r.zacula
@@ -218,3 +282,17 @@ class Pocuvanie:
                        and self._pipeline(jednotka).conversation_engine not in (None, MIESTNA))
         r.predtym = r.odpoved if r.pokracuje and r.kolo else ""
         self.hass.bus.async_fire(UDALOST, {"jednotka": jednotka.entity_id, "pocuva": r.pokracuje})
+
+
+class ZamerZnova(intent.IntentHandler):
+    """„Zopakuj to.“ AI ho ako nástroj nedostane, svoje odpovede pozná sama."""
+    intent_type, description, slot_schema = ZAMER_ZNOVA, "Zopakuje, čo v miestnosti naposledy zaznelo.", {}
+    platforms = {"redimo_domov"}
+
+    def __init__(self, pocuvanie: Pocuvanie):
+        self._pocuvanie = pocuvanie
+
+    async def async_handle(self, intent_obj):
+        odpoved = intent_obj.create_response()
+        odpoved.async_set_speech(self._pocuvanie.zopakuj(intent_obj.device_id))
+        return odpoved

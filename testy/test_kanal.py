@@ -102,6 +102,7 @@ class Redimo:
         self.zneplatnene, self.citania_klucov, self.odpoved_klucov = set(), 0, None
         self.neaktivne = {PAR_NAHRADNY.kid}  # náhradný je pending, v odpovedi ho nevidno
         self.citania_me, self.odpoved_me = 0, (200, b"{}")  # GET /me, predvolene nečitateľná
+        self.skusky_cisla, self.odpoved_cisla = [], None    # skúška, ktorou sa dom pýta, aké číslo čakáme
 
     def obnov(self, od):
         """Redimo ID sa vrátilo k zálohe, v ktorej správy od tohto čísla ešte neboli."""
@@ -129,6 +130,9 @@ class Redimo:
             if isinstance(self.odpoved_me, Exception):
                 raise self.odpoved_me
             return self.odpoved_me
+        if cesta == "/messages" and telo["seq"] == proto.MAX_CISLO:
+            self.skusky_cisla.append(telo)
+            return self.odpoved_cisla or self.chyba(409, "seq_conflict", expected_seq=self.ocakavane)
         self.volania.append((metoda, cesta, telo))
         if metoda == "POST" and not cesta.endswith("/receipts") and self.odpovede:
             o = self.odpovede.pop(0)
@@ -432,9 +436,63 @@ def test_503_opakuje_s_odstupom_do_15_minut(svet):
     assert len({o["id"] for o in svet.redimo.obalky}) == 1 and svet.hlasenia == []
 
 
+NEPOVIE = (422, b'{"error": "params_invalid"}')     # Redimo, ktoré na otázku o čísle nepovie, aké čaká
+
+
+def test_po_obnove_dom_nepodpise_nove_znenie_pod_cislom_ktore_uz_podpisal(svet):
+    odosli_spravy(svet, 2)
+    zaloha = svet.zalohuj()
+    odosli_spravy(svet, 2)
+    svet.obnov(zaloha)
+    assert svet.kanal.over_odoslane()                      # poslednú známu správu Redimo má, o obnove to nepovie nič
+    assert svet.prud["dalsie_seq"] == 3 and svet.hlasenia == []
+    svet.redimo.obalky.clear()
+    id = svet.navrh()
+    assert svet.odosli() == {"id": id, "stav": "odoslana", "seq": 5}
+    assert [o["seq"] for o in svet.redimo.obalky] == [5] and svet.hlasenia == [kka.T_OBNOVA]
+    skuska = svet.redimo.skusky_cisla[-1]
+    assert skuska["body"]["action"] == "ping" and skuska["id"] != id and proto._podpis_sedi(skuska, PAR_DOMOV.jwk)
+    assert set(skuska) == proto.POLIA_OBALKY and svet.prud["dalsie_seq"] == 6
+
+
+def test_na_cislo_sa_pyta_raz_po_spusteni_a_ked_sa_databaza_vrati_pod_beziacou_sluzbou(svet):
+    odosli_spravy(svet, 2)
+    assert len(svet.redimo.skusky_cisla) == 1
+    zaloha = svet.zalohuj()
+    odosli_spravy(svet, 1)
+    zaloha.backup(svet.db.conn.c)                          # program beží ďalej
+    svet.redimo.obalky.clear()
+    svet.navrh()
+    assert svet.odosli()["seq"] == 4 and [o["seq"] for o in svet.redimo.obalky] == [4]
+    assert len(svet.redimo.skusky_cisla) == 2
+
+
+def test_kym_redimo_cislo_nepovie_pre_vypadok_nic_sa_nepodpise(svet):
+    id = svet.navrh()
+    svet.redimo.ocakavane, svet.redimo.odpoved_cisla = 9, (503, b"")
+    assert svet.odosli() == {"id": id, "chyba": "http_503"}
+    assert svet.sprava(id)["obalka"] is None and svet.redimo.obalky == [] and svet.prud["dalsie_seq"] == 1
+    svet.redimo.odpoved_cisla = None
+    assert svet.odosli()["seq"] == 9
+
+
+def test_prevzatie_cisla_pred_spravou_je_jedna_transakcia(svet, monkeypatch):
+    svet.navrh()
+    svet.redimo.ocakavane = 9
+
+    def pad(*a):
+        raise RuntimeError("pád programu")
+    with monkeypatch.context() as m:
+        m.setattr(svet.kanal, "upozorni", pad)
+        with pytest.raises(RuntimeError):
+            svet.odosli()
+    assert svet.prud["dalsie_seq"] == 1
+    assert svet.odosli()["seq"] == 9 and svet.hlasenia == [kka.T_OBNOVA]
+
+
 def test_obnova_zo_zalohy_prevezme_cislo_bez_noveho_schvalenia(svet):
     id = svet.navrh()
-    svet.redimo.ocakavane = 9
+    svet.redimo.ocakavane, svet.redimo.odpoved_cisla = 9, NEPOVIE
     assert svet.odosli() == {"id": id, "stav": "odosiela", "seq": 9, "chyba": "seq_conflict"}
     assert svet.prud["dalsie_seq"] == 10 and svet.sprava(id)["obalka"] is None
     assert svet.odosli()["stav"] == "odoslana"
@@ -448,7 +506,7 @@ def test_obnova_zo_zalohy_prevezme_cislo_bez_noveho_schvalenia(svet):
 
 def test_prevzatie_cisla_je_jedna_transakcia(svet, monkeypatch):
     id = svet.navrh()
-    svet.redimo.ocakavane = 9
+    svet.redimo.ocakavane, svet.redimo.odpoved_cisla = 9, NEPOVIE
     povodne = svet.kanal.upozorni
 
     def pad(*a):
@@ -469,7 +527,6 @@ def test_sprava_odoslana_uz_pred_obnovou_neodide_druhykrat(svet):
     svet.redimo.ocakavane = 5
     assert svet.odosli() == {"id": id, "stav": "odoslana"}
     svet.navrh()
-    svet.odosli()
     assert svet.odosli()["stav"] == "odoslana" and svet.redimo.ocakavane == 6
 
 
@@ -499,7 +556,6 @@ def test_obnova_zo_starej_zalohy_neposle_odoslanu_spravu_druhykrat(svet):
     assert list(svet.redimo.prijate) == [prva]
     svet.obnov(zaloha)
     assert svet.odosli() == {"id": prva, "stav": "odoslana"}
-    svet.odosli()
     assert svet.odosli() == {"id": druha, "stav": "odoslana", "seq": 2}
     assert list(svet.redimo.prijate) == [prva, druha] and svet.hlasenia == [kka.T_OBNOVA]
 
@@ -2058,7 +2114,7 @@ def test_tu_istu_spravu_neposlu_dva_procesy_a_cisla_sa_neposunu_dvakrat(svet):
             with suppress(kka.Obsadene):
                 p.clovek.odosli_dalsiu()
         return povodne(metoda, cesta, data)
-    svet.redimo.volaj, svet.redimo.ocakavane = volaj, 4
+    svet.redimo.volaj, svet.redimo.ocakavane, svet.redimo.odpoved_cisla = volaj, 4, NEPOVIE
     assert p.sluzba.odosli_dalsiu()["chyba"] == "seq_conflict"
     assert [o["seq"] for o in svet.redimo.obalky] == [1] and (svet.sprava(id)["seq"], svet.prud["dalsie_seq"]) == (4, 5)
     svet.posun(31)

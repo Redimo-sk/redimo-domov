@@ -78,6 +78,7 @@ PONUKY = Path("/var/lib/kardea/baliky/ponuky")  # <odtlačok>.tar.gz a podmienky
 # Známe id Redimo spozná skôr než čas, číslo a vlákno. Tieto odpovede preto znamenajú, že správu nemá.
 NEMA_JU = ("ts_out_of_window", "seq_conflict", "thread_unknown", "thread_closed", "reply_invalid")
 CAS_NA_NAHRATIE = DEN  # od prijatia ponuky, podľa protokolu
+TELO_PINGU = proto.canonical({"subject": "Ping", "action": "ping", "params": {}, "needs_approval": False, "text": None}).decode("utf-8")
 
 # Čo sa povie človeku: krátka veta bez kódov, čo sa stalo a či má niečo urobiť.
 T_OBNOVA = ("Domácnosť bola obnovená zo zálohy, preto sa kanál s Redimom zosúladil. "
@@ -444,6 +445,7 @@ class Kanal:
         self._necitatelne = {}  # smer: koľko odpovedí za sebou sa nedalo prečítať
         self._modul_kontroly = None
         self._kluce_overene = None  # po každom spustení znova: databáza môže byť zo zálohy
+        self._cislo_overene = None  # číslo ďalšej správy, na ktorom sme sa s Redimom zhodli; tiež len v pamäti
         if zaloz_prud and db.jeden("SELECT projekt FROM kanal_prud WHERE projekt=%s", self.projekt) is None:
             db.zmen("INSERT INTO kanal_prud (projekt) VALUES (%s)", self.projekt)
 
@@ -802,6 +804,8 @@ class Kanal:
             if r["stav"] == "schvalena" or r["obalka"] is None:
                 vlakno = self._id_vlakna(r["vlakno"]) or self._zaloz_vlakno(r["vlakno"])
                 self._over_limit_pokusov()  # obálka nesmie čakať s už doplneným časom
+                if r["seq"] is None:
+                    self._over_cislo(vlakno)
                 r = self._podpis(r, vlakno, r["seq"] or self._prud()["dalsie_seq"], r["chyba"])
             kod, odp = self._post("/messages", r["obalka"].encode("utf-8"))
             if kod in (200, 201):
@@ -868,15 +872,37 @@ class Kanal:
         return {"from": self.projekt, "to": "side:redimo",
                 "agent": None if r["odpoved_na"] else self.nastavenie.agent}
 
-    def _podpis(self, r, vlakno, seq, chyba):
-        """Prevzatie čísla, podpis a zmena stavu v jednej transakcii."""
+    def _obalka(self, r, vlakno, seq) -> dict:
         odpoved_na = r["odpoved_na"]
-        obalka = proto.zabal({
+        return proto.zabal({
             "id": r["id"], "ts": self._teraz().astimezone(timezone.utc).isoformat(timespec="seconds"),
             **self._adresa(r), "project": self.projekt, "thread": vlakno,
             "type": "response" if odpoved_na else "request", "priority": "info",
             "reply_to": odpoved_na, "seq": seq, "body": proto.nacitaj_prisne(r["telo"]),
         }, self.podpisovy)
+
+    def _over_cislo(self, vlakno):
+        """Po spustení a vždy, keď číslo v databáze nie je to, na ktorom sme skončili: databáza zo zálohy by novej správe dala
+        číslo, ktoré už raz patrilo inej. Aké číslo Redimo čaká, povie len pri odmietnutí, preto dostane skúšku spojenia
+        s číslom, ktoré prijať nemôže. Nižšie číslo znamená obnovu Redima a vybaví sa pri správe samej. Podpora má na obnovu
+        vlastný postup."""
+        dalsie = self._prud()["dalsie_seq"]
+        if self._cislo_overene == dalsie or self.agent_podpory is not None:
+            return
+        _, odp = self._post("/messages", proto.canonical(self._obalka(
+            {"id": self._nove_id(), "odpoved_na": None, "telo": TELO_PINGU}, vlakno, proto.MAX_CISLO)))
+        ocakavane = odp.get("expected_seq")
+        if odp.get("error") != "seq_conflict" or type(ocakavane) is not int or not 0 < ocakavane < proto.MAX_CISLO:
+            return                          # číslo nepovedalo; ak nesedí, ukáže sa to pri správe
+        if ocakavane > dalsie:
+            with self.db.transakcia():
+                self._precisluj(ocakavane - dalsie)
+                self.upozorni("obnova", T_OBNOVA)
+        self._cislo_overene = max(ocakavane, dalsie)
+
+    def _podpis(self, r, vlakno, seq, chyba):
+        """Prevzatie čísla, podpis a zmena stavu v jednej transakcii."""
+        obalka = self._obalka(r, vlakno, seq)
         with self.db.transakcia():
             self.db.zmen("UPDATE kanal_prud SET dalsie_seq=%s WHERE projekt=%s AND dalsie_seq<=%s",
                          seq + 1, self.projekt, seq)
@@ -884,6 +910,8 @@ class Kanal:
                             " chyba=%s WHERE id=%s AND stav=%s", seq,
                             proto.canonical(obalka).decode("utf-8"), chyba, r["id"], r["stav"]) != 1:
                 raise _Pockaj("spracuva_iny_program")
+        if self._cislo_overene == seq:
+            self._cislo_overene = seq + 1
         return self.db.jeden("SELECT * FROM kanal_odchadzajuce WHERE id=%s", r["id"])
 
     def _odoslana(self, r):
@@ -1073,9 +1101,7 @@ class Kanal:
         slug, predmet, druh = proto.vlakno("ping", "")
         self._zapis_vlakno(slug, predmet, druh)
         id = self._nove_id()
-        telo = proto.canonical({"subject": "Ping", "action": "ping", "params": {},
-                                "needs_approval": False, "text": None}).decode("utf-8")
-        self._zapis_spravu(id, "ping", telo, slug, None, True)
+        self._zapis_spravu(id, "ping", TELO_PINGU, slug, None, True)
         self.db.zmen("UPDATE kanal_odchadzajuce SET stav='odosiela', seq=%s WHERE id=%s", seq, id)
 
     def _precisluj(self, o_kolko):

@@ -183,6 +183,18 @@ def test_ziadost_o_potvrdenie_nie_je_otvorena_garaz():
     assert naraz(spravy, "Žiadosť je v telefóne.") == "Žiadosť je v telefóne."
 
 
+def test_povel_na_neskor_este_nie_je_hotovy():
+    neskor = ("intent__schedule_command", {"data": {"success": True}, "error": False})
+    este = "Dobre, spravím to neskôr. Teraz sa ešte nič nezmenilo."
+    assert naraz(tah("o chvíľu otvor garáž", [neskor]), "Hotovo, urobila som to.") == este
+    assert naraz(tah("o päť minút zhasni", [neskor]), "Zhasla som svetlo. Dobrú noc a pekné sny.") == este + " Dobrú noc a pekné sny."
+    oboje = tah("zapni svetlo a o päť minút zhasni", [(ZAPNI, vysledok()), neskor])
+    for spravy, text in ((tah("o päť minút zhasni", [neskor]), "Dobre, o päť minút zhasnem."),
+                         (oboje, "Zapla som svetlo a o päť minút ho zhasnem.")):
+        assert naraz(spravy, text) == text
+    assert naraz(tah("o chvíľu zhasni", [(ZAPNI, NEPOZNA), neskor]), "Hotovo.").endswith(este)
+
+
 @pytest.mark.parametrize("obsah", ["toto nie je JSON", "timeout", "", '{"success": false}', '{"nieco": 1}', None,
                                    '{"error": false, "data": {}}', '{"error": false, "data": "text"}'])
 def test_neznamy_vysledok_nie_je_uspech(ai, obsah):

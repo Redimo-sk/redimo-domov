@@ -36,6 +36,8 @@ televízor
    and states('input_datetime.redimo_domov_tv_vypnut_[[ k ]]') == kedy }}
 {%- elif ako == 'hlasitost' -%}{{ h >= 0 and (h - ciel) | abs | round(3) <= 0.02 }}
 {%- elif ako == 'krok' -%}{{ 0 <= h < zvuk }}
+{%- elif ako == 'krok_hore' -%}{{ h > zvuk }}
+{%- elif ako == 'odtlm' -%}{{ state_attr('[[ tv ]]', 'is_volume_muted') == false }}
 {%- elif ako == 'stlm' -%}{{ state_attr('[[ tv ]]', 'is_volume_muted') == true }}
 {%- elif povel == 'zastav' -%}{{ s not in ['playing', 'buffering'] }}
 {%- elif povel == 'pokracuj' -%}{{ s == 'playing' }}
@@ -126,7 +128,7 @@ script:
   redimo_domov_tv_povel:
     alias: "Ovládanie televízora"
     description: >-
-      Zapne, vypne alebo stíši televízor, nastaví hlasitosť a zdroj, zastaví prehrávanie alebo zistí, čo beží.
+      Zapne, vypne, stíši alebo zosilní televízor, nastaví hlasitosť a zdroj, zastaví prehrávanie alebo zistí, čo beží.
       Vráti vetu, ako to dopadlo.
     icon: mdi:television
     mode: queued
@@ -135,13 +137,13 @@ script:
       povel:
         name: "Povel"
         description: >-
-          Čo urobiť: zapni, vypni, vypni_o (vypne po zadaných minútach), stis, hlasitost, zastav, pokracuj, zdroj
+          Čo urobiť: zapni, vypni, vypni_o (vypne po zadaných minútach), stis, zosilni, hlasitost, zastav, pokracuj, zdroj
           (prepne vstup alebo aplikáciu), stav (čo v televízore beží).
         required: true
         example: "vypni"
         selector:
           select:
-            options: ["zapni", "vypni", "vypni_o", "stis", "hlasitost", "zastav", "pokracuj", "zdroj", "stav"]
+            options: ["zapni", "vypni", "vypni_o", "stis", "zosilni", "hlasitost", "zastav", "pokracuj", "zdroj", "stav"]
       cislo:
         name: "Číslo"
         description: "Pri povele hlasitost hlasitosť 0 až 100, pri povele vypni_o počet minút 1 až 720. Inak sa vynechá."
@@ -177,7 +179,7 @@ script:
         {%- for t in [[ televizory | y ]] if oblast and area_id(t) == oblast -%}{%- set ns.tv = ns.tv or t -%}{%- endfor -%}
         {{ ns.tv or '[[ televizory[0] ]]' }}
       rozumiem: >-
-        {{ co in ['zapni', 'vypni', 'vypni_o', 'stis', 'hlasitost', 'zastav', 'pokracuj', 'zdroj', 'stav']
+        {{ co in ['zapni', 'vypni', 'vypni_o', 'stis', 'zosilni', 'hlasitost', 'zastav', 'pokracuj', 'zdroj', 'stav']
            and (co != 'hlasitost' or 0 <= kolko <= 100) and (co != 'vypni_o' or 1 <= kolko <= 720)
            and (co != 'zdroj' or ktory != '') }}
     sequence:
@@ -228,7 +230,8 @@ script:
           zaklad: >-
             {{ povodna if is_state('input_boolean.redimo_domov_tv_stisene_[[ k ]]', 'on') and zvuk >= 0
                and ([[ nasa() | trim ]]) else zvuk }}
-          ciel: "{{ (pocet / 100 if povel == 'hlasitost' else zaklad / 2) | round(3) }}"
+          ciel: >-
+            {{ (pocet / 100 if povel == 'hlasitost' else ([zaklad + 0.1, 1] | min if povel == 'zosilni' else zaklad / 2)) | round(3) }}
           meno: >-
             [[ meno(tv) | trim | indent(12) ]]
           velke: "T{{ meno[1:] }}"
@@ -271,7 +274,8 @@ script:
             {{ zapina if zapina and not is_state(zapina, 'unavailable')
                else ('zapni' if vie | bitwise_and(128) and stav != 'unavailable' else '') }}
             {%- elif povel in ['vypni', 'vypni_o'] -%}{{ povel if vie | bitwise_and(256) else '' }}
-            {%- elif vie | bitwise_and(4) and (povel == 'hlasitost' or (povel == 'stis' and zaklad >= 0)) -%}hlasitost
+            {%- elif vie | bitwise_and(4) and (povel == 'hlasitost' or (povel in ['stis', 'zosilni'] and zaklad >= 0)) -%}hlasitost
+            {%- elif povel == 'zosilni' -%}{{ 'krok_hore' if vie | bitwise_and(1024) else ('odtlm' if vie | bitwise_and(8) and stlmeny else '') }}
             {%- elif povel == 'stis' -%}{{ 'krok' if vie | bitwise_and(1024) else ('stlm' if vie | bitwise_and(8) else '') }}
             {%- elif povel == 'zastav' -%}{{ 'pauza' if vie | bitwise_and(1) else ('stop' if vie | bitwise_and(4096) else '') }}
             {%- elif povel == 'pokracuj' -%}{{ 'prehraj' if vie | bitwise_and(16384) else '' }}
@@ -279,9 +283,10 @@ script:
             {%- endif -%}
           # Zo stavu „on“ sa zastavenie overiť nedá a bez hlásenej hlasitosti ani stíšenie, preto sa zbytočne nečaká.
           overit: >-
-            {{ not (povel == 'zastav' and stav not in ['playing', 'buffering']) and not (ako == 'krok' and zvuk < 0) }}
+            {{ not (povel == 'zastav' and stav not in ['playing', 'buffering']) and not (ako in ['krok', 'krok_hore'] and zvuk < 0) }}
           uz_plati: >-
             {{ (povel == 'zapni' and bezi) or (povel == 'vypni' and vypnuty) or povel == 'stav'
+               or (povel == 'zosilni' and bezi and not stlmeny and zaklad >= 1)
                or (povel == 'zastav' and stav in ['paused', 'idle']) or (povel == 'pokracuj' and stav == 'playing') }}
           # Odpoveď, pri ktorej sa televízoru nič neposiela.
           hned: >-
@@ -300,6 +305,7 @@ script:
             {%- endif -%}
             {%- elif povel == 'zastav' and uz_plati -%}V televízore teraz nič nehrá.
             {%- elif povel == 'pokracuj' and uz_plati -%}{{ velke }} už hrá.
+            {%- elif povel == 'zosilni' and uz_plati -%}{{ velke }} už hrá naplno.
             {%- elif not ako -%}Toto televízor na diaľku nevie.
             {%- elif povel == 'zdroj' and not zdroje -%}Taký zdroj televízor nemá.
             {%- elif povel == 'zdroj' and zdroje | length > 1 -%}Takých zdrojov je viac, treba povedať celý názov.
@@ -345,7 +351,7 @@ script:
             continue_on_error: true
             target:
               entity_id: input_boolean.redimo_domov_tv_stisene_[[ k ]]
-          - if: "{{ povel == 'hlasitost' and stlmeny and vie | bitwise_and(8) > 0 }}"
+          - if: "{{ povel in ['hlasitost', 'zosilni'] and stlmeny and vie | bitwise_and(8) > 0 }}"
             then:
               - action: script.turn_on
                 continue_on_error: true
@@ -399,6 +405,7 @@ script:
               {%- elif povel == 'vypni' -%}Vypla som {{ meno }}.
               {%- elif povel == 'vypni_o' -%}{{ velke }} vypnem {{ cas_slovom(kedy, 'o') }}.
               {%- elif povel == 'stis' -%}Stíšila som {{ meno }}.
+              {%- elif povel == 'zosilni' -%}Zosilnila som {{ meno }}.
               {%- elif povel == 'hlasitost' -%}Hlasitosť televízora je {{ cislo_slovom(pocet) }}.
               {%- elif povel == 'zastav' -%}Zastavila som to.
               {%- elif povel == 'pokracuj' -%}Pokračujem.
@@ -437,14 +444,16 @@ script:
                   entity_id: [[ tv ]]
                 data:
                   volume_level: "{{ hlasitost }}"
-          - conditions: "{{ sposob == 'krok' }}"
+[% for sposob, sluzba in [("krok", "volume_down"), ("krok_hore", "volume_up")] %]
+          - conditions: "{{ sposob == '[[ sposob ]]' }}"
             sequence:
               - repeat:
                   count: 3
                   sequence:
-                    - action: media_player.volume_down
+                    - action: media_player.[[ sluzba ]]
                       target:
                         entity_id: [[ tv ]]
+[% endfor %]
           - conditions: "{{ sposob in ['stlm', 'odtlm'] }}"
             sequence:
               - action: media_player.volume_mute
@@ -773,6 +782,7 @@ automation:
 intent_script:
 [% for zamer, povel, pole, slot in [("Zapni", "zapni", "", ""), ("Vypni", "vypni", "", ""),
                                     ("VypniO", "vypni_o", "cislo", "minuty"), ("Stis", "stis", "", ""),
+                                    ("Zosilni", "zosilni", "", ""),
                                     ("Hlasitost", "hlasitost", "cislo", "hlasitost"), ("Zastav", "zastav", "", ""),
                                     ("Pokracuj", "pokracuj", "", ""), ("Zdroj", "zdroj", "zdroj", "zdroj"),
                                     ("Stav", "stav", "", "")] %]

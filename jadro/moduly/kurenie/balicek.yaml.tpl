@@ -839,6 +839,23 @@ intent_script:
         data:
           kde: "{{ izba | default('') or preferred_area_id | default('') }}"
         response_variable: vysledok
+[% if modul("otazky") %]
+      # Kde termostat teplotu nehlási, môže ju vedieť obyčajný teplomer.
+      - if: "{{ not vysledok.ok }}"
+        then:
+          - action: script.redimo_domov_otazky_meranie
+            data:
+              kde: "{{ izba | default('') }}"
+              odkial: "{{ preferred_area_id | default('') }}"
+            response_variable: teplomer
+          - if: "{{ teplomer.vie }}"
+            then:
+              - variables:
+                  vysledok:
+                    stupne: "{{ teplomer.veta }}"
+              - stop: "Hotovo."
+                response_variable: vysledok
+[% endif %]
       - stop: "Hotovo."
         response_variable: vysledok
     speech:

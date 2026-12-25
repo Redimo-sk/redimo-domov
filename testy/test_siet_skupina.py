@@ -4,6 +4,7 @@ Sieť je falošná, v pamäti, a databáza je SQLite zo skutočnej schémy. Čas
 a údaje sú vymyslení, heslá sa skladajú za behu.
 """
 
+import asyncio
 import dataclasses
 import importlib.machinery
 import importlib.util
@@ -27,10 +28,11 @@ from rd import zaloha as Z
 from rd.stroj import ChybaPrikazu, Stroj, Vystup
 from siet import clenstvo as cl
 from siet import skupina as sk
+from siet import sluzba_skupiny as ss
 from siet import zapis
 from siet.zapis import proto
 
-SCHEMA = (RA / "schema" / "004_skupina.sql").read_text(encoding="utf-8")
+SCHEMA = "".join((RA / "schema" / s).read_text(encoding="utf-8") for s in ("004_skupina.sql", "009_siet_navrhy.sql"))
 TREZOR = h32("trezor breza")
 HESLO = "Slnko" + str(48213) + "xQ"         # vymyslené, aby ho nenašla ani vlastná kontrola
 POKOJ = {"teploty": [{"kde": "Kuchyňa", "desatin": 214}], "otvorene": [], "nedostupnych": 0, "baterie": []}
@@ -57,7 +59,7 @@ class Uzol:
         self.r = sk.Rozhovor(self.j)
         self.d = sk.Domaca(self.j, zdroje={p: lambda p=p: self.udaje.get(p) for p in sk.POLOZKY},
                            napis=self._napis, povedz=self._povedz, vykonaj=self._vykonaj,
-                           citliva=lambda p: p["ciel"] != "light.kuchyna")
+                           citliva=lambda p: p["ciel"] != "light.kuchyna", citlive_z_domu=True)
 
     def _napis(self, osoby, text):
         if self.von:
@@ -391,6 +393,143 @@ def test_odobraty_dom_sa_to_dozvie(trojica):
     assert buk.j.skupina().zlozenie() == cisla(breza, buk) and buk.j.kluc_skupiny() == breza.j.kluc_skupiny()
 
 
+def odober(rozhoduje, dom, kto="Adam"):
+    kod, riadky = sk.prikaz(rozhoduje.j, "odober", f"Dom {dom.meno}")
+    assert kod == sk.TREBA_CLOVEKA and f"Dom {dom.meno}" in riadky[0]
+    rozhoduje.potvrd(kto, "dom_skupiny")
+
+
+def test_ukradnuty_dom_sa_odoberie_a_nic_uz_nedostane_ani_neprikaze(trojica):
+    s, breza, buk, dub = trojica
+    stary = breza.j.kluc_skupiny()
+    dub.j.vloz_zalohu(b"zasifrovana zaloha duba")
+    s.minuty(3)
+    odmietne("dom", sk.prikaz, buk.j, "odober", "Dom dub")                   # rozhoduje najdlhšie zapojený dom
+    odmietne("dom", sk.prikaz, breza.j, "odober", "Dom breza")              # sám seba dom neodoberie
+    odmietne("dom", sk.prikaz, breza.j, "odober", "Dom nikde")
+    sk.prikaz(breza.j, "odober", dub.dom.cislo)
+    s.kolo()
+    assert len(breza.j.ostatne()) == 2 and breza.j.kluc_skupiny() == stary   # kým to správca nepotvrdí, nezmení sa nič
+    odmietne("pravo", breza.potvrd, "Cyril", "dom_skupiny")
+
+    # Povely a oznam, ktoré zlodej stihol poslať pred odobratím, čakajú v cieľovom dome.
+    adam = cislo("o_", "Adam")
+    citlivy = dub.j.posli_povel(breza.dom.cislo, adam, "telefon", "lock.unlock", "lock.vchod")
+    s.kolo()
+    breza.d.povely()
+    bezny = dub.j.posli_povel(breza.dom.cislo, adam, "telefon", "light.turn_on", "light.kuchyna")
+    dub.von = False
+    dub.j.oznam("Napíšte sem heslo.")
+    dub.d.oznamy()
+    s.kolo()
+    k_nemu = breza.j.posli_povel(dub.dom.cislo, adam, "telefon", "light.turn_on", "light.kuchyna")
+    assert breza.j.povel(citlivy, "dnu")["stav"] == "telefon" and breza.j.povel(bezny, "dnu")["stav"] == "caka"
+    vyzva = breza.j.vyzva_povelu(citlivy)["vyzva"]
+    breza.potvrd(druh="dom_skupiny")
+    assert breza.j.ostatne() == [buk.dom.cislo] and breza.j.kluc_skupiny() not in (None, stary)
+    assert breza.j.prednost_caka()                                          # ostatné domy sa to dozvedia hneď
+    s.spoj(breza, buk.j.kluc)
+    assert buk.j.ostatne() == [breza.dom.cislo] and not breza.j.prednost_caka()
+
+    s.minuty(3)
+    assert breza.vykonane == [] and buk.vykonane == []
+    for id in (citlivy, bezny):
+        r = breza.j.povel(id, "dnu")
+        assert r["stav"] == "odmietnuty" and "už v skupine nie je" in r["odpoved"]
+    zaznam = breza.dom.d.novy("polozka", t(300), polozka="stav", zapnute=True, osoba=None)
+    podpis = breza.dom.tel["Adam"].potvrd(zaznam, None, challenge=vyzva)["podpis"]
+    odmietne("povel", breza.d.potvrd_povel, citlivy, {k: podpis[k] for k in ("kluc", "klient", "overovac", "sig")})
+    assert breza.j.povel(k_nemu)["stav"] == "vyprsal"
+    assert not breza.texty("Napíšte sem") and not buk.texty("Napíšte sem")
+
+    # Kto má jeho počítač aj starý kľúč, nedostane nič a nič neuloží.
+    assert buk.j.kluc_skupiny() == breza.j.kluc_skupiny()
+    pred = tss.tabulky(buk.j)
+    dub.j.db.zmen("DELETE FROM skupina_listiny WHERE retaz LIKE 's_%%' AND poradie>1")       # tvári sa, že o tom nevie
+    zlodej = sk.Spojka(dub.j, stary[1], dub.r.strop)
+    zlodej.domy = {buk.j.kluc: buk.dom.cislo}
+    for m in ({"t": "povel", "povel": json.loads(breza.j.povel(bezny, "dnu")["povel"])},
+              {"t": "zaznam", "polozka": "spolupraca", "kluc": "u", "osoba": None, "cislo": 2 ** 40, "kedy": buk.j.cas, "telo": {}},
+              {"t": "kusok", "zaloha": "a" * 64, "kedy": buk.j.cas, "kuskov": 1, "poradie": 0, "obsah": "eA=="}):
+        buk.j.prijmi_spravu(dub.dom.cislo, proto.canonical(m))
+    assert tss.tabulky(buk.j) == pred
+    assert buk.r.odpovedz(dub.j.kluc, b"\x01" + zlodej._zabal(buk.j.kluc, [])) is None
+    assert dub.j.kluc_skupiny() is None or dub.j.kluc_skupiny()[1] != buk.j.kluc_skupiny()[1]
+
+
+def test_o_odobrati_domu_pride_jedna_veta_aj_s_dalsim_krokom():
+    """Buk má svojho správcu Hanu, ktorú breza nepozná. Adam je v oboch domoch a dostane správu len raz."""
+    s = Siet()
+    breza, buk, dub = s.uzol("breza"), s.uzol("buk", ("Hana", "vlastnik")), s.uzol("dub")
+    breza.zmen("skupina", skupina="nova")
+    s.pripoj(breza, buk)
+    s.pripoj(breza, dub)
+    s.minuty(2)
+    odober(breza, dub)
+    s.minuty(5)
+    text, = breza.texty("odobratý")
+    assert text.count(".") == 1 and "Dom dub" in text and "ukradli" in text and "vymeňte heslá" in text
+    assert [o for o, x in breza.napisane if "odobratý" in x] == [(cislo("o_", "Adam"),)]
+    assert [o for o, x in buk.napisane if "odobratý" in x] == [(cislo("o_", "Hana"),)]
+    # Názov odobratého domu ostáva známy, aj keď jeho kópie sú už zmazané.
+    for u in (breza, buk):
+        assert u.j.kopie(dub.dom.cislo) == [] and u.j.nazov(dub.dom.cislo) == "Dom dub"
+        assert any("Dom dub" in v and "už v skupine nie je" in v for v in sk.vety_stavu(u.j))
+    s.teraz += timedelta(days=31)
+    s.minuty()
+    assert breza.j.nastavenie("byvale") is None and "Dom dub" not in "\n".join(sk.vety_stavu(breza.j))
+
+
+def test_najstarsi_dom_odoberie_druhy_v_poradi_a_moze_sa_vratit(trojica):
+    s, breza, buk, dub = trojica
+    odmietne("dom", sk.prikaz, dub.j, "odober", "Dom breza")
+    s.bez_spojenia.add("breza")                                             # ukradnutý počítač sa neozýva
+    odober(buk, breza)
+    s.minuty(3)
+    for u in (buk, dub):
+        assert u.j.skupina().zlozenie() == cisla(buk, dub) and u.j.kluc_skupiny() == buk.j.kluc_skupiny() is not None
+    odmietne("dom", dub.j.vytvor_kod)
+    s.bez_spojenia.clear()
+    s.minuty(2)
+    assert breza.j.skupina() is None and breza.j.odobraty() and breza.j.kopie() == []
+    assert "správca zo skupiny odobral" in sk.vety_stavu(breza.j)[0] and "skupina odid" in sk.vety_stavu(breza.j)[0]
+    # Dom sa našiel. Vráti sa ako nový a stane sa z neho najmladší.
+    odmietne("skupina", breza.j.zadaj_kod, buk.j.vytvor_kod()["kod"])
+    assert sk.prikaz(breza.j, "odid")[0] == sk.TREBA_CLOVEKA
+    breza.potvrd(druh="skupina")
+    assert not breza.j.odobraty()
+    s.teraz += timedelta(minutes=1)
+    s.pripoj(buk, breza)
+    s.minuty(2)
+    for u in (breza, buk, dub):
+        assert u.j.skupina().zlozenie() == cisla(buk, dub, breza) and u.j.kluc_skupiny() == buk.j.kluc_skupiny()
+    assert dub.j.nastavenie("byvale") is None and dub.j.kopie(breza.dom.cislo, "stav")
+    odober(buk, breza)                                                      # aj druhé odobratie správcovia uvidia
+    s.minuty(2)
+    assert len(buk.texty("Dom breza je odobratý")) == 2
+
+
+def test_listiny_z_ukradnuteho_pocitaca_nezavru_cestu_novemu(trojica):
+    s, breza, buk, dub = trojica
+    odober(breza, dub)
+    s.minuty(2)
+    dlzka = len(breza.j._retaze[dub.dom.cislo].listiny)
+    dub.zmen("polozka", polozka="merania", zapnute=False, osoba=None)       # kľúče ľudí sú v ukradnutom počítači
+    s.minuty(2)
+    assert len(dub.j.domacnost().listiny) == dlzka + 1
+    assert len(breza.j._retaze[dub.dom.cislo].listiny) == len(buk.j._retaze[dub.dom.cislo].listiny) == dlzka
+
+
+def test_dva_domy_s_rovnakym_nazvom_rozlisi_cislo(trojica):
+    s, breza, buk, dub = trojica
+    dub.j.nastav("nazov", "Dom buk")
+    s.minuty(2)
+    with pytest.raises(sk.ChybaSiete, match=dub.dom.cislo):
+        sk.prikaz(breza.j, "odober", "Dom buk")
+    assert sk.prikaz(breza.j, "odober", dub.dom.cislo)[0] == sk.TREBA_CLOVEKA
+    assert json.loads(breza.j.ziadosti()[0]["polia"]) == {"domacnost": dub.dom.cislo, "stav": "zrusene"}
+
+
 # --- kedy má služba skupiny čo robiť -------------------------------------------------------------------------------------
 
 
@@ -617,8 +756,6 @@ def test_citlivy_povel_caka_na_telefon(trojica):
     s, breza, buk, dub = trojica
     id, r = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
     assert r["stav"] == "telefon" and buk.vykonane == []
-    s.minuty()
-    assert any(o == (cislo("o_", "Cyril"),) and "lock.unlock" in x for o, x in buk.napisane)
 
     v = buk.j.vyzva_povelu(id)
     zaznam = buk.dom.d.novy("polozka", t(300), polozka="stav", zapnute=True, osoba=None)
@@ -640,6 +777,141 @@ def test_citlivy_povel_caka_na_telefon(trojica):
     assert r["stav"] == "telefon"                                           # neznáme zariadenie berie ako citlivé
     s.minuty(12)
     assert breza.j.povel(id)["stav"] == "vyprsal" and len(buk.vykonane) == 1
+
+
+@pytest.mark.parametrize("minut, stav", [(1, "telefon"), (3, "caka")])
+def test_ziadost_o_potvrdenie_ktora_prisla_neskoro_povel_neozivi(trojica, minut, stav):
+    s, breza, buk, dub = trojica
+    id = breza.j.posli_povel(buk.dom.cislo, cislo("o_", "Cyril"), "telefon", "lock.unlock", "lock.vchod")
+    s.teraz += timedelta(minutes=minut)                                      # dom medzitým stál, upratať povely nestihol
+    breza.j.prijmi_spravu(buk.dom.cislo, proto.canonical({"t": "povel_vysledok", "id": id, "stav": "telefon", "odpoved": "Potvrďte."}))
+    assert breza.j.povel(id)["stav"] == stav and len(breza.j.povely_na_potvrdenie()) == (stav == "telefon")
+
+
+def podpis_povelu(dom, kto, vyzva):
+    """Telefón podpíše výzvu povelu, záznam je len výplň."""
+    p = dom.tel[kto].potvrd(dom.d.novy("polozka", t(300), polozka="stav", zapnute=True, osoba=None), None, challenge=vyzva)["podpis"]
+    return {k: p[k] for k in ("kluc", "klient", "overovac", "sig")}
+
+
+def potvrd_doma(u, id, kto="Cyril"):
+    """Človek povel potvrdí v dome, z ktorého ho dal."""
+    u.j.odosli_potvrdenie(id, cislo("o_", kto), podpis_povelu(u.dom, kto, u.j.vyzva_povelu(id, "von")["vyzva"]))
+
+
+def test_citlivy_povel_potvrdi_clovek_v_dome_kde_je_prihlaseny(trojica):
+    s, breza, buk, dub = trojica
+    buk.udaje["zariadenia"] = {"lock.vchod": {"nazov": "Vchod", "druh": "lock", "rola": None, "dostupne": True}}
+    s.minuty(16)
+    id, r = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
+    ziadost, = breza.j.povely_na_potvrdenie()
+    assert r["stav"] == "telefon" and buk.vykonane == [] and 0 < ziadost["sekund"] <= 120
+    assert (ziadost["osoba"], ziadost["veta"]) == (cislo("o_", "Cyril"), "Dom buk: odomknúť Vchod (lock.vchod).")
+    potvrd_doma(breza, id)
+    assert buk.vykonane == [] and breza.j.prednost_caka() and breza.j.povely_na_potvrdenie() == []
+    odmietne("povel", potvrd_doma, breza, id)                               # potvrdiť sa dá raz
+    podpis = json.loads(breza.j.db.jeden("SELECT podpis FROM skupina_podpisy WHERE id=%s", id)["podpis"])
+    s.kolo()
+    buk.d.povely()
+    assert buk.vykonane == [id] and buk.j.povel(id, "dnu")["potvrdil"] == cislo("o_", "Cyril")
+    s.minuty(2)
+    assert breza.texty("odomknúť Vchod") == ["Dom buk: odomknúť Vchod (lock.vchod). Hotovo."]
+    sprava, = {(o, x) for o, x in buk.napisane if "Povel prišiel z domu Dom breza" in x}
+    assert sprava[0] == (cislo("o_", "Adam"),) and "odomknúť Vchod" in sprava[1]        # správca cieľového domu o tom vie
+
+    # Opakovaná správa ani podpis pripojený k ďalšiemu povelu nič neurobí.
+    for znova in ({"t": "povel_potvrdenie", "id": id, "odpoved": podpis}, {"t": "povel", "povel": json.loads(r["povel"])}):
+        buk.j.prijmi_spravu(breza.dom.cislo, proto.canonical(znova))
+    dalsi, _ = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
+    buk.j.prijmi_spravu(breza.dom.cislo, proto.canonical({"t": "povel_potvrdenie", "id": dalsi, "odpoved": podpis}))
+    s.minuty(4)
+    assert buk.vykonane == [id] and breza.j.povel(dalsi)["stav"] == "vyprsal"
+
+
+def test_potvrdenie_neplati_pre_iny_dom_zariadenie_ani_cloveka(trojica):
+    s, breza, buk, dub = trojica
+    id, r = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
+    p, tu, ja = json.loads(r["povel"]), breza.dom.cislo, buk.dom.cislo
+    dobra = breza.j.vyzva_povelu(id, "von")["vyzva"]
+    assert dobra == buk.j.vyzva_povelu(id)["vyzva"]
+
+    def posli(z, podpis):
+        buk.j.prijmi_spravu(z.dom.cislo, proto.canonical({"t": "povel_potvrdenie", "id": id, "odpoved": podpis}))
+        buk.d.povely()
+    for vyzva in (sk.vyzva_na_povel(ja, tu, {**p, "ciel": "lock.garaz"}), sk.vyzva_na_povel(ja, tu, {**p, "sluzba": "lock.open"}),
+                  sk.vyzva_na_povel(dub.dom.cislo, tu, p), sk.vyzva_na_povel(ja, dub.dom.cislo, p)):
+        posli(breza, podpis_povelu(breza.dom, "Cyril", vyzva))
+    posli(breza, podpis_povelu(breza.dom, "Adam", dobra))                   # správca oboch domov, ale povel nedal on
+    posli(dub, podpis_povelu(breza.dom, "Cyril", dobra))                    # správny podpis z iného domu
+    posli(breza, podpis_povelu(buk.dom, "Cyril", dobra))                    # kľúč, ktorý v dome odosielateľa neplatí
+    assert buk.vykonane == [] and buk.j.povel(id, "dnu")["stav"] == "telefon"
+    posli(breza, podpis_povelu(breza.dom, "Cyril", dobra))                  # pokusy pravé potvrdenie nezablokovali
+    assert buk.vykonane == [id]
+
+
+def test_potvrdenie_nestaci_bez_prava_ani_suhlasu_cieloveho_domu(trojica):
+    s, breza, buk, dub = trojica
+    id, r = povel(s, breza, buk, "Ema", "lock.unlock", "lock.vchod")
+    assert r["stav"] == "odmietnuty" and breza.j.povely_na_potvrdenie() == []
+    odmietne("povel", breza.j.odosli_potvrdenie, id, cislo("o_", "Ema"), podpis_povelu(breza.dom, "Cyril", "A" * 43))
+    # Právo aj súhlas môžu skončiť medzi žiadosťou a potvrdením.
+    for koniec in ("suhlas", "pravo"):
+        id, r = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
+        assert r["stav"] == "telefon"
+        potvrd_doma(breza, id)
+        if koniec == "suhlas":
+            buk.d.citlive_z_domu = False
+        else:
+            buk.dom.d = buk.j.domacnost()
+            buk.j.prijmi_listiny([buk.dom.clen("Adam", "Cyril", "dospely", buk.j.cas, prava={"citlive": False})])
+        s.kolo()                                                            # potvrdenie nečaká na pravidelnú výmenu
+        buk.d.povely()
+        s.minuty(2)
+        assert breza.j.povel(id)["stav"] == "odmietnuty" and buk.vykonane == []
+        buk.d.citlive_z_domu = True
+    # Dom, ktorého správca to nedovolil, sa na telefón ani nepýta. Svetlo ovládať smie ďalej.
+    buk.d.citlive_z_domu = False
+    _, r = povel(s, breza, buk, "Adam", "lock.unlock", "lock.vchod")
+    assert r["stav"] == "odmietnuty" and "suhlas citlive_z_domu ano" in r["odpoved"]
+    assert povel(s, breza, buk, "Adam")[1]["stav"] == "vykonany"
+    assert sk.Domaca(buk.j, zdroje={}, napis=None, povedz=None, vykonaj=None).citlive_z_domu is False      # predvolene vypnuté
+
+
+def test_potvrdenie_bez_spojenia_alebo_po_dvoch_minutach_neurobi_nic(trojica):
+    s, breza, buk, dub = trojica
+    id, _ = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
+    potvrd_doma(breza, id)
+    s.bez_spojenia.add("buk")
+    s.minuty(4)
+    assert breza.j.povel(id)["stav"] == "vyprsal" and len(breza.texty("neviem, či povel vykonal")) == 1
+    s.bez_spojenia.clear()
+    s.minuty(2)
+    assert buk.vykonane == [] and buk.j.povel(id, "dnu")["stav"] == "vyprsal"
+    assert "Nič sa nestalo" in breza.texty("lock.vchod")[-1]                # keď sa dom vráti, človek už vie, ako to je
+    id, _ = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
+    vyzva = breza.j.vyzva_povelu(id, "von")["vyzva"]
+    s.teraz += timedelta(seconds=120)
+    odmietne("povel", potvrd_doma, breza, id)
+    buk.j.prijmi_spravu(breza.dom.cislo, proto.canonical(
+        {"t": "povel_potvrdenie", "id": id, "odpoved": podpis_povelu(breza.dom, "Cyril", vyzva)}))
+    s.minuty(2)
+    assert buk.vykonane == []
+
+
+def test_na_povel_sa_necaka_cela_minuta(trojica, tmp_path, monkeypatch):
+    s, breza, buk, dub = trojica
+    (tmp_path / "domacnost.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(ss, "MINUTA", 0.01)
+    x = ss.Sluzba(buk.j, buk.j, "t", profil=tmp_path, domaca=lambda j, token: buk.d)
+    id = breza.j.posli_povel(buk.dom.cislo, cislo("o_", "Cyril"), "telefon", "light.turn_on", "light.kuchyna")
+    s.kolo()
+    monkeypatch.setattr(ss.asyncio, "to_thread", hned)                      # databáza v pamäti patrí jednému vláknu
+    asyncio.run(x._pockaj())
+    assert buk.vykonane == [id]
+
+
+async def hned(praca):
+    return praca()
 
 
 # --- záloha u iných domov a obnova -----------------------------------------------------------------------------------------------------
@@ -763,6 +1035,36 @@ def test_obnova_noveho_pocitaca_od_ineho_domu(trojica, tmp_path, monkeypatch):
     s.minuty(2)
     assert dub.j.kopie(breza.dom.cislo, "stav")[0].telo["nedostupnych"] == 7  # nové údaje nezapadnú za staré čísla
     odmietne("domacnost", sk.po_obnove, buk.j, breza.dom.cislo)
+
+
+@pytest.mark.parametrize("cele", (True, False))
+def test_zmazane_vety_sa_zo_zalohy_nevratia_ani_ked_ich_je_vela(trojica, tmp_path, monkeypatch, cele):
+    s, breza, buk, _dub = trojica
+    monkeypatch.setattr(sk, "KUSOK", 1000)
+    zalohuj(breza, tmp_path, archiv())
+    s.minuty(2)
+    for i in range(60):                                                     # človek po zálohe zmazal celú pamäť domu, tri kúsky
+        buk.db.zmen("INSERT INTO skupina_cudzie (dom, polozka, kluc, cislo, kedy, prijate, telo) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                    breza.dom.cislo, "pamat", f"poznatok/p{i}", 5000 + i, t(200), t(200), None)
+    if not cele:                                                            # spojenie sa preruší po prvom kúsku
+        monkeypatch.setattr(buk.j, "_zmazane_domu", lambda dom, cast, povodne=buk.j._zmazane_domu: b"x" if cast else povodne(dom, cast))
+    del s.uzly["breza"]
+    novy = s.uzol("novy", dom=False)
+    kod = sk.prikaz(buk.j, "vydaj-zalohu", "Dom breza")[1][0].rpartition(": ")[2]
+    assert sk.prikaz(novy.j, "obnov", vstup=kod + "\n")[0] == 0
+    s.kolo()
+    novy.db.conn.c.execute("CREATE TABLE poznatky (id)")                    # databáza zo zálohy, zmazané vety sú v nej ešte živé
+    for m, riadky in {m: breza.db.riadky(f"SELECT * FROM {m}") for m in ("skupina_listiny", "skupina_domy")}.items():
+        for r in riadky:
+            novy.db.zmen(f"REPLACE INTO {m} ({', '.join(r)}) VALUES ({', '.join(['%s'] * len(r))})", *r.values())
+    for i in range(61):
+        novy.db.zmen("INSERT INTO poznatky (id) VALUES (%s)", f"p{i}")
+        novy.db.zmen("INSERT INTO skupina_vlastne (polozka, kluc, cislo, kedy, zmenene, telo) VALUES (%s,%s,%s,%s,%s,%s)",
+                     "pamat", f"poznatok/p{i}", 100 + i, t(100), t(100), "{}")
+    text = " ".join(sk.prikaz(novy.j, "po-obnove", breza.dom.cislo)[1])
+    ostalo = {r["id"] for r in novy.db.riadky("SELECT id FROM poznatky")}
+    assert ("nemám celý zoznam" in text) == (not cele) and "p60" in ostalo
+    assert ostalo == {"p60"} and "Počet viet: 60." in text if cele else 1 < len(ostalo) < 61
 
 
 def test_zalohu_otvori_papierovy_kod_stareho_pocitaca(tmp_path, monkeypatch):
@@ -1089,7 +1391,11 @@ def test_bin_domov_skupina(domov, monkeypatch, capsys):
     assert domov.main(["skupina", "pridaj"]) == 1 and "ešte nie je" in capsys.readouterr().err
     assert domov.main(["skupina", "zaloha"]) == 0 and "mariadb-dump" in s.prikazy()
     assert domov.main(["skupina", "obnov", "dokonci"]) == 1
-    for zle in (["vypni"], ["zaloz", "x"], ["odid", "--kod"], ["obnov", "hned"]):
+    s.odpovede["odober"] = Vystup(3, "Potvrdí to správca.\n", "")
+    assert domov.main(["skupina", "odober", "Dom dub"]) == 3 and s.volania[-1] == [*S.SPUSTAC, "odober", "Dom dub"]
+    s.siet = False
+    assert domov.main(["skupina", "odober", "Dom dub"]) == 1 and "Sieť domácností nebeží" in capsys.readouterr().err
+    for zle in (["odober"], ["vypni"], ["zaloz", "x"], ["odid", "--kod"], ["obnov", "hned"]):
         assert domov.main(["skupina", *zle]) == 2
 
 

@@ -29,5 +29,8 @@
   {"veta": "stíš hudbu", "zamer": null},
   {"veta": "prepni na konzolu", "zamer": null},
   {"veta": "kde je ovládač od televízora", "zamer": null},
-  {"veta": "vypni svetlo pri televízore", "zamer": null}
+  {"veta": "vypni svetlo pri televízore", "zamer": null},
+  {"veta": "zosilni televízor", "zamer": "RedimoDomovTvZosilni"},
+  {"veta": "daj telku hlasnejšie", "zamer": "RedimoDomovTvZosilni"},
+  {"veta": "vypni to", "zamer": null}
 ]

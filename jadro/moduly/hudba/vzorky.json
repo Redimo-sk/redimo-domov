@@ -24,5 +24,11 @@
   {"veta": "zastav vodu", "zamer": null},
   {"veta": "zapni svetlo v kuchyni", "zamer": null},
   {"veta": "vypni televízor", "zamer": null},
-  {"veta": "čo hrá v televízii", "zamer": null}
+  {"veta": "čo hrá v televízii", "zamer": null},
+  {"veta": "stíš to", "zamer": "RedimoDomovHudbaHlasitost", "hodnoty": {"smer": "tichsie"}},
+  {"veta": "daj to tichšie", "zamer": "RedimoDomovHudbaHlasitost", "hodnoty": {"smer": "tichsie"}},
+  {"veta": "stíš rádio", "zamer": "RedimoDomovHudbaHlasitost", "hodnoty": {"smer": "tichsie", "co": "hudba"}},
+  {"veta": "vypni to", "zamer": "RedimoDomovHudbaTo", "hodnoty": {"povel": "vypni"}},
+  {"veta": "vypni to v kuchyni", "zamer": "RedimoDomovHudbaTo", "hodnoty": {"povel": "vypni", "izba": "kuchyna"}},
+  {"veta": "zastav to", "zamer": "RedimoDomovHudbaTo", "hodnoty": {"povel": "zastav"}}
 ]

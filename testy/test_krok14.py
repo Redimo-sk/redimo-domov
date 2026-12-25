@@ -254,9 +254,19 @@ def test_krok_je_v_zozname_a_patri_modulu_siet():
     assert k09.KROKY["siet"] == "14-siet"
 
 
-def test_vydanie_v_repozitari_zatial_nic_nespusta(k, monkeypatch):
+def test_vydanie_v_repozitari_nesie_podpisane_kluce_a_bez_pozvanky_nic_nespusti(k, monkeypatch):
     v = json.loads((REPO / "instalacia" / "siet.json").read_text(encoding="utf-8"))
-    assert not k14.vydanie_uplne(v)
+    assert k14.vydanie_uplne(v) and v["hlavny"] != HLAVNY                    # nie skúšobný kľúč z testov
+    assert sl.over_vydanie({**v, "verzia": k14.VERZIA_V_REPO.read_text(encoding="utf-8").strip()})["zoznam"]["rele"]
+    k.vydanie(**v)
+    monkeypatch.setattr(k14, "LEN_POZVANI", True)
+    s = k.stroje["mozog"]
+    k14.KROK.sprav(k)
+    assert s.zapisy == [] and s.zmeny() == [] and k.hlasenia == [k14.NA_POZVANKU] and suhlasy.cakaju(k) == {}
+
+
+def test_vydanie_bez_udajov_centraly_nic_nespusta(k):
+    v = {p: None for p in ("hlavny", "poverenia", "preukaz_centraly", "zoznam")}
     k.vydanie(**v)
     s = k.stroje["mozog"]
     assert stav(k) == [(True, k14.BEZ_VYDANIA)]

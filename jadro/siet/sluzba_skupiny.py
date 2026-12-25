@@ -32,6 +32,7 @@ PROFIL = "/etc/kardea/domacnost"
 KREDENCIALY = ("sietovy", "ulozenie", "ha_token")
 BEZ_TOKENU = "nema"                     # jednotka ho podá, keď prístup do Home Assistanta v trezore ešte nie je
 MINUTA = 60
+POVELY = 12                             # toľkokrát za minútu sa pozrie, či nečaká povel z iného domu
 
 
 def kredencialy(prostredie=os.environ) -> dict:
@@ -87,7 +88,7 @@ class Sluzba:
                 return self._doma               # rozrobený profil poplachy nezastaví, platí doterajší
             if self._doma is None:
                 self._doma = nova
-            for pole in ("zdroje", "napis", "povedz", "vykonaj", "citliva"):    # stráž si pamätá, kto kedy mlčal
+            for pole in ("zdroje", "napis", "povedz", "vykonaj", "citliva", "citlive_z_domu"):    # stráž si pamätá, kto kedy mlčal
                 setattr(self._doma, pole, getattr(nova, pole))
             self._podpis = podpis
         return self._doma
@@ -111,13 +112,26 @@ class Sluzba:
         zapis_naraz(self.cesta_stavu, json.dumps(stav(self.dom, kedy and sk._cas(kedy))) + "\n")
         return sk.treba_sluzbu(self.dom)
 
+    def povely(self) -> None:
+        """Človek pri dverách iného domu nemá na každý krok čakať celú minútu, potvrdenie platí len dve."""
+        try:
+            if doma := self._podla_profilu():
+                doma.povely()
+        except Exception:                   # to isté o chvíľu spraví aj zahlási minuta()
+            pass
+
+    async def _pockaj(self) -> None:
+        for _ in range(POVELY):
+            await asyncio.sleep(MINUTA / POVELY)
+            await asyncio.to_thread(self.povely)
+
     async def bez(self, pocuvaj=most.pocuvaj):
         server = await pocuvaj(sk.Rozhovor(self.vymena))
         try:
             while await asyncio.to_thread(self.minuta):
                 sk.urci_uzol(self.vymena)
                 ohlas_sa()
-                await asyncio.sleep(MINUTA)
+                await self._pockaj()
         finally:
             server.close()
 

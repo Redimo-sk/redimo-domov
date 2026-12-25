@@ -1132,7 +1132,8 @@ Postup pre agenta je v [NAVOD-AGENT.md](NAVOD-AGENT.md), časť Práca s ostatn�
   `doplnok.json` nesie `zaklad`, odtlačok modulu vydania, a `treba`, roly, bez ktorých oprava nemá zmysel. Keď vydanie modul zmení, úprava
   sa prestane používať a platí vydanie. Jej šablóny aj program na zvuk bežia oddelene ako šablóny vetvy. Poradie s vetvou je
   v [MODULY.md](MODULY.md), Úprava modulu jadra.
-- **Cesta opravy.** Najprv beží 24 hodín v dome, ktorý ju urobil, a jeho hodinový beh kontroluje krok `09-moduly`. Potom ju ostatné nasadia tým istým
+- **Cesta opravy.** Najprv beží 24 hodín v dome, ktorý ju urobil, a jeho hodinový beh kontroluje krok `09-moduly`. Rovnaký deň si od
+  chvíle, keď ju dostal, počíta aj každý ďalší dom podľa vlastných hodín, časom z cudzieho domu neverí. Potom ju ostatné nasadia tým istým
   hodinovým behom ako vydania (`rd/aktualizacia.py`): snímka, nasadenie, kontrola všetkých hotových krokov, pri chybe návrat. Platia rovnaké voľby
   ako pri funkčných vydaniach, teda okno, odklad, vypnutie aj pokoj v dome. Verziu, ktorá v dome neprešla, už znova neskúša.
   Kým je zapnutá vetva, dom žiadnu opravu nenasadí a jeho vlastnej sa skúšobný deň začne až po návrate na hlavnú verziu.
@@ -1202,7 +1203,8 @@ Program je `jadro/siet/pero.py`, jeho príkazy volá `bin/domov siet`.
 
 1. `napis` skontroluje tvar, osobné údaje, tajomstvá a mená z profilu domu a zápis odloží (`siet_navrhy`, znenie v `siet_navrhy_obsah`). Nikam
    nejde. Balík riešenia rozbalí oddelený proces Gitu domu (`kardea_git.py skontroluj`) a jeho obsah prejde tou istou kontrolou. Obrázok ani
-   iný súbor, ktorý sa prečítať nedá, neprejde. Dom bez pripraveného Gitu domu riešenie neodošle.
+   iný súbor, ktorý sa prečítať nedá, neprejde. Dom bez pripraveného Gitu domu riešenie neodošle. Že balík sedí s odtlačkom a veľkosťou
+   v znení, sa overí znova pri schválení a tesne pred podpisom.
 2. `posli` spustí človek vo svojom termináli. Najprv uvidí celé znenie, pri riešení aj zoznam súborov a presné zmeny, až potom sa ho príkaz
    spýta. Schváli sa len znenie s odtlačkom, ktorý mal pred očami, a kontrola sa zopakuje s dnešným profilom. Číslo zahodeného zápisu už iný
    nedostane. Program s právami správcu vie terminál predstierať, tomu zabráni až potvrdenie v telefóne.
@@ -1212,7 +1214,8 @@ Program je `jadro/siet/pero.py`, jeho príkazy volá `bin/domov siet`.
    susedmi. Zmenené znenie podpisovač odmietne a dôvod ukáže `odide`.
 4. **Koniec denníka** si služba hneď po štarte overí u troch iných uzlov, v menšej sieti u všetkých. Kým neodpovedia, vlastný zápis počká.
    Netreba to po reštarte samotnej služby (záznam v `/run`) ani štvrť hodiny po riadnom vypnutí počítača (pečať, ktorá platí raz). Ani jedno
-   obnovu zo zálohy neprežije, preto sa po nej denník nerozdvojí. Po výpadku prúdu sa pýta vždy.
+   obnovu zo zálohy neprežije, preto sa po nej denník nerozdvojí. Po výpadku prúdu sa pýta vždy, a znova aj vtedy, keď sa zo zálohy
+   vrátila len databáza a služba pritom bežala. Podpisovač o obnove sám nevie, o podpis ho preto služba žiada až po tejto dohode.
 5. Po odoslaní znenie z `siet_navrhy_obsah` zmizne, ostane v denníku. Kým zápis nemá nijaký iný dom, výmena sa opakuje po dvoch minútach.
 
 Všetky služby domu píšu do spoločnej databázy po jednej (`GET_LOCK`). MariaDB od verzie 11.6 inak transakciu, ktorej iný proces zmenil riadok,

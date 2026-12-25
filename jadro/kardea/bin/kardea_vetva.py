@@ -147,6 +147,9 @@ POLIA = {
                    "trigger_variables", "initial_state"},
     "intent_script": {"description", "mode", "speech", "reprompt", "action", "async_action"},
     "template": {"triggers", "conditions", "variables", "sensor", "binary_sensor"}}
+# Podľa druhu snímača si moduly domu samy vyberajú, čomu veria: voda, dym, okno, pohyb, batéria, teplota. Vymyslený snímač by spustil
+# poplach, zatvoril vodu alebo zamlčal otvorené okno. Vlastný snímač preto smie mať len druh, podľa ktorého sa dom nerozhoduje.
+DRUHY_SNIMACA = {"date", "duration", "energy", "monetary", "power", "timestamp"}
 SNIMAC = {"name", "unique_id", "default_entity_id", "icon", "state", "attributes", "availability", "device_class",
           "unit_of_measurement", "state_class", "delay_on", "delay_off", "auto_off"}
 POMOCNICI = {"input_boolean", "input_button", "input_datetime", "input_number", "input_select", "input_text", "counter", "timer",
@@ -218,8 +221,12 @@ class _Modul:
         for druh in ("sensor", "binary_sensor"):
             for s in x.get(druh) or []:
                 _polia(s, SNIMAC, f"template {druh}")
-                if any("picture" in str(a) for a in s.get("attributes") or ()):       # obrázok entity načíta každá obrazovka sama
+                polia = {str(a).lower() for a in s.get("attributes") or ()}
+                if any("picture" in a for a in polia):       # obrázok entity načíta každá obrazovka sama
                     _chyba(f"template {druh}: obrázok vetva nastaviť nesmie")
+                if "device_class" in polia or s.get("device_class", "date") not in DRUHY_SNIMACA:
+                    _chyba(f"template {druh}: druh snímača (device_class) smie byť len {', '.join(sorted(DRUHY_SNIMACA))}, inému by "
+                           "uverili moduly domu")
         return x
 
     def _spustace(self, spustace) -> None:

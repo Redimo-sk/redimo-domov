@@ -34,7 +34,7 @@ SLOVO_BEZ_JEDNOTKY = "hej kardea"  # v profile, kým v dome nie je jednotka a ni
 ZNAME_MODULY = (
     "hlas", "svetla", "hudba", "budik", "rano_vecer", "kurenie", "portal",
     "pamat", "kamery", "tv", "zavlaha", "agenti", "kanal", "odchod", "dohlad", "siet", "samokontrola",
-    "nakup", "casovac", "spotrebice", "vzduch",
+    "nakup", "casovac", "spotrebice", "vzduch", "otazky",
 )
 
 # Citlivé zariadenia pre otázku človeku: (doména, trieda) -> ako ich pomenovať a ktorým zámenom.
@@ -52,7 +52,8 @@ CITLIVE = {
 
 # Čo robí nový dom sám od prvého dňa, aj keď preň ešte nič nemá. Ostatné moduly zapne, keď nájde ich zariadenia, a závlahu
 # s kamerami len ponúkne otázkou: ide o vodu a súkromie.
-OD_PRVEHO_DNA = {"hlas", "dohlad", "rano_vecer", "odchod", "pamat", "siet", "samokontrola", "nakup", "casovac", "vzduch"}
+OD_PRVEHO_DNA = {"hlas", "dohlad", "rano_vecer", "odchod", "pamat", "siet", "samokontrola", "nakup", "casovac", "vzduch",
+                 "otazky"}
 # V dome, ktorý už beží, sa modul, ktorý jeho profil nepozná, sám nezapne. Tieto štyri mal vždy.
 AJ_V_STAROM = {"hlas", "svetla", "kurenie", "siet"}
 
@@ -82,7 +83,7 @@ PLNY_KOS = re.compile(r"(?=.*(?:\bkos|zasobnik|nadob|\bbin\b|dust))(?=.*(?:\bpln
 
 NAZVY_NOVINIEK = {"svetla": "svetlá", "kurenie": "kúrenie", "tv": "televízor", "budik": "budík", "hudba": "hudba",
                   "nakup": "nákupný zoznam", "casovac": "minútky", "spotrebice": "spotrebiče a vysávač",
-                  "vzduch": "vlhkosť a vzduch"}
+                  "vzduch": "vlhkosť a vzduch", "otazky": "odpovede na bežné otázky"}
 # Rola, ktorú nájde návrh sám: modul, ktorému patrí, a čo s ňou dom robí. Bežiacemu domu sa len ponúkne, jednou otázkou.
 NAJDENE = {
     "oznamenia.telefony": ("hlas", "správy do telefónov"),
@@ -734,7 +735,7 @@ def navrh_z_udajov(oblasti, zariadenia_list, entity_list, stavy_list,
                **dict.fromkeys(("budik", "hudba"), any(m.get("reproduktor") for m in ex_miestnosti or [])),
                "spotrebice": any(r.startswith("spotrebice.") for r in ex_roly or ()),
                # Zariadenie nepotrebujú, prišli s novou verziou. Ponúknu sa raz, kým o nich profil nevie.
-               **{m: m in (ex_dom.get("moduly") or {}) for m in ("nakup", "casovac")},
+               **{m: m in (ex_dom.get("moduly") or {}) for m in ("nakup", "casovac", "otazky")},
                "vzduch": "vzduch" in (ex_dom.get("moduly") or {}) or not najdene.meria_vzduch()}
         # Modul, pre ktorý dom doteraz nič nemal, sa s prvým zariadením ponúkne. Čo človek vypol, ostáva vypnuté.
         novinky = [m for m, maval in mal.items() if moduly[m] and not zapnute[m] and not maval]

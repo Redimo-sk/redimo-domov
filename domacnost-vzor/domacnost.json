@@ -53,7 +53,8 @@
     "nakup": true,
     "casovac": true,
     "spotrebice": true,
-    "vzduch": true
+    "vzduch": true,
+    "otazky": true
   },
   "miesta": [
     {

@@ -65,7 +65,7 @@ class Pero:
         if balik is not None:
             polia = {**polia, "odtlacok": hashlib.sha256(balik).hexdigest(), "velkost": len(balik)}
         telo = zapis.nove_telo(polia)
-        self._skontroluj(druh, telo)
+        self._skontroluj(druh, telo, balik)
         with self.db.transakcia():
             if self.db.jeden("SELECT COUNT(*) AS n FROM siet_navrhy WHERE stav='caka'")["n"] >= MAX_CAKA:
                 _chyba("plno", f"Na rozhodnutie človeka čaká už {MAX_CAKA} zápisov. Najprv treba rozhodnúť o nich.")
@@ -76,12 +76,19 @@ class Pero:
                          json.dumps(telo, ensure_ascii=False), balik)
         return cislo
 
-    def _skontroluj(self, druh, telo) -> None:
+    def _skontroluj(self, druh, telo, balik) -> None:
+        self._over_balik(telo, balik)
         try:
             zapis.skontroluj_telo(druh, telo)
         except proto.ChybaProtokolu as e:
             _chyba("tvar", f"Zápis nemá správny tvar: {e}. Polia sú v docs/SIET.md, Presné tvary.")
         zapis.skontroluj_udaje(telo, self.mena)
+
+    @staticmethod
+    def _over_balik(telo, balik) -> None:
+        """Do siete ide len balík, ktorý patrí k telu. Jeho obsah kontroluje oddelený proces Gitu domu, skôr než ho človek vidí."""
+        if balik is not None and (telo.get("odtlacok"), telo.get("velkost")) != (hashlib.sha256(balik).hexdigest(), len(balik)):
+            _chyba("balik", "Balík nesedí s riešením, ku ktorému patrí. Nič sa neposlalo, riešenie pripravte znova.")
 
     def _obsah(self, cislo):
         """(telo, balík), kým zápis neodišiel, inak None."""
@@ -119,7 +126,7 @@ class Pero:
             telo, balik = self._obsah(cislo) or _chyba("stav", "Znenie tohto zápisu tu už nie je. Napíšte ho znova.")
             if odtlacok_znenia(r["druh"], telo, balik) != odtlacok:
                 _chyba("zmenene", "Zápis sa medzitým zmenil, nič sa neposlalo. Pozrite si ho znova.")
-            self._skontroluj(r["druh"], telo)
+            self._skontroluj(r["druh"], telo, balik)
             podpisovac("schval", druh=r["druh"], telo=telo)
             if self.db.zmen("UPDATE siet_navrhy SET stav='schvaleny' WHERE cislo=%s AND stav='caka'", cislo) != 1:
                 _chyba("stav", "O tomto zápise je už rozhodnuté.")
@@ -170,6 +177,7 @@ class Pero:
         for r in self.db.riadky("SELECT cislo, druh FROM siet_navrhy WHERE stav='schvaleny' ORDER BY cislo"):
             try:
                 telo, balik = self._obsah(r["cislo"]) or _chyba("stav", "Znenie schváleného zápisu tu už nie je.")
+                self._over_balik(telo, balik)       # pred podpisom, potom by už číslo bolo minuté
                 self._zapis(r["cislo"], self._podpisana(uzol, r["druh"], telo, podpisovac), telo, balik)
             except ChybaSiete as e:
                 self.prekazka(str(e))

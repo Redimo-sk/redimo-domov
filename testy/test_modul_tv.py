@@ -45,6 +45,7 @@ SLUZBY = {"media_player." + k: _povel(v) for k, v in {
     "volume_set": lambda dom, e, d: (dom.states(e), {"volume_level": round(d["volume_level"], 2)}),
     "volume_mute": lambda dom, e, d: (dom.states(e), {"is_volume_muted": d["is_volume_muted"]}),
     "volume_down": lambda dom, e, d: (dom.states(e), {"volume_level": round(dom.stavy[e]["atributy"]["volume_level"] - 0.02, 2)}),
+    "volume_up": lambda dom, e, d: (dom.states(e), {"volume_level": round(dom.stavy[e]["atributy"]["volume_level"] + 0.02, 2)}),
     "media_pause": lambda *_: ("paused", {}), "media_stop": lambda *_: ("idle", {}), "media_play": lambda *_: ("playing", {}),
     "select_source": lambda dom, e, d: (dom.states(e), {"source": d["source"]})}.items()}
 
@@ -132,6 +133,7 @@ def o(hodina, minuta=0, den=14):
     ("Zapni", {}, "off", "turn_on", ("on", 0.4), "Zapla som televízor."),
     ("Vypni", {}, "playing", "turn_off", ("off", None), "Vypla som televízor."),
     ("Stis", {}, "playing", "volume_set", ("playing", 0.2), "Stíšila som televízor."),
+    ("Zosilni", {}, "playing", "volume_set", ("playing", 0.5), "Zosilnila som televízor."),
     ("Hlasitost", {"hlasitost": 25}, "on", "volume_set", ("on", 0.25), "Hlasitosť televízora je dvadsaťpäť."),
     ("Zastav", {}, "playing", "media_pause", ("paused", 0.4), "Zastavila som to."),
     ("Pokracuj", {}, "paused", "media_play", ("playing", 0.4), "Pokračujem."),
@@ -151,6 +153,28 @@ def test_povel_sa_overi_a_co_televizor_nevie_sa_neposle(co, sloty, pred, sluzba,
     chyba = "Povel na zapnutie som poslala, ale televízor sa zatiaľ neozval." if co == "Zapni" else NEPOTVRDIL
     assert povedz(pokazeny, co, **sloty) == chyba
     assert timedelta(seconds=14) < pokazeny.teraz - pokazeny.zaciatok <= timedelta(seconds=16)
+
+
+def test_zosilni_aj_televizor_ktory_ma_len_kroky_alebo_je_stlmeny():
+    h = dom({TV: televizor(vie=KROK)})
+    assert povedz(h, "Zosilni") == "Zosilnila som televízor." and poslane(h) == ["volume_up"] * 3 and zvuk(h) == 0.46
+    h = dom({TV: televizor(vie=STLM, is_volume_muted=True)})
+    assert povedz(h, "Zosilni") == "Zosilnila som televízor." and h.stavy[TV]["atributy"]["is_volume_muted"] is False
+    h = dom({TV: televizor(is_volume_muted=True)})
+    assert povedz(h, "Zosilni") == "Zosilnila som televízor." and h.stavy[TV]["atributy"]["is_volume_muted"] is False
+    h = dom({TV: televizor(hlasitost=1.0)})
+    assert povedz(h, "Zosilni") == "Televízor už hrá naplno." and not poslane(h)
+
+
+def test_hole_vety_ma_televizor_len_v_dome_bez_hudby():
+    """Jednu vetu nesmú mať dva moduly. Kde hudba je, „vypni to“ má ona a televízor v izbe si nájde sama."""
+    def vety(moduly):
+        v = p.vypln(uprav(vzor(), roly={"tv.televizory": (TV,)}, moduly=moduly), "tv", ("hlas", "tv"))[1]["intents"]
+        return {z: v[f"RedimoDomovTv{z}"]["data"][0]["sentences"] for z in ("Vypni", "Stis", "Zosilni")}
+    bez, s_hudbou = vety({"tv": True}), vety({"tv": True, "hudba": True})
+    for zamer, veta in (("Vypni", "(vypni|vypnite) to"), ("Stis", "(stíš|stíšte) [to|zvuk] [trochu]"),
+                        ("Zosilni", "(zosilni|zosilnite) [to|zvuk] [trochu]")):
+        assert veta in bez[zamer] and veta not in s_hudbou[zamer]
 
 
 def test_televizor_co_sa_ozve_az_na_opytanie_alebo_hlasi_chybu():

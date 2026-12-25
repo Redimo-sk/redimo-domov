@@ -840,6 +840,235 @@ def test_oneskorena_hlasitost_neostane_po_budiku():
     assert hlasitost(d) == 0.3 and not predtym(d) and d.states(OBYVACKA) == "idle"
 
 
+class Zaseknuty(Dlhy):
+    """Prehrávač, ktorý chvíľu neprijíma povely. Buď ich vykoná v poradí, až keď sa uvoľní, alebo ich odmietne."""
+
+    def __init__(self, ako="caka"):
+        super().__init__()
+        self.subor, self.ako, self.volny, self.meni = True, ako, {}, []
+
+    def zasekni(self, d, sekund, *reproduktory):
+        self.volny.update({e: d.teraz + timedelta(seconds=sekund) for e in reproduktory})
+
+    def _rec(self, dom, e, ako, text, dlho=12):
+        super()._rec(dom, e, ako, text, dlho)
+
+    def _az(self, dom, e, urob):
+        ostava = (self.volny.get(e, dom.teraz) - dom.teraz).total_seconds()
+        if ostava <= 0:
+            return urob()
+        if self.ako == "odmieta":
+            raise p.ChybaSluzby("prehrávač neodpovedá")
+        dom.naplanuj(ostava, urob)
+        return p.Trva(ostava)
+
+    def hlasitost(self, dom, e, data):
+        self.meni.append((e, data["volume_level"], (dom.teraz - dom.zaciatok).total_seconds()))
+        return self._az(dom, e, lambda: Zvuk.hlasitost(self, dom, e, data))
+
+    def ticho(self, dom, e, data):
+        return self._az(dom, e, lambda: Dlhy.ticho(self, dom, e, data))
+
+    def hraj(self, dom, e, data):
+        return self._az(dom, e, lambda: Zvuk.hraj(self, dom, e, data))
+
+    def vyslov(self, dom, e, data):
+        return self._az(dom, data["media_player_entity_id"], lambda: Dlhy.vyslov(self, dom, e, data))
+
+    def sluzby(self):
+        return {**super().sluzby(), "media_player.media_pause": self.ticho, "media_player.turn_off": self.ticho}
+
+
+def zaseknuty_budik(ako="caka", sekund=40, opak="každý deň", **k):
+    """Obývačka bez jednotky, jej reproduktor budí a pred vypnutím prestane prijímať povely. Iný reproduktor v dome nie je."""
+    zvuk = Zaseknuty(ako)
+    d = rano(opak, prof=bez_jednotky(), zvuk=zvuk, stavy={KUCHYNA: "unavailable", DETSKA: "unavailable"}, **k)
+    d.cakaj(200)
+    zvuk.zasekni(d, sekund, OBYVACKA)
+    return d, zvuk
+
+
+def vracia(d):
+    """Reproduktory, na ktorých sa pôvodná hlasitosť ešte nevrátila."""
+    return d.stavy[PREDTYM]["atributy"].get("vracia")
+
+
+AKO = pytest.mark.parametrize("ako", ["caka", "odmieta"])
+
+
+@AKO
+def test_hlasitost_sa_vrati_aj_na_prehravaci_ktory_40_sekund_neprijima_povely(ako):
+    """Druhý reproduktor pribudol a budík hovorí. Človek ho vypne o päť sekúnd, prehrávače poslúchnu až o štyridsať."""
+    zvuk = Zaseknuty(ako)
+    pred = {OBYVACKA: 0.33, KUCHYNA: 0.5}
+    d = rano("raz", prof=bez_jednotky(), zvuk=zvuk, hlasitost=35, stavy={DETSKA: "unavailable", **{
+        e: {"stav": "idle", "atributy": {"volume_level": h}} for e, h in pred.items()}})
+    d.cakaj(200)
+    pockaj_na(d, "tts.speak")
+    d.cakaj(5)
+    assert "vstávať" in zvuk.znie[OBYVACKA] and hlasitost(d) == 0.35
+    zvuk.zasekni(d, 40, OBYVACKA, KUCHYNA)
+    zvuk.meni.clear()
+    zaciatok = d.teraz
+    assert povel(d, "Vynechaj", den="dnes").startswith("Budík je vypnutý.")
+    assert d.teraz == zaciatok, "odpoveď čakala na prehrávač"
+    d.cakaj(12)
+    assert len(udalosti(d)) == 1 and d.states(f"script.{B}ukonci") == "off", "ostatné moduly čakali na prehrávač"
+    d.cakaj(38)
+    assert {e: hlasitost(d, e) for e in pred} == pred and not predtym(d) and not vracia(d)
+    assert not zvuk.znie and d.states(OBYVACKA) == d.states(KUCHYNA) == "idle"
+    assert ako == "odmieta" or len(zvuk.meni) == 2, "do prehrávača, ktorý ešte neposlúchol, išiel druhý povel"
+    pocet = len(zvuk.meni), len(d.sluzby_volane("tts.speak"))
+    d.cakaj(600)
+    assert (len(zvuk.meni), len(d.sluzby_volane("tts.speak"))) == pocet
+
+
+@AKO
+@pytest.mark.parametrize("kedy", [10, 60])
+def test_hlasitost_ktoru_medzitym_zmenil_clovek_ostane(ako, kedy):
+    d, zvuk = zaseknuty_budik(ako, 80)
+    povel(d, "Vypni", co="vypni")
+    d.cakaj(kedy)
+    d.zmen(OBYVACKA, d.states(OBYVACKA), volume_level=0.2)       # gombíkom na reproduktore
+    d.cakaj(90 - kedy)
+    assert hlasitost(d) == 0.2 and not vracia(d)
+    d.cakaj(600)
+    assert hlasitost(d) == 0.2 and d.stavy[PREDTYM]["atributy"]["videne"][OBYVACKA] == [0.2, False]
+
+
+@AKO
+def test_poplach_pocas_vracania_zaznie_cely_a_nestisi_sa(ako):
+    d, zvuk = zaseknuty_budik(ako, 20)
+    povel(d, "Vypni", co="vypni")
+    d.cakaj(18)
+    d._skript("script.redimo_domov_povedz", {"text": "Pozor, dym v kuchyni.", "miestnost": "dom", "naliehave": True})
+    sila = []
+    for _ in range(60):
+        d.cakaj(1)
+        if "dym" in zvuk.znie.get(OBYVACKA, ""):
+            sila.append(hlasitost(d))
+    assert len(sila) >= 11 and len(set(sila)) == 1, "poplach nezaznel celý alebo sa počas reči stíšil"
+    assert hlasitost(d) == 0.3 and not vracia(d)
+
+
+def test_neskory_povel_neprepise_hlasitost_ktoru_si_clovek_zvolil_uz_davno():
+    """Prehrávač drží starý povel vyše dvoch minút. Medzitým prešla aj minútová kontrola hlasitostí a na voľbu človeka nezabudla."""
+    d, zvuk = zaseknuty_budik("caka", 150)
+    povel(d, "Vypni", co="vypni")
+    d.cakaj(10)
+    d.zmen(OBYVACKA, d.states(OBYVACKA), volume_level=0.2)
+    d.cakaj(200)
+    assert hlasitost(d) == 0.2 and not vracia(d)
+
+
+def test_hlasitost_zmenenu_tesne_pred_vypnutim_dom_necha():
+    """Človek si pri zvonení stíši reproduktor gombíkom a hneď nato budík vypne. Pôvodnú hlasitosť už nechce."""
+    zvuk = Zaseknuty()
+    d = rano(prof=bez_jednotky(), zvuk=zvuk, stavy={KUCHYNA: "unavailable", DETSKA: "unavailable"})
+    d.cakaj(200)
+    d.zmen(OBYVACKA, d.states(OBYVACKA), volume_level=0.15)
+    zvuk.meni.clear()
+    povel(d, "Vypni", co="vypni")
+    d.cakaj(60)
+    assert hlasitost(d) == 0.15 and not vracia(d) and zvuk.meni == []
+
+
+@pytest.mark.parametrize("miestnost, naliehave", [("dom", True), ("obyvacka", False)], ids=["poplach", "hlasenie"])
+def test_vypnutie_budika_nezrusi_ine_hlasenie_na_tom_istom_reproduktore(miestnost, naliehave):
+    zvuk = Zaseknuty()
+    d = rano(prof=bez_jednotky(), zvuk=zvuk, stavy={KUCHYNA: "unavailable", DETSKA: "unavailable"})
+    d.zmen("input_datetime.redimo_domov_noc_do", "05:00:00")
+    d.cakaj(100)
+    d._skript("script.redimo_domov_povedz", {"text": "Pozor, tečie voda.", "miestnost": miestnost, "naliehave": naliehave})
+    pockaj_na(d, "tts.speak")
+    d.cakaj(5)
+    povel(d, "Vypni", co="vypni")
+    znelo = 0
+    for _ in range(50):
+        znelo += "voda" in zvuk.znie.get(OBYVACKA, "")
+        d.cakaj(1)
+    assert znelo >= 6 and hlasitost(d) == 0.3 and d.states(OBYVACKA) == "idle" and not vracia(d)
+
+
+def test_novy_budik_pocas_vracania_nezabudne_povodnu_hlasitost():
+    d, zvuk = zaseknuty_budik("odmieta", 100, "raz")
+    povel(d, "Odloz", minuty=2)
+    d.cakaj(60)
+    assert hlasitost(d) == 0.4 and vracia(d)
+    zvuk.zasekni(d, 75, OBYVACKA)
+    d.cakaj(70)
+    assert stav(d, "zvoni") == "on" and predtym(d) == {OBYVACKA: [0.3, False]} and not vracia(d)
+    d.cakaj(30)
+    assert hlasitost(d) not in (0.3, 0.4), "nový budík si nenastavil svoju hlasitosť"
+    povel(d, "Vypni", co="vypni")
+    d.cakaj(5)
+    assert hlasitost(d) == 0.3 and not vracia(d)
+
+
+@pytest.mark.parametrize("kto", ["modul", "clovek", "bez_obsahu"])
+def test_hudba_vracanie_ukonci_a_povodna_hlasitost_sa_nestrati(kto):
+    d, zvuk = zaseknuty_budik("odmieta", 30)
+    povel(d, "Vypni", co="vypni")
+    d.cakaj(20)
+    if kto == "modul":
+        zaznam = dict(stav="hra", od=int(d.teraz.timestamp()))
+        d.zmen("sensor.redimo_domov_hudba_stav", "x", prehravace=dict([(OBYVACKA, zaznam)]))
+    obsah = dict(media_content_id="https://example.com/piesen.mp3") if kto == "clovek" else dict()
+    pocet = len(zvuk.meni)
+    d.zmen(OBYVACKA, "playing", **obsah)
+    d.cakaj(400)
+    assert len(zvuk.meni) == pocet and hlasitost(d) == 0.4 and d.states(OBYVACKA) == "playing", "vracanie zasiahlo do hudby"
+    d.zmen(OBYVACKA, "idle", media_content_id=None)
+    d.cakaj(86400 - 550)
+    assert stav(d, "zvoni") == "on" and predtym(d) == {OBYVACKA: [0.3, False]}
+    povel(d, "Vypni", co="vypni")
+    d.cakaj(5)
+    assert hlasitost(d) == 0.3
+
+
+def test_vracanie_hlasitosti_pokracuje_po_restarte():
+    d, zvuk = zaseknuty_budik("odmieta", 60)
+    povel(d, "Vypni", co="vypni")
+    d.cakaj(15)
+    for b in list(d._behy):                                 # reštart všetky bežiace skripty zahodí
+        d._ukonci(b["meno"])
+    d.zmen(OBYVACKA, "unavailable")
+    d.cakaj(10)
+    restart(d)
+    d.cakaj(20)
+    d.zmen(OBYVACKA, "idle")
+    d.cakaj(30)
+    assert hlasitost(d) == 0.3 and not vracia(d)
+
+
+@pytest.mark.parametrize("clovek", [False, True])
+def test_vracanie_po_piatich_minutach_skonci_a_dalsi_budik_povodnu_hlasitost_pozna(clovek):
+    d, zvuk = zaseknuty_budik("odmieta", 1000)
+    povel(d, "Vypni", co="vypni")
+    koniec = (d.teraz - d.zaciatok).total_seconds() + 300
+    d.cakaj(1000)
+    assert koniec - 20 < max(t for _, _, t in zvuk.meni) <= koniec and hlasitost(d) == 0.4
+    assert d.states(f"script.{B}vracaj") == "off"
+    if clovek:
+        d.zmen(OBYVACKA, "playing", volume_level=0.25)
+        d.zmen(OBYVACKA, "idle")
+        assert not vracia(d)
+    d.cakaj(86400 - 1100)
+    assert predtym(d) == {OBYVACKA: [0.25 if clovek else 0.3, False]}
+
+
+def test_radio_ktore_stop_odmietlo_nakoniec_stichne():
+    zvuk = Zaseknuty("odmieta")
+    d = rano(zvuk=zvuk, radio="on", stanica=STANICA)
+    d.cakaj(90)
+    zvuk.zasekni(d, 40, OBYVACKA)
+    povel(d, "Vypni", co="vypni")
+    d.cakaj(30)
+    assert d.states(OBYVACKA) == "playing"
+    d.cakaj(25)
+    assert d.states(OBYVACKA) == "idle" and hlasitost(d) == 0.3 and not vracia(d)
+
+
 def test_budik_pocka_na_hlasenie_ale_najviac_minutu():
     """Práve môže znieť poplach. Melódia ho nepretne, budenie sa tým však nestratí."""
     d = rano("raz")

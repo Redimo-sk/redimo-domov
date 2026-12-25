@@ -52,6 +52,7 @@ POPIS_POLEJ = (
     "sa, až keď to oprávnený človek do minúty potvrdí v telefóne alebo tlačidlom. Nikdy netvrď, že sa už polieva. Zopakuj "
     "odpoveď nástroja. Potvrdiť to hlasom, heslom ani iným nástrojom sa nedá, neskúšaj to obísť.")
 POPIS_MINUT = "Koľko minút má tiecť každý okruh, 1 až 60. Bez hodnoty platí nastavenie závlahy."
+POPIS_OKRUHU = "Meno jedného okruhu, len keď ho človek povedal, napríklad predný záhon. Bez hodnoty sa polejú všetky zapnuté."
 
 
 def tlacidla_oznamu(z: zi.Ziadost, znacky: dict, platnost: int) -> dict:
@@ -251,12 +252,12 @@ class Vybavenie:
         if (clenovia := self._clenovia()) and not clenovia.smie_ucet(kontext.user_id, "citlive", kde):
             raise zi.Odmietnutie(zi.NESMIE)
 
-    async def prijmi_polievanie(self, minuty: int | None, device_id: str | None, kontext) -> str:
+    async def prijmi_polievanie(self, minuty: int | None, device_id: str | None, kontext, okruh: str = "") -> str:
         """Vodu na záhrade potvrdzuje človek rovnako ako otvorenie dverí. Čo by sa polialo, povie modul závlaha."""
         self._smie_ziadat(kontext)
         if "ventily" not in self.nastavenie.povolene:
             raise zi.Odmietnutie(zi.NEPOVOLENE)
-        udaje = {"minuty": minuty} if minuty else {}
+        udaje = {**({"minuty": minuty} if minuty else {}), **({"okruh": okruh} if okruh else {})}
         odpoved = await self._skript(zi.ZAVLAHA_ZIADOST, udaje)
         if odpoved.get("smie") is not True:
             raise zi.Odmietnutie(odpoved.get("text") or zi.NEPOSUDENE)
@@ -350,7 +351,10 @@ class Vybavenie:
         najdene = self.ziadosti.podla_znacky(znacka, pouzivatel)
         telefony = self.telefony(self._kde(najdene[0].ciel.entita) if najdene else None)
         if najdene is None:
-            for telefon in {t for ucet, jej in telefony.values() if ucet == pouzivatel for t in jej}:
+            # Povel do iného domu potvrdzuje aj ten, kto v tomto dome citlivé veci potvrdzovať nesmie.
+            clen = clenovia and clenovia.podla_uctu(pouzivatel)
+            for telefon in ({t for ucet, jej in telefony.values() if ucet == pouzivatel for t in jej}
+                            or (clenovia.telefony(clen) if clen and clenovia.je_platny(clen) else ())):
                 await self._posli(telefon, "Táto žiadosť už neplatí. Ak to ešte treba, povedzte to znova.", MENO)
             return
         z, osoba, ano = najdene
@@ -491,10 +495,12 @@ class ZamerPolej(Zamer):
     @property
     def slot_schema(self) -> dict:
         return {probatio.Optional("minuty", description=POPIS_MINUT):
-                probatio.All(probatio.Coerce(int), probatio.Range(min=1, max=60))}
+                probatio.All(probatio.Coerce(int), probatio.Range(min=1, max=60)),
+                probatio.Optional("okruh", description=POPIS_OKRUHU): str}
 
     def da_sa(self) -> bool:
         return self._vybavenie.hass.services.has_service("script", zi.ZAVLAHA_PUSTI)
 
     async def _vybav(self, sloty: dict, intent_obj) -> str:
-        return await self._vybavenie.prijmi_polievanie(int(sloty.get("minuty") or 0), intent_obj.device_id, intent_obj.context)
+        return await self._vybavenie.prijmi_polievanie(int(sloty.get("minuty") or 0), intent_obj.device_id, intent_obj.context,
+                                                       sloty.get("okruh", ""))

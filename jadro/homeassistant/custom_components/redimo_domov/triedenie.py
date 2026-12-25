@@ -314,6 +314,10 @@ class Dom:
     def _podla_mena(self, eid: str, domena: str) -> dict:
         if domena not in PODLA_NAZVU and domena != "climate":
             return {}
+        # Meno prepínača alebo tlačidla, ktoré vytvorili moduly, hovorí, o čom dom povie, nie čo ovláda. Čo naozaj spúšťa, sa pozná
+        # z automatizácií, ktoré naň čakajú. Pri skripte rozhoduje aj meno: „pusti vodu“ len zapíše povel a vodu pustí iný program.
+        if domena in ("input_boolean", "input_button") and eid.partition(".")[2].startswith(JADRO):
+            return {}
         p, mena = self.podrobnosti.get(eid, {}), self._mena(eid)
         if domena == "climate":                            # aj kotol sa dá nastaviť najviac na 35 °C
             izba = izbove_kurenie(self.atributy.get(eid, {})) and not any(OHREV.search(_norm(meno)) for meno in mena)
@@ -501,8 +505,11 @@ class Dom:
         return self.druhy[eid] if eid in self.druhy else self._zarad(eid)
 
     def _podla_obsahu(self) -> None:
-        """Citlivé je aj to, čo ovláda niečo citlivé. Opakuje sa, kým pribúda, preto nevadí vnorenie ani kruh."""
+        """Citlivé je aj to, čo ovláda niečo citlivé. Opakuje sa, kým pribúda, preto nevadí vnorenie ani kruh. Vlastný skript, ktorý
+        nič nevolá, len odpovedá, „čo je otvorené“ teda nič neotvára."""
         for eid, kroky in self.skripty.items():
+            if not kroky and eid.partition(".")[2].startswith(JADRO) and self.urcene.get(eid, BEZNE) == BEZNE:
+                self.druhy[eid] = {}
             for druhy, _, _ in kroky:
                 self._pridaj(eid, druhy)
         obsah = {eid: self._clenovia(eid) for eid in self.druhy}

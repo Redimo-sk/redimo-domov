@@ -228,6 +228,15 @@ def test_zabudni_nejasne_nic_neponukne():
     assert h.pamat.zoznam()["pocet"] == 4 and h.states(PAMAT) == "nic"
 
 
+def test_kde_su_moje_slova_nie_je_otazka_na_pamat():
+    h = Dom(stavy={"conversation.kardea": "2026"})
+    h.povedz("RedimoDomovPamatUloz", co="moje slovníky sú v skrini")
+    for co in ("moje slová", "moje slova", "naše rozhovory"):
+        assert h.povedz("RedimoDomovPamatHladaj", co=co, uvod="kde je") == h.povedz("RedimoDomovHlasSukromie")
+    assert "vety, ktorým sama nerozumiem" in h.povedz("RedimoDomovHlasSukromie") and not h.otazky
+    assert h.povedz("RedimoDomovPamatHladaj", co="moje slovníky", uvod="kde je") == "Moje slovníky sú v skrini."
+
+
 def test_co_v_pamati_nie_je_ide_do_rozhovoru_len_ked_ho_dom_ma():
     h = Dom(stavy={"conversation.home_assistant": "2026", "conversation.kardea": "2026"})
     h.povedz("RedimoDomovPamatUloz", co="kotol je v pivnici")

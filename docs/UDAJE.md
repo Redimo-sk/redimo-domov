@@ -45,6 +45,7 @@ Tabuľky databázy `kardea` sú na stroji `mozog`. „Pripravené“ znamená, �
 | Súhlas, že človeka pozná aj iný dom | `skupina_suhlasy` | človeka | natrvalo | len v jeho výpise |
 | Čo dom dáva vedieť skupine, správy ľuďom a povely do iného domu | `skupina_vlastne`, `skupina_oznamy`, `skupina_povely`, `skupina_nastavenie` | domácnosti, osobné veci človeka | poplachy 90 dní, pohyb pri kamerách 30, poruchy a spoločné opravy 400, správy a povely 30 dní po konci platnosti, ostatné kým platí | áno, bez kľúčov; osobné len ich majiteľovi |
 | Zmeny, ktoré čakajú na potvrdenie v telefóne | `skupina_ziadosti` | domácnosti | 30 dní po konci platnosti | nie |
+| Podpis z telefónu k povelu do iného domu | `skupina_podpisy` | človeka | najviac deň po tom, čo ho druhý dom dostane | nie |
 | Údaje iných domov skupiny a ich zašifrované zálohy | `skupina_domy`, `skupina_cudzie`, `skupina_dorucene`, `skupina_zalohy`, `skupina_kusky` | iných domov | najviac 30 dní po tom, čo dom odíde; spoločné riešenia ostávajú | len počet domov |
 | Vlastné príspevky do siete domácností | `siet_zapisy`, `siet_tela` | domácnosti | správa, nasadenie, trápenie a práca na cieli 12 mesiacov, hodnotenie, posudok a hlas 36, ostatné bez lehoty; po 24 mesiacoch nečinnosti všetko | áno, len vlastné |
 | Texty do siete, ktoré čakajú na vaše schválenie alebo na odoslanie | `siet_navrhy`, `siet_navrhy_obsah` | domácnosti | znenie zmizne, keď ho odošlete alebo zahodíte, číslo a druh ostanú | áno |
@@ -96,7 +97,7 @@ Platí to, len keď ste si účet AI pripojili. Povel, ktorému rozumie dom sám
 
 | Čo | Kedy |
 |---|---|
-| zvuk povelu a toho, čo jednotka začuje, keď po odpovedi počúva ďalej | keď prepis reči robí váš účet, nie miestny prepis |
+| zvuk povelu a toho, čo jednotka začuje, keď po odpovedi počúva ďalej | len so súhlasom `prepis_uctom`; bez neho prepisuje dom sám a zvuk ostáva doma |
 | veta, ktorej dom sám nerozumie, a celý ten rozhovor | vždy |
 | meno domácnosti a oslovenia ľudí, zariadenia ponúknuté hlasu s ich menami a miestnosťami | v každom rozhovore |
 | stav zariadenia alebo zapamätaná veta, ktorú si AI vypýta nástrojom | keď sa na to pýtate |
@@ -117,7 +118,8 @@ súvisia s otázkou. Osobné kalendáre ani opis a miesto udalosti v ňom nie s�
 - Vypnete ho vetou „vypni súhrn dňa“, na stránke Domov alebo príkazom `bin/domov suhlas rozhovor_dnes nie`. Platí to hneď.
 
 ## Čo dostane sieť domácností
-Platí to, len keď ste so sieťou súhlasili. V tejto verzii ešte nebeží a nič neodchádza.
+Platí to, len keď ste sa do siete pripojili a súhlasili s ňou. Zatiaľ sa do nej vstupuje len na pozvánku. Kým sa nepripojíte, do siete nič
+neodchádza.
 
 | Čo | Komu | Kedy |
 |---|---|---|

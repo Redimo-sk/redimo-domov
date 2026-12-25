@@ -83,8 +83,9 @@ class Moduly(Krok):
             nahrad_subor(s, REPO / meno, f"{KARDEA}/{meno}", 0o644)
         self._prenes(s)
         k.zapis("Nasadzujem moduly do Home Assistanta. Ak ich neprijme, ostanú doterajšie.")
+        sam = ("aktualizacia",) if k.nastavenie.get("aktualizacia") else ()        # vtedy krok neopakuje človek
         over_nastavenie([z for (program, *co), cas in (*(((ZOZNAMY, m), 2100) for m in self._so_zoznamom(s)),
-                                                       ((PROGRAM,), 2100), ((STRANKA,), 2100), ((SATELITY,), 600))
+                                                       ((PROGRAM, *sam), 2100), ((STRANKA,), 2100), ((SATELITY,), 600))
                          for z in nastav(s, [program, "nastav", *co], cas, f"Program {program} nedokončil nasadenie.", RADA)])
 
     def _prenes(self, s) -> None:

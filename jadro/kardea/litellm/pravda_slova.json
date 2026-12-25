@@ -42,6 +42,7 @@
     },
     "cast": "Nepodarilo sa: {mena}.",
     "ostatne": "Ostatné sa podarilo.",
+    "neskor": "Dobre, spravím to neskôr. Teraz sa ešte nič nezmenilo.",
     "cast_vela": "Pri niektorých zariadeniach sa to nepodarilo, je ich {pocet}.",
     "neurobila": {
       "vykanie": "Toto som neurobila. Skúste to povedať inak.",

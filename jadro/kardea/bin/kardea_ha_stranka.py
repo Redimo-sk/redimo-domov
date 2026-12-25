@@ -218,6 +218,22 @@ def karta_modulu(text: str) -> dict:
     return text_karta(re.sub(r"[{}<>\[\]]", " ", text))
 
 
+def cudzi_text(text: str, najviac: int = 300) -> str:
+    """Text, ktorý nenapísalo Redimo, na jednom riadku: bez nadpisov, zvýraznenia a adries, z ktorých by karta spravila odkaz."""
+    return " ".join(re.sub(r"\S*(?:://|www\.|@)\S*|[^\w\s.,:;?!%°/()„“”‚‘'\"+–—-]", " ", text).split())[:najviac]
+
+
+def nazov(modul) -> str:
+    return cudzi_text(modul.nazov, 40) if modul.mimo_vydania else modul.nazov
+
+
+def opis(modul) -> str:
+    """Čo modul robí. Pri module z vetvy je jasné, že to nehovorí dom ani Redimo."""
+    if not modul.mimo_vydania:
+        return modul.popis
+    return ("Z vetvy, ktorú ste si zapli, text nepísalo Redimo: " if modul.z_vetvy else "") + cudzi_text(modul.popis)
+
+
 def nema(modul, profil, entity: dict | None = None) -> str:
     """Čo modul v tejto domácnosti nerobí, lebo na to nemá zariadenie."""
     vety = [veta for rola, veta in NEMA.get(modul.id, ()) if not any(r.startswith(rola) for r in profil.roly)]
@@ -293,7 +309,7 @@ def vety(modul, profil, plan, moduly=()) -> list:
         for v in json.loads((modul.cesta / "vzorky.json").read_text(encoding="utf-8")):
             hodnoty = v.get("hodnoty") or {}
             if v["zamer"] in zamery and "poschodie" not in hodnoty and hodnoty.get("izba", next(iter(izby), None)) in izby:
-                vybrane.setdefault(v["zamer"], v["veta"])
+                vybrane.setdefault(v["zamer"], cudzi_text(v["veta"], 90) if modul.mimo_vydania else v["veta"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return []                             # úprava modulu v domácnosti vzorky mať nemusí, stránku to nezastaví
     return list(vybrane.values())[:NAJVIAC_VIET]
@@ -351,11 +367,11 @@ def stranka(profil, moduly: dict, plan, entity: dict, doklad: str, s_temou: bool
             tlacidla.append(tlacidlo(napis, ikona, skript))
     if tlacidla:
         domov.append(oddiel("Jedným ťuknutím", tlacidla))
-    nastavenia = [oddiel(m.nazov, [karta_modulu(m.popis + nema(m, profil, entity)),
+    nastavenia = [oddiel(nazov(m), [karta_modulu(opis(m) + nema(m, profil, entity)),
                                    *(dlazdica(e) for e, _ in m.nastavenia if e in entity)]) for m in ukazat]
     for o in (o for o, m in zip(nastavenia, ukazat) if m.id == "samokontrola"):
         o["cards"] += [text_karta(t.strip()) for t in (KONTROLA, DENNIK, NAKLADY)]
-    povely = [karta_modulu(f"**{m.nazov}**\n\n" + "\n".join(f"- „{v}“" for v in vs))
+    povely = [karta_modulu(f"**{nazov(m)}**\n\n" + "\n".join(f"- „{v}“" for v in vs))
               for m in ukazat if (vs := vety(m, profil, plan, moduly))]
     o_dome = o_zalohach(doklad) + (f"\n\nRedimo Domov, verzia {verzia()}." if verzia() else "")
     casti = [oddiel("Čo môžete povedať", povely)] if povely else []

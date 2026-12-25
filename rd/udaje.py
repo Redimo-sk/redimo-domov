@@ -33,7 +33,8 @@ KDE = "/var/lib/redimo-domov/udaje"
 ZAZNAM = "/var/lib/redimo-domov/vypisy.jsonl"
 KAM = "/opt/kardea/udaje"
 PROGRAM = f"{KAM}/kardea_udaje.py"
-PROGRAMY = ("kardea_udaje.py", "kardea_kanal.py", "kardea_kanal_protokol.py", "kardea_trezor_domov.py", "kardea_ha_priprava.py")
+PROGRAMY = ("kardea_udaje.py", "kardea_domacnost.py", "kardea_kanal.py", "kardea_kanal_protokol.py", "kardea_trezor_domov.py",
+            "kardea_ha_priprava.py")
 POZNAMKY = "/home/agent/domov/POZNAMKY.md"
 CASOVAC = "redimo-domov-kontrola.timer"
 TERMINAL = "/dev/tty"

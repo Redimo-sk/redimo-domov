@@ -129,6 +129,9 @@ def test_prenesie_programy_moduly_a_makra_a_druhy_raz_nic_nepise(k):
     for cesta in ("bin/kardea_ha_stranka.py", "bin/kardea_ha_pomoc.py", "VERZIA", "NOTICE"):
         assert s._c(f"{k09.KARDEA}/{cesta}").is_file(), cesta
     assert [v for v in s.volania if v[0] == k09.SATELITY] == [[k09.SATELITY, "nastav"]]
+    k.nastavenie["aktualizacia"] = True                       # opakovanie kroku potom nie je súhlas človeka
+    k09.KROK.sprav(k)
+    assert s.volania[-3:] == [[k09.PROGRAM, "nastav", "aktualizacia"], [k09.STRANKA, "nastav"], [k09.SATELITY, "nastav"]]
     assert ["zapis", k09.PROGRAM, "0o755", "root:root"] in s.volania
     assert ["zapis", k09.SATELITY, "0o755", "root:root"] in s.volania
     s.volania.clear()

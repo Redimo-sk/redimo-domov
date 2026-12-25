@@ -24,7 +24,7 @@ def test_program_povie_autora_licenciu_a_zaruku():
     """Oddiel 0 a 7 licencie: k autorovi a záruke sa človek dostane priamo z programu."""
     out = subprocess.run([sys.executable, str(REPO / "bin/domov"), "licencia"], capture_output=True, timeout=60)
     text = out.stdout.decode("utf-8").replace("\r\n", "\n")
-    assert out.returncode == 0 and text == _text("NOTICE")
+    assert out.returncode == 0 and text.startswith(_text("NOTICE") + "\n")
     autor = next(r[2:] for r in _text("ADDITIONAL-TERMS.md").splitlines() if r.startswith("> Powered by"))
     assert autor in text and "AGPL-3.0-only" in text and "bez akejkoľvek záruky" in text
 

@@ -205,12 +205,14 @@ class Domov:
         return mena
 
     def _spustace(self, iste: bool) -> list:
-        """Mená zariadení, ktoré hlas nedostane, lebo spúšťajú (alebo možno spúšťajú) otváranie."""
+        """Mená zariadení, ktoré hlas nedostane, lebo spúšťajú (alebo možno spúšťajú) otváranie. Pri vlastných prepínačoch
+        modulov, do ktorých nevidno, niet pre človeka čo riešiť, preto sa nevymenúvajú. Hlas ich nedostane tiež."""
         try:
             dom = self.strazca.dom()
         except Exception:                                   # že strážca dom nepozná, hovorí už „straz“
             return []
-        return sorted({dom.meno(eid) for eid, otvara in dom.spustace.items() if otvara is iste})
+        return sorted({dom.meno(eid) for eid, otvara in dom.spustace.items() if otvara is iste
+                       and (iste or not eid.startswith(f"input_boolean.{DOMAIN}_"))})
 
     def _oprava(self, co: str, treba: bool, **udaje) -> None:
         if treba:
@@ -300,7 +302,7 @@ class Domov:
     def nasad_pocuvanie(self) -> None:
         """Bez tejto časti jednotka po odpovedi počúva ďalej len vtedy, keď to robí sám Home Assistant."""
         try:
-            pocuvanie.Pocuvanie(self.hass).nasad()
+            pocuvanie.Pocuvanie(self.hass, lambda: self.vybavenie.nastavenie.miestnosti if self.vybavenie else {}).nasad()
         except Exception:
             _LOGGER.exception("Pokračovanie rozhovoru sa nepodarilo nasadiť")
 

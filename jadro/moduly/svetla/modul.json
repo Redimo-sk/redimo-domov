@@ -41,6 +41,13 @@
       "povinna": false,
       "viac": true,
       "otazka": "Ktoré svetlá majú ostať svietiť po dobrej noci?"
+    },
+    {
+      "rola": "tv.televizory",
+      "domena": "media_player",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré prehrávače sú televízory? Prvý je hlavný."
     }
   ],
   "nastavenia": [

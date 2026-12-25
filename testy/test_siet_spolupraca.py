@@ -151,6 +151,8 @@ class Pocitac(Stroj):
         if prikaz[0].endswith(A.UPOZORNENIE):
             self.spravy.append(vstup)
             return Vystup(0, "", "")
+        if prikaz[:3] == ["pvesh", "get", "/cluster/resources"]:                # stroje po výpadku skúša test_zaloha.py
+            return Vystup(0, "[]", "")
         assert prikaz[0].endswith(A.POKOJ), prikaz
         return Vystup(0, json.dumps({"pokoj": True, "dovody": []}), "")
 
@@ -209,6 +211,8 @@ class Pocitac(Stroj):
         self.prikaz("vezmi", u)
         assert self.prikaz("hotovo", u, {"vysledok": "Veta je iná.", "dokaz": "Povedala ju.", "doplnok": "svetla"})[0] == kod
         self.s.minuty(2)
+        for p in self.s.pocitace:                       # ich najbližší hodinový beh si zapíše, odkedy opravu poznajú
+            spol._odkedy(p.u.j, {d["modul"]: (dom, d) for dom, _, d in spol._vsetky(p.u.j, "doplnok")})
         return next(d["odtlacok"] for dom, _, d in spol._vsetky(self.u.j, "doplnok") if dom == self.u.j.ja)
 
     def stav(self, odtlacok):
@@ -223,7 +227,8 @@ def domy(trojica, tmp_path, monkeypatch):  # noqa: F811
     s, *uzly = trojica
 
     def urob(**volby):
-        return [Pocitac(s, u, tmp_path, monkeypatch, **volby.get(u.meno, {})) for u in uzly]
+        s.pocitace = [Pocitac(s, u, tmp_path, monkeypatch, **volby.get(u.meno, {})) for u in uzly]
+        return s.pocitace
     return s, urob
 
 
@@ -363,6 +368,24 @@ def test_oprava_prejde_v_prvom_a_v_druhom_sa_vrati_len_druhy(domy):
     u = next(u for u in spol.ulohy(breza.u.j) if u.modul == "svetla")
     assert u.otvorena and "neprešla: Dom dub" in spol._stav_ulohy(breza.u.j, u)
     assert "neprešla" in " ".join(breza.prikaz("ulohy", u.cislo)[1])
+
+
+def test_cas_o_skusobnom_dni_z_cudzieho_domu_nestaci(domy):
+    """Dom autora tvrdí, že oprava uňho beží deň. Druhý dom ju pozná hodinu, preto čaká, kým deň prejde podľa jeho hodín."""
+    s, urob = domy
+    breza, buk, _ = urob()
+    breza.uprav(CAS15, CAS45)
+    odtlacok = breza.ponukni()
+    breza.beh()
+    klame = (s.teraz - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    spol._zapis(breza.u.j, f"stav/{odtlacok[:24]}", "stav", odtlacok=odtlacok, stav="nasadeny", popis=None, od=klame,
+                overene=(s.teraz - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    hodiny(s, 1)
+    buk.beh()
+    assert buk.pocet_snimok == 0 and buk.stav(odtlacok) is None
+    hodiny(s, 24)
+    buk.beh()
+    assert buk.pocet_snimok == 1
 
 
 def test_prva_domacnost_opravu_neosvedci(domy):
@@ -827,7 +850,7 @@ def test_povolene_miesta_su_len_casy(modul, tmp_path):
         miesta, novy, i = spol._miesta(stary, druhy), "", 0
         for od, do, cim in miesta:
             komentar = f"{re.match(' *', stary[do:])[0]}# Vzorový komentár.\n"
-            novy += stary[i:od] + {spol._NOVA_VETA: "Vzorová veta.", spol._NOVE_CISLO: "7"}.get(cim, komentar)
+            novy += stary[i:od] + {spol._NOVA_VETA: "Vzorová veta.", spol._NOVE_CISLO: "7", spol._NOVY_CAS: '"07:07"'}.get(cim, komentar)
             i = do
         (tmp_path / modul / SABLONA).write_text(novy + stary[i:], encoding="utf-8")
         casti = spol._vyplnene(stary, novy + stary[i:], miesta)

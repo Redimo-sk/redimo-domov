@@ -429,6 +429,15 @@ def test_vlastna_veta_na_branu_sa_ohlasi_menom(monkeypatch):
         ha.udalost("automation_reloaded", {})
         await ha.dokonci()
         assert ha.opravy["obchadzka"]["translation_placeholders"] == {"mena": "Pusti ma, vlastná veta MojZamer"}
+        # Meno vlastného prepínača modulu hovorí, o čom dom napíše. Rovnako pomenovaný prepínač človeka sa hlási ďalej.
+        for eid, zamer in (("input_boolean.redimo_domov_vzor", "RedimoDomovVzor"), ("input_boolean.moj", "MojVecer")):
+            ha.pridaj(eid, "Večer napísať, čo ostalo otvorené: brána")
+            ha.yaml["intent_script"][zamer] = {"action": [{"action": "input_boolean.turn_off", "target": {"entity_id": eid}}]}
+        ha.udalost("automation_reloaded", {})
+        await ha.dokonci()
+        assert (await domov.stav())["obchadzky"] == ["Pusti ma", "vlastná veta MojVecer", "vlastná veta MojZamer"]
+        for zamer in ("RedimoDomovVzor", "MojVecer"):
+            del ha.yaml["intent_script"][zamer]
         assert (await domov.stav())["obchadzky"] == ["Pusti ma", "vlastná veta MojZamer"]
         ha.yaml["intent_script"] = {}
         ha.automatizacia("automation.vzor_a", "Pusti ma", {"triggers": [{"trigger": "time"}], "actions": [OTVOR]})
@@ -612,6 +621,21 @@ def test_novy_spustac_a_dom_ktory_sa_neda_zaradit(monkeypatch):
         ha.udalost("automation_reloaded", {})
         assert not ha.pytaj("light.vzor_b")                                 # platí to, kým sa dom naozaj nezaradí
     beh(monkeypatch, skuska)
+
+
+def test_vlastny_prepinac_modulu_do_ktoreho_nevidno_cloveka_neplasi(monkeypatch):
+    nas = "input_boolean.redimo_domov_vzor"
+
+    async def skuska(ha, domov, modul):
+        stav = await domov.stav()
+        assert not ha.pytaj(nas) and stav["spustace"] == [] and stav["spustace_neiste"] == []
+
+    async def otvara(ha, domov, modul):
+        assert not ha.pytaj(nas) and (await domov.stav())["spustace"] == ["Okruh"]     # čo naozaj otvára, sa prizná vždy
+    for krok, praca in (({"event": "vzor"}, skuska), (OTVOR, otvara)):
+        ha = domacnost()
+        ha.pridaj(nas, "Okruh")
+        beh(monkeypatch, praca, ha=na([{"trigger": "state", "entity_id": nas}], krok, ha=ha))
 
 
 def test_akcia_do_ktorej_program_nevidi_zoberie_hlasu_len_pomocnika(monkeypatch):

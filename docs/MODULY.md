@@ -68,7 +68,7 @@ Vypĺňajú sa z profilu, keď sa modul nasadzuje. Oddeľovače sú `[[ ]]`, `[%
 | `roly("dvere.vchod")` | zoznam entít, aj prázdny |
 | `modul("kurenie")` | je modul zapnutý a naozaj sa nasadzuje |
 | `suhlas("pocasie")` | dovolil to človek? Nový tok údajov, poskytovateľ AI, kamera, mikrofón, zámok alebo rozpoznávanie osôb v module, ktorý už domácnosti majú, sa zapne len s ním; otázku nesie `ZMENY.md` ([VYDAVANIE.md](VYDAVANIE.md)) |
-| `hlas` | hlas asistentky: `entita`, `jazyk`, `volby`, náhradný `miestny`, `miestny_jazyk`, `ponuka`, mená prirodzených hlasov, z ktorých sa smie vyberať, a `prizvuk`, keď žiaden nie je slovenský; potrebuje ho len modul `hlas` |
+| `hlas` | hlas asistentky: `entita`, `jazyk`, `volby`, náhradný `miestny`, `miestny_jazyk`, `ponuka`, mená prirodzených hlasov, z ktorých sa smie vyberať, `prizvuk`, keď žiaden nie je slovenský, a `rozhovor`, či má dom účet AI; potrebujú ho len moduly `hlas` a `otazky` |
 | `token_pamate` | token služby pamäte na stroji `mozog`; dostane ho len šablóna modulu `pamat`, jeho úprava iba miesto, kam ho doplní program |
 | `| y` | hodnota bezpečne vložená do YAML; každý text z profilu ide cez tento filter |
 | `| slova` | len písmená, číslice a medzery z textu, aby sa dal použiť vo vete; po ňom ešte `| y` |
@@ -109,6 +109,11 @@ Vypĺňajú sa z profilu, keď sa modul nasadzuje. Oddeľovače sú `[[ ]]`, `[%
   každého makra je pri ňom v súbore.
 - `sviatok(deň)` je názov dňa, v ktorý sa na Slovensku nepracuje, aj Veľkého piatka. Zoznam je na jedinom mieste, v
   `custom_components/redimo_domov/sviatky.py`. `volno_komu(názov udalosti)` povie, či celodenná udalosť znamená voľno a komu. Čo nie je isté, voľno nie je.
+
+Na bežné otázky (teplota, okná, počasie, kalendár, meniny, kto je doma, čo vieš) odpovedá modul `otazky`, v novom dome zapnutý
+vždy, aj bez účtu AI a bez internetu. Vetu, na ktorú odpovie iný zapnutý modul, `otazky` cez `modul("…")` vynechá, aby na ňu mal
+nárok len jeden. Jediný smie mať vo vetách `responses`, teda vlastné znenie toho, keď dom vete nerozumie, lebo platí pre celý dom.
+Meniny číta z `rano_vecer/meniny.tpl`, iný cudzí súbor si modul načítať nemôže.
 
 Modul nikdy nehovorí ani neposiela správy inak.
 
@@ -261,6 +266,8 @@ v `testy/test_….py` a `doplnok.json`:
 `.od-agenta`. Kým ho má, platia preň pri každom nasadení prísnejšie pravidlá (`jadro/kardea/bin/kardea_doplnok.py`):
 - V balíku smú byť len pomocníci, skripty, automatizácie, `template` a odpovede na vety. Vlastný program na zvuk nie, bežal by
   s právami správcu.
+- Vlastný snímač smie mať druh (`device_class`) len `date`, `duration`, `energy`, `monetary`, `power` alebo `timestamp`. Podľa ostatných si
+  moduly domu vyberajú, čomu veria: vymyslený snímač vody by spustil poplach a zatvoril ventil.
 - Každé zariadenie musí byť v povele vymenované a každý povel ide cez službu `redimo_domov.vetva`. Strážca pri ňom vždy znova
   posúdi skutočné zariadenie. Doplnok preto smie len na to, čo smie ovládať aj hlas, a zámok, brána, alarm, kamera, uzáver ani ohrev
   to nikdy nie je, ani v skupine. Rovnako sa posudzujú zariadenia, ktoré návrh dáva do rolí v profile.

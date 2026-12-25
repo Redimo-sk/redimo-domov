@@ -874,6 +874,90 @@ script:
       - stop: "Hotovo."
         response_variable: vysledok
 
+  # „Vypni to“, „zosilni“: podľa toho, čo v izbe práve ide, urobí to hudba alebo televízor. Beží oboje, má prednosť hudba.
+  redimo_domov_hudba_to:
+    alias: "Redimo Domov: hudba alebo televízor"
+    mode: parallel
+    max: 10
+    sequence:
+[% if modul("tv") and roly("tv.televizory") %]
+      - action: script.redimo_domov_hudba_kde
+        data:
+          miestnost: "{{ miestnost | default('', true) }}"
+          odkial: "{{ odkial | default('', true) }}"
+          hrajuce: true
+        response_variable: ciel
+      - variables:
+          IZBY: [[ h.izby | y ]]
+          hraju: >-
+            {%- set ns = namespace(z=[]) -%}
+            {%- for rep in ciel.repy -%}
+            {%- set nasa = [[ zaznam("rep") ]].get('stav') in ['pusta', 'hra'] or rep in [[ budiace() ]] -%}
+            {#- Na televízore znie hudba, len keď ju pustil dom. Inak je to film. -#}
+            {%- if nasa or rep not in [[ roly("tv.televizory") | y ]] and [[ hra("rep") ]] -%}{%- set ns.z = ns.z + [rep] -%}{%- endif -%}
+            {%- endfor -%}
+            {{ ns.z }}
+          bezia: >-
+            {{ [[ roly("tv.televizory") | y ]] | reject('is_state', ['off', 'standby', 'unavailable', 'unknown']) | list }}
+          televizor: >-
+            {%- from 'redimo_domov.jinja' import miesto -%}
+            {%- set izba = miesto(miestnost | default('', true)) if miestnost | default('', true) else '' -%}
+            {%- set oblast = (IZBY.get(izba) or {}).get('oblast') if izba else odkial | default('', true) -%}
+            {%- set tu = (IZBY.values() | selectattr('oblast', 'eq', oblast) | map(attribute='rep') | list + [''])[0] -%}
+            {%- set ns = namespace(tv='') -%}
+            {#- Z dvoch televízorov v izbe ten, ktorý hrá. #}
+            {%- for t in bezia | select('is_state', 'playing') | list + bezia if oblast and area_id(t) == oblast -%}{%- set ns.tv = ns.tv or t -%}{%- endfor -%}
+            {%- if menovane | default('', true) or izba == 'dom' -%}
+            {%- elif ns.tv -%}{{ '' if tu and tu in hraju else ns.tv }}
+            {#- Keď vie, z ktorej izby kto hovorí, televízor v inej izbe nevypne. #}
+            {%- elif not oblast and not hraju and bezia | length == 1 -%}{{ bezia[0] }}
+            {%- elif not oblast and not hraju and bezia -%}viac
+            {%- elif not izba and not hraju and bezia -%}inde
+            {%- endif -%}
+          povel_tv: >-
+            {{ {'vypni': 'vypni', 'zastav': 'zastav', 'tichsie': 'stis', 'hlasnejsie': 'zosilni', 'presne': 'hlasitost'}[povel] }}
+      - if: "{{ televizor in ['viac', 'inde'] }}"
+        then:
+          - variables:
+              vysledok:
+                odpoved: "{{ 'Zapnutých je viac televízorov.' if televizor == 'viac' else 'Tu nič nehrá, televízor ide v inej miestnosti.' }} [[ "Povedzte" if vykanie else "Povedz" ]] aj miestnosť."
+          - stop: "Hotovo."
+            response_variable: vysledok
+[% for tv in roly("tv.televizory") %]
+      - if: "{{ televizor == '[[ tv ]]' }}"
+        then:
+          - action: script.redimo_domov_tv_urob_[[ tv.split(".")[1] ]]
+            data:
+              povel: "{{ povel_tv }}"
+              cislo: "{{ uroven | default(0, true) }}"
+            response_variable: odpoved_tv
+          - variables:
+              vysledok:
+                odpoved: "{{ odpoved_tv.veta }}"
+          - stop: "Hotovo."
+            response_variable: vysledok
+[% endfor %]
+[% endif %]
+      - if: "{{ povel in ['vypni', 'zastav'] }}"
+        then:
+          - action: script.redimo_domov_hudba_zastav
+            data:
+              miestnost: "{{ miestnost | default('', true) }}"
+              odkial: "{{ odkial | default('', true) }}"
+            response_variable: vysledok
+          - stop: "Hotovo."
+            response_variable: vysledok
+        else:
+          - action: script.redimo_domov_hudba_hlasitost
+            data:
+              smer: "{{ povel }}"
+              uroven: "{{ uroven | default(0, true) }}"
+              miestnost: "{{ miestnost | default('', true) }}"
+              odkial: "{{ odkial | default('', true) }}"
+            response_variable: vysledok
+          - stop: "Hotovo."
+            response_variable: vysledok
+
   redimo_domov_hudba_co_hra:
     alias: "Čo to hrá"
     description: >-
@@ -1194,7 +1278,8 @@ automation:
 intent_script:
 [% for zamer, skript, polia in [
   ("Pusti", "pusti", {"co": "co", "stanica": "stanica"}), ("Dalsia", "dalsia", {}),
-  ("Hlasitost", "hlasitost", {"smer": "smer", "uroven": "uroven"}), ("Zastav", "zastav", {}),
+  ("Hlasitost", "to", {"povel": "smer", "uroven": "uroven", "menovane": "co"}), ("To", "to", {"povel": "povel"}),
+  ("Zastav", "zastav", {}),
   ("VypniO", "zastav", {"minuty": "minuty"}), ("CoHra", "co_hra", {})] %]
   RedimoDomovHudba[[ zamer ]]:
     action:

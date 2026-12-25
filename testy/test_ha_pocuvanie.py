@@ -257,6 +257,86 @@ def test_ked_nejde_brana_anglicka_chyba_nezaznie(monkeypatch, jazyk, povedala, z
     skus(monkeypatch, praca, zmeny={"components__conversation": {**povodne, "async_converse": rozhovor}})
 
 
+# --- zopakuj to --------------------------------------------------------------------------------
+
+NIC, LEN_V_IZBE = "Za posledných desať minút som tu nič nepovedala.", "Zopakovať viem len to, čo zaznelo v miestnosti s hlasovou jednotkou."
+
+
+async def zopakuj(ha, zariadenie):
+    odpoved = ph.Odpoved()
+    await ha.zamery["RedimoDomovHlasZnova"].async_handle(SimpleNamespace(
+        slots={}, device_id=zariadenie, context=ph.Kontext("ucet"), create_response=lambda: odpoved))
+    return odpoved.text
+
+
+def ohlas(ha, text, izba="obyvacka", ok=True, hovor="h1", priamo=False):
+    """Hlásenie modulu hlas: najprv ide text do miestnosti, potom modul oznámi, či v nej zaznel."""
+    premenne = {"izba": izba, "sprava": text, "hovor": hovor}
+    ha.udalost("call_service", {"domain": "script", "service": "redimo_domov_povedz_izba", "service_data": premenne} if priamo else {
+        "domain": "script", "service": "turn_on", "service_data": {"entity_id": ["script.redimo_domov_povedz_izba"], "variables": premenne}})
+    ha.udalost("redimo_domov_povedane", {"hovor": hovor, "izba": izba, "ok": ok})
+
+
+def test_zopakuje_poslednu_odpoved_v_tej_istej_izbe_najviac_desat_minut(monkeypatch):
+    async def praca(ha, izba):
+        assert await zopakuj(ha, ha.obyvacka) == NIC
+        izba.povie("koľko je hodín", "Je päť hodín.")
+        izba.povie("zhasni", "")                                                # pípnutie nie je odpoveď
+        ha.cas += 400
+        for _ in range(2):
+            odpoved = await zopakuj(ha, ha.obyvacka)
+            assert odpoved == "Je päť hodín."
+            izba.povie("zopakuj to", odpoved)
+        assert await zopakuj(ha, ha.chodba) == NIC                              # vedľa to nezaznelo
+        ha.cas += 201                                                           # opakovanie čas nepredlžuje
+        assert await zopakuj(ha, ha.obyvacka) == NIC
+        izba.povie("zopakuj to", NIC)
+        assert await zopakuj(ha, ha.obyvacka) == NIC
+        izba.povie("zapni lampu", "Svieti.")
+        assert await zopakuj(ha, ha.obyvacka) == "Svieti."
+    skus(monkeypatch, praca)
+
+
+@pytest.mark.parametrize("priamo", [False, True])
+def test_zopakuje_hlasenie_ktore_v_izbe_naozaj_zaznelo(monkeypatch, priamo):
+    async def praca(ha, izba):
+        izba.povie("koľko je hodín", "Je päť hodín.")
+        ohlas(ha, "Práčka doprala.", ok=False, priamo=priamo)                   # napísalo sa, nezaznelo
+        assert await zopakuj(ha, ha.obyvacka) == "Je päť hodín."
+        ohlas(ha, "Práčka doprala.", izba="pivnica", hovor="h2", priamo=priamo)
+        assert await zopakuj(ha, ha.obyvacka) == "Je päť hodín."
+        ohlas(ha, "Práčka doprala.", hovor="h3", priamo=priamo)
+        assert await zopakuj(ha, ha.obyvacka) == "Práčka doprala."
+        ohlas(ha, "Niečo.", izba="neznama", hovor="h4", priamo=priamo)          # izba, ktorá v profile nie je
+        assert await zopakuj(ha, ha.obyvacka) == "Práčka doprala."
+        izba.povie("zapni lampu", "Svieti.")
+        assert await zopakuj(ha, ha.obyvacka) == "Svieti."
+    skus(monkeypatch, praca)
+
+
+def test_co_dom_napisal_alebo_povedal_v_aplikacii_nikomu_nezopakuje(monkeypatch):
+    async def praca(ha, izba):
+        ha.udalost("call_service", {"domain": "script", "service": "redimo_domov_napis", "service_data": {
+            "text": "Peter, o šiestej máte lekára.", "sukromne": True}})
+        ha.udalost("call_service", {"domain": "notify", "service": "send_message", "service_data": None})
+        await izba.veta("čo mám dnes", satelit=None)                            # písaná veta z telefónu
+        assert await zopakuj(ha, ha.obyvacka) == NIC
+        assert await zopakuj(ha, None) == await zopakuj(ha, "neznamy") == LEN_V_IZBE
+        assert not [d for typ, d in ha.vyslane if "Práčka" in str(d)]
+        assert ha.zamery["RedimoDomovHlasZnova"].platforms == {"redimo_domov"}  # AI ho ako nástroj nedostane
+    skus(monkeypatch, praca)
+
+
+def test_hlasenia_ktore_nezazneli_sa_nehromadia(monkeypatch):
+    async def praca(ha, domov, modul):
+        p = modul.pocuvanie.Pocuvanie(ha)
+        for n in range(50):
+            p._hlasi(SimpleNamespace(data={"domain": "script", "service": "redimo_domov_povedz_izba", "service_data": {
+                "hovor": n, "izba": "obyvacka", "sprava": "Vzor."}}))
+        assert len(p._hlasenia) == 20
+    beh(monkeypatch, praca)
+
+
 def test_ina_funkcia_home_assistanta_ostane_aka_je(monkeypatch, caplog):
     """Iný podpis by inak zhodil každú udalosť každej jednotky, a chýbajúca funkcia celé nasadenie."""
     prislo = []

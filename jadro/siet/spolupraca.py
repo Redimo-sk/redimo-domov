@@ -592,8 +592,9 @@ def _nema_co_robit(profil, subory: dict) -> str | None:
     return f"Dom nemá zariadenie, ktorého sa oprava týka ({chyba[0]})." if chyba else None
 
 
-def _posud(j, profil, koren: Path, dom: str, d: dict) -> tuple:
-    """(stav, dôvod, súbory). Stav None znamená, že treba ešte počkať; pri stave nasad je dôvodom to, čo oprava mení."""
+def _posud(j, profil, koren: Path, dom: str, d: dict, videne: str) -> tuple:
+    """(stav, dôvod, súbory). Stav None znamená, že treba ešte počkať; pri stave nasad je dôvodom to, čo oprava mení. `videne` je,
+    odkedy opravu pozná tento dom."""
     modul = d["modul"]
     if modul not in profil.moduly or not profil.modul(modul) or not (koren / "moduly" / modul).is_dir():
         return "preskoceny", f"Dom nepoužíva modul {modul}.", None
@@ -618,7 +619,8 @@ def _posud(j, profil, koren: Path, dom: str, d: dict) -> tuple:
     if citlive and not schvalene(j, d):
         return "caka", f"Čaká na áno správcu. Mení: {co}."[:300], None
     overene = [s for od, _, s in _vsetky(j, "stav") if od == dom and s["odtlacok"] == d["odtlacok"] and s["stav"] == "nasadeny"]
-    if not overene or overene[0]["overene"] < cl.posun(overene[0]["od"], SKUSOBNE):
+    # Časy o svojom skúšobnom dni píše dom autora. Kto by ho ovládol, vymyslel by si ich, preto má deň aj tento dom podľa svojich hodín.
+    if not overene or overene[0]["overene"] < cl.posun(overene[0]["od"], SKUSOBNE) or j.cas < cl.posun(videne, SKUSOBNE):
         return None, "Oprava sa ešte overuje v prvom dome.", None
     return "nasad", co, subory
 
@@ -637,6 +639,15 @@ def _zapis_stav(j, odtlacok: str, stav: str, popis=None, od=None, overene=None) 
     _zapis(j, f"stav/{odtlacok[:24]}", "stav", odtlacok=odtlacok, stav=stav, popis=popis, od=od, overene=overene or od)
 
 
+def _odkedy(j, najnovsie: dict) -> dict:
+    """Odkedy tento dom pozná každú cudziu opravu: {odtlačok: čas}. Zapíše si to pri prvom hodinovom behu, v ktorom ju vidí."""
+    pred = j.nastavenie("opravy_videne", {})
+    videne = {d["odtlacok"]: pred.get(d["odtlacok"], j.cas) for dom, d in najnovsie.values() if dom != j.ja}
+    if videne != pred:
+        j.nastav("opravy_videne", videne or None)
+    return videne
+
+
 def beh_oprav(j, profil, stavy: dict, koren=None) -> dict:
     """Volá ho hodinový beh aktualizácie. `stavy` sú výsledky z hostiteľa: ten ich pozná aj po návrate na snímku, databáza
     skupiny sa vtedy vráti tiež. Odpoveď: čo má dom ešte sledovať a najviac jedna oprava na nasadenie."""
@@ -646,7 +657,7 @@ def beh_oprav(j, profil, stavy: dict, koren=None) -> dict:
             _zapis_stav(j, odtlacok, "nasadeny" if s["stav"] == "overeny" else s["stav"], s.get("popis"), s.get("od"),
                         s.get("overene"))
     najnovsie = {d["modul"]: (dom, d) for dom, _, d in _vsetky(j, "doplnok")}
-    sleduj, nasad = [], None
+    sleduj, nasad, videne = [], None, _odkedy(j, najnovsie)
     for dom, d in najnovsie.values():
         moj = _moj_stav(j, d["odtlacok"])
         if dom == j.ja:
@@ -655,7 +666,7 @@ def beh_oprav(j, profil, stavy: dict, koren=None) -> dict:
             continue
         if moj and moj["stav"] in ("nasadeny", "zlyhal"):       # verzia, ktorá tu neprešla, sa už neskúša
             continue
-        stav, popis, subory = _posud(j, profil, koren, dom, d)
+        stav, popis, subory = _posud(j, profil, koren, dom, d, videne[d["odtlacok"]])
         if stav == "nasad":
             # Názov ide do správy pre domácnosť, preto nesmie byť od autora: dom by ním bez správcu napísal čokoľvek.
             nasad = nasad or {"odtlacok": d["odtlacok"], "modul": d["modul"], "nazov": f"mení {popis}",

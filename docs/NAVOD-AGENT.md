@@ -90,7 +90,7 @@ preto ho človeku nesľubuj.
 | `10-agenti` | so zapnutým modulom `agenti` pripraví na stroji `agenti` pracovisko agenta domácnosti a jedinú cestu, ktorou odovzdá zmenu; s vypnutým nič | ak agenta chce, prihlási sa v ňom vlastným účtom | asi minútu | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; skutočný agent v ňom ešte nepracoval |
 | `11-kanal` | so zapnutým modulom `kanal` pripraví spojenie s podporou ([KANAL.md](KANAL.md)); s vypnutým nič | nič, v tejto verzii ho nezapínaj | zmeria sa | napísaný, čaká na kľúč Redima vo vydaní |
 | `12-zalohy` | denná záloha strojov na iný disk a skúška obnovy ([ZALOHY.md](ZALOHY.md)) | vyberie miesto zálohy, alebo zálohu výslovne odloží | asi 25 minút aj s prvou zálohou a skúškou obnovy | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
-| `14-siet` | sieť domácností ([SIET.md](SIET.md)): vlastný používateľ, kľúč, ochrana a služba | prečíta si, čo odchádza a čo nikdy, a rozhodne | zmeria sa | prešiel nanečisto, na skutočnom počítači ešte nie; čaká na údaje centrály vo vydaní, dovtedy prejde, nič sa nepýta a nič nespustí |
+| `14-siet` | sieť domácností ([SIET.md](SIET.md)): vlastný používateľ, kľúč, ochrana a služba | prečíta si, čo odchádza a čo nikdy, a rozhodne | zmeria sa | prešiel nanečisto, na skutočnom počítači ešte nie; vstup je zatiaľ na pozvánku, bez nej krok prejde, nič sa nepýta a nič nespustí |
 | `15-aplikacia` | server aplikácie pre telefóny a tablet na stene ([popis](../jadro/aplikacia/README.md)), len v domácej sieti na `https://domov.local` | nič; keď príde balík pre Android, vo svojom termináli spustí `bin/domov aplikacia pozvi` a QR kód odfotí v aplikácii | asi 40 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; obrazovky aplikácie už nesie, telefón sa k nim ešte neprihlási |
 | `16-git` | Git domu na stroji `mozog`: hlavná verzia z vydania a doplnky domácnosti ([SIET.md](SIET.md), Git domu) | nič; kópiu u hostiteľa si môže pripojiť kedykoľvek neskôr | asi 20 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; s ozajstným hostiteľom tiež nie |
 | `17-sluzby` | rozhranie pre služby v domácej sieti, napríklad televíznu ([SLUZBY.md](SLUZBY.md)); samo nič nepripája | nič; službu pripojí kedykoľvek neskôr vo svojom termináli príkazom `bin/domov sluzba pridaj <adresa>` a správca to potvrdí v telefóne | asi 20 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; so skutočnou službou tiež nie |
@@ -106,7 +106,7 @@ Pýtaj sa po jednej a vlastnými slovami, za človeka nerozhoduj. Keď nevie, po
 |---|---|---|
 | po `01-stroje` | „Rezervujete strojom v routeri tieto adresy?“ | adresy a MAC vypíše kontrola kroku; pokračovať sa dá aj bez toho |
 | po `04-ha` | „Nainštalujete si do telefónu aplikáciu Home Assistant a prihlásite sa v nej?“ | bez nej správca nemá čím potvrdzovať zmeny a dom mu nemá kam písať |
-| pred `05-ucty` | „Chcete sa s Kardeou aj voľne rozprávať? Treba na to kľúč API od Googlu, Mistralu, OpenAI alebo Anthropicu, platí sa podľa spotreby. Pôjdu tam vety, ktorým dom sám nerozumie, a okrem Anthropicu aj zvuk povelov na prepis.“ | áno: kľúč si vytvorí u poskytovateľa a v konzole zadá `domov-trezor vloz MISTRAL_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` alebo `ANTHROPIC_API_KEY`; nie: povely fungujú ďalej a kľúč sa dá pridať neskôr; čo všetko účet dostane, je v [UDAJE.md](UDAJE.md) |
+| pred `05-ucty` | „Chcete sa s Kardeou aj voľne rozprávať? Treba na to kľúč API od Googlu, Mistralu, OpenAI alebo Anthropicu, platí sa podľa spotreby. Pôjdu tam vety, ktorým dom sám nerozumie. Zvuk povelov len vtedy, keď to neskôr zvlášť povolíte.“ | áno: kľúč si vytvorí u poskytovateľa a v konzole zadá `domov-trezor vloz MISTRAL_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` alebo `ANTHROPIC_API_KEY`; nie: povely fungujú ďalej a kľúč sa dá pridať neskôr; čo všetko účet dostane, je v [UDAJE.md](UDAJE.md) |
 | pred `06-domacnost` | „Sú vaše zariadenia v Home Assistante a každé vo svojej izbe?“ | kým nie, počkaj; ísť sa dá aj bez nich a doplniť ich neskôr |
 | `06-domacnost` | „Kto u vás býva? Kto je správca domácnosti, kto dospelý a kto dieťa?“ | `osoby` v `domacnost.json`; správca má rolu `vlastnik` |
 | | „Ako sa má domácnosť volať?“ | `nazov` a `id` |
@@ -120,7 +120,7 @@ Pýtaj sa po jednej a vlastnými slovami, za človeka nerozhoduj. Keď nevie, po
 | `09-moduly` | otázky, ktoré vypíše kontrola, napríklad „Ktoré reproduktory majú budiť?“ | `roly.json` |
 | pred `10-agenti` | „Chcete agenta, ktorý bude domácnosť neskôr zlepšovať?“ | kapitola Agent domácnosti v kroku 10 |
 | `12-zalohy` | „Kam sa má domácnosť zálohovať? Na iný disk v počítači, sieťový disk alebo USB disk?“ | kapitola Zálohy v kroku 12; keď nemá kam, smie zálohu odložiť |
-| `14-siet` | „Súhlasíte so sieťou domácností?“, len keď sa krok pýta a až keď mu ukážeš celý text | kapitola Sieť domácností v kroku 14 |
+| `14-siet` | „Súhlasíte so sieťou domácností?“, len keď sa krok pýta alebo keď má človek pozvánku, a až keď mu ukážeš celý text | kapitola Sieť domácností v kroku 14 |
 | pred `13-odovzdanie` | „Máte ešte iný dom, v ktorom Redimo Domov beží alebo bude?“ | kapitola Domáca skupina |
 | `13-odovzdanie` | „Fungovalo to?“ pri každej z troch vecí | kapitola Odovzdanie v kroku 13 |
 | pred poslednou správou | otázky z `bin/domov suhlas`, napríklad na prirodzený hlas | kapitola Na čo sa verzia pýta |
@@ -216,12 +216,13 @@ aplikácii Home Assistant.
 | `casovac` | minútky, ktoré sa ozvú tam, kde vznikli, a prežijú reštart | nič | vyskúšaný |
 | `spotrebice` | povie, že práčka skončila, a pošle vysávač upratovať | zásuvka s meraním, pripojený spotrebič alebo vysávač | ešte nie |
 | `vzduch` | povie, aký je vzduch, odsaje vlhkosť, na noc stíši čističku | vlhkomer, na odsávanie ventilátor | vyskúšaný |
+| `otazky` | odpovie na bežné otázky aj bez účtu AI a bez internetu, nič nemení | nič, snímače, predpoveď počasia a kalendár sa hodia | ešte nie |
 | `tv` | televízor hlasom | televízor | vyskúšaný |
 | `hudba` | rádio a vlastná hudba | reproduktor | vyskúšaný |
 | `zavlaha` | polievanie po okruhoch | ventily alebo vypínače okruhov | vyskúšaný |
 | `kamery` | osoba vonku, snímka do telefónu | kamera | vyskúšaný |
 | `agenti` | želania a návrhy agenta domácnosti | účet Claude alebo ChatGPT | krok prešiel, skutočný agent v ňom ešte nepracoval |
-| `siet` | sieť domácností, v návrhu je zapnutá | súhlas v kroku 14 | čaká na údaje centrály |
+| `siet` | sieť domácností, v návrhu je zapnutá | pozvánka a súhlas v kroku 14 | vstup zatiaľ len na pozvánku |
 | `kanal` | spojenie s podporou | kľúč Redima vo vydaní, nechaj vypnutý | ešte nie |
 | `portal` | zatiaľ nič, len ho pripravujeme | nechaj vypnutý | ešte nie |
 
@@ -269,9 +270,9 @@ Ty domácnosť len inštaluješ. Agent, ktorý ju bude neskôr zlepšovať, bež
    ostane voľných 15 % úložiska. Keď pamäť na malom počítači nestačí, na ten čas v Proxmoxe vypni stroj `redimo-domov-agenti` a potom ho zapni.
 
 ## Sieť domácností v kroku 14
-1. Krok ide pred odovzdaním. Kým vydanie nemá údaje centrály, sám povie, že sieť príde s neskorším vydaním, a nič sa nepýta.
-   Ani ty sa vtedy nepýtaj.
-2. Keď čaká na rozhodnutie, ukáž človeku celý text z `bin/domov siet stav`: čo odchádza a čo nikdy. Nezhrň ho a nerozhoduj zaň.
+1. Krok ide pred odovzdaním. Do siete sa zatiaľ vstupuje len na pozvánku od Redima. Krok to sám povie, nič sa nepýta a nič nespustí.
+   Ani ty sa nepýtaj a pozvánku nesľubuj, požiadať sa o ňu zatiaľ nedá.
+2. Keď človek pozvánku má alebo keď krok čaká na rozhodnutie, ukáž človeku celý text z `bin/domov siet stav`: čo odchádza a čo nikdy. Nezhrň ho a nerozhoduj zaň.
 3. Keď súhlasí, spusti `bin/domov siet suhlasim`. Keď nechce, `bin/domov modul vypni siet`. Ten istý príkaz ju vypne aj neskôr,
    hneď.
 4. `bin/domov siet stav` ukáže, čo odchádza a čo nikdy, aj kedykoľvek po súhlase. Text do siete len pripravíš (`bin/domov siet
@@ -281,7 +282,7 @@ Ty domácnosť len inštaluješ. Agent, ktorý ju bude neskôr zlepšovať, bež
    Zapni ich, len keď o to človek sám požiada.
 7. Keď `stav` hovorí, že dom je v rade alebo vo výbore, povedz to človeku tou istou vetou. Nič robiť nemusí. Keď to nechce,
    `bin/domov siet rada vypnut`, sieť aj domácnosť idú ďalej.
-8. **Preukaz.** Bez neho dom v sieti nič nepošle ani nedostane. Človek sa prihlási v portáli Redimo ID, ten mu ukáže výzvu (22 znakov)
+8. **Preukaz.** Bez neho dom v sieti nič nepošle ani nedostane. Človek sa účtom z pozvánky prihlási v portáli Redimo ID, ten mu ukáže výzvu (22 znakov)
    a on vo svojom termináli spustí `bin/domov siet preukaz <výzva>`. Odpíše si obnovovací kód siete a žiadosť z obrazovky vloží
    v portáli. Preukaz si dom potom do desiatich minút stiahne sám.
 9. **Zápis do siete** pripravíš ty, pošle ho človek. Na vstup `bin/domov siet napis` daj JSON podľa [SIET.md](SIET.md), Presné tvary,

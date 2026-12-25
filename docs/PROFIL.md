@@ -24,7 +24,7 @@ Vzorová (vymyslená) domácnosť je v `domacnost-vzor/`.
 | `jazyk` | len `"sk"` |
 | `asistentka` | `meno`, `budiace_slovo`, `oslovovanie`: `vykanie`/`tykanie` |
 | `osoby` | zoznam: `id` (`^[a-z0-9_]{2,24}$`), `meno`, `oslovenie`, `rola` (`vlastnik`/`dospely`/`dieta`/`host`), `pritomnost` (entity_id alebo `null`); aspoň jeden `vlastnik`; id bez duplicít |
-| `moduly` | meno známeho modulu → `true`/`false`; známe: hlas, svetla, hudba, budik, rano_vecer, kurenie, portal, pamat, kamery, tv, zavlaha, agenti, kanal, odchod (odchod a príchod), dohlad (upozornenia na vodu, mrazničku, batérie, okná), siet (sieť domácností), samokontrola (či hlas funguje a čo v dome nejde), nakup (nákupný zoznam), casovac (minútky), spotrebice (práčka, sušička, umývačka, vysávač), vzduch (vlhkosť, ventilátor, čistička); čo z nich zapne návrh, je v časti Čo navrhne program; vlastný modul domácnosti sa volá `doplnok_<meno>`, pozri [MODULY.md](MODULY.md), časť Doplnky |
+| `moduly` | meno známeho modulu → `true`/`false`; známe: hlas, svetla, hudba, budik, rano_vecer, kurenie, portal, pamat, kamery, tv, zavlaha, agenti, kanal, odchod (odchod a príchod), dohlad (upozornenia na vodu, mrazničku, batérie, okná), siet (sieť domácností), samokontrola (či hlas funguje a čo v dome nejde), nakup (nákupný zoznam), casovac (minútky), spotrebice (práčka, sušička, umývačka, vysávač), vzduch (vlhkosť, ventilátor, čistička), otazky (odpovede na bežné otázky bez AI); čo z nich zapne návrh, je v časti Čo navrhne program; vlastný modul domácnosti sa volá `doplnok_<meno>`, pozri [MODULY.md](MODULY.md), časť Doplnky |
 | `miesta` | nepovinné; zoznam `{ id, nazov, kde, opis }`: domov a ďalšie miesta, o ktorých sa hovorí, napríklad chata; `opis` je jedna veta alebo `null` |
 | `citlive` | nepovinné; o čo smie hlas a AI požiadať, kto to potvrdí a v akých hraniciach je teplota, pozri nižšie |
 | `suhlasy` | nepovinné; odpovede na otázky, ktoré prišli s novou verziou ([VYDAVANIE.md](VYDAVANIE.md)): vec → `true`, `false`, alebo `null`, kým človek neodpovie. Zapisuje ich `bin/domov suhlas`. Čo nie je `true`, to je vypnuté |
@@ -179,7 +179,7 @@ dataclass, tuple, MappingProxyType).
 Návrh prečíta Home Assistant a zapíše, čo v ňom spoznal. Človek ho pred prijatím smie zmeniť celý.
 
 - **Nový dom sa ozve od prvého dňa.** Moduly `hlas`, `dohlad`, `rano_vecer`, `odchod`, `pamat`, `samokontrola`, `nakup`,
-  `casovac` a `vzduch` sú zapnuté vždy, `svetla`, `kurenie`, `tv`, `budik` a `hudba` vtedy, keď dom má svetlo, termostat,
+  `casovac`, `vzduch` a `otazky` sú zapnuté vždy, `svetla`, `kurenie`, `tv`, `budik` a `hudba` vtedy, keď dom má svetlo, termostat,
   televízor alebo reproduktor, `spotrebice` vtedy, keď sa našiel spotrebič alebo vysávač. Zapnutá je aj `siet`, spustí sa však až
   po súhlase.
 - **Na vodu a súkromie sa pýta:** `zavlaha` a `kamery` ostanú vypnuté, kým človek nepovie áno. Zariadenia pre ne už v rolách sú.

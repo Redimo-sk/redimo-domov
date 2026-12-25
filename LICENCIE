@@ -1,0 +1,460 @@
+Súčasti iných autorov v Redimo Domov
+
+Pri „overiť“ licenciu zatiaľ nikto nepotvrdil pri zdroji. Čo je v zátvorke, uvádza starší údaj, nie overenie.
+
+Šírime spolu s programom
+
+- Instrument Sans, latinka, WOFF2: OFL-1.1
+  Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
+  https://github.com/Instrument/instrument-sans
+
+Knižnice Pythonu, sťahujú sa z PyPI
+
+- aiohappyeyeballs, 2.7.1: overiť
+  https://pypi.org/project/aiohappyeyeballs/2.7.1/
+- aiohttp, 3.14.3: overiť
+  https://pypi.org/project/aiohttp/3.14.3/
+- aiosignal, 1.4.0: overiť
+  https://pypi.org/project/aiosignal/1.4.0/
+- annotated-doc, 0.0.5: overiť
+  https://pypi.org/project/annotated-doc/0.0.5/
+- annotated-types, 0.8.0: overiť
+  https://pypi.org/project/annotated-types/0.8.0/
+- anyio, 4.15.0: overiť
+  https://pypi.org/project/anyio/4.15.0/
+- apscheduler, 3.11.3: overiť
+  https://pypi.org/project/apscheduler/3.11.3/
+- attrs, 26.1.0: overiť
+  https://pypi.org/project/attrs/26.1.0/
+- azure-core, 1.41.0: overiť
+  https://pypi.org/project/azure-core/1.41.0/
+- azure-identity, 1.25.3: overiť
+  https://pypi.org/project/azure-identity/1.25.3/
+- azure-storage-blob, 12.30.1: overiť
+  https://pypi.org/project/azure-storage-blob/12.30.1/
+- backoff, 2.2.1: overiť
+  https://pypi.org/project/backoff/2.2.1/
+- boto3, 1.43.88: overiť
+  https://pypi.org/project/boto3/1.43.88/
+- botocore, 1.43.88: overiť
+  https://pypi.org/project/botocore/1.43.88/
+- certifi, 2026.7.22: overiť
+  https://pypi.org/project/certifi/2026.7.22/
+- cffi, 2.1.1: overiť
+  https://pypi.org/project/cffi/2.1.1/
+- charset-normalizer, 3.5.1: overiť
+  https://pypi.org/project/charset-normalizer/3.5.1/
+- click, 8.5.0: overiť
+  https://pypi.org/project/click/8.5.0/
+- croniter, 6.2.4: overiť
+  https://pypi.org/project/croniter/6.2.4/
+- cryptography, 50.0.1: overiť (uvádza sa Apache-2.0 OR BSD-3-Clause, metadáta verzie 41.0.7)
+  https://pypi.org/project/cryptography/50.0.1/
+- distro, 1.9.0: overiť
+  https://pypi.org/project/distro/1.9.0/
+- dnspython, 2.8.0: overiť
+  https://pypi.org/project/dnspython/2.8.0/
+- email-validator, 2.3.0: overiť
+  https://pypi.org/project/email-validator/2.3.0/
+- expression, 5.7.0: overiť
+  https://pypi.org/project/expression/5.7.0/
+- fastapi, 0.141.1: overiť
+  https://pypi.org/project/fastapi/0.141.1/
+- fastapi-sso, 0.22.0: overiť
+  https://pypi.org/project/fastapi-sso/0.22.0/
+- fastuuid, 0.14.0: overiť
+  https://pypi.org/project/fastuuid/0.14.0/
+- filelock, 3.32.5: overiť
+  https://pypi.org/project/filelock/3.32.5/
+- frozenlist, 1.8.0: overiť
+  https://pypi.org/project/frozenlist/1.8.0/
+- fsspec, 2026.7.0: overiť
+  https://pypi.org/project/fsspec/2026.7.0/
+- granian, 2.8.2: overiť
+  https://pypi.org/project/granian/2.8.2/
+- gunicorn, 23.0.0: overiť
+  https://pypi.org/project/gunicorn/23.0.0/
+- h11, 0.16.0: overiť
+  https://pypi.org/project/h11/0.16.0/
+- hf-xet, 1.6.0: overiť
+  https://pypi.org/project/hf-xet/1.6.0/
+- hiredis, 3.4.1: overiť
+  https://pypi.org/project/hiredis/3.4.1/
+- httpcore, 1.0.9: overiť
+  https://pypi.org/project/httpcore/1.0.9/
+- httpx, 0.28.1: overiť
+  https://pypi.org/project/httpx/0.28.1/
+- httpx-sse, 0.4.3: overiť
+  https://pypi.org/project/httpx-sse/0.4.3/
+- huggingface-hub, 1.30.0: overiť
+  https://pypi.org/project/huggingface-hub/1.30.0/
+- idna, 3.19: overiť
+  https://pypi.org/project/idna/3.19/
+- importlib-metadata, 8.9.0: overiť
+  https://pypi.org/project/importlib-metadata/8.9.0/
+- inquirerpy, 0.3.4: overiť
+  https://pypi.org/project/inquirerpy/0.3.4/
+- isodate, 0.7.2: overiť
+  https://pypi.org/project/isodate/0.7.2/
+- jinja2, 3.1.6: overiť
+  https://pypi.org/project/jinja2/3.1.6/
+- jiter, 0.16.0: overiť
+  https://pypi.org/project/jiter/0.16.0/
+- jmespath, 1.1.0: overiť
+  https://pypi.org/project/jmespath/1.1.0/
+- jsonschema, 4.26.0: overiť
+  https://pypi.org/project/jsonschema/4.26.0/
+- jsonschema-specifications, 2025.9.1: overiť
+  https://pypi.org/project/jsonschema-specifications/2025.9.1/
+- litellm, 1.99.0: MIT
+  https://github.com/BerriAI/litellm
+  Priečinok enterprise a balík litellm-enterprise majú osobitnú licenciu. Neinštalujú sa.
+- litellm-proxy-extras, 0.4.89: overiť
+  https://pypi.org/project/litellm-proxy-extras/0.4.89/
+- markdown-it-py, 4.2.0: overiť (uvádza sa MIT, metadáta verzie 3.0.0)
+  https://pypi.org/project/markdown-it-py/4.2.0/
+- markupsafe, 3.0.3: overiť
+  https://pypi.org/project/markupsafe/3.0.3/
+- mcp, 1.29.1: overiť
+  https://pypi.org/project/mcp/1.29.1/
+- mdurl, 0.1.2: MIT
+  https://pypi.org/project/mdurl/0.1.2/
+- msal, 1.38.0: overiť
+  https://pypi.org/project/msal/1.38.0/
+- msal-extensions, 1.3.1: overiť
+  https://pypi.org/project/msal-extensions/1.3.1/
+- multidict, 6.7.1: overiť
+  https://pypi.org/project/multidict/6.7.1/
+- nodeenv, 1.10.0: overiť
+  https://pypi.org/project/nodeenv/1.10.0/
+- numpy, 2.5.2: overiť
+  https://pypi.org/project/numpy/2.5.2/
+- oauthlib, 3.3.1: overiť
+  https://pypi.org/project/oauthlib/3.3.1/
+- openai, 2.54.0: overiť
+  https://pypi.org/project/openai/2.54.0/
+- orjson, 3.12.0: overiť
+  https://pypi.org/project/orjson/3.12.0/
+- packaging, 26.3: overiť (uvádza sa Apache-2.0 a BSD, metadáta verzie 24.0)
+  https://pypi.org/project/packaging/26.3/
+- pfzy, 0.3.4: overiť
+  https://pypi.org/project/pfzy/0.3.4/
+- polars, 1.44.1: overiť
+  https://pypi.org/project/polars/1.44.1/
+- polars-runtime-32, 1.44.1: overiť
+  https://pypi.org/project/polars-runtime-32/1.44.1/
+- prisma, 0.15.0: overiť
+  https://pypi.org/project/prisma/0.15.0/
+- prompt-toolkit, 3.0.53: overiť
+  https://pypi.org/project/prompt-toolkit/3.0.53/
+- propcache, 0.5.2: overiť
+  https://pypi.org/project/propcache/0.5.2/
+- py-spy, 0.4.2: overiť
+  https://pypi.org/project/py-spy/0.4.2/
+- pycparser, 3.0: overiť
+  https://pypi.org/project/pycparser/3.0/
+- pydantic, 2.13.5: overiť
+  https://pypi.org/project/pydantic/2.13.5/
+- pydantic-core, 2.46.5: overiť
+  https://pypi.org/project/pydantic-core/2.46.5/
+- pydantic-settings, 2.15.0: overiť
+  https://pypi.org/project/pydantic-settings/2.15.0/
+- pygments, 2.21.0: overiť (uvádza sa BSD-2-Clause, metadáta verzie 2.17.2)
+  https://pypi.org/project/pygments/2.21.0/
+- pyjwt, 2.13.0: overiť
+  https://pypi.org/project/pyjwt/2.13.0/
+- pynacl, 1.6.2: overiť
+  https://pypi.org/project/pynacl/1.6.2/
+- pyroscope-io, 0.8.16: overiť
+  https://pypi.org/project/pyroscope-io/0.8.16/
+- python-dateutil, 2.9.0.post0: overiť
+  https://pypi.org/project/python-dateutil/2.9.0.post0/
+- python-dotenv, 1.2.3: overiť
+  https://pypi.org/project/python-dotenv/1.2.3/
+- python-multipart, 0.0.32: overiť
+  https://pypi.org/project/python-multipart/0.0.32/
+- pyyaml, 6.0.3: overiť (uvádza sa MIT, metadáta verzie 6.0.1)
+  https://pypi.org/project/pyyaml/6.0.3/
+- redis, 8.1.0: overiť
+  https://pypi.org/project/redis/8.1.0/
+- referencing, 0.37.0: overiť
+  https://pypi.org/project/referencing/0.37.0/
+- regex, 2026.9.3: overiť
+  https://pypi.org/project/regex/2026.9.3/
+- requests, 2.34.2: overiť
+  https://pypi.org/project/requests/2.34.2/
+- restrictedpython, 8.5: overiť
+  https://pypi.org/project/restrictedpython/8.5/
+- rich, 13.9.4: overiť (uvádza sa MIT, metadáta verzie 13.7.1)
+  https://pypi.org/project/rich/13.9.4/
+- rpds-py, 2026.6.3: overiť
+  https://pypi.org/project/rpds-py/2026.6.3/
+- rq, 2.12.0: overiť
+  https://pypi.org/project/rq/2.12.0/
+- s3transfer, 0.19.2: overiť
+  https://pypi.org/project/s3transfer/0.19.2/
+- six, 1.17.0: overiť
+  https://pypi.org/project/six/1.17.0/
+- sniffio, 1.3.1: overiť
+  https://pypi.org/project/sniffio/1.3.1/
+- soundfile, 0.14.0: overiť
+  https://pypi.org/project/soundfile/0.14.0/
+- sse-starlette, 3.4.10: overiť
+  https://pypi.org/project/sse-starlette/3.4.10/
+- starlette, 1.6.0: overiť
+  https://pypi.org/project/starlette/1.6.0/
+- tiktoken, 0.14.0: overiť
+  https://pypi.org/project/tiktoken/0.14.0/
+- tokenizers, 0.23.2: overiť
+  https://pypi.org/project/tokenizers/0.23.2/
+- tomlkit, 0.15.1: overiť
+  https://pypi.org/project/tomlkit/0.15.1/
+- tqdm, 4.70.0: overiť
+  https://pypi.org/project/tqdm/4.70.0/
+- typing-extensions, 4.16.0: overiť
+  https://pypi.org/project/typing-extensions/4.16.0/
+- typing-inspection, 0.4.4: overiť
+  https://pypi.org/project/typing-inspection/0.4.4/
+- tzlocal, 5.4.4: overiť
+  https://pypi.org/project/tzlocal/5.4.4/
+- urllib3, 2.7.0: overiť
+  https://pypi.org/project/urllib3/2.7.0/
+- uvicorn, 0.52.4: overiť
+  https://pypi.org/project/uvicorn/0.52.4/
+- uvloop, 0.22.1: overiť
+  https://pypi.org/project/uvloop/0.22.1/
+- wcwidth, 0.8.3: overiť
+  https://pypi.org/project/wcwidth/0.8.3/
+- websockets, 15.0.1: overiť
+  https://pypi.org/project/websockets/15.0.1/
+- yarl, 1.24.5: overiť
+  https://pypi.org/project/yarl/1.24.5/
+- zipp, 4.1.0: overiť
+  https://pypi.org/project/zipp/4.1.0/
+- iroh, 2.0.0: Apache-2.0 OR MIT
+  https://github.com/n0-computer/iroh
+- hassil, 3.13.1: Apache-2.0
+  https://github.com/OHF-Voice/hassil
+- home-assistant-intents, 2026.12.1: overiť (uvádza sa Apache-2.0)
+  https://github.com/OHF-Voice
+  Pri zdroji overte balík aj údaje viet zvlášť.
+- unicode-rbnf, 2.5.2: MIT
+  https://github.com/OHF-Voice
+
+Balíky Debianu
+
+- ca-certificates, podľa Debianu 13: GPL-2.0-or-later AND MPL-2.0
+  https://packages.debian.org/trixie/ca-certificates
+- curl, podľa Debianu 13: curl
+  https://curl.se
+- D-Bus, podľa Debianu 13: AFL-2.1 OR GPL-2.0-or-later
+  https://dbus.freedesktop.org
+  Menšie časti majú MIT a podobné licencie.
+- FFmpeg, podľa Debianu 13: overiť (uvádza sa LGPL-2.1 alebo GPL-2.0 podľa zostavenia)
+  https://ffmpeg.org
+- Git, podľa Debianu 13: GPL-2.0-only
+  https://git-scm.com
+- Icecast, podľa Debianu 13: overiť (uvádza sa GPL-2.0)
+  https://icecast.org
+- Liquidsoap, podľa Debianu 13: GPL-2.0
+  https://github.com/savonet/liquidsoap
+- GNU C Library, jazykové nastavenia, podľa Debianu 13: LGPL-2.1-or-later
+  https://sourceware.org/glibc/
+- MariaDB, podľa Debianu 13: GPL-2.0-only
+  https://github.com/MariaDB/server
+- Eclipse Mosquitto, podľa Debianu 13: EPL-2.0 OR BSD-3-Clause
+  https://mosquitto.org
+  Je aj v doplnku Home Assistanta. Druhú licenciu volá výrobca Eclipse Distribution License 1.0, jej text je BSD-3-Clause.
+- GNU nano, podľa Debianu 13: GPL-3.0-or-later
+  https://nano-editor.org
+- nftables, podľa Debianu 13: GPL-2.0-only
+  https://netfilter.org/projects/nftables/
+  Niektoré súbory sú GPL-2.0-or-later.
+- OpenSSH, podľa Debianu 13: SSH-OpenSSH
+  https://www.openssh.com
+- OpenSSL, podľa Debianu 13: Apache-2.0
+  https://openssl-library.org
+- procps, podľa Debianu 13: LGPL-2.1-or-later
+  https://gitlab.com/procps-ng/procps
+- Python, podľa Debianu 13: PSF-2.0
+  https://www.python.org
+- aiohttp, podľa Debianu 13: overiť
+  https://packages.debian.org/trixie/python3-aiohttp
+- cryptography, podľa Debianu 13: Apache-2.0 OR BSD-3-Clause
+  https://cryptography.io
+- Jinja2, podľa Debianu 13: BSD-3-Clause
+  https://packages.debian.org/trixie/python3-jinja2
+- PyMySQL, podľa Debianu 13: overiť
+  https://packages.debian.org/trixie/python3-pymysql
+- pytest, podľa Debianu 13: MIT
+  https://github.com/pytest-dev/pytest
+- qrcode, podľa Debianu 13: overiť
+  https://packages.debian.org/trixie/python3-qrcode
+- websockets, podľa Debianu 13: BSD-3-Clause
+  https://packages.debian.org/trixie/python3-websockets
+- PyYAML, podľa Debianu 13: MIT
+  https://pyyaml.org
+- ripgrep, podľa Debianu 13: overiť
+  https://packages.debian.org/trixie/ripgrep
+- sudo, podľa Debianu 13: ISC
+  https://www.sudo.ws
+- Databáza časových pásiem IANA, podľa Debianu 13: LicenseRef-public-domain
+  https://www.iana.org/time-zones
+  Voľné dielo, bez licencie.
+- unattended-upgrades, podľa Debianu 13: GPL-2.0-or-later
+  https://github.com/mvo5/unattended-upgrades
+
+Ostatné programy, doplnky a modely
+
+- Proxmox VE, podľa domácnosti: overiť (uvádza sa AGPL-3.0)
+  https://www.proxmox.com
+- Debian 13, šablóna kontajnera, najnovšia, ktorú ponúka Proxmox: LicenseRef-Debian
+  https://www.debian.org
+  Súhrn slobodných licencií. Každý balík má svoju v /usr/share/doc/<balík>/copyright.
+- Home Assistant OS, obraz virtuálneho stroja, 18.4: Apache-2.0
+  https://github.com/home-assistant/operating-system
+- Home Assistant Core a Supervisor, aktuálna: Apache-2.0
+  https://github.com/home-assistant
+- Doplnok Home Assistanta Mosquitto broker, aktuálna v obchode doplnkov: Apache-2.0
+  https://github.com/home-assistant/addons
+  Licencia platí pre obal doplnku. Program v ňom má vlastný riadok.
+- Doplnok Home Assistanta Terminal & SSH, aktuálna v obchode doplnkov: Apache-2.0
+  https://github.com/home-assistant/addons
+- Doplnok Home Assistanta Whisper, aktuálna v obchode doplnkov: Apache-2.0
+  https://github.com/home-assistant/addons
+  Licencia platí pre obal doplnku. Program v ňom má vlastný riadok.
+- Doplnok Home Assistanta Piper, aktuálna v obchode doplnkov: Apache-2.0
+  https://github.com/home-assistant/addons
+  Licencia platí pre obal doplnku. Program v ňom má vlastný riadok.
+- Piper, v doplnku core_piper: GPL-3.0
+  https://github.com/OHF-Voice/piper1-gpl
+- Slovenský hlas Piper lili, medium: overiť (uvádza sa údaje CC0)
+  https://huggingface.co/rhasspy/piper-voices
+- faster-whisper, v doplnku core_whisper: MIT
+  https://github.com/SYSTRAN/faster-whisper
+- sherpa-onnx, v doplnku core_whisper: Apache-2.0
+  https://github.com/k2-fsa/sherpa-onnx
+- Fluid Speech Pro, odvodený od NVIDIA Parakeet TDT 0.6b v3, vyberá doplnok Whisper: CC-BY-4.0
+  Autor modelu FluidVoice, autor pôvodného modelu NVIDIA
+  https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx
+  Licencia žiada uviesť autora.
+- openWakeWord, podľa domácnosti: overiť (uvádza sa Apache-2.0)
+  https://github.com/dscripka/openWakeWord
+  Hotové modely budiacich slov majú licenciu CC BY-NC-SA, len na nekomerčné použitie. Do produktu nejdú.
+- microWakeWord, podľa hlasovej jednotky: Apache-2.0
+  https://github.com/kahrendt/microWakeWord
+- ESPHome a firmvér Voice Preview Edition, podľa hlasovej jednotky: MIT AND GPL-3.0
+  https://github.com/esphome/esphome
+- Music Assistant, podľa domácnosti: Apache-2.0
+  https://github.com/music-assistant/server
+- Frigate, podľa domácnosti: MIT
+  https://github.com/blakeblackshear/frigate
+- go2rtc, 1.11.0: MIT
+  https://github.com/AlexxIT/go2rtc
+- Qdrant, 1.21.0: Apache-2.0
+  https://github.com/qdrant/qdrant
+- Claude Code, 2.1.352: LicenseRef-podmienky-Anthropic
+  https://code.claude.com
+  Nie je to slobodný softvér. Šíriť ho nesmieme, použitie sa riadi podmienkami výrobcu.
+- Codex CLI, 0.180.0: Apache-2.0
+  https://github.com/openai/codex
+- Mistral Vibe, zatiaľ sa neinštaluje: Apache-2.0
+  https://github.com/mistralai/mistral-vibe
+- iroh-relay, 1.7.0: Apache-2.0 OR MIT
+  https://github.com/n0-computer/iroh
+
+Text licencie jadro/aplikacia/static/OFL-InstrumentSans.txt
+
+Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.

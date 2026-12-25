@@ -181,8 +181,8 @@ def test_veta_ma_jeden_zamer(modul, vzorka, reci):
             continue
         assert {z for z, _ in nase} == {vzorka["zamer"]}, veta
         assert vybrany(veta, reci) == vzorka["zamer"], veta
-        chcem = {k: str(v) for k, v in vzorka.get("hodnoty", {}).items()}
-        assert any(chcem.items() <= dict(h).items() for _, h in nase), f"{veta}: {nase}"
+        chcem = {k: km.bez_diakritiky(str(v)) for k, v in vzorka.get("hodnoty", {}).items()}       # voľný text ostane, ako ho prepis dal
+        assert any(chcem.items() <= {k: km.bez_diakritiky(v) for k, v in h}.items() for _, h in nase), f"{veta}: {nase}"
 
 
 @pytest.mark.parametrize("modul, domacnost", KDE)

@@ -4,7 +4,7 @@
 „Pošli mi snímku.“
 
 Keď máte viac kamier, povedzte aj miesto: „Pošli mi snímku z dvora.“ „Ukáž mi fotku spred brány.“ „Pošli mi snímku
-z kamery kuchyňa.“ Obraz príde do telefónu.
+z kamery kuchyňa.“ „Ukáž kameru pri bráne.“ „Čo je pri bráne?“ „Kto je pri dverách?“ Obraz príde do telefónu.
 
 So snímačom osôb sa môžete aj opýtať: „Je niekto vonku?“ „Vidíš niekoho na dvore?“ „Kedy bol niekto pri bráne?“ Odpoveď
 platí za posledných 24 hodín, po reštarte Home Assistanta od neho.

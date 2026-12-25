@@ -8,13 +8,18 @@
 [% set telefony = roly("oznamenia.telefony") %]
 [# Predstavenie: zoznamy sa musia zmestiť do 255 znakov pomocníka, inak by sa zápis nepodaril a veta by sa opakovala.
    Veľká domácnosť má preto namiesto id krátke značky. Na miestnosť treba „?id “ a ešte čas, od kedy sa čaká. #]
-[% set pred = namespace(osoby=[], jednotky={}, izby={}) %]
+[% set pred = namespace(osoby=[], ludia={}, jednotky={}, izby={}) %]
 [% set vela_osob = profil.osoby | map(attribute="id") | join(" ") | length > 255 %]
 [% for o in profil.osoby %]
 [% set _ = pred.osoby.append(o.id | kod if vela_osob else o.id) %]
+[% set _ = pred.ludia.update({pred.osoby | last: o.id}) %]
 [% endfor %]
 [% set s_jednotkou = profil.miestnosti | selectattr("satelit") | list %]
-[% set skuste = "skús" if profil.asistentka.oslovovanie == "tykanie" else "skúste" %]
+[% set tyka = profil.asistentka.oslovovanie == "tykanie" %]
+[% set skuste = "skús" if tyka else "skúste" %]
+[# Celé predstavenie zaznie v dome raz, v ďalších miestnostiach už len krátke. #]
+[% set kratke = "Ešte sa predstavím. Som " ~ profil.asistentka.meno ~ ", hlasová asistentka s umelou inteligenciou. Môžem sa mýliť, dôležité veci si preto " ~ ("over" if tyka else "overte") ~ "." %]
+[% set o_pamati = ("Pamätám si len to, o čo ma " ~ ("požiadaš" if tyka else "požiadate") ~ " slovami zapamätaj si. Na povel zabudni to zmažem. Celú pamäť vypne správca domácnosti, je to modul Pamäť a pripomienky.") if modul("pamat") else "Pamäť mám vypnutú." %]
 [% set vyber_hlasu = ["miestny"] + hlas.ponuka | list if suhlas("prirodzeny_hlas") and hlas.ponuka else [] %]
 [% set vela_izieb = s_jednotkou | map(attribute="id") | join("? ") | length > 241 %]
 [% for m in s_jednotkou %]
@@ -107,6 +112,10 @@ input_text:
   # „izba“ už počula, „?izba“ čaká na deň, „@čas“ od kedy sa čaká, „@pisane“ dom bez jednotky to už dostal.
   redimo_domov_predstavenie_izby:
     name: "Predstavenie: miestnosti"
+    max: 255
+  # Noví členovia, ktorým predstavenie ešte neprišlo do telefónu.
+  redimo_domov_predstavenie_telefon:
+    name: "Predstavenie: čaká na telefón"
     max: 255
 
 automation:
@@ -232,8 +241,10 @@ automation:
       - trigger: time_pattern
         minutes: "/5"
     variables:
-      veta: [[ ("Ešte sa predstavím. Som " ~ profil.asistentka.meno ~ ", hlasová asistentka s umelou inteligenciou. Môžem sa mýliť, dôležité veci si preto " ~ ("over" if profil.asistentka.oslovovanie == "tykanie" else "overte") ~ ".") | y ]]
+      kratke: [[ kratke | y ]]
+      cele: [[ (kratke ~ " " ~ o_pamati) | y ]]
       osoby: [[ pred.osoby | y ]]
+      ludia: [[ pred.ludia | y ]]
       jednotky: [[ pred.jednotky | y ]]
       izby_jednotiek: [[ pred.izby | y ]]
     actions:
@@ -242,12 +253,25 @@ automation:
         value_template: >-
           {{ states['input_text.redimo_domov_predstavenie_osoby'] is not none
              and states['input_text.redimo_domov_predstavenie_izby'] is not none
+             and states['input_text.redimo_domov_predstavenie_telefon'] is not none
              and not is_state('input_text.redimo_domov_predstavenie_osoby', 'unavailable')
-             and not is_state('input_text.redimo_domov_predstavenie_izby', 'unavailable') }}
+             and not is_state('input_text.redimo_domov_predstavenie_izby', 'unavailable')
+             and not is_state('input_text.redimo_domov_predstavenie_telefon', 'unavailable') }}
       - variables:
-          zname: "{{ states('input_text.redimo_domov_predstavenie_osoby').split() }}"
-      # Pribudla osoba (alebo je to prvý raz): predstaví sa znova všade. Po odobratí sa len upraví zoznam.
-      - if: "{{ osoby | reject('in', zname) | list | length > 0 }}"
+          zname: "{{ states('input_text.redimo_domov_predstavenie_osoby').split() | reject('eq', 'unknown') | list }}"
+      # Kto pribudol do domu, ktorý už niekoho pozná, dostane to raz aj do svojho telefónu.
+      - if: "{{ zname | length > 0 and osoby | reject('in', zname) | list | length > 0 }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.redimo_domov_predstavenie_telefon
+            data:
+              value: >-
+                {{ (states('input_text.redimo_domov_predstavenie_telefon').split() + osoby | reject('in', zname) | list)
+                   | select('in', osoby) | unique | join(' ') }}
+      # Pribudla osoba (alebo je to prvý raz): predstaví sa znova všade. Po odobratí sa len upraví zoznam. Dom, ktorý len píše do
+      # telefónov, to ostatným neopakuje, nový člen to dostane sám.
+      - if: "{{ osoby | reject('in', zname) | list | length > 0[[ (" and zname | length == 0" if telefony and not pred.jednotky else "") | safe ]] }}"
         then:
           - action: input_text.set_value
             target:
@@ -261,6 +285,33 @@ automation:
               entity_id: input_text.redimo_domov_predstavenie_osoby
             data:
               value: "{{ osoby | join(' ') }}"
+[% if telefony %]
+      # Kým jeho telefón nejde alebo ho nemá, čaká. Číslo správy bráni, aby ju ten istý telefón dostal dvakrát.
+      - repeat:
+          for_each: "{{ states('input_text.redimo_domov_predstavenie_telefon').split() | select('in', osoby) | list }}"
+          sequence:
+            - if: "{{ [[ prijate ]] | select('match', 'predstavenie_' ~ ludia[repeat.item] ~ ' ') | list | length > 0 }}"
+              then:
+                - action: input_text.set_value
+                  target:
+                    entity_id: input_text.redimo_domov_predstavenie_telefon
+                  data:
+                    value: "{{ states('input_text.redimo_domov_predstavenie_telefon').split() | reject('eq', repeat.item) | join(' ') }}"
+              else:
+                - condition: template
+                  value_template: >-
+                    {%- from 'redimo_domov.jinja' import telefony_osob -%}
+                    {{ telefony_osob([ludia[repeat.item]], [[ telefony | y ]] | reject('is_state', 'unavailable') | list) != '' }}
+                - action: script.redimo_domov_napis
+                  data:
+                    text: "{{ cele }}"
+                    osoby: "{{ [ludia[repeat.item]] }}"
+                    sukromne: true
+                    cislo: "{{ 'predstavenie_' ~ ludia[repeat.item] }}"
+[% endif %]
+      - variables:
+          veta: >-
+            {{ kratke if states('input_text.redimo_domov_predstavenie_izby').split() | reject('match', '[?@]') | list else cele }}
 [% if pred.jednotky %]
       # Deň čakania uplynul: napíše to raz za všetky miestnosti, ktoré čakajú.
       - variables:
@@ -885,6 +936,30 @@ script:
               title: [[ profil.asistentka.meno | y ]]
               message: "{{ sprava }}"
 
+  # Kam idú slová človeka. Skladá sa z toho, čo dom naozaj používa, a internet na to netreba. Meno poskytovateľa pozná len doklad.
+  redimo_domov_sukromie:
+    alias: "Redimo Domov: kam idú slová"
+    mode: parallel
+    sequence:
+      - variables:
+          vysledok:
+            veta: >-
+              {%- from 'redimo_domov.jinja' import zoznam_slovom -%}
+              {%- set von = (['zvuk na prepis'] if states.stt | rejectattr('entity_id', 'eq', 'stt.faster_whisper') | list else [])
+[% if vyber_hlasu %]
+                  + (['text svojich odpovedí'] if not is_state('input_select.redimo_domov_hlas', 'miestny') else [])
+[% endif %]
+                  + (['vety, ktorým sama nerozumiem']
+                     if states.conversation | rejectattr('entity_id', 'eq', 'conversation.home_assistant') | list else []) -%}
+              Nahrávky si neukladám. Počúvam, až keď ma [[ ("oslovíš" if tyka else "oslovíte") | safe ]], a niekedy ešte chvíľu po odpovedi.
+              {% if von -%}
+              Cez internet posielam poskytovateľovi umelej inteligencie {{ zoznam_slovom(von) }}. Kto to je, [[ ("nájdeš" if tyka else "nájdete") | safe ]] na stránke Domov v časti Pomoc.
+              {%- else -%}
+              Všetko, čo [[ ("povieš" if tyka else "poviete") | safe ]], spracuje dom sám a nikam to neposiela.
+              {%- endif %} Text povelov ostáva doma v histórii Home Assistanta, zvyčajne desať dní.
+      - stop: "Hotovo."
+        response_variable: vysledok
+
 [% if telefony %]
   # Správa nezmizne ani s telefónom, ktorému sa nedala poslať. Namiesto obrázka či tlačidiel mu príde aspoň text, a keď neodišla
   # nikomu, ukáže ju aplikácia.
@@ -960,6 +1035,14 @@ intent_script:
   RedimoDomovHlasKtoSom:
     speech:
       text: [[ ("Som " ~ profil.asistentka.meno ~ ", hlasová asistentka s umelou inteligenciou.") | y ]]
+  RedimoDomovHlasSukromie:
+    action:
+      - action: script.redimo_domov_sukromie
+        response_variable: vysledok
+      - stop: "Hotovo."
+        response_variable: vysledok
+    speech:
+      text: "{{ action_response.veta }}"
   # Kým je niekto hore, dom nič nezhasne, nestíši ani neuberie z tepla len podľa hodín (docs/MODULY.md).
   RedimoDomovHlasSomHore:
     action:

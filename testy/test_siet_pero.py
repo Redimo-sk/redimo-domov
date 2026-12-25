@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import socket
+import sqlite3
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -220,6 +221,32 @@ def test_riesenie_ide_aj_s_balikom_a_ukaze_co_o_nom_povedali(dom):
     assert (x["posudok"], x["hodnotenie"], x["rozhodnutie"]) == ([], [], [])
 
 
+@pytest.mark.parametrize("kedy", ["pred schválením", "po schválení"])
+@pytest.mark.parametrize("zmena", ["balik", "velkost"])
+def test_balik_ktory_nesedi_s_telom_sa_neschvali_ani_nepodpise(dom, kedy, zmena):
+    pero, pop = dom
+    n = pero.napis("riesenie", {"nazov": "Tichšie čerpadlo", "popis": "Zníži otáčky v noci.", "modul": "kurenie",
+                                "verzia": "1.0.0", "licencia": "AGPL-3.0-or-later", "suhlas": "1.0"}, b"balik riesenia")
+    telo, podpisy = pero.telo(n)[1], []
+
+    def pop_(prikaz, **polia):
+        podpisy.append(prikaz)
+        return pop(prikaz, **polia)
+    if zmena == "velkost":                                  # telo tvrdí inú veľkosť, človek ho v tejto podobe aj videl
+        pero.db.zmen("UPDATE siet_navrhy_obsah SET telo=%s", json.dumps({**telo, "velkost": 15}))
+    if kedy == "po schválení":
+        pop("schval", druh="riesenie", telo={**telo, "velkost": 15} if zmena == "velkost" else telo)
+        pero.db.zmen("UPDATE siet_navrhy SET stav='schvaleny'")
+    if zmena == "balik":
+        pero.db.zmen("UPDATE siet_navrhy_obsah SET balik=%s", b"BALIK riesenia")
+    if kedy == "pred schválením":
+        with pytest.raises(ChybaSiete, match="Balík nesedí"):
+            posli(pero, n, pop_)
+    assert pero.odosli(kod("a"), pop_) == 0
+    assert podpisy == [] and pero.sklad.dennik(kod("a")) == []          # nič sa nepodpísalo, číslo ostalo voľné
+    assert ("Balík nesedí" in pero.odide()[0]) == (kedy == "po schválení")
+
+
 # --- služba siete ----------------------------------------------------------------------------------------------------
 
 
@@ -363,6 +390,65 @@ def test_po_riadnom_restarte_pocitaca_pise_dom_aj_bez_ostatnych(tmp_path):
     d = zapnutie()
     s.kolo(d, "")
     assert len(d.sklad.dennik(kod("a"))) == 3
+
+
+@pytest.mark.parametrize("sluzba", ["po štarte počítača", "bežala celý čas"])
+def test_po_obnove_databazy_aj_podpisovaca_ide_iny_zapis_pod_dalsim_cislom(tmp_path, sluzba):
+    """Zo zálohy sa vráti databáza aj záznam podpisovača. O zápise 2 potom nevie ani jeden a podpisovač by pod ním podpísal
+    aj iné znenie."""
+    s = Svet(tmp_path)
+    a = s.dom()
+
+    def napis(text):
+        posli(a.pero, a.pero.napis("sprava", {**SPRAVA, "text": text}), s.pop)
+
+    def odosli():
+        for _ in range(10):                                     # na pomalom stroji niektorý sused odpoveď nestihne
+            s.siet.cas += timedelta(minutes=2)                  # súhrn denníkov si služba pamätá minútu
+            s.kolo(a, ["centrala", *"bcd"])
+            dennik = a.sklad.dennik(kod("a"))
+            if not a.pero.cakaju()["pocet"] and all(u.sklad.dennik(kod("a")) == dennik for u in s.siet.uzly.values()):
+                return dennik
+        raise AssertionError(a.pero.odide())
+    napis("Prvý zápis.")
+    odosli()
+    zaloha = sqlite3.connect(":memory:")
+    a.sklad.db.conn.c.backup(zaloha)
+    (tmp_path / "zaloha").write_bytes((tmp_path / "p").read_bytes())
+    napis("Druhý zápis.")
+    druhy = odosli()[1]
+
+    zaloha.backup(a.sklad.db.conn.c)
+    s.pop = a.podpisovac = podpisovac(tmp_path / "zaloha")
+    if sluzba == "po štarte počítača":
+        (tmp_path / "koniec.json").unlink()
+        a = s.dom()
+        a.sklad._pise = None
+    napis("Iné znenie.")
+    s.kolo(a, "")
+    assert len(a.sklad.dennik(kod("a"))) == 1 and "treba 3" in a.pero.odide()[0]      # bez susedov sa nepodpíše nič
+    a.zapecat()
+    assert not (tmp_path / "pecat.json").exists()               # nepotvrdený koniec sa ani nezapečatí
+    dennik = odosli()
+    assert dennik[1] == druhy and [(h["cislo"], t["text"]) for h, t in dennik] == [
+        (1, "Prvý zápis."), (2, "Druhý zápis."), (3, "Iné znenie.")]
+
+
+def test_pecat_nepotvrdi_databazu_vratenu_pocas_behu(tmp_path):
+    """Pečať platí na jediný štart. Databáza vrátená počas behu k tomu istému koncu by s ňou prešla bez susedov."""
+    s = Svet(tmp_path)
+    a = s.dom()
+    a.zaklad()
+    a.sklad._pise = kod("a")                                    # koniec už potvrdili susedia
+    a.zapecat()
+    b = s.dom()
+    b.sklad._pise = None
+    b.prevezmi_pecat()
+    s.kolo(b, "")
+    assert b.sklad._pise == kod("a")
+    (tmp_path / "koniec.json").write_text(json.dumps({"uzol": kod("a"), "cislo": 2, "id": "0" * 64}))   # beh už bol ďalej
+    s.kolo(b, "")
+    assert b.sklad._pise is None
 
 
 def test_balik_vlastneho_riesenia_maju_aj_ostatni(tmp_path):

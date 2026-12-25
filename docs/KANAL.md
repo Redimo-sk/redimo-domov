@@ -86,4 +86,6 @@ v Redimo ID domácnosť zrušiť a dať zmazať text jej správ. Čas, číslo a
 - Verejnú IP adresu, z ktorej sa domácnosť pripája. Ostáva v prístupových záznamoch servera.
 - Kód domácnosti. Meno a adresa majiteľa sú len v jeho účte Redimo ID, agent podpory ich nevidí.
 
-Domácnosť si schránku pozerá každých 30 sekúnd. Na technickú skúšku spojenia odpovie sama, bez údajov o domácnosti.
+Domácnosť si schránku pozerá každých 30 sekúnd. Na technickú skúšku spojenia odpovie sama, bez údajov o domácnosti. Po každom
+spustení sa pred prvou novou správou takou skúškou opýta, aké číslo Redimo čaká. Keď bola obnovená zo zálohy, zistí to hneď
+a nepoužije číslo, ktoré už raz mala iná správa.

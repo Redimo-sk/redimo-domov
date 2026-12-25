@@ -1491,8 +1491,21 @@ intent_script:
   RedimoDomovPamatTermin:
     action:
       # „Kto má dnes meniny?“ je otázka, nie nový termín.
-      - if: "{{ co | lower | regex_match('(kto|čo|kedy|koho|komu|ktor|ak[ýáé])') }}"
+      - if: "{{ co | lower | regex_match('(kto|čo|kedy|koho|komu|ktor|ak[ýáé]|čie( |$))') }}"
         then:
+[% if modul("otazky") %]
+          # Meniny na deň sú v kalendári, nie v pamäti.
+          - if: "{{ 'meniny' in pripona | default('', true) | string }}"
+            then:
+              - action: script.redimo_domov_otazky_meniny
+                data:
+                  den: "{{ den | default('') }}"
+                  den_mesiaca: "{{ den_mesiaca | default(0) }}"
+                  mesiac: "{{ mesiac | default(0) }}"
+                response_variable: vysledok
+              - stop: "Hotovo."
+                response_variable: vysledok
+[% endif %]
           - action: script.redimo_domov_pamat_kedy
             data:
               co: "{{ (pripona | default('', true) or predpona | default('')).split() | last | default('') }}"
@@ -1518,6 +1531,19 @@ intent_script:
         data:
           co: "{{ co ~ ' ' ~ druh | default('') }}"
         response_variable: vysledok
+[% if modul("otazky") %]
+      # Čo nie je zapísané, ale dom to vie: „kedy je západ slnka“, „kedy má Peter meniny“, „kedy máme najbližšiu udalosť“.
+      - if: "{{ not vysledok.naslo }}"
+        then:
+          - action: script.redimo_domov_otazky_kedy
+            data:
+              co: "{{ (co ~ ' ' ~ druh | default('')) | trim }}"
+            response_variable: o_dni
+          - if: "{{ o_dni.vie }}"
+            then:
+              - stop: "Hotovo."
+                response_variable: o_dni
+[% endif %]
       [[ rozhovor("not vysledok.naslo", "(uvod ~ ' ' ~ co ~ ' ' ~ druh | default('')) | trim") | trim | indent(6) ]]
       - stop: "Hotovo."
         response_variable: vysledok
@@ -1572,6 +1598,13 @@ intent_script:
         {%- endif -%}
   RedimoDomovPamatHladaj:
     action:
+      # „Kde sú moje slová?“ nie je otázka na zapamätanú vec. Odpoveď má modul hlas.
+      - if: "{{ co | regex_match('(moje|naše|nase) (slov[áa]|rozhovory|nahr[áa]vky)[?. ]*$', true) }}"
+        then:
+          - action: script.redimo_domov_sukromie
+            response_variable: vysledok
+          - stop: "Hotovo."
+            response_variable: vysledok
       - action: script.redimo_domov_pamat_hladaj
         data:
           co: "{{ co }}"

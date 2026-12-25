@@ -225,6 +225,7 @@ def test_kamera_ktora_mlci_nikdy_neposle_staru_snimku():
     h.vidi()
     assert h.obrazy() == {("notify.mobile_app_telefon_jana", PRAZDNY), (T_PETER, PRAZDNY)}
     h.telefony.clear()
+    h.cakaj(1)                                                          # správa má číslo podľa času
     h.posli("dvor")
     assert h.telefony == [("notify.mobile_app_telefon_jana",
                            "Kamera Dvor. Ak je na obrázku len znak Home Assistanta, kamera obraz nedala.", PRAZDNY)]
@@ -335,6 +336,14 @@ def test_vyber_kamery_a_co_ked_nejde():
     assert h.telefony[-1] == ("notify.vzor_jana", "Kamera Brána mi obraz nedala, snímku nemám.", "")
     jedna = Dom(d=profil({"kamery.zoznam": (KAM_DVOR,)}, tyka=True), ucet="ucet-jana")
     assert jedna.posli() == "Obraz z kamery Dvor posielam do tvojho telefónu." and jedna.obrazy() == {JANE}
+
+
+def test_kto_je_pri_dverach_su_len_miesta_vonku():
+    """„Kto je v kuchyni“ sa pýta na ľudí doma, aj keď je v kuchyni kamera. Dvor, ktorý je v profile miestnosťou, má svoje id."""
+    vety = p.vypln(profil({"kamery.osoba_kuchyna": (BRANA,)}), "kamery")[1]
+    zoznamy = {z: {v["in"]: v["out"] for v in vety["lists"]["redimo_domov_kamery_" + z]["values"]} for z in ("von", "kamera")}
+    assert zoznamy["von"]["pri dverách"] == "dvere" and zoznamy["von"]["na dvore"] == "dvor" and "v kuchyni" not in zoznamy["von"]
+    assert zoznamy["kamera"]["v kuchyni"] == "kuchyna" == zoznamy["kamera"]["kuchyňa"] and zoznamy["kamera"]["pri bráne"] == "brana"
 
 
 # --- výpadok kamery -----------------------------------------------------------------------------

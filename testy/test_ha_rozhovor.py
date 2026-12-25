@@ -1,5 +1,6 @@
 """Rozhovor cez bránu modelov; falošný Home Assistant má tvar odpovedí zo zdrojového kódu 2026.12."""
 import asyncio
+import dataclasses
 import copy
 import io
 import json
@@ -202,7 +203,8 @@ def bez_cakania(monkeypatch):
     monkeypatch.setattr(r.asyncio, "sleep", hned)
 
 
-def beh(ha, menit, modely=VSETKO, kluc=KLUC, profil=PROFIL, text=TEXT):
+def beh(ha, menit, modely=VSETKO, kluc=KLUC, profil=PROFIL, text=TEXT, uctom=True):
+    profil = dataclasses.replace(profil, suhlasy={**profil.suhlasy, "prepis_uctom": uctom})
     kod, z = asyncio.run(r.priprav(menit, profil, TOKEN, kluc, set(modely), text, spojenie=ha))
     vypis = json.dumps(z, ensure_ascii=False)
     assert not any(t in vypis for t in (TOKEN, KLUC, NOVY_KLUC))
@@ -245,6 +247,21 @@ def test_ucet_bez_prepisu_necha_miestny_a_strateny_prepis_sa_vrati():
     assert beh(ha, True, modely={r.MODEL})[0] == 0
     assert (ha.asistentka["stt_engine"], ha.asistentka["stt_language"]) == (WHISPER, "sk")
     assert ha.asistentka["conversation_engine"] == ha.polozky("conversation")[0]["entita"]
+
+
+@pytest.mark.parametrize("uctom", [None, False])
+def test_zvuk_povelov_odide_z_domu_len_so_suhlasom(uctom):
+    """Bez odpovede ani po „nie“ sa prepis cez účet nezapne. Dom, ktorý ho mal zo staršej verzie, sa vráti k miestnemu."""
+    ha = hotovy()
+    assert ha.asistentka["stt_engine"] != WHISPER
+    assert beh(ha, False, uctom=uctom)[0] == 1
+    kod, z = beh(ha, True, uctom=uctom)
+    assert kod == 0 and (ha.asistentka["stt_engine"], ha.asistentka["stt_language"]) == (WHISPER, "sk")
+    assert ha.asistentka["conversation_engine"] == ha.polozky("conversation")[0]["entita"]        # rozhovor ide ďalej
+    assert all(x in json.dumps(z["prepis"], ensure_ascii=False) for x in ("ostáva doma", "suhlas prepis_uctom ano"))
+    ha.zmeny.clear()
+    assert beh(ha, True, uctom=uctom)[0] == 0 and ha.zmeny == []
+    assert beh(ha, True)[0] == 0 and ha.asistentka["stt_engine"] != WHISPER                       # so súhlasom sa zapne
 
 
 def test_kym_strazca_drzi_miestny_prepis_krok_ho_nevrati(tmp_path, monkeypatch):

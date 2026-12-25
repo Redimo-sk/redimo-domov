@@ -21,7 +21,7 @@ import time
 from rd import skupina as S
 from rd.kroky import k01_stroje as k01
 from rd.kroky import k14_siet as k14
-from rd.kroky.k02_mozog import REPO
+from rd.kroky.k02_mozog import REPO, schema_verzie
 from rd.kroky.k03_trezor import KLUC, rozbor_zoznam
 from rd.kroky.k06_domacnost import PROFIL
 from rd.stroj import ChybaPrikazu, Stroj, Vystup, zapni
@@ -493,11 +493,11 @@ DOCASNY = re.compile(r"/var/tmp/redimo-zaloha\.[A-Za-z0-9]{10}")
 # Heslá, prihlásenia a kľúče do zálohy nepatria ani zašifrované. Kópie iných domov a verejná sieť sa stiahnu znova.
 BEZ_TABULIEK = ("trezor_domov", "trezor_domov_historia", "trezor_domov_audit", "portal_ucty", "portal_stare_tokeny",
                 "portal_zariadenia", "hlasove_body", "skupina_nastavenie", "skupina_cudzie", "skupina_dorucene",
-                "skupina_zalohy", "skupina_kusky", "skupina_ziadosti", "rd_schema", "aplikacia_zariadenia",
+                "skupina_zalohy", "skupina_kusky", "skupina_ziadosti", "skupina_podpisy", "rd_schema", "aplikacia_zariadenia",
                 "aplikacia_pozvanky", "aplikacia_listiny", "aplikacia_ludia")
 SAMA = "Domácnosť je sama, nie je v domácej skupine a nič navyše preto nebeží."
 ZACINA = ("zaloz", "zadaj-kod", "obnov")             # po nich má služba skupiny čo robiť
-CEZ_SIET = (*ZACINA, "pridaj", "odid", "vydaj-zalohu")
+CEZ_SIET = (*ZACINA, "pridaj", "odid", "odober", "vydaj-zalohu")
 MENI = (*ZACINA, "pridaj", "odid", "zaloha-treba")   # po nich sa služba zapne alebo uprace; posledný spúšťa každá noc
 
 
@@ -541,6 +541,15 @@ def _docasny_priecinok(s: Stroj) -> str:
 
 def _tabulky_siete() -> list:
     return re.findall(r"CREATE TABLE IF NOT EXISTS `(siet_\w+)`", (REPO / "schema" / "003_siet.sql").read_text(encoding="utf-8"))
+
+
+def _priprav_tabulky(s: Stroj) -> None:
+    """V zálohe sú aj tabuľky krokov, ktoré na novom počítači ešte neprebehli, napríklad podpory. Bez nich by sa vracanie databázy
+    zastavilo v polovici."""
+    verzie = schema_verzie(s.spusti(["mariadb", "kardea", "-N", "-B", "-e", "SELECT verzia FROM rd_schema"], cita=True).text)
+    for subor in sorted((REPO / "schema").glob("[0-9][0-9][0-9]_*.sql")):
+        if int(subor.name[:3]) not in verzie:
+            s.spusti(["mariadb", "kardea"], vstup=subor.read_text(encoding="utf-8"), cas=300)
 
 
 def _vysledok(out) -> tuple:
@@ -608,6 +617,7 @@ def obnov_zo_skupiny(k) -> tuple:
         s.spusti(["mkdir", "-p", f"{d}/obsah", os.path.dirname(OBNOVA_ZACATA), os.path.dirname(PROFIL)])
         s.spusti(["tar", "-C", f"{d}/obsah", "--no-same-owner", "-xzf", f"{d}/zaloha.tgz"], cas=CAS_SNIMKY)
         s.zapis(OBNOVA_ZACATA, "")
+        _priprav_tabulky(s)
         s.spusti(["mariadb", "kardea", "-e", f"source {d}/obsah/databaza.sql"], cas=CAS_SNIMKY)
         s.spusti(["cp", "-aT", f"{d}/obsah/domacnost", PROFIL])
         s.spusti(["chown", "-R", "root:kardea", PROFIL])        # inak by ho služby domácnosti neprečítali
