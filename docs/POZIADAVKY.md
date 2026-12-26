@@ -16,8 +16,13 @@ Stačí jeden bežný stolný alebo malý počítač. Server do racku netreba.
 | Sieť | kábel do routera | kábel do routera | kábel do routera |
 
 Počítač beží nepretržite a jeho disk sa pri inštalácii celý prepíše. Časť pamäte si berie grafika, preto počítač so 16 GB
-hlási systému o niečo menej; krok 00 s tým počíta a prijme aspoň 14,3 GiB. Na
-disku chce po inštalácii Proxmoxu aspoň 150 GB voľných.
+hlási systému o niečo menej. Krok 00 prijme aspoň 14,3 GiB. Ak už máte 16 GB, ale kontrola hlási málo pamäte,
+v nastavení počítača (BIOS alebo UEFI) znížte pamäť pre grafiku (UMA Frame Buffer alebo iGPU Memory) a kontrolu zopakujte.
+
+Po inštalácii Proxmoxu sa všetky tri disky musia zmestiť na jedno aktívne úložisko pre obrazy aj kontajnery
+(zvyčajne `local-lvm`). Voľné miesto na iných úložiskách sa nepripočíta. Najmenšia zostava potrebuje 112 GiB.
+Inštalácia automaticky vyberie odporúčanú zostavu len pri aspoň 30 GiB dostupnej pamäte a 264 GiB voľného miesta.
+Keď na ňu miesto nestačí, oznámi výber najmenšej zostavy. Pri vlastných veľkostiach diskov počíta s ich súčtom.
 
 ## Tri oddelené stroje na ňom
 Vytvorí ich inštalácia. Čísla v prvých dvoch stĺpcoch hovoria, koľko najviac smie stroj použiť. Pevne pridelenú

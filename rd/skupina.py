@@ -1,7 +1,7 @@
 """Domáca skupina na stroji mozog: kedy jej služba beží, jej nasadenie, upratanie a kontrola (docs/SIET.md, Domáca skupina).
 
 Dom, ktorý je sám, má len programy a prázdne tabuľky. Používateľ, tajomstvo v trezore a služba pribudnú, až keď dom skupinu
-zakladá, vstupuje do nej alebo sa obnovuje zo zálohy iného domu. Keď z nej odíde alebo vypne sieť, zase zmiznú.
+zakladá, vstupuje do nej alebo sa obnovuje zo zálohy iného domu. Pri vypnutí siete si člen skupiny ponechá tajomstvo.
 
   zosulad(s, siet)    zapne alebo uprace službu podľa toho, čo povie program skupiny
   priprav(s)          všetko okrem spustenia, pred príkazom, ktorý skupinu začína
@@ -95,7 +95,11 @@ def bezi_navyse(s) -> bool:
 def zosulad(s, siet: str | None = None, zmena: bool = False):
     """Služba beží práve vtedy, keď má čo robiť. Vráti, či beží, None, keď sa to nedá zistiť; vtedy sa nič nemení."""
     out = program(s, "zosulad", siet)
-    potrebna = {"treba": True, "netreba": False}.get(out.text.strip()) if out.kod == 0 else None
+    stav = out.text.strip() if out.kod == 0 else ""
+    if stav == "obnovene":
+        _napln(s)
+        zmena = True
+    potrebna = {"treba": True, "obnovene": True, "netreba": False}.get(stav)
     if potrebna:
         zapni(s, zmena)
     elif potrebna is False:
@@ -117,6 +121,12 @@ def vybav_ziadost(s) -> None:
         zosulad(s)
 
 
+def _napln(s) -> None:
+    nasad_mapu(s)
+    s.spusti([TREZOR, "napln"])
+    s.spusti(["systemctl", "try-restart", CLENOVIA], over=False)
+
+
 def priprav(s, zmena: bool = False) -> bool:
     """Kľúč uloženia musí byť na mieste skôr, než program zamkne prvé tajomstvo skupiny. Vráti, či sa niečo zmenilo."""
     if nahrad_subor(s, JEDNOTKA_V_REPO, JEDNOTKA, 0o644):
@@ -128,9 +138,7 @@ def priprav(s, zmena: bool = False) -> bool:
         s.spusti(["mariadb"], vstup="\n".join(prikazy_databazy()) + "\n", cas=60)
     if not _je(s, "test", "-f", TREZOR_SUBOR):
         s.spusti([TREZOR, "generuj", TREZOR_KLUC])      # hodnotu vytvorí trezor, tu ju nikto nevidí
-        nasad_mapu(s)
-        s.spusti([TREZOR, "napln"])
-        s.spusti(["systemctl", "try-restart", CLENOVIA], over=False)
+        _napln(s)
         zmena = True
     return zmena
 
@@ -154,10 +162,9 @@ def uprac(s) -> None:
     if _otazka(s, "is-enabled") == "enabled":
         s.spusti(["systemctl", "disable", SLUZBA])
     s.spusti(["mariadb"], vstup=f"DROP USER IF EXISTS '{POUZIVATEL}'@'localhost';\n", cas=60)
-    if rozbor_zoznam(s.spusti([TREZOR, "zoznam"], cita=True).text).get(TREZOR_KLUC):
+    if not v_skupine(s) and rozbor_zoznam(s.spusti([TREZOR, "zoznam"], cita=True).text).get(TREZOR_KLUC):
         s.spusti([TREZOR, "odober", TREZOR_KLUC])
-        s.spusti([TREZOR, "napln"])
-        s.spusti(["systemctl", "try-restart", CLENOVIA], over=False)
+        _napln(s)
     if _je(s, "id", POUZIVATEL):
         s.spusti(["userdel", POUZIVATEL])
     s.spusti(["rm", "-rf", STAVOVY])

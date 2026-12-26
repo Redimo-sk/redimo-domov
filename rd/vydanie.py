@@ -65,6 +65,15 @@ MAX_VELKOST = 500 * 1024 ** 2
 HLAVNA, MAX_HLAVNA = "hlavna.bundle", 64 * 1024 ** 2
 # Skúšobný kľúč spoznáme podľa mena. Platí len na počítači, ktorý správca označil textom „ano“ v tomto súbore.
 SKUSOBNY, SKUSOBNY_POCITAC = "skusobny", "/etc/redimo-domov/skusobny"
+# Vydania Redima sú vo verejnom repozitári na GitHube: zoznam vo vetve `vydania`, balíky ako prílohy vydaní (Releases) s menom
+# podľa verzie. Predvolené adresy sú len tu. Dôvera stojí na podpise, nie na adrese.
+GITHUB = "Redimo-sk/redimo-domov"
+ADRESA_ZOZNAMU = f"https://raw.githubusercontent.com/{GITHUB}/vydania/"
+ADRESA_PRILOH = f"https://github.com/{GITHUB}/releases/download/"
+# Prílohu GitHub vydáva presmerovaním na svoj server súborov. Na iný server sa presmerovanie nenasleduje.
+HOSTITELIA_GITHUBU = frozenset(("github.com", "raw.githubusercontent.com", "objects.githubusercontent.com",
+                                "release-assets.githubusercontent.com"))
+RE_WEB = re.compile(r"https://[^\s/@?#]+/(?:[^\s?#]*/)?")
 
 
 @dataclass(frozen=True)
@@ -79,6 +88,7 @@ class Polozka:
     cesta: str
     velkost: int
     odtlacok_supisu: str
+    prilohy: str = ""     # adresa, pod ktorou je `cesta`; prázdna znamená vedľa zoznamu
 
 
 @dataclass(frozen=True)
@@ -199,7 +209,10 @@ def over_zoznam(json_bajty: bytes, podpis_bajty: bytes, kluce, teraz, posledne_p
     if not _cele(data.get("poradie"), 1, 10 ** 9) or not isinstance(data.get("vydania"), list):
         raise ChybaVydania("V zozname vydaní chýba poradie alebo vydania.")
     vydane, plati_do = cas_z_textu(data.get("vydane")), cas_z_textu(data.get("plati_do"))
-    vydania = tuple(_polozka(z) for z in data["vydania"])
+    prilohy = data.get("prilohy", "")
+    if not isinstance(prilohy, str) or prilohy and not RE_WEB.fullmatch(prilohy):
+        raise ChybaVydania("V zozname vydaní je neplatná adresa príloh (očakáva sa https://…/ s lomkou na konci).")
+    vydania = tuple(replace(_polozka(z), prilohy=prilohy) for z in data["vydania"])
     if len({v.verzia for v in vydania}) != len(vydania):
         raise ChybaVydania("V zozname vydaní je tá istá verzia dvakrát.")
     if data["poradie"] < (posledne_poradie or 0):
@@ -495,7 +508,7 @@ MAX_VETVA = 64 * 1024 ** 2              # rozbalený strom; hlavná verzia má n
 MAX_ZMENENYCH, MAX_SUBOR = 200, 2 * 1024 ** 2
 # Čo v priečinku prvej inštalácie leží vedľa hlavnej verzie, a súbory repozitára, ktoré do vydania nejdú.
 VEDLA_STROMU = re.compile(
-    r"aktualna|\.git|\.aktualna\.docasny\.\d+|\.predosla.*|\.(?:overene|odlozene|rozbal|hlavna)-.*|\d{4}\.\d+\.\d+")
+    r"aktualna|\.git|\.aktualna\.docasny\.\d+|\.predosla.*|\.(?:overene|odlozene|rozbal|hlavna)-.*|\d{1,4}\.\d+\.\d+")
 SPUSTITELNE = 0o7111                    # právo na spustenie, setuid, setgid a sticky
 # Skúška inštalácie na čistom počítači vie počítač reštartovať, podpora a centrála siete bežia mimo domácností. V repozitári sú
 # preto, aby ich mohol prevziať nástupca.

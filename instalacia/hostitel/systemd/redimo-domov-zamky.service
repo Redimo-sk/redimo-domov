@@ -12,9 +12,10 @@ RemainAfterExit=yes
 # Cez python3, aby spustenie nezáviselo od práva súboru, ktoré sa pri kopírovaní ľahko stratí.
 ExecStart=/usr/bin/python3 -I -B /opt/redimo-domov/bin/domov zalohy zdvihni --samo
 ExecStop=/usr/bin/python3 -I -B /opt/redimo-domov/bin/domov zalohy pockaj --samo
-# Kód 1 znamená, že sa niečo nepodarilo zdvihnúť. Jednotka má aj tak ostať spustená, inak by pred reštartom nečakala.
-SuccessExitStatus=1
-TimeoutStartSec=30min
+# Aj po chybe zdvihnutia (1) alebo čakania na zámok (2) má jednotka pred reštartom počkať na zálohu.
+SuccessExitStatus=1 2
+# Na zámok iného kroku čaká najviac 25 minút. Mazanie prerušenej snímky má vlastný strop, spoločný by nechal stroje vypnuté.
+TimeoutStartSec=infinity
 TimeoutStopSec=28min
 
 [Install]

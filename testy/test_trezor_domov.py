@@ -64,6 +64,13 @@ class FalosnyCursor:
             else:
                 d.hlavna[meno] = {"bal": bal, "aktivny": 1, "ulozene": CAS}
             self.rowcount = 1
+        elif s.startswith("SELECT bal, aktivny FROM trezor_domov"):
+            r = d.hlavna.get(params[0])
+            self._jeden = (r["bal"], r["aktivny"]) if r else None
+        elif s.startswith("SELECT bal FROM trezor_domov_historia"):
+            self._vsetky = [(bal,) for m, bal, _ in reversed(d.historia) if m == params[0]][:64]
+        elif s.startswith("UPDATE trezor_domov SET aktivny=1"):
+            d.hlavna[params[0]]["aktivny"] = 1
         elif s.startswith("SELECT bal FROM trezor_domov"):
             r = d.hlavna.get(params[0])
             self._jeden = (r["bal"],) if r and (r["aktivny"] or "aktivny=1" not in s) else None

@@ -9,7 +9,7 @@ import json
 import re
 
 from rd.kroky import Kontext
-from rd.stroj import Kontajner, Lokalny, Stroj
+from rd.stroj import ChybaPrikazu, Kontajner, Lokalny, Stroj
 
 NASTAVENIE_SUBOR = "/etc/redimo-domov/instalacia.json"
 STROJE_SUBOR = "/var/lib/redimo-domov/stroje.json"
@@ -69,6 +69,60 @@ def pamat_hostitela_gb(stroj: Stroj) -> float:
             except (IndexError, ValueError):
                 return 0.0
     return 0.0
+
+
+def rozbor_pvesm_aktivne(text: str) -> dict:
+    """Slovník názov úložiska -> voľné KiB pre aktívne riadky `pvesm status`."""
+    vysledok = {}
+    for riadok in text.splitlines():
+        casti = riadok.split()
+        if len(casti) >= 6 and casti[0] != "Name" and casti[2] == "active":
+            try:
+                vysledok[casti[0]] = int(casti[5])
+            except ValueError:
+                continue
+    return vysledok
+
+
+def vyber_ulozisko(zoznam_images: dict, zoznam_rootdir: dict) -> str | None:
+    """Úložisko aktívne v oboch zoznamoch s najväčším voľným miestom, alebo None."""
+    spolocne = set(zoznam_images) & set(zoznam_rootdir)
+    if not spolocne:
+        return None
+    return max(spolocne, key=lambda meno: (min(zoznam_images[meno], zoznam_rootdir[meno]), meno))
+
+
+def ulozisko_strojov(hostitel: Stroj, nastavene: str | None) -> tuple[str | None, int | None]:
+    """Aj ručne zvolené úložisko musí byť aktívne a prijímať oba druhy diskov."""
+    def aktivne(obsah):
+        return rozbor_pvesm_aktivne(hostitel.spusti(["pvesm", "status", "--content", obsah], cita=True).text)
+
+    images, rootdir = aktivne("images"), aktivne("rootdir")
+    meno = nastavene or vyber_ulozisko(images, rootdir)
+    return meno, min(images[meno], rootdir[meno]) if meno in images and meno in rootdir else None
+
+
+def miesto_strojov_kib(stroje: dict, mena) -> int:
+    return sum(stroje[meno]["disk"] for meno in mena) * 1024 ** 2
+
+
+def _mensia_zostava(hostitel, ulozisko, stroje, pripojene, zostava) -> str:
+    """Po prvom zápise čísla sa voľba už nemení ani pri pokračovaní po výpadku."""
+    ha = pripojene.get("ha")
+    if isinstance(ha, dict) and ha.get("mensia_zostava") is True:
+        return "Pri inštalácii sa pre miesto na disku zvolila najmenšia zostava."
+    chybaju = [m for m in STROJE if pripojene.get(m) is None]
+    if zostava != "odporucana" or not chybaju:
+        return ""
+    try:
+        meno, volne = ulozisko_strojov(hostitel, ulozisko)
+    except ChybaPrikazu:
+        return ""                            # nedostupné úložisko zastaví krok 00
+    treba = miesto_strojov_kib(stroje, chybaju)
+    if volne is None or volne >= treba:
+        return ""
+    return (f"Zvolila sa najmenšia zostava. Odporúčaná potrebuje na úložisku {meno} ešte {treba // 1024**2} GiB, "
+            f"voľných je {volne // 1024**2} GiB.")
 
 
 def rozbor_adresy_siete(text: str) -> str | None:
@@ -289,6 +343,12 @@ def nacitaj(nastavenie: str = NASTAVENIE_SUBOR, stroje: str = STROJE_SUBOR) -> K
         raise ChybaNastavenia(
             f"V {stroje} sú neznáme stroje {sorted(neznama)}. Povolené: {list(STROJE)}."
         )
+    mensia = ""
+    if ham.get("zostava", "auto") == "auto":
+        mensia = _mensia_zostava(hostitel, ulozisko, stroje_cfg, pripojene, zostava)
+        if mensia and zostava != "najmensia":
+            zostava = "najmensia"
+            stroje_cfg = _over_stroje_prepisi(ham.get("stroje", {}), zostava, nastavenie)
     stroje_dict = {"hostitel": hostitel, "ha": None, "mozog": None, "agenti": None}
     for meno in STROJE:
         zaznam = pripojene.get(meno)
@@ -320,6 +380,7 @@ def nacitaj(nastavenie: str = NASTAVENIE_SUBOR, stroje: str = STROJE_SUBOR) -> K
         stroje=stroje_dict,
         nastavenie={
             "zostava": zostava,
+            **({"mensia_zostava": mensia} if mensia else {}),
             "ulozisko": ulozisko,
             "most": most,
             "siet": siet,

@@ -13,6 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from testy.test_kroky import zamok_kroku  # noqa: F401
+
 from rd import aktualizacia as A
 from rd import kroky as K
 from rd.kroky import k03_trezor as k03
@@ -111,8 +113,9 @@ class Mozog(Stroj):
 
 
 @pytest.fixture
-def k(monkeypatch, tmp_path):
+def k(monkeypatch, tmp_path, zamok_kroku):
     hlasenia = []
+    monkeypatch.setattr(A, "STAV_SUBOR", str(tmp_path / "stav.json"))
     monkeypatch.setattr(A, "NASTAVENIE_SUBOR", str(tmp_path / "aktualizacie.json"))
     monkeypatch.setattr(k15, "PAUZA", 0)
     kontext = K.Kontext({"mozog": Mozog()}, {}, None, hlasenia.append)

@@ -114,14 +114,15 @@ def _sam():
 # --- príkazy -------------------------------------------------------------------------------------------------------------------
 
 
-def pridaj(k, adresa: str, clovek) -> tuple[int, list]:
+def pridaj(k, adresa: str, clovek, *, zamok=contextlib.nullcontext) -> tuple[int, list]:
     """`clovek` je terminál človeka: povedz, potvrd a opytaj. Kým správca nepotvrdí, nič sa neuloží a služba o dome nevie nič."""
     kod, v = program(k, "popis", {"adresa": adresa})
     if kod:
         return 1, v["vety"]
     s, popis, nazov = k.stroje["mozog"], v["popis"], v["popis"]["nazov"]
-    ostatne = [z for z in zoznam(s) if z["meno"] != popis["meno"]]
-    doteraz = next((z for z in zoznam(s) if z["meno"] == popis["meno"]), None)
+    pred = zoznam(s)
+    ostatne = [z for z in pred if z["meno"] != popis["meno"]]
+    doteraz = next((z for z in pred if z["meno"] == popis["meno"]), None)
     if len(ostatne) >= NAJVIAC:
         return 1, [f"Pripojených služieb je už {NAJVIAC}, viac ich dom neobslúži. Niektorú najprv odoberte."]
     text = [*v["vety"], "", f"Odtlačok jej kľúča: {v['odtlacok']}", "Názvy a vety napísal autor služby, dom ich len zobrazuje."]
@@ -140,9 +141,13 @@ def pridaj(k, adresa: str, clovek) -> tuple[int, list]:
     kod, o = program(k, "ziadost", {"meno": popis["meno"], "veta": f"Pripojiť službu {nazov}. {vie}."})
     if kod:
         return 1, [*o["vety"], "Nič sa nepripojilo."]
-    with _sam():
+    with zamok(), _sam():
         teraz = zoznam(s)                                       # kým správca potvrdzoval, mohol sa zoznam zmeniť
+        if next((z for z in teraz if z["meno"] == popis["meno"]), None) != doteraz:
+            return 3, ["Túto službu medzitým niekto zmenil. Skontrolujte bin/domov sluzba stav a pripojenie zopakujte."]
         platne = {z["meno"] for z in teraz}                     # kľúč z prerušeného pripojenia sa tu zahodí
+        if len(platne - {popis["meno"]}) >= NAJVIAC:
+            return 1, [f"Pripojených služieb je už {NAJVIAC}, viac ich dom neobslúži. Niektorú najprv odoberte."]
         kluce, kluc = {m: h for m, h in _kluce(s).items() if m in platne}, secrets.token_urlsafe(32)
         _uloz_kluce(s, {**kluce, popis["meno"]: kluc})
         kod, o = program(k, "dokonci", {**spojenie, "kod": kod_sluzby, "kluc": kluc})

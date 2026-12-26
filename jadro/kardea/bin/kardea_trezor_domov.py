@@ -284,6 +284,30 @@ def uloz_hodnotu(c, aes, meno: str, data: bytes, akcia: str) -> None:
     audit(c, meno_b, akcia)
 
 
+def obnov_ulozenie_skupiny(odomkne) -> None:
+    """Starší dom mohol položku odobrať aj opakovane nahradiť. Vrátime len hodnotu overenú na kľúči skupiny."""
+    meno = "KARDEA_SKUPINA_ULOZENIE"
+    meno_b, aes = meno_over(meno), sifra(nacitaj_kluc())
+    with db() as c:
+        c.execute("SELECT bal, aktivny FROM trezor_domov WHERE meno=%s FOR UPDATE", (meno_b,))
+        terajsia = c.fetchone()
+        if terajsia:
+            data = rozbal(aes, meno, terajsia[0])
+            if odomkne(data):
+                if not terajsia[1]:
+                    c.execute("UPDATE trezor_domov SET aktivny=1 WHERE meno=%s", (meno_b,))
+                    audit(c, meno_b, "obnov")
+                return
+        c.execute("SELECT bal FROM trezor_domov_historia WHERE meno=%s AND OCTET_LENGTH(bal)<=2048 "
+                  "ORDER BY id DESC LIMIT 64", (meno_b,))
+        for (bal,) in c.fetchall():
+            data = rozbal(aes, meno, bal)
+            if odomkne(data):
+                uloz_hodnotu(c, aes, meno, data, "obnov")
+                return
+    raise ChybaTrezora("Kľúč skupiny sa neodomkol ani z histórie trezora. Skontrolujte zálohu domácnosti.")
+
+
 # --- Mapa a šablóny ------------------------------------------------------------------------
 
 def nacitaj_mapu(cesta) -> dict:

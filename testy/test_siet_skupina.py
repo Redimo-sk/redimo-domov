@@ -16,6 +16,8 @@ from datetime import timedelta
 
 import pytest
 
+from testy.test_kroky import zamok_kroku  # noqa: F401
+
 import test_siet_sklad as tss
 from test_siet_clenstvo import Dom, Zariadenie, cislo, odmietne, t
 from test_siet_zapis import RA, h32, kod as kod_uzla
@@ -144,6 +146,27 @@ class Siet:
 @pytest.fixture(autouse=True)
 def schema(monkeypatch):
     monkeypatch.setattr(tss, "SCHEMA", SCHEMA)
+
+
+def test_pred_nasadenim_skupiny_niet_kluca(monkeypatch):
+    monkeypatch.setattr(tss, "SCHEMA", "")
+    j = sk.Jadro(kanal.Ulozisko(tss.Sqlite()), None, None, teraz=lambda: t(200))
+    assert j.kluc_skupiny() is None
+
+
+@pytest.mark.parametrize("kod", [1146, 1045])
+def test_pri_citani_kluca_sa_rozlisi_chybajuca_tabulka_od_chyby_databazy(kod):
+    class Databaza:
+        def jeden(self, sql, meno):
+            assert meno == "kluc" and "skupina_nastavenie" in sql
+            raise RuntimeError(kod, "Chyba databázy.")
+
+    j = sk.Jadro(Databaza(), None, None, teraz=lambda: t(200))
+    if kod == 1146:
+        assert j.kluc_skupiny() is None
+    else:
+        with pytest.raises(RuntimeError, match="Chyba databázy"):
+            j.kluc_skupiny()
 
 
 @pytest.fixture
@@ -1367,7 +1390,7 @@ def test_obnova_neprepise_domacnost_a_da_sa_dokoncit():
 
 
 @pytest.fixture
-def domov(monkeypatch):
+def domov(monkeypatch, zamok_kroku):
     zavadzac = importlib.machinery.SourceFileLoader("domov_skupina", str(RA / "bin" / "domov"))
     modul = importlib.util.module_from_spec(importlib.util.spec_from_loader("domov_skupina", zavadzac))
     zavadzac.exec_module(modul)
@@ -1422,13 +1445,17 @@ def test_aktualizacia_ohlasi_udrzbu(domov, monkeypatch, capsys):
     class Aktualizacia:
         kod = 0
 
-        def __init__(self, *a, **k):
-            pass
+        def __init__(self, k, extra):
+            self.k = k
 
-        def vrat(self):
+        def vrat(self, *, potvrd, len_programy, zacni, zamok):
+            with zamok():
+                zacni()
+                return self.prehlad()
+
+        def prehlad(self):
             s.volania.append(["vrat"])
             return domov.A.Vysledok(self.kod, "text")
-        prehlad = vrat
     monkeypatch.setattr(domov.A, "Aktualizacia", Aktualizacia)
     assert domov.main(["vrat"]) == 0
     assert [p[-1] for p in s.volania if p[0] != "test"] == ["60", "vrat", "0"]

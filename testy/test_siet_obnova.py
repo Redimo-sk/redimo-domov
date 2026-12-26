@@ -15,6 +15,8 @@ from datetime import timedelta
 
 import pytest
 
+from testy.test_kroky import zamok_kroku  # noqa: F401
+
 import test_siet_sklad as tss
 from test_kanal import DOM, PAR_DOMOV, PAR_NAHRADNY, PAR_REDIMO, VZORKY, Redimo
 from test_krok14 import SIETE, Mozog, domov, k, stav  # noqa: F401
@@ -114,7 +116,7 @@ class StrojDomu(Mozog):
 
 
 @pytest.fixture
-def dom(k, domov, monkeypatch, capsys, tmp_path):
+def dom(k, domov, monkeypatch, capsys, tmp_path, zamok_kroku):
     """Spustí bin/domov na zvolenom stroji a vráti (kód, čo človek uvidel)."""
     monkeypatch.setattr(tss, "SCHEMA", SCHEMA)
     monkeypatch.setattr(sk, "KUSOK", 1000)

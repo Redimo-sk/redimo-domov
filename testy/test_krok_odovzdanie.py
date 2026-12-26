@@ -173,7 +173,7 @@ class Domacnost:
 def dom(tmp_path, monkeypatch):
     (tmp_path / "opt").mkdir()
     (tmp_path / "opt" / "VERZIA").write_text("2027.1.0\n")
-    for meno, cesta in (("KOREN", "opt"), ("NASTAVENIE_SUBOR", "etc/aktualizacie.json"),
+    for meno, cesta in (("KOREN", "opt"), ("KLUCE", "bez-klucov"), ("NASTAVENIE_SUBOR", "etc/aktualizacie.json"),
                         ("STAV_SUBOR", "var/aktualizacie.json"), ("ZAMOK", "zamok")):
         monkeypatch.setattr(A, meno, str(tmp_path / cesta))
     return Domacnost(tmp_path / "instalacia.json")
@@ -417,6 +417,7 @@ def test_zalohy_v_doklade_hovoria_len_co_je_overene(dom):
 def test_aktualizacie_v_doklade(dom, monkeypatch):
     assert "sama neaktualizuje" in dom.sprav()
     A._zapis_json(A.NASTAVENIE_SUBOR, {"adresa": "https://example.com/", "funkcne": False})
+    A.nastav_aktualizacie("bezpecnostne")
     dom.h.zlyhaj["df"] = "zoznam vydaní tu netreba"
     monkeypatch.setattr(k13, "verzia_stromu", lambda: "0.1.0" + vydanie.VYVOJ)
     assert "sama neaktualizuje" in dom.sprav()
@@ -914,6 +915,7 @@ def test_prikaz_skus_s_clovekom():
 
 def test_nedostupne_vydanie_krok_nezastavi_a_kontrola_to_povie(dom):
     A._zapis_json(A.NASTAVENIE_SUBOR, {"adresa": "https://example.com/"})
+    A.nastav_aktualizacie("vsetky")
     dom.h.zlyhaj["df"] = "sieť nejde"
     dom.sprav()
     assert any("nepodarilo zapnúť" in m and "beží ďalej" in m for m in dom.hlasenia)

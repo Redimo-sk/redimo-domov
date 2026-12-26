@@ -16,6 +16,7 @@ Rovnakou cestou idú opravy modulov z iných domov skupiny (docs/SIET.md, Spolo�
 from __future__ import annotations
 
 import contextlib
+import copy
 import glob
 import hashlib
 import json
@@ -27,11 +28,12 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from rd import kroky as K
 from rd import suhlasy, vydanie, zaloha
 from rd.kontext import ChybaNastavenia
-from rd.kroky.k02_mozog import volne_bajty
+from rd.kroky.k02_mozog import CAKANIE_BALIKOV, rozrobene_baliky, volne_bajty
 from rd.kroky.k03_trezor import nahrad_subor
 from rd.kroky.k06_domacnost import nacitaj_profil
 from rd.kroky.k11_kanal import PROGRAM as KANAL
@@ -46,6 +48,8 @@ ZAMOK = "/run/redimo-domov-aktualizacia.lock"
 POVEDANE = "/run/redimo-domov-aktualizacia.povedane"      # náhradná poznámka, keď sa stav nedá zapísať
 
 DRUHY = {"bezpecnostne": "Bezpečnostné opravy", "funkcne": "Funkčné aktualizácie"}      # oprava ide vždy prvá
+VOLBY = {"vsetky": "všetky", "bezpecnostne": "len bezpečnostné", "ziadne": "žiadne"}
+ODPOVED = "bin/domov suhlas aktualizacie vsetky, bezpecnostne alebo ziadne"
 PREDVOLENE = {"bezpecnostne": True, "funkcne": True, "adresa": "", "kanal": "stabilne",
               "okno": ["09:00", "20:00"], "odlozene_do": dict.fromkeys(DRUHY)}
 
@@ -58,7 +62,10 @@ POKUSY_KONTROLY, POKUSY_KROKU, PAUZA = 10, 3, 60          # služby po zmene nab
 POKUSY_NASUCHO = 3                                        # hodinových behov, skúšku mohol pokaziť aj krátky výpadok domu
 KROK_CAKA = 3                                             # kód príkazu `domov sprav`: krok beží, ale čaká na človeka
 
-RE_ADRESA = re.compile(r"https://[^\s/@?#]+/(?:[^\s?#]*/)?|/(?:[^\0\n]*)")
+RE_ADRESA = re.compile(vydanie.RE_WEB.pattern + r"|/(?:[^\0\n]*)")
+PRESMEROVANIE, MAX_PRESMEROVANI = ("301", "302", "303", "307", "308"), 3
+NEZACALI = ("Vydania Redima Domov ešte nezačali: domácnosť nemá verejné kľúče, ktorými by overila ich podpis. Nič sa nesťahuje "
+            "a domácnosť ostáva na verzii {}. Ako na vydania prejsť, keď vyjdú, je v docs/VYDAVANIE.md.")
 KROK_MODULOV, DOPLNKY = "09-moduly", "/opt/kardea/doplnky"
 RE_MODUL = re.compile(r"[a-z0-9_]{2,40}")
 RE_SUBOR = re.compile(r"[A-Za-z0-9_-]{1,60}(\.yaml)?\.(tpl|json|md|py)")
@@ -210,12 +217,52 @@ def nacitaj_nastavenie() -> dict:
     return n
 
 
+def suhlas(vec: str) -> bool | None:
+    """Odpoveď na počítači. Staršia verzia pri návrate v nastavení aktualizácií nepoznané polia odmieta."""
+    odpoved = nacitaj_stav().get("suhlas_" + vec)
+    return odpoved if isinstance(odpoved, bool) else None
+
+
+def otazka_aktualizacii() -> str:
+    return f"{suhlasy.otazky()['aktualizacie']} Kým neodpoviete, nič sa nesťahuje. Odpoveď zapíšte príkazom {ODPOVED}."
+
+
+def nastav_aktualizacie(volba: str) -> Vysledok:
+    if volba not in VOLBY:
+        return Vysledok(2, otazka_aktualizacii())
+    n = nacitaj_nastavenie()
+    ano = volba != "ziadne"
+    n.update(bezpecnostne=ano, funkcne=volba == "vsetky")
+    if n["adresa"] in ("", vydanie.ADRESA_ZOZNAMU):
+        n["adresa"] = vydanie.ADRESA_ZOZNAMU if ano else ""
+    _zapis_json(NASTAVENIE_SUBOR, n)
+    zapis_stav(suhlas_aktualizacie=ano)
+    return Vysledok(0, f"Voľba aktualizácií je zapísaná ({VOLBY[volba]}).", {"volba": volba})
+
+
 def nastav_druh(druh: str, zapnut: bool) -> Vysledok:
-    _zapis_json(NASTAVENIE_SUBOR, {**nacitaj_nastavenie(), druh: zapnut})
+    n = nacitaj_nastavenie()
+    if zapnut and suhlas("aktualizacie") is False:
+        n["adresa"] = n["adresa"] or vydanie.ADRESA_ZOZNAMU
+        zapis_stav(suhlas_aktualizacie=True)
+    _zapis_json(NASTAVENIE_SUBOR, {**n, druh: zapnut})
     text = f"{DRUHY[druh]} sú {'zapnuté' if zapnut else 'vypnuté'}."
+    if zapnut and suhlas("aktualizacie") is None:
+        text += " " + otazka_aktualizacii()
     if not zapnut:
         text += (" Bezpečnostné opravy to nemení." if druh == "funkcne" else "") + " Zapnúť ich môžete kedykoľvek."
     return Vysledok(0, text, {druh: zapnut})
+
+
+def smie_presmerovat(adresa: str) -> bool:
+    """Presmerovanie sa nasleduje len cez HTTPS na servery GitHubu, ktoré vydávajú prílohy. Overí sa aj tak podpis."""
+    try:
+        a = urlsplit(adresa)
+        port = a.port
+    except ValueError:
+        return False
+    return (a.scheme == "https" and a.hostname in vydanie.HOSTITELIA_GITHUBU and port in (None, 443)
+            and a.username is None and a.password is None and not re.search(r"\s", adresa))
 
 
 def odloz(dni: int, teraz: float, co: str = "funkcne") -> Vysledok:
@@ -352,16 +399,24 @@ class Aktualizacia:
         return (zapisana or self._zakladna()) if zapisana != teraz else None
 
     def _nenastavene(self, n: dict, verzia: str | None = None, *, rucne: bool = False) -> str:
-        """Prečo sa dom z tejto verzie neaktualizuje; prázdne, keď sa aktualizuje. Z vývojovej na vydanie smie len `rucne`, teda
-        na výslovný príkaz človeka."""
-        if not n["adresa"]:
-            return f"Aktualizácie nie sú nastavené: v {NASTAVENIE_SUBOR} chýba adresa."
+        """Prečo sa dom neaktualizuje. Z vývojovej verzie smie prejsť na vydanie len na výslovný príkaz."""
+        povolene = suhlas("aktualizacie")
+        if povolene is None:
+            return otazka_aktualizacii()
+        if not povolene or (not rucne and not any(n[d] for d in DRUHY)):
+            return "Aktualizácie sú vypnuté. Voľbu zmeníte príkazom " + ODPOVED + "."
         verzia = verzia or self.verzia()
+        vyvoj = verzia.endswith(vydanie.VYVOJ)
+        adresa = n["adresa"]
+        if not adresa:
+            return f"Aktualizácie nie sú nastavené: v {NASTAVENIE_SUBOR} chýba adresa."
+        if adresa == vydanie.ADRESA_ZOZNAMU and not vydanie.platne_kluce(KLUCE):
+            return NEZACALI.format(verzia)
         try:
             vydanie.cisla_domu(verzia)
         except ChybaVydania:
             return f"Verzia {verzia} nie je hotové vydanie, sama sa neaktualizuje."
-        if verzia.endswith(vydanie.VYVOJ) and not rucne:
+        if vyvoj and not rucne:
             return (f"Verzia {verzia} nie je hotové vydanie, sama sa neaktualizuje. Na vydanie prejde až na váš príkaz "
                     f"bin/domov aktualizuj.")
         return ""
@@ -403,12 +458,25 @@ class Aktualizacia:
             if os.path.getsize(ciel) > strop:
                 raise ChybaAktualizacie(f"Súbor {cesta} je väčší, než má byť.")
             return
-        # Bez --location sa presmerovanie nenasleduje, -q vynechá cudzie nastavenie programu curl.
-        out = self.h.spusti([*obmedz, "curl", "-q", "--fail", "--silent", "--show-error",
-                             "--globoff", "--proto", "=https", "--max-filesize", str(strop), "--max-time", str(cas),
-                             "--output", ciel, "--write-out", "%{http_code}", adresa + cesta], cas=cas + 30)
-        if out.text.strip() != "200":
-            raise ChybaAktualizacie(f"Server vydaní vrátil na {cesta} odpoveď {out.text.strip() or 'bez kódu'}.")
+        # Bez --location curl presmerovanie nenasleduje, len povie kam. Ďalej sa ide len na servery GitHubu (smie_presmerovat).
+        # -q vynechá cudzie nastavenie programu curl.
+        url = adresa + cesta
+        for _ in range(MAX_PRESMEROVANI + 1):
+            out = self.h.spusti([*obmedz, "curl", "-q", "--fail", "--silent", "--show-error",
+                                 "--globoff", "--proto", "=https", "--max-filesize", str(strop), "--max-time", str(cas),
+                                 "--output", ciel, "--write-out", "%{http_code} %{redirect_url}", url], cas=cas + 30)
+            kod, _, dalej = out.text.strip().partition(" ")
+            if kod == "200":
+                return
+            if kod not in PRESMEROVANIE or not dalej:
+                break
+            if not smie_presmerovat(dalej):
+                raise ChybaAktualizacie(f"Server vydaní posiela {cesta} inam než na GitHub cez HTTPS "
+                                        f"({dalej.split('?')[0][:120]}), tam sa nesťahuje.")
+            url = dalej
+        else:
+            raise ChybaAktualizacie(f"Server vydaní presmeroval {cesta} viac než {MAX_PRESMEROVANI}-krát, nesťahuje sa.")
+        raise ChybaAktualizacie(f"Server vydaní vrátil na {cesta} odpoveď {kod or 'bez kódu'}.")
 
     def _docasny(self):
         os.makedirs(os.path.dirname(STAV_SUBOR), exist_ok=True)
@@ -437,7 +505,9 @@ class Aktualizacia:
             return zoznam
 
     def _stiahni(self, v, adresa: str, p: str):
-        """Stiahne vydanie a overí ho. Súpis musí byť presne ten, ktorý uvádza podpísaný zoznam."""
+        """Stiahne vydanie a overí ho. Súpis musí byť presne ten, ktorý uvádza podpísaný zoznam. Z webu ho berie z príloh, ktoré
+        uvádza zoznam, z miestneho priečinka vždy spoza zoznamu."""
+        adresa = v.prilohy if v.prilohy and not adresa.startswith("/") else adresa
         archiv = f"redimo-domov-{v.verzia}.tar.gz"
         for meno, strop, cas in (("SUPIS.json", MAX_SUPIS, 120), ("SUPIS.sig", MAX_PODPIS, 60), (archiv, v.velkost, 3600),
                                  (vydanie.HLAVNA, vydanie.MAX_HLAVNA, 3600)):
@@ -542,8 +612,20 @@ class Aktualizacia:
                 ostalo["pokazene" if smie_zlyhat else "cakaju"].append(k.get("nazov") or k["id"])
         return ostalo
 
+    def _pockaj_na_baliky(self) -> None:
+        do = time.monotonic() + CAKANIE_BALIKOV
+        for meno in ("mozog", "agenti"):
+            stroj = self.k.stroje.get(meno)
+            if stroj is None:
+                continue
+            # Aj pri nedostupnom stroji alebo po vypršaní času rozhodne kontrola krokov.
+            with contextlib.suppress(ChybaPrikazu, OSError):
+                while time.monotonic() < do and rozrobene_baliky(stroj, do) is None:
+                    self.cakaj(max(0, min(5, do - time.monotonic())))
+
     def _zle_kroky(self, verzia: str, kroky: list) -> list:
         """Kroky, ktoré boli hotové a už nie sú. Krok, ktorý táto verzia nemá, sa neposudzuje."""
+        self._pockaj_na_baliky()
         for pokus in range(POKUSY_KONTROLY):
             if pokus:
                 self.cakaj(PAUZA)
@@ -752,7 +834,7 @@ class Aktualizacia:
             raise ChybaAktualizacie("Žiadny krok inštalácie ešte nie je hotový, nie je čo aktualizovať.")
         return kroky
 
-    def _nasad(self, v, n: dict) -> Vysledok:
+    def _nasad(self, v, n: dict, *, samo=False) -> Vysledok:
         """Stiahne a overí jedno vydanie, vyskúša ho nasucho, odfotí stroje, nasadí ho a skontroluje."""
         stavy = K.stav(self.k, self.extra)
         kroky = self._hotove_kroky(stavy)
@@ -764,6 +846,11 @@ class Aktualizacia:
             plan = self._plan(v.verzia, kroky, stavy)
         except NovaVerziaNejde as e:
             return self._nejde(v.verzia, e)
+        if samo:                                # snímka uprostred nočných opráv by zachytila rozrobené balíky
+            for meno, krok in (("mozog", "02-mozog"), ("agenti", "10-agenti")):
+                stroj = self.k.stroje.get(meno)
+                if stroj is not None and krok in kroky and rozrobene_baliky(stroj) is None:
+                    return Vysledok(0, f"Na stroji {meno} práve beží inštalácia balíkov. Aktualizáciu skúsim znova o hodinu.")
         return self._vymen(self._priprav(v.verzia, kroky, zmeny=list(v.zmeny)), plan)
 
     def _nejde(self, verzia: str, e: NovaVerziaNejde) -> Vysledok:
@@ -847,9 +934,9 @@ class Aktualizacia:
         return self._nasad_opravu(o)
 
     def _smiem_opravu(self) -> bool:
-        """Platí to isté čo pri funkčných vydaniach: vypnutie, odloženie, okno, pokoj v dome a zapnutá vetva."""
+        """Platí to isté čo pri funkčných vydaniach: súhlas človeka, vypnutie, odloženie, okno, pokoj v dome a zapnutá vetva."""
         n, teraz = nacitaj_nastavenie(), self.cas()
-        return (n["funkcne"] and not nacitaj_stav().get("vetva") and teraz >= odlozene_do(n, "funkcne")
+        return (suhlas("aktualizacie") is True and n["funkcne"] and not nacitaj_stav().get("vetva") and teraz >= odlozene_do(n, "funkcne")
                 and v_okne(self.miestny(teraz), n["okno"]) and not self._prekazky())
 
     def _nasad_opravu(self, o: dict) -> Vysledok | None:
@@ -977,8 +1064,11 @@ class Aktualizacia:
         na_vetve = bool(nacitaj_stav().get("vetva"))
         try:
             n = nacitaj_nastavenie()
-            if self._nenastavene(n):
-                return self.vetvy.strazca([]) if na_vetve else Vysledok(0, self._nenastavene(n))
+            if dovod := self._nenastavene(n):
+                if (suhlas("aktualizacie") is None and not nacitaj_stav().get("otazka_aktualizacii")
+                        and K.zaznam(self.k, "13-odovzdanie") and _posli(self.k, NADPIS, dovod)):
+                    zapis_stav(otazka_aktualizacii=True)
+                return self.vetvy.strazca([]) if na_vetve else Vysledok(0, dovod)
             zoznam = self._zoznam(n)
         except CHYBY as e:
             if na_vetve:                        # že je vetva škodlivá, sa povie, aj keď sa zoznam vydaní nedá stiahnuť
@@ -1020,7 +1110,7 @@ class Aktualizacia:
         prekazky = self._prekazky() - ({"casovac", "nezname"} if po_termine else set())
         if prekazky:
             return self._porucha("nasadenie", "pokoj", f"Verzia {v.verzia} čaká: {_vymenuj(prekazky)}.", kod=0)
-        return self._nasad(v, n)
+        return self._nasad(v, n, samo=True)
 
     def _nic_na_nasadenie(self, vsetky: list, verzia: str, n: dict, odlozene: list) -> Vysledok:
         """Keď oprava existuje, ale na dnešnú verziu sa nedá nasadiť, človek to vie a nič sa nevnucuje."""
@@ -1087,22 +1177,56 @@ class Aktualizacia:
                 self.k.zapis(f"Pozor, {_vymenuj(prekazky)}. Pokračujem, lebo ste o to požiadali.")
             return self._nasad(v, n)
 
-    def vrat(self) -> Vysledok:
-        """Späť na verziu, ktorá bežala tesne predtým. Prvý deň aj so snímkou, potom len programy s novou snímkou."""
-        with jediny_beh():
-            s = nacitaj_stav()
-            if s.get("rozrobene"):
+    def _potvrd_snimku(self, zaznam, potvrd, *, rozrobene=False):
+        kedy = self._kedy(zaznam["cas"])
+        text = f"Všetky tri stroje sa vrátia do stavu z {kedy}. Čo pribudlo odvtedy, sa stratí vrátane nových hesiel."
+        if not rozrobene:
+            text += " Ak chcete zachovať údaje a vrátiť len programy, použite bin/domov vrat --len-programy."
+        if potvrd is None:
+            return Vysledok(3, f"{text} Návrat musí potvrdiť človek vo svojom termináli príkazom bin/domov vrat.")
+        if not potvrd(text):
+            return Vysledok(3, "Návrat ste nepotvrdili, nič sa nezmenilo.")
+        return None
+
+    def _ciel_navratu(self):
+        """Aj pri rovnakom čase môže ísť o inú snímku. Porovnávame celý záznam aj cieľovú verziu."""
+        s = nacitaj_stav()
+        if r := s.get("rozrobene"):
+            return "rozrobene", None, None, r
+        if vetva := s.get("vetva"):
+            return "vetva", None, None, vetva
+        teraz, spat = self.verzia(), self._predosla()
+        p = s.get("posledna") or {}
+        snimka = spat and p.get("verzia") == teraz and any(x["meno"] == p["snimka"] for x in s.get("snimky", []))
+        return "snimka" if snimka else "programy", teraz, spat, p
+
+    def vrat(self, *, potvrd=None, len_programy=False, zacni=lambda: None, zamok=contextlib.nullcontext) -> Vysledok:
+        """Po súhlase znova overí cieľ pod oboma zámkami. Bez snímky vráti len programy."""
+        ciel = copy.deepcopy(self._ciel_navratu())
+        druh, teraz, spat, p = ciel
+        prerusene = druh == "rozrobene" and p["faza"] == "nasadzuje"
+        if prerusene and len_programy:
+            return Vysledok(3, "Najprv treba dokončiť prerušený návrat. Spustite bin/domov vrat v termináli.")
+        if prerusene or druh == "snimka" and not len_programy:
+            if stop := self._potvrd_snimku(p, potvrd, rozrobene=prerusene):
+                return stop
+        with zamok(), jediny_beh():
+            if self._ciel_navratu() != ciel:
+                return Vysledok(3, "Cieľ návratu sa medzitým zmenil. Nič sa nezmenilo, spustite bin/domov vrat znova.")
+            if druh == "rozrobene":
+                zacni()
                 return self._navrat()
-            if s.get("vetva"):                  # predtým bežala hlavná verzia bez vetvy
+            if druh == "vetva":
+                zacni()
                 return self.vetvy._hlavna()
-            teraz, spat = self.verzia(), self._predosla()
             if spat is None:
                 return Vysledok(1, f"Pred verziou {teraz} nie je zapísaná žiadna, na ktorú by sa dalo vrátiť.")
-            p = s.get("posledna") or {}
-            if p.get("verzia") == teraz and p["snimka"] in {x["meno"] for x in s.get("snimky", [])}:
+            if druh == "snimka" and not len_programy:
+                zacni()
                 self.k.zapis(f"Vraciam verziu {spat} aj stroje do stavu z {self._kedy(p['cas'])}.")
                 zapis_stav(rozrobene={**p, "z_verzie": spat, "faza": "nasadzuje", "neuspech": "clovek", "rucne": True})
                 return self._navrat()
+            zacni()
             stavy = K.stav(self.k, self.extra)
             kroky = self._hotove_kroky(stavy)
             plan = self._plan(spat, kroky, stavy)
@@ -1115,7 +1239,7 @@ class Aktualizacia:
         if nacitaj_stav().get("vetva"):
             vety.append(self.vetvy.stav_vetou())
         udaje = {"verzia": verzia, "nastavenie": n, "vydanie": None}
-        for d, nazov in DRUHY.items():
+        for d, nazov in DRUHY.items() if suhlas("aktualizacie") is not None else ():
             odklad = f", odložené do {self._kedy(odlozene_do(n, d))}" if n[d] and odlozene_do(n, d) > self.cas() else ""
             vety.append(f"{nazov} sú {'zapnuté' if n[d] else 'vypnuté'}{odklad}.")
         kod = 3 if self._nenastavene(n) else 0

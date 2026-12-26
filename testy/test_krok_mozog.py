@@ -334,7 +334,7 @@ def test_sprav_druhy_beh_nic_nereinstaluje_ani_nerestartuje(zamok):
     KROK.sprav(kontext(s))
     prikazy = [v[0] for v in s.volania]
     assert not any(p[0] == "env" for p in prikazy)                 # žiadny apt-get
-    assert not any("dpkg" in p for p in prikazy)                 # žiadny dpkg -i
+    assert not any("dpkg" in p and p != ("dpkg", "--audit") for p in prikazy)                 # žiadny dpkg -i
     assert not any(p[0] == "curl" and "-o" in p for p in prikazy)   # žiadne sťahovanie
     assert not any(p[0] in (k02.LITELLM_PIP, k02.LITELLM_BIN) for p in prikazy)        # žiadny pip install
     assert s.restarty == []                                         # žiadny restart
@@ -347,7 +347,7 @@ def test_sprav_zly_odtlacok_zastavi_pred_dpkg(zamok):
     with pytest.raises(ChybaPrikazu) as e:
         KROK.sprav(kontext(s))
     assert "odtlačok" in str(e.value).lower() or "SHA-256" in str(e.value)
-    assert not any("dpkg" in p for p, _ in s.volania)
+    assert not any("dpkg" in p and p != ("dpkg", "--audit") for p, _ in s.volania)
 
 
 def test_sprav_cudziu_sluzbu_ani_data_nezmeni(zamok):

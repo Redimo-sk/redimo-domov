@@ -8,8 +8,15 @@ Použitie:
   python3 -I nastroje/vydaj.py zostav … --vetva <id zakladajúceho zápisu alebo „domu“>
       --hlavna <verzia, z ktorej vetva vychádza>       (namiesto --predosle)
   python3 -I nastroje/vydaj.py podpis --vystup <priecinok> --kluc-fd <cislo> [--co vydanie|zoznam]
-  python3 -I nastroje/vydaj.py zoznam --predosly <subor|nic> --vystup <priecinok> [--vydane CAS]
+  python3 -I nastroje/vydaj.py zoznam --predosly <subor|nic> --vystup <priecinok> [--vydane CAS] [--prilohy URL]
       [--vydanie <priecinok>... --podiel 0-100 --kanal skusobne|stabilne]
+  python3 -I nastroje/vydaj.py github --ref <commit> --zakazane <subor> --predosle <priecinok|nic>
+      --predosly <vydania.json z vetvy vydania|nic> --podiel 0-100 --kanal skusobne|stabilne
+      --kluc-fd <cislo> --vystup <priecinok> [--najstarsia VERZIA] [--zavaznost …] [--prilohy URL]
+
+Príkaz `github` urobí zostav, podpis, zoznam a podpis zoznamu naraz. Vo výstupe je `prilohy/<verzia>/` na prílohy vydania
+s tagom <verzia> a `vetva/` s vydania.json a vydania.sig do vetvy `vydania`. Celý priečinok pred koncom prečíta kód domácnosti.
+`--prilohy` je adresa, pod ktorou ležia priečinky vydaní; zoznam ju nesie podpísanú.
 
 Časť verzie v ZMENY.md má povinný riadok `Súhlas: žiadny`, alebo `Súhlas: vec: otázka?; vec: otázka?` so všetkými novými
 tokmi údajov, poskytovateľmi AI a citlivými funkciami. `vec` je id nového modulu alebo vypínača `suhlas("vec")` v kóde.
@@ -35,6 +42,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -50,10 +59,9 @@ KONTROLA = os.path.join(STROM, "nastroje", "kontrola_udajov.py")
 # Verejné kľúče Redima ležia vedľa tohto nástroja, nie v balenom repozitári.
 KLUCE_CESTA = os.path.join(STROM, "rd", "kluce")
 
-VERZIA_RE = re.compile(r"^\d{4}\.\d{1,2}\.\d+$")
+# Prvé podpísané vydanie je 2026.12.1. Najstaršia podporovaná verzia môže byť aj „0.0.0“ (od ktorejkoľvek sa dá prejsť).
+VERZIA_RE = re.compile(r"^\d{1,4}\.\d{1,2}\.\d+$")
 VETVA_RE = re.compile(r"[0-9a-f]{64}|domu")
-# Najstaršia podporovaná verzia môže byť aj „0.0.0“ (od ktorejkoľvek sa dá prejsť).
-NAJSTARSIA_RE = re.compile(r"^\d{1,4}\.\d{1,2}\.\d+$")
 ZAVAZNOSTI = ("bezna", "dolezita", "bezpecnostna")
 KANALY = ("skusobne", "stabilne")
 PLATNOST_DNI = 30
@@ -327,7 +335,7 @@ def _zapisy_hlavnej(priecinok):
 def zostav(args):
     args.vystup = os.path.abspath(args.vystup)      # git sa spúšťa v priečinku repozitára
     verzia, commit = _verzia_a_commit(args.repo, args.ref)
-    if not NAJSTARSIA_RE.match(args.najstarsia):
+    if not VERZIA_RE.match(args.najstarsia):
         raise Chyba("neplatný tvar najstaršej verzie '%s' (očakáva sa RRRR.M.P)" % args.najstarsia)
     if (args.vetva is None) != (args.hlavna is None) or args.vetva and not VETVA_RE.fullmatch(args.vetva):
         raise Chyba("vydanie vetvy potrebuje --vetva (id zakladajúceho zápisu alebo domu) aj --hlavna")
@@ -549,6 +557,9 @@ def zoznam(args):
     if args.podiel is not None and not 0 <= args.podiel <= 100:
         raise Chyba("podiel je percento domácností, 0 až 100")
     predosly = _predosly_zoznam(args.predosly)
+    prilohy = args.prilohy or predosly.get("prilohy")
+    if prilohy is not None and not (isinstance(prilohy, str) and doma.RE_WEB.fullmatch(prilohy)):
+        raise Chyba("adresa príloh musí byť https://…/ s lomkou na konci, nie %r" % (prilohy,))
     vydane = _cas(args.vydane) if args.vydane else datetime.datetime.now(datetime.timezone.utc)
     if "vydane" in predosly and vydane.replace(tzinfo=None) < _cas(predosly["vydane"]):
         raise Chyba("nový zoznam by mal starší čas než predošlý (%s)" % predosly["vydane"])
@@ -566,6 +577,7 @@ def zoznam(args):
         "plati_do": (vydane + datetime.timedelta(days=PLATNOST_DNI)).strftime(TVAR_CASU),
         "vydania": sorted(vydania.values(), key=lambda v: _cisla_verzie(v["verzia"])),
         **({"skusobne": True} if any(v.get("skusobne") for v in vydania.values()) else {}),
+        **({"prilohy": prilohy} if prilohy else {}),
     }
     ciel, sig = (os.path.join(args.vystup, meno) for meno in PODPISY["zoznam"])
     if os.path.lexists(ciel) or os.path.lexists(sig):
@@ -579,6 +591,82 @@ def zoznam(args):
               "vydaj ju aj pre ne." % ", ".join(bez))
 
 
+# --- všetko na nahratie na GitHub ----------------------------------------------
+
+def github(args):
+    """Zostaví a podpíše vydanie aj nový zoznam do jedného priečinka a skontroluje ho kódom domácnosti. Nič nenahráva."""
+    if not doma.RE_WEB.fullmatch(args.prilohy):
+        raise Chyba("adresa príloh musí byť https://…/ s lomkou na konci")
+    try:
+        subor = stat.S_ISREG(os.fstat(args.kluc_fd).st_mode)
+    except OSError:
+        subor = False
+    if not subor:                                   # openssl ho číta dvakrát, z rúry by druhýkrát nedostal nič
+        raise Chyba("kľúč podpíše vydanie aj zoznam, --kluc-fd preto musí byť otvorený súbor, nie rúra")
+    verzia, _ = _verzia_a_commit(args.repo, args.ref)
+    vystup = os.path.abspath(args.vystup)
+    _priprav_priecinok(vystup)
+    prilohy, vetva = os.path.join(vystup, "prilohy", verzia), os.path.join(vystup, "vetva")
+    try:
+        zostav(argparse.Namespace(repo=args.repo, ref=args.ref, vystup=prilohy, zakazane=args.zakazane,
+                                  najstarsia=args.najstarsia, zavaznost=args.zavaznost, predosle=args.predosle,
+                                  skusobne=False, vetva=None, hlavna=None))
+        podpis(argparse.Namespace(vystup=prilohy, co="vydanie", kluc_fd=args.kluc_fd))
+        zoznam(argparse.Namespace(predosly=args.predosly, vystup=vetva, vydanie=[prilohy], podiel=args.podiel,
+                                  kanal=args.kanal, vydane=args.vydane, prilohy=args.prilohy))
+        podpis(argparse.Namespace(vystup=vetva, co="zoznam", kluc_fd=args.kluc_fd))
+        _skontroluj_nahratie(vystup, verzia)
+    except BaseException:                           # polovičný priečinok sa nesmie nahrať
+        shutil.rmtree(vystup, ignore_errors=True)
+        raise
+    print("Priečinok %s prešiel kontrolou domácnosti. Na GitHube: vydanie s tagom %s a prílohami zo %s, potom súbory zo %s "
+          "do koreňa vetvy vydania. Až po prílohách, inak by domácnosti videli vydanie, ktoré sa nedá stiahnuť."
+          % (vystup, verzia, prilohy, vetva))
+
+
+def _skontroluj_nahratie(vystup, verzia):
+    """Priečinok prečíta ten istý kód ako domácnosť: zoznam s podpisom, súpis podľa zoznamu a vydanie s podpisom, archívom,
+    hlavnou vetvou a kľúčmi. Cesta k vydaniu musí sedieť s tagom, pod ktorým ležia prílohy."""
+    vetva, priecinok = os.path.join(vystup, "vetva"), os.path.join(vystup, "prilohy", verzia)
+    teraz = datetime.datetime.now(datetime.timezone.utc).timestamp()
+    try:
+        z = doma.over_zoznam(*(_bajty(os.path.join(vetva, meno)) for meno in PODPISY["zoznam"]), KLUCE_CESTA, teraz, 0)
+        v = next((p for p in z.vydania if p.verzia == verzia), None)
+        if v is None or v.cesta != verzia + "/" or not v.prilohy:
+            raise Chyba("zoznam vydaní neuvádza vydanie %s s prílohami pod tagom %s" % (verzia, verzia))
+        archiv = os.path.join(priecinok, "redimo-domov-%s.tar.gz" % verzia)
+        if hashlib.sha256(_bajty(os.path.join(priecinok, "SUPIS.json"))).hexdigest() != v.odtlacok_supisu \
+                or not os.path.isfile(archiv) or os.path.getsize(archiv) != v.velkost:
+            raise Chyba("súpis alebo archív vydania %s nesedí so zoznamom vydaní" % verzia)
+        hotove = doma.over(priecinok, KLUCE_CESTA, v.najstarsia)
+        if (hotove.verzia, hotove.zavaznost) != (v.verzia, v.zavaznost):
+            raise Chyba("súpis vydania %s nesedí so zoznamom vydaní" % verzia)
+    except doma.ChybaVydania as e:
+        raise Chyba("domácnosť by priečinok neprijala: %s" % e) from None
+
+
+def _volby_zostavenia(p):
+    p.add_argument("--repo", default=".", help="koreň repozitára")
+    p.add_argument("--ref", required=True, help="commit vydania")
+    p.add_argument("--zakazane", required=True, help="zoznam zakázaných výrazov")
+    p.add_argument("--najstarsia", default="0.0.0", help="najstaršia verzia, z ktorej sa dá prejsť (predvolené 0.0.0)")
+    p.add_argument("--zavaznost", default="bezna", choices=ZAVAZNOSTI)
+    p.add_argument("--predosle", help="priečinok naposledy zverejneného vydania, pri úplne prvom slovo nic")
+
+
+def _volby_zoznamu(p, povinne, prilohy=None):
+    p.add_argument("--predosly", required=True, help="doterajší vydania.json alebo 'nic'")
+    p.add_argument("--podiel", type=int, required=povinne, help="percento domácností, bezpečnostné vydanie má vždy 100")
+    p.add_argument("--kanal", choices=KANALY, required=povinne)
+    p.add_argument("--vydane", help="čas vydania zoznamu v UTC, predvolene teraz")
+    p.add_argument("--prilohy", default=prilohy,
+                   help="adresa, pod ktorou ležia priečinky vydaní (prílohy vydaní na GitHube); bez nej z predošlého zoznamu")
+
+
+def _volba_kluca(p):
+    p.add_argument("--kluc-fd", required=True, type=int, help="otvorený deskriptor so súkromným kľúčom")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="vydaj.py",
@@ -586,34 +674,33 @@ def main(argv=None):
     pod = parser.add_subparsers(dest="prikaz", required=True)
 
     p_zostav = pod.add_parser("zostav", help="zostaví adresár vydania z commitu")
-    p_zostav.add_argument("--repo", default=".", help="koreň repozitára")
-    p_zostav.add_argument("--ref", required=True, help="commit vydania")
+    _volby_zostavenia(p_zostav)
     p_zostav.add_argument("--vystup", required=True, help="prázdny priečinok pre výstup")
-    p_zostav.add_argument("--zakazane", required=True, help="zoznam zakázaných výrazov")
-    p_zostav.add_argument("--najstarsia", default="0.0.0",
-                          help="najstaršia verzia, z ktorej sa dá prejsť (predvolené 0.0.0)")
-    p_zostav.add_argument("--zavaznost", default="bezna", choices=ZAVAZNOSTI)
-    p_zostav.add_argument("--predosle", help="priečinok naposledy zverejneného vydania, pri úplne prvom slovo nic")
     p_zostav.add_argument("--skusobne", action="store_true", help="vydanie so skúšobným kľúčom, len pre skúšobný počítač")
     p_zostav.add_argument("--vetva", help="keď ide o vydanie vetvy: id zakladajúceho zápisu, alebo „domu“")
     p_zostav.add_argument("--hlavna", help="hlavná verzia, z ktorej vetva vychádza")
     p_zostav.set_defaults(funkcia=zostav)
 
     p_zoznam = pod.add_parser("zoznam", help="vyrobí vydania.json, ktorý číta domácnosť")
-    p_zoznam.add_argument("--predosly", required=True, help="doterajší vydania.json alebo 'nic'")
+    _volby_zoznamu(p_zoznam, False)
     p_zoznam.add_argument("--vystup", required=True, help="priečinok pre nový vydania.json")
     p_zoznam.add_argument("--vydanie", nargs="+", default=[], help="priečinky podpísaných vydaní")
-    p_zoznam.add_argument("--podiel", type=int, help="percento domácností, bezpečnostné vydanie má vždy 100")
-    p_zoznam.add_argument("--kanal", choices=KANALY)
-    p_zoznam.add_argument("--vydane", help="čas vydania zoznamu v UTC, predvolene teraz")
     p_zoznam.set_defaults(funkcia=zoznam)
 
     p_podpis = pod.add_parser("podpis", help="podpíše SUPIS.json alebo vydania.json kľúčom z deskriptora")
     p_podpis.add_argument("--vystup", required=True, help="priečinok so zostaveným vydaním alebo zoznamom")
     p_podpis.add_argument("--co", default="vydanie", choices=sorted(PODPISY))
-    p_podpis.add_argument("--kluc-fd", required=True, type=int,
-                          help="otvorený deskriptor so súkromným kľúčom")
+    _volba_kluca(p_podpis)
     p_podpis.set_defaults(funkcia=podpis)
+
+    p_github = pod.add_parser("github", help="zostaví a podpíše vydanie aj zoznam do jedného priečinka na nahratie a "
+                                             "skontroluje ho kódom domácnosti")
+    _volby_zostavenia(p_github)
+    _volby_zoznamu(p_github, True, doma.ADRESA_PRILOH)
+    p_github.add_argument("--vystup", required=True, help="prázdny priečinok; prilohy/<verzia> patria k vydaniu na GitHube, "
+                                                          "vetva/ do vetvy vydania")
+    _volba_kluca(p_github)
+    p_github.set_defaults(funkcia=github)
 
     args = parser.parse_args(argv)
     try:

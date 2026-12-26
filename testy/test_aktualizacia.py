@@ -16,6 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from testy.test_kroky import zamok_kroku  # noqa: F401
+
 from test_siet_vetva import HLAVNY, Skupina, ve
 from test_vydanie import vydaj
 
@@ -193,6 +195,7 @@ class Dom:
         self.web.mkdir()
         self.h, self.mozog, self.polozky, self.poradie = Hostitel(self.web), Mozog(), [], 0
         self.nastav(adresa="https://example.com/")
+        A.nastav_aktualizacie("vsetky")
 
     def nastav(self, **n):
         A._zapis_json(A.NASTAVENIE_SUBOR, {**A.nacitaj_nastavenie(), **n})
@@ -653,7 +656,7 @@ def test_podpora_dostane_len_pevne_polia_a_len_so_zapnutym_kanalom(dom):
     dom.mozog.kanal = True
     assert nasad("2027.3.0") == {"verzia": "2027.3.0", "z_verzie": "2027.2.1", "vysledok": "nasadena", "kod": None,
                                  "trvanie_s": 90}
-    assert dom.a().vrat().kod == 0
+    assert dom.a().vrat(potvrd=lambda text: True).kod == 0
     assert dom.mozog.podpore.pop() == {"verzia": "2027.3.0", "z_verzie": "2027.2.1", "vysledok": "vratena",
                                        "kod": "clovek", "trvanie_s": 90}
     dom.h.kody["2027.4.0", "02-b"] = 1
@@ -899,7 +902,7 @@ def test_z_vyvojovej_verzie_prejde_na_vydanie_len_na_prikaz_cloveka(dom):
     p = dom.a().prehlad()
     assert p.kod == 3 and "bin/domov aktualizuj" in p.text
     assert dom.a().aktualizuj().kod == 0 and dom.verzia() == dom.h.programy == "2027.2.0"
-    assert dom.a().vrat().kod == 0 and dom.verzia() == dom.h.programy == vyvojova
+    assert dom.a().vrat(potvrd=lambda text: True).kod == 0 and dom.verzia() == dom.h.programy == vyvojova
     dom.h.kody["2027.2.0", "02-b"] = 1                                            # neúspech vráti aj vývojovú verziu
     assert dom.a().aktualizuj("2027.2.0").kod == 1 and dom.verzia() == dom.h.programy == vyvojova
     (dom.koren / "VERZIA").write_text("moja\n")
@@ -917,7 +920,8 @@ def test_vrat_so_snimkou_a_verzia_sa_sama_nevrati(dom):
     dom.vydaj("2027.2.0")
     dom.a().aktualizuj()
     dom.t += HOD
-    v = dom.a().vrat()
+    assert dom.a().vrat().kod == 3 and dom.verzia() == "2027.2.0"
+    v = dom.a().vrat(potvrd=lambda text: True)
     assert v.kod == 0 and dom.verzia() == dom.h.programy == "2027.1.0" and dom.h.snimky == {}
     assert "novšie zmeny treba zopakovať" in dom.mozog.spravy[-1]
     dom.beh(HOD)
@@ -954,7 +958,7 @@ def test_neuspesny_navrat_po_dni_ostane_na_dnesnej_verzii(dom):
 def test_vratenu_verziu_mozno_nasadit_znova_vyslovne(dom):
     dom.vydaj("2027.2.0")
     dom.a().aktualizuj()
-    dom.a().vrat()
+    assert dom.a().vrat(potvrd=lambda text: True).kod == 0 and dom.verzia() == "2027.1.0"
     assert dom.a().aktualizuj("2027.2.0").kod == 0 and dom.verzia() == "2027.2.0"
 
 
@@ -1236,7 +1240,7 @@ def test_majitel_zapne_vetvu_a_vrati_sa_jednym_prikazom_aj_bez_siete(dv):
     assert "vetva zapnutá nie je" in dv.a().vetvy.hlavna().text                # druhý raz nič nepokazí
 
 
-def test_bez_majitela_sa_vetva_nezapne(dv, domov, monkeypatch, capsys):
+def test_bez_majitela_sa_vetva_nezapne(dv, domov, monkeypatch, capsys, zamok_kroku):
     dv.vydaj_vetvu()
     assert dv.zapni(ano=False).kod == 3 and len(dv.videl) == 1
     a = dv.a()
@@ -1249,7 +1253,10 @@ def test_bez_majitela_sa_vetva_nezapne(dv, domov, monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     for odpoved, kod, verzia in (("ano", 3, "hlavna"), ("áno", 0, "2027.1.1")):
-        monkeypatch.setattr("builtins.input", lambda *_, o=odpoved: o)
+        def odpovedaj(*_):
+            with K.jeden_krok(), A.jediny_beh():
+                return odpoved
+        monkeypatch.setattr("builtins.input", odpovedaj)
         assert domov.main(["vetva", "zapni", "Tichý dom"]) == kod and dv.mozog.nasadene == verzia
     assert domov.main(["vetva", "hlavna", "--json"]) == 0 and dv.mozog.nasadene == "hlavna"
     assert domov.main(["vetva", "ukaz"]) == 2 and domov.main(["vetva", "hlavna", "Tichý dom"]) == 2
@@ -1490,11 +1497,14 @@ def test_prikazy_nastavenia(dom, domov, capsys):
     assert domov.main(["aktualizuj", "2027.2.0", "--samo"]) == 2
 
 
-def test_prikazy_aktualizacie(dom, domov, capsys, monkeypatch):
+def test_prikazy_aktualizacie(dom, domov, capsys, monkeypatch, zamok_kroku):
     dom.vydaj("2027.2.0")
     a = dom.a()
     monkeypatch.setattr(domov, "vytvor_kontext", lambda: a.k)
     monkeypatch.setattr(domov.A, "Aktualizacia", lambda k, extra: a)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("áno\n"))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     for prikaz, verzia in (["aktualizacia"], "2027.1.0"), (["aktualizuj", "--samo"], "2027.1.0"), (
             ["aktualizuj"], "2027.2.0"), (["vrat"], "2027.1.0"):
         assert domov.main([*prikaz, "--json"]) == 0

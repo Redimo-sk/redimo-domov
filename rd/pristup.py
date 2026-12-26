@@ -335,11 +335,13 @@ def _je_to(p: Pristup, zadane: str) -> bool:
     return len(zaciatok) >= KRATKY - len(SHA) and p.id.removeprefix(SHA).startswith(zaciatok)
 
 
-def potvrd(h, zadane: str, suhlasi) -> tuple:
+def potvrd(h, zadane: str, suhlasi, *, zamok=contextlib.nullcontext) -> tuple:
     """Zapíše prístup ako majiteľov. `suhlasi(otázka)` sa spýta človeka. Vráti kód a vetu."""
-    uprac(h)
     # Ten istý kľúč môže byť v počítači dvakrát. Potvrdiť sa dá len ako obyčajný, nie ako podpisujúci.
-    zhodne = {p.id: p for p in sorted(vsetky(h), key=lambda p: not p.podpisuje) if _je_to(p, zadane)}
+    def zhody():
+        return {p.id: p for p in sorted(vsetky(h), key=lambda p: not p.podpisuje) if _je_to(p, zadane)}
+
+    zhodne = zhody()
     if len(zhodne) != 1:
         return 2, ("Rovnako sa začína viac odtlačkov, zadajte ho celý." if zhodne else
                    f"Prístup {zadane} v počítači nie je. Všetky vypíše bin/domov pristup.")
@@ -351,5 +353,9 @@ def potvrd(h, zadane: str, suhlasi) -> tuple:
     if p.stav == "cudzi":
         if not suhlasi(f"Kto má {p}, dostane sa k celému počítaču. Je váš a nemá ho nikto iný, ani agent? Napíšte áno: "):
             return 3, f"Nič sa nezmenilo, {p} ostáva cudzí."
-        _zapis(h, {**potvrdene(h), p.id: {"meno": p.meno, "cas": int(time.time())}})
+        with zamok():
+            if zhody() != zhodne:
+                return 3, "Prístup sa medzitým zmenil. Skontrolujte ho príkazom bin/domov pristup."
+            uprac(h)
+            _zapis(h, {**potvrdene(h), p.id: {"meno": p.meno, "cas": int(time.time())}})
     return 0, f"Zapísané, {p} je váš. Kontrola ho bude ďalej pripomínať. Keď ho z počítača odstránite, potvrdenie zanikne."

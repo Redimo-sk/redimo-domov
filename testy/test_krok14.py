@@ -601,8 +601,8 @@ def test_vypnutie_siete_uprace_skupinu_a_zapnutie_ju_vrati(k):
     k14.KROK.sprav(k)
     assert ("zosulad", None) in s.vstupy and s.volania.count([*S.SPUSTAC, "zosulad", "vypnuta"]) == 1
     assert s.pouzivatelia == SIETE and set(s.prava) == {k14.POUZIVATEL, k14.POUZIVATEL_RADY}
-    assert not s.trezor[S.TREZOR_KLUC] and s.trezor[k14.TREZOR_KLUC] and s.trezor[k14.TREZOR_PODPIS]
-    assert not {S.JEDNOTKA, S.STAV, S.TREZOR_SUBOR} & set(s.subory) and S.SLUZBA not in s.bezi | s.zapnute
+    assert s.trezor[S.TREZOR_KLUC] and s.trezor[k14.TREZOR_KLUC] and s.trezor[k14.TREZOR_PODPIS]
+    assert S.TREZOR_SUBOR in s.subory and not {S.JEDNOTKA, S.STAV} & set(s.subory) and S.SLUZBA not in s.bezi | s.zapnute
     assert k.hlasenia[-1] == f"{k14.VYPNUTA} {S.OSTAVA}" and stav(k) == [(True, k14.VYPNUTA)]
     k14.KROK.sprav(k)
     assert k.hlasenia[-1] == k14.VYPNUTA                    # druhý raz už len to, že je vypnutá

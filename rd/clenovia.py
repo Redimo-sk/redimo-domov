@@ -26,9 +26,9 @@ POUZIVATEL, POUZIVATEL_PODPISOVACA = "redimo-clenovia", "redimo-podpisovac"
 TREZOR_KLUC, TREZOR_SUBOR = "KARDEA_KLUCE_DOMU", "/run/kardea/trezor/kluce_domu"
 SCHEMY = {3: "003_siet.sql", 4: "004_skupina.sql", 6: "006_clenovia.sql"}
 # Domácu skupinu začne človek aj vo formulári. Jej službu potom zapne správca stroja tým istým programom ako krok 14-siet.
-PRE_SKUPINU = ("rd/__init__.py", "rd/stroj.py", "rd/skupina.py", "rd/kroky/__init__.py", "rd/kroky/k00_pripravenost.py",
-               "rd/kroky/k02_mozog.py", "rd/kroky/k03_trezor.py", "instalacia/mozog/systemd/redimo-domov-skupina.service",
-               "schema/004_skupina.sql", "jadro/kardea/etc-kardea/trezor_mapa.json")
+PRE_SKUPINU = ("rd/__init__.py", "rd/stroj.py", "rd/skupina.py", "rd/kontext.py", "rd/kroky/__init__.py",
+               "rd/kroky/k00_pripravenost.py", "rd/kroky/k02_mozog.py", "rd/kroky/k03_trezor.py",
+               "instalacia/mozog/systemd/redimo-domov-skupina.service", "schema/004_skupina.sql", "jadro/kardea/etc-kardea/trezor_mapa.json")
 STAV = "/var/lib/redimo-clenovia/stav.json"
 PONUKA = "/var/lib/kardea/ponuka.json"           # má ho dom, v ktorom už prebehol krok 08-hlas
 OTAZKA_ZALOZENIA = "SELECT COUNT(*) FROM skupina_nastavenie WHERE meno='dom'"

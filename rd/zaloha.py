@@ -582,8 +582,7 @@ def _over_prazdny(s: Stroj) -> None:
         raise ChybaZalohy("Na tomto počítači už domácnosť je. Nič sa nezmenilo. Obnova zo skupiny je len pre nový počítač.")
 
 
-def zacni_obnovu(k, precitaj_kod) -> tuple:
-    """Vráti (kód, veta). Kód z iného domu si vypýta, až keď je sieť pripravená, lebo platí len desať minút."""
+def _over_pred_obnovou(k):
     s = _mozog(k, treba_program=False)
     if s.spusti(["test", "-f", KLUC], over=False, cita=True).kod != 0:
         raise ChybaZalohy("Počítač ešte nemá trezor. Najprv dokončite kroky 00 až 04, potom obnovu zopakujte.")
@@ -591,9 +590,20 @@ def zacni_obnovu(k, precitaj_kod) -> tuple:
                         over=False, cita=True).text.strip() == "1"
     if not obnoveny:                # obnovený počítač zadáva nový kód, keď ho správca nestihol do dňa potvrdiť
         _over_prazdny(s)
-    if treba_cloveka := k14.KROK.nasad_na_obnovu(k):
-        return 3, treba_cloveka
-    return _vysledok(program_skupiny(k, "obnov", vstup=precitaj_kod()))
+    return obnoveny
+
+
+def zacni_obnovu(k, precitaj_kod, *, zamok=contextlib.nullcontext) -> tuple:
+    """Kód platí len desať minút. Sieť pripravíme vopred a pri čakaní na kód necháme zámok voľný."""
+    with zamok():
+        obnoveny = _over_pred_obnovou(k)
+        if treba_cloveka := k14.KROK.nasad_na_obnovu(k):
+            return 3, treba_cloveka
+    kod = precitaj_kod()
+    with zamok():
+        if _over_pred_obnovou(k) != obnoveny:
+            return 3, "Stav obnovy sa zmenil. Skontrolujte bin/domov skupina stav a obnovu zopakujte."
+        return _vysledok(program_skupiny(k, "obnov", vstup=kod))
 
 
 def _odober_stary_kod(s: Stroj) -> None:

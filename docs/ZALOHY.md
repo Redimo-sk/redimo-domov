@@ -34,6 +34,9 @@ potom po štarte nezapne a nevezme ho ani ďalšia záloha. Dom si s tým porad�
 Ručne to isté urobí `bin/domov zalohy zdvihni`. Počkať na zálohu pred reštartom sa dá príkazom `bin/domov zalohy pockaj`.
 Záloha, ktorá sa prerušila, chýba. Ďalšia príde nasledujúcu noc.
 
+Ak iný príkaz drží zámok, po štarte naň dom počká najviac 25 minút. Aj keď ho nezíska, pred reštartom počká na zálohu.
+Nočná kontrola čaká na zámok najviac 55 minút. Ak ho nezíska, upozorní správcu, že kontrolu aj prípadnú zálohu do skupiny vynechala.
+
 ## Kto má zálohu, má aj heslá
 V zálohe stroja `mozog` je trezor **aj jeho kľúč** `/etc/kardea-trezor/kluc`. Obnova je preto jednoduchá a heslá
 fungujú hneď, bez obnovovacieho kódu trezora. Kto sa však k zálohe dostane, vie si z nej heslá domácnosti prečítať.

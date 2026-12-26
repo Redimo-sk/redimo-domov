@@ -2,20 +2,63 @@
 
 Čo robí domácnosť (`rd/aktualizacia.py`, `rd/vydanie.py`) a ako vydanie vzniká (`nastroje/vydaj.py`).
 
-Podpísané vydania budú až od verzie 1.0, vtedy pribudnú aj verejné kľúče v `rd/kluce`. Dovtedy je v repozitári vývojová verzia bez
-podpisu vydania. Číslo má v súbore `VERZIA` a domácnosť sa z nej sama neaktualizuje.
+Prvé podpísané vydanie má číslo `2026.12.1`. Kým v `rd/kluce` nie sú dva verejné kľúče Redima, domácnosť
+aj kontrola kroku `13-odovzdanie` povedia, že vydania ešte nezačali, a nič sa nesťahuje. Vývojová verzia z repozitára má číslo
+v súbore `VERZIA` a sama sa neaktualizuje.
 
 ## Číslo verzie
-`ROK.MESIAC.PORADIE`, napríklad `2027.2.0`. Vývojové zostavy majú na konci `-vyvoj` a samy do domácností nejdú. Verzia 1.0 je
-v dokumentoch meno prvého podpísaného vydania, číslo bude mať v tomto tvare.
+Čísla majú tvar `ROK.MESIAC.PORADIE`, napríklad `2026.12.1`, `2026.12.2`, `2027.1.1`.
+Porovnávajú sa ako čísla, `2027.1.0` je novšia než `0.9.0`. Vývojové zostavy majú na konci `-vyvoj` a samy do domácností nejdú.
+Vývojová zostava je v poradí tesne pred vydaním s rovnakým číslom.
 
-**Z vývojovej verzie na vydanie** prejde dom len na výslovný príkaz človeka, časovač to neurobí nikdy. Vývojová zostava je
-v poradí tesne pred vydaním s rovnakým číslom. Keď vydania existujú:
+## Kde vydania ležia
+Vo verejnom repozitári `github.com/Redimo-sk/redimo-domov`:
 
-1. Do `rd/kluce` v `/opt/redimo-domov` patria verejné kľúče z repozitára Redima. Bez nich nemá dom čím overiť podpis.
-2. Do `/etc/redimo-domov/aktualizacie.json` patrí adresa vydaní, napríklad `{"adresa": "https://vydania.example/"}`.
-3. `bin/domov sprav 13-odovzdanie` a potom `bin/domov aktualizuj`. Prechod ide ako každá iná aktualizácia, aj so snímkou
-   a návratom. Ďalšie vydania už prídu samy.
+| Čo | Kde |
+|---|---|
+| `vydania.json`, `vydania.sig` | vetva `vydania`, stála adresa `https://raw.githubusercontent.com/Redimo-sk/redimo-domov/vydania/` |
+| súbory vydania (archív, `hlavna.bundle`, `SUPIS.json`, `SUPIS.sig`, `ZMENY.md`) | prílohy vydania (Releases) s tagom rovným číslu verzie, napríklad `2026.12.1` |
+
+- Dom sa raz za hodinu pozrie na GitHub, či vyšlo nové podpísané vydanie. GitHub vidí internetovú adresu domácnosti.
+  Pred krokom `13-odovzdanie` si človek vyberie všetky aktualizácie, len bezpečnostné alebo žiadne. Bežiaci dom sa raz
+  opýta v Home Assistante. Bez odpovede nič nesťahuje, ani keď mu staršia verzia zapísala predvolenú adresu.
+- Príkaz `bin/domov suhlas aktualizacie` s voľbou `vsetky`, `bezpecnostne` alebo `ziadne` uloží súhlas do
+  `/var/lib/redimo-domov/aktualizacie.json` a oba vypínače do `/etc/redimo-domov/aktualizacie.json`. Adresu `ADRESA_ZOZNAMU` z `rd/vydanie.py` zapíše len pri povolení aktualizácií.
+  Vlastnú adresu domácnosti ponechá. Pri voľbe `ziadne` sa ani zoznam vydaní nesťahuje.
+- Zoznam nesie podpísané pole `prilohy`, adresu, pod ktorou je `cesta` každého vydania. Pri GitHube je to
+  `https://github.com/Redimo-sk/redimo-domov/releases/download/`. Bez neho, alebo keď je adresa miestny priečinok, sú vydania vedľa
+  zoznamu.
+- GitHub prílohu nevydá hneď, presmeruje na svoj server súborov. Domácnosť presmerovanie nasleduje sama, najviac trikrát a len
+  cez HTTPS na `github.com`, `raw.githubusercontent.com`, `objects.githubusercontent.com` a `release-assets.githubusercontent.com`.
+  Presmerovanie inam odmietne a nič nestiahne. Dôvera však stojí na podpise, nie na adrese: aj súbor z GitHubu sa použije, len keď
+  sedí s podpísaným súpisom.
+- Keď GitHub nejde, vydanie je chybné alebo podpis nesedí, domácnosť beží ďalej na svojej verzii, skúša to každú hodinu a človeku to
+  povie jednou vetou po troch dňoch, potom najviac raz za týždeň.
+
+## Z vývojovej verzie na vydania
+Z verzie `0.1.0-vyvoj` prejde dom na `2026.12.1` len na výslovný príkaz človeka. Pri zostavení prvého vydania ostáva
+`--najstarsia 0.0.0`, takže prechod je povolený. Časovač vývojovú verziu sám nenahradí.
+
+Ak starý dom ešte nemá kľúče ani príkaz na uloženie odpovede, človek si po prečítaní otázky vyššie môže vybrať všetky
+aktualizácie a ako `root` na počítači s Proxmoxom spustiť nasledujúci postup. Už stiahnutím nástroja GitHub uvidí internetovú
+adresu. Pri voľbe „žiadne“ nič nespúšťajte. Pri voľbe „len bezpečnostné“ nahraďte `vsetky` slovom `bezpecnostne`.
+Prvé vydanie je bežné, preto jeho jednorazovú inštaláciu žiadate výslovne číslom verzie.
+```
+d=$(mktemp -d) && curl -fsSL --proto =https --proto-redir =https https://github.com/Redimo-sk/redimo-domov/archive/refs/tags/2026.12.1.tar.gz | tar -xz -C "$d" --strip-components=1 &&
+  python3 -I -B "$d/bin/domov" suhlas aktualizacie vsetky --tento-strom &&
+  python3 -I -B "$d/bin/domov" aktualizuj 2026.12.1 --tento-strom
+rm -rf "$d"
+```
+- Funguje rovnako v domácnosti, ktorá má `/opt/redimo-domov` z archívu so súborom `VERZIA`, aj v takej, ktorá ho stiahla cez `git`.
+  Priečinok inštalácie nemení.
+- Zdroj zo značky vydania prichádza z toho istého repozitára a cez HTTPS ako pri inštalácii. Z neho beží len samotná aktualizácia s
+  kľúčmi a adresou vydaní. Do domácnosti sa nasadí až vydanie stiahnuté z príloh, overené podpisom, odtlačkami a hlavnou vetvou,
+  vyskúšané nasucho a so snímkou strojov. Pri chybe sa všetko vráti.
+- Domácnosti s vývojovou verziou, ktorá už má kľúče a súhlas s aktualizáciami, stačí `bin/domov aktualizuj`.
+- Strom z `git`, ktorý je novší než posledné vydanie (napríklad `2027.1.1-vyvoj` proti `2026.12.1`), počká na ďalšie vydanie. Príkaz to
+  povie a nič nezmení.
+- Kým vydania nezačali, príkaz to povie a nič nestiahne.
+- Návrat je ako po každej aktualizácii: `bin/domov vrat` vráti vývojovú verziu, z ktorej dom prišiel.
 
 ## Čo obsahuje vydanie
 | Súbor | Obsah |
@@ -66,6 +109,7 @@ Domácnosť číta jediný súbor `vydania.json` a jeho podpis `vydania.sig`. Je
 dá zmeniť v nastavení domácnosti.
 ```json
 {"format": 1, "poradie": 12, "vydane": "2027-02-05T18:00:00Z", "plati_do": "2027-03-07T18:00:00Z",
+ "prilohy": "https://github.com/Redimo-sk/redimo-domov/releases/download/",
  "vydania": [{"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "kanal": "stabilne", "podiel": 10,
    "zmeny": ["Kardea rozumie ďalším vetám o kúrení."], "cesta": "2027.2.0/", "velkost": 1834000,
    "odtlacok_supisu": "<SHA-256 súboru SUPIS.json>", "zapis": "<číslo zápisu v hlavnej vetve>", "kluce": ["<SHA-256 kľúča>"]}]}
@@ -79,7 +123,7 @@ dá zmeniť v nastavení domácnosti.
 - `zapis` a `kluce` potrebuje len nástroj pri ďalšom vydaní, domácnosť sa riadi súpisom.
 
 ## Dva druhy vydaní a dva vypínače
-| Druh | Čo obsahuje | Predvolene |
+| Druh | Čo obsahuje | Po zapnutí |
 |---|---|---|
 | bezpečnostné | len opravy bezpečnostných chýb, žiadne nové funkcie | inštaluje sa samo, najneskôr do 24 hodín |
 | funkčné | nové funkcie a bežné opravy | inštaluje sa samo, upozornenie deň vopred |
@@ -93,7 +137,7 @@ Bezpečnostné opravy sú vždy zadarmo a povedia, čo opravili a či treba nie�
 Nový tok údajov von, nový poskytovateľ AI, zapnutie kamier, mikrofónov, zámkov alebo rozpoznávania osôb a zmena ceny alebo
 podmienok potrebujú **osobitný súhlas domácnosti**. Vydanie smie takú vec priniesť, ale vypnutú.
 
-Časť verzie v `ZMENY.md` má povinný riadok `Súhlas: žiadny`, alebo otázky, na ktoré sa dá odpovedať áno alebo nie. Najnovšia
+Časť verzie v `ZMENY.md` má povinný riadok `Súhlas: žiadny`, alebo otázky na súhlas. Aktualizácie majú tri možnosti, ostatné otázky áno alebo nie. Najnovšia
 verzia je v súbore prvá, staršie v ňom ostávajú:
 ```
 ## 2027.3.0
@@ -134,8 +178,8 @@ Zmenu, ktorá niečo citeľne zhorší alebo odoberie, Redimo oznámi vopred a d
   (`nasadenie`) vie sieť prijať a spočítať, domy ho zatiaľ neposielajú.
 
 ## Čo urobí domácnosť
-1. Raz za hodinu sa pozrie do zoznamu vydaní.
-2. Upozorní človeka, čo sa zmení a kedy: funkčné vydanie deň vopred, bezpečnostné hodinu. Nasadí ho sama, na súhlas nečaká.
+1. Po súhlase sa raz za hodinu pozrie do zoznamu vydaní.
+2. Upozorní človeka, čo sa zmení a kedy: funkčné vydanie deň vopred, bezpečnostné hodinu. Povolené vydanie nasadí sama.
    Človek ho môže odložiť alebo daný druh vypnúť.
 3. V dennom okne (predvolene 9:00 až 20:00, pole `okno` v `/etc/redimo-domov/aktualizacie.json`), keď doma nebeží poplach, rozhovor
    ani časovač, vydanie stiahne a overí podpis, odtlačky, hlavnú
@@ -146,7 +190,9 @@ Zmenu, ktorá niečo citeľne zhorší alebo odoberie, Redimo oznámi vopred a d
 5. Urobí snímku strojov a zapamätá si časovače a služby počítača.
 6. Spustí kroky novej verzie z jej vlastného priečinka v poradí závislostí. Idú všetky hotové kroky, to, od čoho závisia, a
    nové kroky, ktoré už majú na čom stáť, aj uprostred poradia. Nový krok, ktorý potrebuje človeka, vydanie nezdrží a počká.
-7. Skontroluje, či je všetko hotové ako predtým. Patrí k tomu aj reč: krok `09-moduly` skúsi vzorové vety z vydania ladiacou otázkou,
+7. Na dokončenie inštalácie balíkov počká spolu najviac desať minút. Potom skontroluje, či je všetko hotové ako predtým,
+   aj keď inštalácia ešte beží. Samotná prebiehajúca inštalácia o návrate verzie nerozhoduje.
+   Kontrola zahŕňa aj reč. Krok `09-moduly` skúsi vzorové vety z vydania ladiacou otázkou,
    ktorá nič nevykoná, a chybou je veta, ktorej dom pred zmenou rozumel. **Až potom novú verziu zapne.**
 8. Keď čokoľvek z toho neprejde, vráti snímku strojov, časovače aj služby počítača, skontroluje dom a povie to človeku.
    Neúspešnú verziu už sama neskúša.
@@ -158,15 +204,22 @@ Po nasadení dom povie, čo je nové, najviac tromi vetami. Krok, ktorý nefungo
 však preň nevráti a človek sa dozvie, čo ostalo nefunkčné.
 
 Profil domácnosti a jej doplnky aktualizácia nemení, okrem nového modulu, ktorý čaká na súhlas. Zapnúť sa dá len overená
-a novšia verzia. Návrat je možný len na verziu, ktorá bežala tesne predtým: prvý deň aj so stavom strojov, potom len programy,
-údaje ostanú.
+a novšia verzia. Vrátiť sa dá len na verziu, ktorá bežala tesne predtým.
+
+**Návrat zo snímky zmaže všetko, čo na troch strojoch pribudlo od jej vytvorenia**, aj nové heslá, zariadenia a históriu.
+Kým je snímka dostupná (spravidla prvý deň), `bin/domov vrat` ukáže jej čas a počká, kým človek vo svojom termináli napíše
+`áno`. Bez terminálu alebo potvrdenia skončí s kódom 3. Ak chcete zachovať dnešné údaje, použite `bin/domov vrat --len-programy`.
+Vtedy si dom urobí novú snímku a vráti len programy. Rovnako postupuje po odstránení starej snímky.
+Pri neúspešnej aktualizácii sa dom vráti sám bez otázky.
 
 ## Príkazy domácnosti
 | Príkaz | Čo urobí |
 |---|---|
+| `bin/domov suhlas aktualizacie vsetky` | povolí oba druhy, ďalšie možnosti sú `bezpecnostne` a `ziadne` |
 | `bin/domov aktualizacia` | nainštalovaná verzia, čo príde a na čo dom čaká |
 | `bin/domov aktualizuj [verzia]` | nasadí vydanie hneď, aj keď je druh odložený; vypnutý druh len s číslom verzie |
-| `bin/domov vrat` | späť na predošlú verziu |
+| `bin/domov vrat` | späť na predošlú verziu, pri dostupnej snímke po potvrdení aj s údajmi z jej času |
+| `bin/domov vrat --len-programy` | vráti programy na predošlú verziu a zachová dnešné údaje |
 | `bin/domov aktualizacie odlozit 7` | odloží funkčné vydania o 1 až 14 dní aj s vydaním aplikácie pre telefóny, opravy idú ďalej |
 | `bin/domov aktualizacie odlozit 7 bezpecnostne` | odloží bezpečnostné opravy |
 | `bin/domov aktualizacie funkcne vypnut` | vypne alebo zapne (`zapnut`) jeden druh, druhý je `bezpecnostne` |
@@ -190,6 +243,20 @@ python3 -I nastroje/vydaj.py podpis --co zoznam --vystup <priečinok> --kluc-fd 
 - Bezpečnostná oprava potrebuje výslovné `--najstarsia`: od ktorej verzie sa na ňu dá prejsť.
 - Vydanie na skúšobný počítač sa zostaví s `--skusobne` a skúšobným kľúčom v `rd/kluce`.
 - Súkromný kľúč nástroj dostane len ako otvorený súbor (`--kluc-fd`), nikdy nie v argumente ani na disku.
+
+### Vydanie na GitHub
+Všetky štyri kroky naraz urobí `github`. Kľúč podpíše vydanie aj zoznam, deskriptor preto musí byť súbor, nie rúra:
+```
+python3 -I nastroje/vydaj.py github --ref <commit> --zakazane <súbor> --predosle <predošlé vydanie|nic> \
+    --predosly <vydania.json z vetvy vydania|nic> --podiel 10 --kanal stabilne --kluc-fd <číslo> --vystup <prázdny priečinok>
+```
+1. Vo výstupe je `prilohy/<verzia>/` a `vetva/`. Pred koncom ho prečíta kód domácnosti: podpis zoznamu, adresu príloh, cestu
+   rovnú tagu, súpis podľa zoznamu, podpis súpisu, archív, hlavnú vetvu a kľúče. Keď niečo nesedí, priečinok zmaže a nič
+   nenahráva.
+2. Na GitHube vznikne vydanie s tagom `<verzia>` na commite vydania a prílohami z `prilohy/<verzia>/`.
+3. Až potom pôjde `vetva/vydania.json` a `vetva/vydania.sig` do koreňa vetvy `vydania`. V opačnom poradí by domácnosti videli
+   vydanie, ktoré sa ešte nedá stiahnuť.
+4. Zoznam treba obnoviť aspoň raz za dva týždne aj bez nového vydania (`zoznam` bez `--vydanie`, podpis, nahrať do vetvy).
 
 ## Dohoda medzi verziami
 Aktualizáciu vedie doterajšia verzia, kroky pozná len nová. Preto sa tieto príkazy nesmú zmeniť tak, aby im staršia verzia

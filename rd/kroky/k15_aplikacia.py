@@ -14,7 +14,7 @@ import time
 from datetime import datetime, timezone
 
 from rd.kroky import Krok, Zistenie, pozri_zaznam
-from rd.kroky.k02_mozog import REPO, STAV_BALIKOV, chybajuce_baliky, schema_verzie
+from rd.kroky.k02_mozog import REPO, instaluj_baliky, over_baliky, schema_verzie
 from rd.kroky.k03_trezor import SPUSTAC, nahrad_subor, nasad_mapu
 from rd.stroj import ChybaPrikazu, Nasucho
 
@@ -97,6 +97,13 @@ class Aplikacia(Krok):
         s = k.stroje.get("mozog")
         if s is None:
             return [Zistenie(False, "Stroj mozog nie je zapojený.", "Najprv dokončite krok 01-stroje.")]
+        baliky = over_baliky(s, "mozog", "02-mozog")
+        if baliky and not baliky.ok:
+            return [baliky]
+        z = self._over_server(s)
+        return [baliky, *z] if baliky else z
+
+    def _over_server(self, s) -> list[Zistenie]:
         if not self._je(s, "test", "-f", PROGRAM):
             return [Zistenie(False, "Aplikácia do telefónu ešte nie je pripravená.", RADA)]
         stoja = [j for j in (SLUZBA, CASOVAC) if self._otazka(s, "is-active", j) != "active"]
@@ -137,10 +144,7 @@ class Aplikacia(Krok):
             k.zapis(BEZ_SUBOROV)
 
     def _balik(self, s) -> None:
-        if chybajuce_baliky(s.spusti([*STAV_BALIKOV, BALIK], over=False, cita=True).text, [BALIK]):
-            apt = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get"]
-            s.spusti([*apt, "update"], cas=300)
-            s.spusti([*apt, "install", "-y", "--no-install-recommends", BALIK], cas=600)
+        instaluj_baliky(s, [BALIK], cas=600)
 
     def _programy(self, s) -> bool:
         for kto in (POUZIVATEL, POUZIVATEL_CERT):

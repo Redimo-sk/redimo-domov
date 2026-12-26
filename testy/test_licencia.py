@@ -31,9 +31,9 @@ def test_program_povie_autora_licenciu_a_zaruku():
 
 @pytest.mark.parametrize("cesta", ["README.md", "PROMPT.md", "docs/NAVOD-CLOVEK.md", "docs/NAVOD-AGENT.md"])
 def test_vyvojova_verzia_upozorni_skor_nez_navod_zacne(cesta):
-    """Inštalácia sa začína vymazaním disku. Kým verzia nie je na používanie, povie to každý návod hneď hore."""
+    """Inštalácia sa začína vymazaním disku. Kým dom nie je vyskúšaný v skutočnej domácnosti, povie to každý návod hneď hore,
+    aj pri podpísanom vydaní."""
     zaciatok = " ".join(_text(cesta).split("\n## ")[0].split())
-    vyvoj = _text("VERZIA").strip().endswith("-vyvoj")
-    assert ("ývojová verzia" in zaciatok) is vyvoj
-    if vyvoj and cesta == "PROMPT.md":
+    assert "ývojová verzia" in zaciatok
+    if cesta == "PROMPT.md":
         assert "Bez môjho jasného „áno“ nepokračuj." in " ".join(_text(cesta).split())

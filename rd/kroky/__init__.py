@@ -9,8 +9,9 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from rd.stroj import ChybaPrikazu, LenCitanie, Nasucho
+from rd.stroj import ZAMOK_KROKU_FD, ChybaPrikazu, LenCitanie, Nasucho
 
+ZAMOK_KROKU = "/run/redimo-domov/krok.lock"
 STAV_SUBOR = "/var/lib/redimo-domov/instalacia.json"
 CLOVEK, INTERNET = "clovek", "internet"        # na čo zlé zistenie čaká; bez toho ho má opraviť krok alebo agent
 UDRZBA = "/run/redimo-domov-udrzba"            # na stroji mozog: dokedy sa na dome pracuje, číta to kardea_strazca.py
@@ -63,6 +64,48 @@ class ChybaKrokov(Exception):
 
 class NesplneneZavislosti(Exception):
     """Krok čaká na iný krok, ktorý ešte nie je hotový."""
+
+
+class KrokBezi(Exception):
+    """Práve beží iný príkaz, ktorý mení dom."""
+
+
+@contextlib.contextmanager
+def jeden_krok(*, samo=False, minuty=20):
+    """Aj pri návrate na inú verziu musí mať krok zámok. Samotné --tento-strom na to nestačí."""
+    import fcntl
+    try:
+        os.makedirs(os.path.dirname(ZAMOK_KROKU), exist_ok=True)
+        subor = open(ZAMOK_KROKU, "a", encoding="utf-8")
+    except PermissionError:
+        if os.geteuid() == 0:
+            raise
+        # Bez správcu sa Proxmox neinštaluje. Aj pri miestnej skúške sa navzájom vylúčia behy z toho istého stromu.
+        subor = open(ZAMOK_KROKU if os.path.exists(ZAMOK_KROKU) else __file__, "rb")
+    with subor:
+        fd = subor.fileno()
+        zdedeny = os.environ.get("REDIMO_DOMOV_ZAMOK_FD")
+        if zdedeny:
+            with contextlib.suppress(ValueError, OverflowError, OSError):
+                if os.path.sameopenfile(fd, int(zdedeny)):
+                    fd = int(zdedeny)
+        do = time.monotonic() + minuty * 60
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not samo:
+                    raise KrokBezi("Krok práve beží, počkajte na riadok Kód v jeho výpise a príkaz potom zopakujte.") from None
+                zvysok = do - time.monotonic()
+                if zvysok <= 0:
+                    raise KrokBezi(f"Aj po {minuty} minútach beží iný krok. Skontrolujte jeho výpis a príkaz zopakujte.") from None
+                time.sleep(min(1, zvysok))
+        predosly = ZAMOK_KROKU_FD.set(fd)
+        try:
+            yield
+        finally:
+            ZAMOK_KROKU_FD.reset(predosly)
 
 
 def _nacitaj_modul(cesta: Path):

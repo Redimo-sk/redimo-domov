@@ -10,7 +10,7 @@ import json
 import os
 import re
 
-from rd.kontext import HA_PORT, VirtualnyStroj
+from rd.kontext import HA_PORT, VirtualnyStroj, miesto_strojov_kib, rozbor_pvesm_aktivne, ulozisko_strojov, vyber_ulozisko
 from rd.kroky import CLOVEK, INTERNET, Krok, Zistenie
 from rd.stroj import ChybaPrikazu, Kontajner, Stroj, zapni
 
@@ -55,27 +55,6 @@ def rozbor_zdrojov(text: str) -> list:
             "druh": {"qemu": "vm", "lxc": "ct"}.get(z.get("type"), ""),
         })
     return vysledok
-
-
-def rozbor_pvesm_aktivne(text: str) -> dict:
-    """Slovník názov úložiska -> voľné KiB pre aktívne riadky `pvesm status`."""
-    vysledok = {}
-    for riadok in text.splitlines():
-        casti = riadok.split()
-        if len(casti) >= 6 and casti[0] != "Name" and casti[2] == "active":
-            try:
-                vysledok[casti[0]] = int(casti[5])
-            except ValueError:
-                continue
-    return vysledok
-
-
-def vyber_ulozisko(zoznam_images: dict, zoznam_rootdir: dict) -> str | None:
-    """Úložisko aktívne v oboch zoznamoch s najväčším voľným miestom, alebo None."""
-    spolocne = set(zoznam_images) & set(zoznam_rootdir)
-    if not spolocne:
-        return None
-    return max(spolocne, key=lambda meno: zoznam_images[meno])
 
 
 def rozbor_sablon(text: str) -> str | None:
@@ -203,20 +182,29 @@ class Stroje(Krok):
             nase[z["meno"]] = z
         return nase
 
-    def _ulozisko(self, k, hostitel: Stroj) -> str:
-        ulozisko = k.nastavenie.get("ulozisko")
-        if ulozisko:
-            return ulozisko
-        # Predvolená inštalácia Proxmoxu má na stroje iné úložisko než na šablóny.
-        images = hostitel.spusti(["pvesm", "status", "--content", "images"], cita=True).text
-        rootdir = hostitel.spusti(["pvesm", "status", "--content", "rootdir"], cita=True).text
-        meno = vyber_ulozisko(rozbor_pvesm_aktivne(images), rozbor_pvesm_aktivne(rootdir))
-        if meno is None:
-            raise ChybaStroje(
-                "Nenašlo sa aktívne úložisko, ktoré vie aj obrazy (images), aj koreňové "
-                "adresáre (rootdir). Skontrolujte `pvesm status` a aktivujte také úložisko, "
-                "alebo ho nastavte v instalacia.json ako 'ulozisko'."
-            )
+    def _ulozisko(self, k, hostitel: Stroj, chybaju, povodne) -> str | None:
+        """Pred prvou zmenou overí aj miesto na zväčšenie existujúcich diskov tam, kde naozaj sú."""
+        cfg = k.nastavenie["stroje"]
+        meno, treba, volne = None, {}, {}
+        if chybaju:
+            meno, miesto = ulozisko_strojov(hostitel, k.nastavenie.get("ulozisko"))
+            if miesto is None:
+                raise ChybaStroje("Úložisko pre stroje nie je dostupné. Skontrolujte krok 00-pripravenost.")
+            treba[meno], volne[meno] = miesto_strojov_kib(cfg, chybaju), miesto
+        for kluc, nastavenie in povodne.items():
+            disk = nastavenie.get("scsi0" if kluc == "ha" else "rootfs", "")
+            navyse = cfg[kluc]["disk"] - velkost_gb(disk)
+            if navyse > 0:
+                sklad, oddelovac, _ = disk.partition(":")
+                if not sklad or not oddelovac:
+                    raise ChybaStroje(f"Úložisko disku stroja {kluc} sa nedá zistiť. Skontrolujte jeho disk v Proxmoxe.")
+                treba[sklad] = treba.get(sklad, 0) + navyse * 1024**2
+        if treba.keys() - volne.keys():
+            stav = rozbor_pvesm_aktivne(hostitel.spusti(["pvesm", "status"], cita=True).text)
+            volne.update({m: stav.get(m, 0) for m in treba if m not in volne})
+        for sklad, velkost in treba.items():
+            if volne[sklad] < velkost:
+                raise ChybaStroje(f"Na úložisku {sklad} nie je dosť miesta. Uvoľnite miesto alebo zvoľte menšiu zostavu.")
         return meno
 
     def _ha_obraz(self, hostitel: Stroj) -> str:
@@ -279,17 +267,23 @@ class Stroje(Krok):
             )
         return id
 
-    def _zapisane(self, hostitel: Stroj) -> dict:
+    def _zapisane(self, hostitel: Stroj, *, aj_zostava=False) -> dict:
         try:
             data = json.loads(hostitel.citaj(STROJE_SUBOR).decode("utf-8"))
         except (OSError, ValueError):
             return {}
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        if not aj_zostava and isinstance(data.get("ha"), dict):
+            data["ha"].pop("mensia_zostava", None)     # pri kontrole čísel a pred zálohou rozhoduje len totožnosť
+        return data
 
-    def _zapis_cisla(self, hostitel: Stroj, cisla: dict) -> None:
+    def _zapis_cisla(self, hostitel: Stroj, cisla: dict, mensia: bool) -> None:
         """Zapíše presne tieto stroje, aby v súbore neostalo číslo stroja, ktorý už nie je."""
         data = {kluc: {"id": id, "druh": DRUHY[kluc]} for kluc, id in cisla.items()}
-        if self._zapisane(hostitel) == data:
+        if mensia:
+            data["ha"]["mensia_zostava"] = True
+        if self._zapisane(hostitel, aj_zostava=True) == data:
             return
         hostitel.spusti(["mkdir", "-p", os.path.dirname(STROJE_SUBOR)])
         hostitel.zapis(STROJE_SUBOR, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
@@ -313,11 +307,13 @@ class Stroje(Krok):
             else ["pct", "config", str(id)]
         return rozbor_nastavenia(hostitel.spusti(prikaz, over=over, cita=True).text)
 
-    def _dokonci(self, hostitel: Stroj, kluc: str, id: int, bezi: bool, cfg: dict, novy: bool) -> None:
+    def _dokonci(self, hostitel: Stroj, kluc: str, id: int, bezi: bool, cfg: dict, nastavenie: dict | None) -> None:
         """Dokončí prerušený stroj a zosúladí jadrá, pamäť a disk so zostavou. Disk len zväčšuje."""
         nastroj, disk = ("qm", "scsi0") if kluc == "ha" else ("pct", "rootfs")
         # Pri skúške nasucho nový stroj ešte neexistuje, jeho nastavenie sa preto nedá prečítať.
-        nastavenie = self._nastavenie(hostitel, kluc, id, over=not novy)
+        novy = nastavenie is None
+        if novy:
+            nastavenie = self._nastavenie(hostitel, kluc, id, over=False)
         if not novy and (nastavenie.get("cores"), nastavenie.get("memory")) != (str(cfg["jadra"]), str(cfg["pamat"])):
             hostitel.spusti([nastroj, "set", str(id), "--cores", str(cfg["jadra"]),
                              "--memory", str(cfg["pamat"])])
@@ -350,10 +346,14 @@ class Stroje(Krok):
         most = k.nastavenie.get("most", "vmbr0")
         siet = k.nastavenie.get("siet", {"rezim": "dhcp"})
         chybaju = [kluc for kluc in PORADIE if MENA[kluc] not in existujuce]
-        ulozisko = self._ulozisko(k, hostitel) if chybaju else None
+        cisla = {kluc: existujuce[MENA[kluc]]["vmid"] for kluc in PORADIE if kluc not in chybaju}
+        povodne = {kluc: self._nastavenie(hostitel, kluc, id) for kluc, id in cisla.items()}
+        ulozisko = self._ulozisko(k, hostitel, chybaju, povodne)
+        mensia = k.nastavenie.get("mensia_zostava")
+        if mensia and chybaju:
+            k.zapis(mensia)
         obraz = self._ha_obraz(hostitel) if "ha" in chybaju else None
         sablona = self._sablona(hostitel) if set(chybaju) - {"ha"} else None
-        cisla = {kluc: existujuce[MENA[kluc]]["vmid"] for kluc in PORADIE if kluc not in chybaju}
         for kluc in PORADIE:
             meno = MENA[kluc]
             if kluc in chybaju:
@@ -368,8 +368,8 @@ class Stroje(Krok):
             else:
                 id, bezi = existujuce[meno]["vmid"], existujuce[meno]["stav"] == "running"
             cisla[kluc] = id
-            self._zapis_cisla(hostitel, cisla)
-            self._dokonci(hostitel, kluc, id, bezi, cfg[kluc], kluc in chybaju)
+            self._zapis_cisla(hostitel, cisla, bool(mensia))
+            self._dokonci(hostitel, kluc, id, bezi, cfg[kluc], povodne.get(kluc))
 
     def over(self, k) -> list:
         hostitel = k.stroje["hostitel"]

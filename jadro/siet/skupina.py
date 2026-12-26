@@ -209,6 +209,10 @@ def _hkdf(tajne: bytes, na_co: str) -> bytes:
     return HKDF(hashes.SHA256(), 32, None, na_co.encode("utf-8")).derive(tajne)
 
 
+def _zamok_ulozenia(ulozenie: bytes) -> bytes:
+    return _hkdf(ulozenie, "redimo-domov-skupina-ulozenie/v1")
+
+
 def zasifruj(kluc: bytes, obsah: bytes, vazba) -> bytes:
     from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
     nonce = secrets.token_bytes(12)
@@ -374,7 +378,7 @@ class Jadro:
         self.db, self.semienko, self.uzol, self.teraz = db, semienko, uzol, teraz
         self.kluc_uzla, self.najdi_uzly = kluc_uzla, najdi_uzly
         self.kluc = semienko and proto.par(Ed25519PrivateKey.from_private_bytes(semienko)).jwk["x"]
-        self._zamok = semienko and _hkdf(ulozenie or semienko, "redimo-domov-skupina-ulozenie/v1")
+        self._zamok = semienko and _zamok_ulozenia(ulozenie or semienko)
         self._retaze, self._podpis_listin, self._sk = {}, None, None
         self._vyzvy, self._dokazy, self._oznamene = {}, {}, set()
 
@@ -397,8 +401,9 @@ class Jadro:
     def _zamkni(self, tajne: bytes) -> str:
         return proto.b64url(zasifruj(self._zamok, tajne, ["ulozenie"]))
 
-    def _odomkni(self, text: str):
-        return desifruj(self._zamok, zapis.z_b64url(text), ["ulozenie"])
+    def _odomkni(self, text: str, ulozenie: bytes | None = None):
+        zamok = self._zamok if ulozenie is None else _zamok_ulozenia(ulozenie)
+        return desifruj(zamok, zapis.z_b64url(text), ["ulozenie"])
 
     def _dalsie_cislo(self) -> int:
         """Rastie aj po obnove zo zálohy, lebo nikdy nie je menšie než čas. Volá sa v transakcii."""
@@ -708,8 +713,17 @@ class Jadro:
 
     def kluc_skupiny(self):
         """(značka, kľúč) pre dnešné zloženie skupiny. Kľúč s inou značkou sa už nikdy nepoužije."""
-        s, ulozeny = self.skupina(), self.nastavenie("kluc")
-        if s is None or not ulozeny or ulozeny["znacka"] != s.znacka_kluca():
+        try:
+            ulozeny = self.nastavenie("kluc")
+        except Exception as e:
+            # Pred prvým nasadením skupiny ešte niet ani tabuľky. Iné chyby databázy musia ostať viditeľné.
+            if e.args[:1] == (1146,) or str(e) == "no such table: skupina_nastavenie":
+                return None
+            raise
+        if not ulozeny:
+            return None
+        s = self.skupina()
+        if s is None or ulozeny["znacka"] != s.znacka_kluca():
             return None
         kluc = self._odomkni(ulozeny["kluc"])
         return (ulozeny["znacka"], kluc) if kluc else None
@@ -2656,7 +2670,17 @@ def _zosulad(j, siet) -> tuple:
     elif siet == "vypnuta" and not j.nastavenie("vypnuta_od") and treba_sluzbu(j):
         j.nastav("vypnuta_od", j.cas)
     j.uprac()
-    return 0, ["treba" if treba_sluzbu(j) else "netreba"]
+    if not treba_sluzbu(j):
+        return 0, ["netreba"]
+    ulozeny = j.nastavenie("kluc")
+    if ulozeny and j._odomkni(ulozeny["kluc"]) is None:
+        import kardea_trezor_domov as trezor
+        try:
+            trezor.obnov_ulozenie_skupiny(lambda data: j._odomkni(ulozeny["kluc"], data) is not None)
+        except trezor.ChybaTrezora as e:
+            raise ChybaSiete("kluc", str(e)) from None
+        return 0, ["obnovene"]
+    return 0, ["treba"]
 
 
 def _odpoved_telefonu(vstup) -> dict:

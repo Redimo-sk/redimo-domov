@@ -319,6 +319,18 @@ počítač, potom Shell, a napíšte `cd /opt/redimo-domov` a `bin/domov udaje v
 internet na to netreba. Pre výpis jedného člena rodiny pridajte `--osoba` a jeho id. Po siedmich dňoch sa výpis z
 počítača domácnosti sám zmaže. Kde všade údaje sú a čo vo výpise nie je, vysvetľuje [UDAJE.md](UDAJE.md).
 
+## Aktualizácie
+Pri inštalácii si vyberiete, čo si dom nainštaluje sám bez ďalšieho pýtania. Kým si nevyberiete, nič nehľadá ani neinštaluje.
+
+- Všetky: nové funkcie aj opravy.
+- Len bezpečnostné: iba vydania, ktoré Redimo označí ako bezpečnostné.
+- Žiadne: dom nič nehľadá ani neinštaluje. Nové vydania a bezpečnostné opravy si musíte sledovať a nainštalovať sami, inak dom ostane so starou verziou a jej chybami.
+
+Bežnú aktualizáciu dom ohlási deň vopred, bezpečnostnú hodinu vopred. Ak sa upozornenie nepodarí doručiť, napríklad pre poruchu odosielania, pri voľbe Všetky alebo Len bezpečnostné môže dom nainštalovať bezpečnostnú opravu aj bez upozornenia, najskôr deň po jej vydaní. Inštaluje medzi 9:00 a 20:00. Ovládanie domu môže byť pritom na chvíľu nedostupné. Ak sa aktualizácia nepodarí, dom sa sám vráti na predošlú verziu. Vyskúšali sme to na virtuálnom počítači, v skutočnej domácnosti ešte nie.
+Pri prvých dvoch voľbách sa dom raz za hodinu pýta GitHubu na nové vydanie. GitHub pritom vidí internetovú adresu vášho pripojenia.
+Výber zmeníte kedykoľvek príkazom, ktorý je v doklade o odovzdaní domu, alebo o to požiadajte svojho agenta.
+Aktualizácia disk nevymaže, ani keď ju spustíte sami. Disk sa maže len pri inštalácii od začiatku. Dom si pred aktualizáciou uloží snímku, ku ktorej sa vie vrátiť.
+
 ## Čo si odložiť
 Odložte si to mimo počítača, napríklad vytlačené:
 - heslo správcu Proxmox VE,

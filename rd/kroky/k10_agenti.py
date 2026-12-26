@@ -20,7 +20,7 @@ import tarfile
 from rd import navrhy as N
 from rd import skusobna
 from rd.kroky import Krok, Zistenie, pozri_zaznam
-from rd.kroky.k02_mozog import REPO, STAV_BALIKOV, chybajuce_baliky
+from rd.kroky.k02_mozog import REPO, STAV_BALIKOV, chybajuce_baliky, instaluj_baliky, over_baliky
 from rd.kroky.k03_trezor import nahrad_subor
 from rd.kroky.k04_ha import rozbor_zisteni
 from rd.kroky.k06_domacnost import IP_PRICA, PROFIL, rozbor_ip_adres
@@ -171,10 +171,13 @@ class Agenti(Krok):
                 return [Zistenie(False, "Stroj agenti nie je zapojený.", "Najprv dokončite krok 01-stroje.")]
             if not self._je(a, "test", "-d", "/etc"):
                 return [Zistenie(False, "Stroj agenti nebeží alebo neodpovedá.", "Spustite krok 01-stroje, stroj zapne.")]
+            chyby = [z for z in (over_baliky(a, "agenti", self.id), over_baliky(s, "mozog", "02-mozog")) if z]
+            if any(not z.ok for z in chyby):
+                return chyby
             if chyba := self._chyba_pracoviska(a):
-                return [Zistenie(False, chyba, RADA)]
+                return [*chyby, Zistenie(False, chyba, RADA)]
             zoznam = s.spusti([ZOZNAMY, "over", "zelania"], cas=120, over=False, cita=True).text
-            return [Zistenie(True, "Pracovisko agenta je pripravené a agent v ňom nemá práva správcu."),
+            return [*chyby, Zistenie(True, "Pracovisko agenta je pripravené a agent v ňom nemá práva správcu."),
                     *self._over_odovzdavku(a, s),
                     *rozbor_zisteni(zoznam, "Zoznam želaní pre agenta sa nedá skontrolovať.", RADA),
                     *skusobna.zistenia(k.stroje["hostitel"], a, self._chybaju(a, "skusobna")), self._over_nastroj(a)]
@@ -277,10 +280,7 @@ class Agenti(Krok):
         k.zapis(self._over_nastroj(a).co)
 
     def _instaluj(self, s, skupina: str) -> None:
-        if chybaju := self._chybaju(s, skupina):
-            apt = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get"]
-            s.spusti([*apt, "update"], cas=300)
-            s.spusti([*apt, "install", "-y", "--no-install-recommends", *chybaju], cas=900)
+        instaluj_baliky(s, baliky(skupina))
 
     def _pracovisko(self, a) -> None:
         if not self._je(a, "id", AGENT):

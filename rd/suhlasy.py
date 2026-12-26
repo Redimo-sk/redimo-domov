@@ -63,9 +63,14 @@ def cakaju(k) -> dict:
     """{vec: otázka}, na ktoré domácnosť ešte neodpovedala. Modul, ktorý má človek zapnutý, otázku nepotrebuje; `null` v profile
     znamená, že modul prišiel s novou verziou a čaká."""
     s, domacnost, siet = _mozog(k)
+    from rd import aktualizacia as A
     profil = domacnost.nacitaj_profil(s)
-    caka = {vec: otazka for vec, otazka in otazky().items()
+    ot = otazky()
+    aktualizacie = ot.pop("aktualizacie", None)
+    caka = {vec: otazka for vec, otazka in ot.items()
             if profil["suhlasy"].get(vec, profil["moduly"].get(vec) or None) is None}
+    if aktualizacie and A.suhlas("aktualizacie") is None:
+        caka["aktualizacie"] = aktualizacie
     otazka = siet.KROK.caka_na_suhlas(k, s)
     return {**caka, SIET: otazka} if otazka else caka
 

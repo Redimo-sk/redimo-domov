@@ -2,6 +2,16 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.1
+Súhlas: aktualizacie: Dom sa raz za hodinu pozrie na GitHub, či vyšlo nové podpísané vydanie. GitHub pritom uvidí internetovú adresu domácnosti. Ktoré aktualizácie chcete dostávať – všetky, len bezpečnostné alebo žiadne?
+
+Prvé podpísané vydanie. Je to vývojová verzia. Skúšali sme ju na virtuálnom počítači, v skutočnej domácnosti ešte nie. **Pozor: inštalácia vymaže celý disk počítača. Použite samostatný počítač, na ktorom nič nepotrebujete.**
+
+- Dom sa vie aktualizovať sám. Pri inštalácii si vyberiete všetky aktualizácie, len bezpečnostné alebo žiadne. Kým si nevyberiete, dom nič nehľadá ani neinštaluje. Podrobnosti sú v návode, v časti Aktualizácie.
+- Opravy inštalácie, návratu na predošlú verziu, domácej skupiny a dokladu o odovzdaní.
+
+Pred inštaláciou aj pred návratom na predošlú verziu si prečítajte návod.
+
 ## 0.1.0
 Súhlas: rozhovor_dnes: Smie dom k vašej otázke pridať pre AI krátky súhrn dňa: počasie, spoločný kalendár, čo je otvorené, kto je doma a čo si k nej pamätá?; samokontrola: Má dom každých päť minút skúšať, či hlas funguje, a čo sa zasekne, sám reštartovať?; prirodzeny_hlas: Má dom hovoriť prirodzenejším hlasom cez váš účet Google alebo Mistral, ak ho máte, hoci tam odíde text odpovedí a hlásení a platí sa podľa jeho cenníka?; prepis_uctom: Váš účet AI rozumie hlasovým povelom spoľahlivejšie než dom. Zvuk každého povelu aj to, čo jednotka začuje, keď po odpovedi ešte počúva, však potom odíde k jeho poskytovateľovi. Bez súhlasu ostáva zvuk doma. Smie ich prepisovať?
 - Nový dom sa ozve od prvého dňa. Bez nastavovania stráži vodu, dym, mrazničku a otvorené dvere, píše do telefónov, ráno povie

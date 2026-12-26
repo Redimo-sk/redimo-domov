@@ -31,8 +31,10 @@ Použitie:
                                   (namiesto odtlačku aj meno účtu počítača, účtu Proxmoxu alebo tokenu)
   domov aktualizacia              nainštalovaná verzia a čo príde
   domov aktualizuj [verzia]       nasadí nové vydanie hneď (--samo: podľa nastavenia, spúšťa časovač)
-  domov vrat                      späť na verziu, ktorá bežala tesne predtým
+  domov vrat                      späť na predošlú verziu, návrat zo snímky po potvrdení zmaže novšie údaje
+  domov vrat --len-programy       vráti len programy a zachová dnešné údaje
   domov suhlas                    na čo sa nová verzia pýta; kým človek neodpovie, je to vypnuté
+  domov suhlas aktualizacie vsetky|bezpecnostne|ziadne
   domov suhlas <vec> ano|nie      zapíše odpoveď človeka a hneď ju prejaví; odvolať sa dá rovnako
   domov agent claude|codex|mistral    nainštaluje agenta domácnosti na stroj agenti (krok 10-agenti), prihlási sa v ňom človek
   domov navrhy                    čo agent navrhol a ako to dopadlo
@@ -93,7 +95,7 @@ Použitie:
   domov licencia                  autor, licencia a záruka, autori súčastí (--vsetko: súpis všetkých súčastí a licencií)
   každý príkaz aj s --json: na štandardný výstup ide len JSON, vety pre človeka na chybový výstup
 
-Návratové kódy: 0 v poriadku, 1 kontrola neprešla a treba niečo opraviť, 2 chybné použitie,
+Návratové kódy: 0 v poriadku, 1 kontrola neprešla a treba niečo opraviť, 2 chybné použitie alebo práve beží iný krok,
 3 čaká sa už len na človeka: čo má urobiť alebo povedať, je pri zistení za slovami „Treba človeka“.
 
 Pre testy a nasucho beh: REDIMO_DOMOV_STROJE = modul s funkciou stroje(),
@@ -216,7 +218,8 @@ def prikaz_over(args) -> int:
         return 2
     if args.krok in (None, "13-odovzdanie") and not args.samo:   # nočná kontrola to robí sama
         from rd import pristup
-        pristup.uprac(kontext.stroje["hostitel"])
+        with contextlib.suppress(K.KrokBezi), K.jeden_krok():
+            pristup.uprac(kontext.stroje["hostitel"])
     if args.samo:
         from rd import kontrola
         kod = _ukaz(args, kontrola.nocna(kontext, kroky))
@@ -413,8 +416,9 @@ def prikaz_pamat(args) -> int:
         print("Nič sa nezmazalo.", file=sys.stderr)
         return 1
     vstup = _spytaj_sa("Nové znenie: ") if args.co == "oprav" else None
-    krok = K.nacitaj_kroky(extra_cesta())["07-pamat"]
-    kod, v = krok.program(vytvor_kontext(), args.co, *filter(None, [cislo]), vstup=vstup)
+    with K.jeden_krok() if cislo == "vsetko" or vstup is not None else contextlib.nullcontext():
+        krok = K.nacitaj_kroky(extra_cesta())["07-pamat"]
+        kod, v = krok.program(vytvor_kontext(), args.co, *filter(None, [cislo]), vstup=vstup)
     if args.json:
         vypis_json({"id": "07-pamat", "pamat": kod, **v})
     else:
@@ -439,7 +443,6 @@ def prikaz_udaje(args) -> int:
     except ChybaNastavenia:                      # pokazené nastavenie inštalácie výpis nezastaví, prizná sa v ňom
         kontext = nastavenie.nacitaj(nastavenie="")
     teraz = time.time()
-    udaje.uprac(teraz)
     print(udaje.uvod(kontext, args.osoba, not args.nezasifrovany, teraz))
     try:
         ano = _spytaj_sa("\nVyrobiť výpis? Napíšte áno: ").lower() in ("áno", "ano")
@@ -448,7 +451,13 @@ def prikaz_udaje(args) -> int:
             print("Výpis nevznikol.", file=sys.stderr)
             return 1
         print("Pripravujem výpis, potrvá to niekoľko minút.")
-        kod, v = udaje.vyrob(kontext, args.osoba, heslo, teraz)
+        with K.jeden_krok():
+            if preco := udaje.preco_nie(sys.stdin.isatty() and (VYSTUP or sys.stdout).isatty()):
+                print(preco, file=sys.stderr)
+                return 3
+            teraz = time.time()
+            udaje.uprac(teraz)
+            kod, v = udaje.vyrob(kontext, args.osoba, heslo, teraz)
     except KeyboardInterrupt:
         print("\nPrerušené, nedokončený výpis je preč.", file=sys.stderr)
         return 1
@@ -550,12 +559,17 @@ def prikaz_pristup(args) -> int:
     h, zoznam = vytvor_kontext().stroje["hostitel"], []
     if args.co:
         try:
-            kod, veta = pristup.potvrd(h, args.odtlacok, lambda otazka: _spytaj_sa(otazka).lower() in ("áno", "ano"))
+            kod, veta = pristup.potvrd(h, args.odtlacok, lambda otazka: _spytaj_sa(otazka).lower() in ("áno", "ano"),
+                                       zamok=K.jeden_krok)
         except KeyboardInterrupt:
             kod, veta = 3, "\nNič sa nezmenilo."
         vety = [veta]
     else:
-        kod, zoznam, vety = pristup.prehlad(h)
+        try:
+            with K.jeden_krok():               # prehľad zároveň upratuje potvrdenia zaniknutých prístupov
+                kod, zoznam, vety = pristup.prehlad(h)
+        except K.KrokBezi:
+            kod, zoznam, vety = pristup.prehlad(K.LenCitanie(h))
     if args.json:
         vypis_json({"id": "pristup", "pristup": kod, "zoznam": [asdict(p) for p in zoznam], "vety": vety})
     else:
@@ -608,7 +622,24 @@ def prikaz_aktualizuj(args) -> int:
 
 def prikaz_vrat(args) -> int:
     if args.cislo is None:
-        return _s_aktualizaciou(args, lambda a: a.vrat())
+        def potvrd(text):
+            try:
+                return _spytaj_sa(f"{text}\nVrátiť celé stroje? Napíšte áno: ") == "áno"
+            except KeyboardInterrupt:
+                return False
+
+        def navrat(a):
+            terminal = sys.stdin.isatty() and (VYSTUP or sys.stdout).isatty()
+            vysledok = a.vrat(potvrd=potvrd if terminal else None, len_programy=args.len_programy,
+                              zacni=lambda: _ohlas_udrzbu(a.k, 60), zamok=K.jeden_krok)
+            if vysledok.kod == 0:
+                _ohlas_udrzbu(a.k, 0)
+            return vysledok
+
+        return _s_aktualizaciou(args, navrat, udrzba=False)
+    if args.len_programy:
+        print("Voľba --len-programy platí len pre návrat verzie bez čísla návrhu.", file=sys.stderr)
+        return 2
     from rd import navrhy
     kontext, hlasenia = vytvor_kontext(), []
     kontext.zapis = hlasenia.append if args.json else kontext.zapis
@@ -661,7 +692,13 @@ def prikaz_schval(args) -> int:
         except (EOFError, KeyboardInterrupt):   # človek to prerušil, to nie je súhlas
             print()
             return False
-    kod, vety = navrhy.schval(vytvor_kontext(), K.nacitaj_kroky(extra_cesta())["09-moduly"], args.cislo, potvrd, A.jediny_beh)
+
+    @contextlib.contextmanager
+    def zamok():
+        with K.jeden_krok(), A.jediny_beh():
+            yield
+
+    kod, vety = navrhy.schval(vytvor_kontext(), K.nacitaj_kroky(extra_cesta())["09-moduly"], args.cislo, potvrd, zamok)
     return _povedz(args, kod, vety)
 
 
@@ -683,7 +720,7 @@ def prikaz_skusobna(args) -> int:
     def potvrd(text: str) -> bool:
         print(text)
         return input("\nZapnúť skúšobňu? Napíšte áno: ").strip().lower() in ("áno", "ano")
-    praca = {"stav": skusobna.stav, "vypni": skusobna.vypni, "zapni": lambda k: skusobna.zapni(k, potvrd), None: skusobna.samo}
+    praca = {"stav": skusobna.stav, "vypni": skusobna.vypni, "zapni": lambda k: skusobna.zapni(k, potvrd, zamok=K.jeden_krok), None: skusobna.samo}
     kod, vety = praca[args.co](vytvor_kontext())
     if args.json:
         vypis_json({"id": "skusobna", "skusobna": kod, "vety": vety})
@@ -706,7 +743,15 @@ def prikaz_agent(args) -> int:
 def prikaz_suhlas(args) -> int:
     """Nový tok údajov, poskytovateľ AI alebo citlivá funkcia. Odpovedá vždy človek, agent jeho odpoveď len zapíše."""
     from rd import suhlasy
-    znama = args.vec in (*suhlasy.otazky(), suhlasy.SIET)
+    if args.vec == "aktualizacie":
+        if args.odpoved not in A.VOLBY:
+            print(A.otazka_aktualizacii(), file=sys.stderr)
+            return 2
+        with A.jediny_beh():
+            vysledok = A.nastav_aktualizacie(args.odpoved)
+            _znacka_aplikacie()
+        return _ukaz(args, vysledok)
+    znama = args.vec in (*suhlasy.otazky(), suhlasy.SIET) and args.odpoved in ("ano", "nie")
     if (args.vec is None) != (args.odpoved is None) or args.vec is not None and not znama:
         print("Použitie: bin/domov suhlas, alebo bin/domov suhlas <vec> ano|nie. Veci a otázky vypíše prvý príkaz.",
               file=sys.stderr)
@@ -725,8 +770,8 @@ def prikaz_suhlas(args) -> int:
     caka = suhlasy.cakaju(kontext)
     if caka:
         vec, otazka = next(iter(caka.items()))
-        hlasenia.append(f"Otázka pre človeka: {otazka} Kým neodpovie, ostáva to vypnuté. Odpoveď zapíšte: bin/domov suhlas {vec} "
-                        "ano, alebo nie.")
+        prikaz = A.ODPOVED if vec == "aktualizacie" else f"bin/domov suhlas {vec} ano, alebo nie"
+        hlasenia.append(f"Otázka pre človeka: {otazka} Kým neodpovie, ostáva to vypnuté. Odpoveď zapíšte: {prikaz}.")
     elif args.vec is None:
         hlasenia.append("Na nič sa nepýtam, všetko, čo prišlo s novou verziou, má vašu odpoveď.")
     if args.json:
@@ -746,22 +791,30 @@ def prikaz_aktualizacie(args) -> int:
         print("Zadajte zapnut alebo vypnut. Pri odložení počet dní 1 až 14 a prípadne funkcne alebo bezpecnostne.",
               file=sys.stderr)
         return 2
+    _znacka_aplikacie()
+    return _ukaz(args, vysledok)
+
+
+def _znacka_aplikacie() -> None:
     try:                                                # telefóny si vydanie aplikácie berú z domu, platí to aj pre ne
         K.nacitaj_kroky(extra_cesta())["15-aplikacia"].znacka(vytvor_kontext())
     except (ChybaPrikazu, ChybaNastavenia, OSError):
         pass                                            # nedostupný stroj značku dostane, keď sa krok 15 spustí znova
-    return _ukaz(args, vysledok)
 
 
 def _zapni_vetvu(a, args):
     def potvrd(opis: str) -> bool:
         print(opis)
-        ano = input("\nChcete túto vetvu zapnúť? Napíšte áno: ").strip() == "áno"
-        if ano:
-            _ohlas_udrzbu(a.k, 60)
-        return ano
-    vysledok = a.vetvy.zapni(args.vetva, args.adresa, potvrd)
-    if vysledok.kod == 0:
+        return input("\nChcete túto vetvu zapnúť? Napíšte áno: ").strip() == "áno"
+
+    def zacni():
+        nonlocal zacala
+        _ohlas_udrzbu(a.k, 60)
+        zacala = True
+
+    zacala = False
+    vysledok = a.vetvy.zapni(args.vetva, args.adresa, potvrd, zamok=K.jeden_krok, zacni=zacni)
+    if zacala and vysledok.kod == 0:
         _ohlas_udrzbu(a.k, 0)
     return vysledok
 
@@ -879,7 +932,9 @@ def prikaz_siet(args) -> int:
         if args.hodnota:
             with open(args.hodnota, "rb") as f:
                 balik = f.read()
-        kod, text = krok.pero(kontext, "napis", vstup=sys.stdin.read(300_000), balik=balik)
+        vstup = sys.stdin.read(300_000)
+        with K.jeden_krok():
+            kod, text = krok.pero(kontext, "napis", vstup=vstup, balik=balik)
     elif args.co in ("ukaz", "posli"):
         kod, text, odtlacok = krok.znenie(kontext, args.hodnota)
         if args.co == "posli" and kod == 0:
@@ -889,7 +944,8 @@ def prikaz_siet(args) -> int:
             elif input("\nOdoslať presne toto znenie? Napíšte áno: ").strip() != "áno":
                 kod, text = 1, "Nič sa neposlalo, zápis čaká ďalej."
             else:
-                kod, text = krok.pero(kontext, "posli", args.hodnota, odtlacok)
+                with K.jeden_krok():
+                    kod, text = krok.pero(kontext, "posli", args.hodnota, odtlacok)
     else:
         kod, text = krok.pero(kontext, {"preukaz": "ziadost"}.get(args.co, args.co), *([args.hodnota] if args.hodnota else []))
     if args.json:
@@ -932,14 +988,15 @@ def prikaz_skupina(args) -> int:
     if args.co == "zaloha":
         kod, text = Z.zaloha_do_skupiny(kontext)
     elif args.co == "obnov":
-        kod, text = Z.obnov_zo_skupiny(kontext) if args.hodnota else Z.zacni_obnovu(kontext, _precitaj_kod)
+        kod, text = Z.obnov_zo_skupiny(kontext) if args.hodnota else Z.zacni_obnovu(kontext, _precitaj_kod, zamok=K.jeden_krok)
     else:
         vstup = _precitaj_kod() if args.kod else sys.stdin.read(65536) if args.co in ("napis", "hotovo") else None
-        if args.co == "hotovo" and not _doplnok_bezi(kontext, vstup):
-            print("Oprava sa neponúkla a úloha ostáva otvorená: krok 09-moduly tu neprechádza kontrolou. "
-                  "Spustite bin/domov sprav 09-moduly a opravte, čo vypíše.", file=sys.stderr)
-            return 1
-        out = Z.program_skupiny(kontext, "zadaj-kod" if args.kod else args.co, args.hodnota, vstup=vstup)
+        with K.jeden_krok() if vstup is not None else contextlib.nullcontext():
+            if args.co == "hotovo" and not _doplnok_bezi(kontext, vstup):
+                print("Oprava sa neponúkla a úloha ostáva otvorená: krok 09-moduly tu neprechádza kontrolou. "
+                      "Spustite bin/domov sprav 09-moduly a opravte, čo vypíše.", file=sys.stderr)
+                return 1
+            out = Z.program_skupiny(kontext, "zadaj-kod" if args.kod else args.co, args.hodnota, vstup=vstup)
         kod, text = out.kod, (out.text if out.kod in (0, 3) else out.chyba or out.text).strip()
     if args.json:
         vypis_json({"id": "skupina", "skupina": kod, "hlasenia": text.splitlines()})
@@ -1000,9 +1057,9 @@ def prikaz_git(args) -> int:
         print(git.PRIPOJIT_SMIE.format("<adresa>"), file=sys.stderr)     # adresa môže omylom niesť heslo
         return 3
     prva = hodnota[0] if hodnota else None
-    praca = {"stav": git.stav, "pripoj": lambda k: git.pripoj(k, prva, clovek), "odpoj": lambda k: git.odpoj(k, prva),
-             "posli": lambda k: git.posli(k, prva, clovek), "stiahni": lambda k: git.stiahni(k, prva, args.od, clovek),
-             "ponukni": lambda k: git.ponukni(k, hodnota, args.opis, clovek),
+    praca = {"stav": git.stav, "pripoj": lambda k: git.pripoj(k, prva, clovek, zamok=K.jeden_krok), "odpoj": lambda k: git.odpoj(k, prva),
+             "posli": lambda k: git.posli(k, prva, clovek), "stiahni": lambda k: git.stiahni(k, prva, args.od, clovek, zamok=K.jeden_krok),
+             "ponukni": lambda k: git.ponukni(k, hodnota, args.opis, clovek, zamok=K.jeden_krok),
              "prijmi": lambda k: git.prijmi(k, git.nacitaj_balik(prva))}[args.co]
     try:
         kod, vety = praca(vytvor_kontext())
@@ -1027,7 +1084,7 @@ def prikaz_sluzba(args) -> int:
     if args.co == "pridaj" and clovek is None:
         print(sluzby.PRIDAT_SMIE, file=sys.stderr)
         return 3
-    praca = {"stav": sluzby.stav, "pridaj": lambda k: sluzby.pridaj(k, args.hodnota, clovek),
+    praca = {"stav": sluzby.stav, "pridaj": lambda k: sluzby.pridaj(k, args.hodnota, clovek, zamok=K.jeden_krok),
              "odober": lambda k: sluzby.odober(k, args.hodnota)}[args.co]
     try:
         kod, vety = praca(vytvor_kontext())
@@ -1073,6 +1130,33 @@ PO_SLOVENSKY = {
     "invalid %(type)s value: %(value)r": "%(value)s sem nepatrí", "expected one argument": "chýba hodnota"}
 
 
+def _meni_dom(args) -> bool:
+    """Čítanie a skúšku nasucho môžeme nechať bežať aj počas inštalácie."""
+    prikaz = args.prikaz
+    if prikaz in ("kroky", "plan", "dalsi", "aktualizacia", "navrhy", "ukaz", "kanal-registracia", "licencia"):
+        return False
+    # Tieto príkazy zamknú až zápis po odpovedi. Kanál potvrdzuje odtlačok v transakcii na stroji mozog.
+    if prikaz in ("schval", "udaje", "pristup") or prikaz == "vrat" and args.cislo is None:
+        return False
+    if prikaz == "pamat" and (args.co == "oprav" or args.cislo == "vsetko"):
+        return False
+    if prikaz == "skupina" and (args.kod or args.co in ("napis", "hotovo") or args.co == "obnov" and not args.hodnota):
+        return False
+    if prikaz == "over":
+        return args.samo                     # nočná kontrola robí aj zálohu
+    if prikaz == "sprav":
+        return not args.nasucho
+    if prikaz in ("suhlas", "skus-s-clovekom"):
+        return args.vec is not None
+    bez_zamku = {
+        "zalohy": ("pockaj",), "pamat": ("zoznam",), "vetva": ("zoznam", "ukaz", "zapni"),
+        "kanal": ("stav", "navrhy", "ukaz", "schval"), "siet": ("stav", "odide", "ukaz", "precitaj", "napis", "posli"),
+        "skupina": ("stav", "ulohy"), "aplikacia": ("zariadenia",), "skusobna": ("stav", "zapni"),
+        "git": ("stav", "pripoj", "stiahni", "ponukni"), "sluzba": ("stav", "pridaj"),
+    }
+    return prikaz not in bez_zamku or args.co not in bez_zamku[prikaz]
+
+
 def main(argv=None) -> int:
     argparse._ = lambda text: PO_SLOVENSKY.get(text, text)
     parser = argparse.ArgumentParser(prog="domov", usage="bin/domov <príkaz> [voľby]", epilog=_opis(),
@@ -1116,7 +1200,7 @@ def main(argv=None) -> int:
     pod.choices["aktualizuj"].add_argument("--samo", action="store_true",
                                           help="beh z časovača: podľa nastavenia, okna a upozornenia")
     pod.choices["suhlas"].add_argument("vec", nargs="?", help="na čo sa verzia pýta, vypíše to bin/domov suhlas")
-    pod.choices["suhlas"].add_argument("odpoved", nargs="?", choices=("ano", "nie"))
+    pod.choices["suhlas"].add_argument("odpoved", nargs="?", choices=("ano", "nie", *A.VOLBY))
     pod.choices["aktualizacie"].add_argument("co", choices=("bezpecnostne", "funkcne", "odlozit"))
     pod.choices["aktualizacie"].add_argument("hodnota", help="zapnut, vypnut alebo počet dní 1 až 14")
     pod.choices["aktualizacie"].add_argument("druh", nargs="?", choices=tuple(A.DRUHY), help="čo odložiť, bez neho funkcne")
@@ -1143,6 +1227,7 @@ def main(argv=None) -> int:
     for meno in ("ukaz", "schval", "zamietni"):
         pod.choices[meno].add_argument("cislo", type=int, help="číslo návrhu, vypíše ho bin/domov navrhy")
     pod.choices["zamietni"].add_argument("dovod", nargs="*", help="prečo, prečíta si to agent")
+    pod.choices["vrat"].add_argument("--len-programy", action="store_true", help="ponechať dnešné údaje domácnosti")
     pod.choices["vrat"].add_argument("cislo", nargs="?", type=int, help="číslo schváleného návrhu, bez neho verzia programu")
     pod.choices["skusobna"].add_argument("co", nargs="?", choices=("stav", "zapni", "vypni"))
     pod.choices["skusobna"].add_argument("--samo", action="store_true", help="beh z časovača: vyskúša jednu ponuku, keď sa smie")
@@ -1178,7 +1263,22 @@ def main(argv=None) -> int:
     VYSTUP = sys.stdout if args.json else None
     try:
         with contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
-            return handler(args)
+            limity = {("over", None): 55, ("zalohy", "zdvihni"): 25}
+            minuty = limity.get((args.prikaz, getattr(args, "co", None)), 20)
+            zamok = K.jeden_krok(samo=getattr(args, "samo", False), minuty=minuty)
+            with zamok if _meni_dom(args) else contextlib.nullcontext():
+                return handler(args)
+    except K.KrokBezi as e:
+        print(e, file=sys.stderr)
+        if args.prikaz == "over" and args.samo:
+            from rd import kontrola
+            text = f"Nočná kontrola sa nespustila. Ak dom zálohuje do skupiny, vynechal aj túto zálohu. {e}"
+            try:
+                if not kontrola._povedz(vytvor_kontext(), kontrola.NADPIS, ["zamok-kroku"], text):
+                    print("Upozornenie na vynechanú kontrolu sa nepodarilo doručiť.", file=sys.stderr)
+            except (ChybaNastavenia, ChybaPrikazu, OSError) as chyba:
+                print(f"Upozornenie na vynechanú kontrolu sa nepodarilo doručiť: {chyba}", file=sys.stderr)
+        return 2
     except (ChybaPrikazu, ChybaNastavenia, K.ChybaKrokov, OSError) as e:
         print(f"Nepodarilo sa dokončiť: {e}", file=sys.stderr)
         return 1

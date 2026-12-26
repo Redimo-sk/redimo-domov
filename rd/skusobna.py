@@ -6,6 +6,7 @@ zmaže ho. Keby tento počítač spadol, povolenie vyprší a skúška sa zastav
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import threading
@@ -159,7 +160,7 @@ def zistenia(h, a, chybaju_baliky: list) -> list[Zistenie]:
 # --- bin/domov skusobna ---------------------------------------------------------------------------------------------
 
 
-def zapni(k, potvrd) -> tuple[int, list]:
+def zapni(k, potvrd, *, zamok=contextlib.nullcontext) -> tuple[int, list]:
     """`potvrd(text)` ukáže človeku, čo zapína, a vráti, či s tým súhlasí."""
     h, a = k.stroje["hostitel"], k.stroje.get("agenti")
     if not pripravena(h, a):
@@ -167,8 +168,14 @@ def zapni(k, potvrd) -> tuple[int, list]:
     s = _program(a, "stav")
     if not s["zapnuta"] and not potvrd(text(s["strop"] // 60)):
         return 1, ["Nič sa nezmenilo, skúšobňa ostáva vypnutá."]
-    _program(a, "zapni")
-    h.spusti(["systemctl", "enable", "--now", CASOVAC])
+    with zamok():
+        if not pripravena(h, a):
+            return 1, [NEPRIPRAVENA]
+        teraz = _program(a, "stav")
+        if any(teraz[x] != s[x] for x in ("zapnuta", "strop")):
+            return 3, ["Nastavenie skúšobne sa zmenilo. Pozrite bin/domov skusobna stav a skúste to znova."]
+        _program(a, "zapni")
+        h.spusti(["systemctl", "enable", "--now", CASOVAC])
     return 0, ["Skúšobňa je zapnutá. Keď na skúšku niečo príde, vyskúša to sama.",
                "Čo robí, ukáže bin/domov skusobna stav. Vypnete ju príkazom bin/domov skusobna vypni."]
 

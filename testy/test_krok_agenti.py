@@ -16,6 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from testy.test_kroky import zamok_kroku  # noqa: F401
+
 from rd import aktualizacia as A
 from rd import kroky as K
 from rd import navrhy as N
@@ -49,6 +51,8 @@ class Falosny(Stroj):
         return Vystup(kod, text, "")
 
     def vykonaj(self, p, vstup):
+        if p in (["dpkg", "--audit"], ["lslocks", "-rn", "-o", "PATH"]):
+            return 0, ""
         if p[0] == "dpkg-query":
             return 0, "".join(f"installed {b}\n" for b in p[3:] if b in self.baliky)
         if p[:3] == ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get"]:
@@ -174,7 +178,7 @@ class Agenti(Falosny):
 
 
 @pytest.fixture
-def k(monkeypatch, tmp_path):
+def k(monkeypatch, tmp_path, zamok_kroku):
     monkeypatch.setattr(k10, "subory_vydania", lambda: {"VERZIA": b"1\n", "docs/MODULY.md": b"x"})
     for meno, hodnota in (("PRIECINOK", tmp_path), ("_systemctl", lambda *prikaz: ""), ("os", SimpleNamespace(geteuid=lambda: 0)),
                           *([] if os.name == "posix" else [("_sam", lambda cakaj=0: contextlib.nullcontext())])):
@@ -494,7 +498,7 @@ def nacitaj_domov(monkeypatch, kontext):
 
 
 @pytest.fixture
-def domov(dom, monkeypatch):  # noqa: F811
+def domov(dom, monkeypatch, zamok_kroku):  # noqa: F811
     stroj, krok = SkutocnyMozog(dom), Krok09(dom)
     krok.stroj = stroj
     m, spusti = nacitaj_domov(monkeypatch, lambda: K.Kontext({"mozog": stroj}, {}, None, print))
@@ -537,10 +541,10 @@ def test_kym_sa_clovek_rozhoduje_aktualizacia_smie_bezat(dom, domov, monkeypatch
         drzi.pop()
 
     def odpoved():
-        assert not drzi
+        assert not drzi and K.ZAMOK_KROKU_FD.get() is None
         raise KeyboardInterrupt                                        # Ctrl+C nie je súhlas ani pád programu
     monkeypatch.setattr(domov.aktualizacie, "jediny_beh", zamok)
-    monkeypatch.setattr(domov.krok, "sprav", lambda k: dom_pod_zamkom.append(bool(drzi)))
+    monkeypatch.setattr(domov.krok, "sprav", lambda k: dom_pod_zamkom.append(bool(drzi) and K.ZAMOK_KROKU_FD.get() is not None))
     dom.pis()
     dom.odovzdaj()
     assert domov("schval", "1", vstup=odpoved) == 1 and "návrh čaká ďalej" in capsys.readouterr().err
@@ -752,3 +756,17 @@ def test_ked_sa_pokoj_narusi_skuska_sa_zastavi(k, sk, caka, co, monkeypatch, cap
     capsys.readouterr()
     assert sk("skusobna", "--samo", terminal=False) == 0 and "nebezalo prerusena" in capsys.readouterr().out
     assert caka == [SHA] and not (ks.PRIECINOK / "povolenie").exists()
+
+
+@pytest.mark.parametrize("zmena, kod", [("strop", 3), ("program", 1)])
+def test_skusobna_po_odpovedi_overi_podmienky(k, sk, monkeypatch, zmena, kod):
+    def odpoved():
+        with K.jeden_krok():
+            if zmena == "strop":
+                monkeypatch.setattr(ks, "DENNE", ks.DENNE * 2)
+            else:
+                k.stroje["agenti"].subory.pop(SK.ZNACKA)
+        return "áno"
+
+    assert sk("skusobna", "zapni", vstup=odpoved) == kod
+    assert not bezi_casovac(k) and not (ks.PRIECINOK / "zapnuta").exists()

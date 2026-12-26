@@ -276,7 +276,7 @@ def test_krok_vie_ci_ho_spusta_clovek_alebo_aktualizacia(monkeypatch, capsys):
 
 @pytest.mark.parametrize("zistenia, kod", [
     ([OK], 0), ([], 1), ([OK, ZLE], 1), ([OK, CAKA], 3), ([CAKA, ZLE], 1), ([CAKA, SIET], 1), ([SIET], 1)])
-def test_kod_3_len_ked_sa_caka_uz_len_na_cloveka(zistenia, kod, monkeypatch, capsys):
+def test_kod_3_len_ked_sa_caka_uz_len_na_cloveka(zistenia, kod, monkeypatch, capsys, zamok_kroku):
     domov = _spustac()
     k = K.Krok()
     k.id, k.nazov, k.clovek, k.over, k.sprav = "01-a", "Krok", "Prehľad.", lambda _: zistenia, lambda _: None
@@ -346,7 +346,7 @@ def test_mala_rezerva_disku_hotovy_dom_nezastavi():
     k.stroje["hostitel"].spusti = lambda prikaz, **v: Vystup(0, male, "") if prikaz[0] == "pvesm" else (
         Falosny.spusti(k.stroje["hostitel"], prikaz, **v))
     krok = K.nacitaj_kroky()["00-pripravenost"]
-    assert [z.co for z in K.over_krok(krok, k) if not z.ok] == ["Voľné miesto na aktívnych úložiskách: 23 GB."]
+    assert [z.co for z in K.over_krok(krok, k) if not z.ok] == ["Voľné miesto na úložisku local pre stroje domácnosti: 13 GiB."]
     k.stroje.update(ha=Falosny(), mozog=Falosny(), agenti=Falosny())
     assert K.kod(K.over_krok(krok, k)) == 0
 
@@ -537,6 +537,13 @@ def test_domov_json_vypise_na_vystup_len_json(extra_adresar, tmp_path, prikaz):
         assert "Veta z kroku." in r.stderr and "Veta mimo hlásenia." in r.stderr
 
 
+@pytest.fixture
+def zamok_kroku(tmp_path, monkeypatch):
+    """Každá skúšobná domácnosť má svoj zámok aj pri súbežnom spustení testov."""
+    monkeypatch.setattr(K, "ZAMOK_KROKU", str(tmp_path / "beh" / "krok.lock"))
+    monkeypatch.delenv("REDIMO_DOMOV_ZAMOK_FD", raising=False)
+
+
 def _spustac():
     """bin/domov ako modul, aby sa dal volať bez nového procesu."""
     domov = module_from_spec(spec_from_loader("domov_skuska", SourceFileLoader("domov_skuska", DOMOV)))
@@ -562,7 +569,7 @@ def test_napoveda_ukaze_opis_kazdeho_prikazu_a_chyba_je_po_slovensky(capsys):
     assert povie("nieco")[0] == 2 and "Nerozumiem príkazu" in povie("nieco")[1] and "chýba krok" in povie("sprav")[1]
 
 
-def test_domov_json_plati_pre_kazdy_prikaz(monkeypatch, capsys):
+def test_domov_json_plati_pre_kazdy_prikaz(monkeypatch, capsys, zamok_kroku):
     domov = _spustac()
     argumenty = {"sprav": ["x"], "zalohy": ["odlozit"], "modul": ["zapni", "x"], "aktualizacie": ["odlozit", "3"],
                  "kanal-kod": ["x"], "kanal": ["stav"], "siet": ["stav"], "skupina": ["stav"], "vetva": ["zoznam"],

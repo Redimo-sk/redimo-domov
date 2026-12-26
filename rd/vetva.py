@@ -8,6 +8,7 @@ O zapnutí rozhodne vždy človek pre jedno presné vydanie. Vetva sa sama nezap
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -221,7 +222,7 @@ class Vetvy:
 
     # --- zapnutie ----------------------------------------------------------------------------------------------------
 
-    def zapni(self, co: str, adresa: str | None, potvrd):
+    def zapni(self, co: str, adresa: str | None, potvrd, *, zamok=contextlib.nullcontext, zacni=lambda: None):
         """`potvrd(opis)` sa opýta majiteľa. Bez jeho „áno“ pre presne toto vydanie sa nezmení nič. Kým sa rozhoduje, zámok je
         voľný a sieť môže vetvu stiahnuť, preto sa vydanie potom vezme a overí znova."""
         a = self.a
@@ -233,12 +234,15 @@ class Vetvy:
             if ma.get("id") == v.vetva.id and not A._novsia(v.vydanie.verzia, ma["verzia"]):
                 return A.Vysledok(1, f"Vydanie {v.vydanie.verzia} je staršie než to, ktoré máte. Ak ho naozaj chcete, "
                                   f"najprv sa vráťte na hlavnú verziu: {SPAT}.")
-            potvrdene, opis = v.odtlacok, self.opis(v)
+            potvrdene, opis, hlavna = v.odtlacok, self.opis(v), a.verzia()
         if not potvrd(opis):
             return A.Vysledok(3, "Vetva sa nezapla, nič sa nezmenilo.")
-        with A.jediny_beh():
-            if A.nacitaj_stav().get("rozrobene"):
+        with zamok(), A.jediny_beh():
+            stav = A.nacitaj_stav()
+            if stav.get("rozrobene"):
                 return a._navrat()
+            if (stav.get("vetva") or {}) != ma or a.verzia() != hlavna:
+                return A.Vysledok(3, "Zapnutá verzia sa medzitým zmenila. Pozrite bin/domov vetva zoznam a skúste to znova.")
             a._uprac()
             kroky = a._hotove_kroky()
             if MODULY not in kroky:
@@ -249,6 +253,7 @@ class Vetvy:
                     return A.Vysledok(1, "Kým ste sa rozhodovali, vyšlo iné vydanie vetvy. Nič sa nezmenilo, spustite príkaz "
                                       "znova.")
                 vydanie.rozbal_vetvu(v, strom, potvrdene)
+                zacni()
                 return self._zapni(v, strom, kroky)
 
     def _zapni(self, v, strom: str, kroky: list):

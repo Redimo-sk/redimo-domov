@@ -3,6 +3,7 @@
 Len číta stav hostiteľa; rozbory výstupov sú čisté funkcie, aby sa dali
 testovať bez Proxmoxu.
 """
+from rd.kontext import STROJE, ZOSTAVY, miesto_strojov_kib, rozbor_pvesm_aktivne, ulozisko_strojov
 from rd.kroky import CLOVEK, INTERNET, Krok, Zistenie
 from rd.stroj import ChybaPrikazu
 
@@ -10,7 +11,6 @@ MIN_VLAKIEN = 4
 MIN_PAMAT_KB = 15_000_000          # 15 GB v kB
 VAROVANIE_PAMAT_KB = 30_000_000    # pod 30 GB upozorniť
 MIN_PVE_MAZOR = 8
-MIN_VOLNE_KB = 150 * 1024 * 1024    # tri stroje najmenšej zostavy a sťahované obrazy
 INTERNET_ADRESY = ("https://www.home-assistant.io", "https://deb.debian.org")     # jedna stránka mimo prevádzky nie je výpadok
 REZERVA_KB = 10 * 1024 * 1024       # keď stroje už stoja, inštaláciu ani opravy nesmie zastaviť miesto, ktoré samy zabrali
 
@@ -51,15 +51,7 @@ def rozbor_pveversion(text: str):
 
 def rozbor_pvesm(text: str) -> int:
     """Súčet voľných KiB na aktívnych úložiskách z výstupu `pvesm status`."""
-    volne = 0
-    for riadok in text.splitlines():
-        casti = riadok.split()
-        if len(casti) >= 6 and casti[0] != "Name" and casti[2] == "active":
-            try:
-                volne += int(casti[5])
-            except ValueError:
-                continue
-    return volne
+    return sum(rozbor_pvesm_aktivne(text).values())
 
 
 def rozbor_most(text: str) -> bool:
@@ -113,7 +105,8 @@ class Pripravenost(Krok):
         z.append(Zistenie(
             ok,
             co,
-            "Doplňte pamäť aspoň na 16 GB.",
+            "Ak už máte 16 GB, v nastavení počítača (BIOS alebo UEFI) znížte pamäť pre grafiku "
+            "(UMA Frame Buffer alebo iGPU Memory) a kontrolu zopakujte. Inak doplňte pamäť aspoň na 16 GB.",
             CLOVEK,
         ))
 
@@ -132,15 +125,19 @@ class Pripravenost(Krok):
         ))
 
         try:
-            volne = rozbor_pvesm(s.spusti(["pvesm", "status"], cita=True).text)
-            treba = REZERVA_KB if all(k.stroje.get(m) for m in ("ha", "mozog", "agenti")) else MIN_VOLNE_KB
-            ok = volne >= treba
-            z.append(Zistenie(
-                ok,
-                f"Voľné miesto na aktívnych úložiskách: {volne / 1024 / 1024:.0f} GB.",
-                f"Uvoľnite aspoň {treba // 1024 // 1024} GB na úložisku pre stroje domácnosti.",
-                CLOVEK,
-            ))
+            meno, volne = ulozisko_strojov(s, k.nastavenie.get("ulozisko"))
+            chybaju = [m for m in STROJE if k.stroje.get(m) is None]
+            stroje = k.nastavenie.get("stroje") or ZOSTAVY["najmensia"]
+            treba = miesto_strojov_kib(stroje, chybaju) if chybaju else REZERVA_KB
+            if volne is None:
+                co = f"Úložisko {meno} nie je vhodné pre stroje." if meno else "Chýba úložisko pre stroje."
+                rada = "V Proxmoxe aktivujte úložisko pre obrazy (images) aj koreňové adresáre (rootdir)."
+            else:
+                co = f"Voľné miesto na úložisku {meno} pre stroje domácnosti: {volne // 1024**2} GiB."
+                rada = f"Uvoľnite miesto na úložisku {meno}, treba aspoň {treba // 1024**2} GiB."
+            z.append(Zistenie(volne is not None and volne >= treba, co, rada, CLOVEK))
+            if mensia := k.nastavenie.get("mensia_zostava"):
+                z.append(Zistenie(True, mensia))
         except ChybaPrikazu:
             z.append(Zistenie(
                 False,

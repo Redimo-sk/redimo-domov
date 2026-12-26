@@ -3,7 +3,7 @@
 Človeka netrápi krátkym výpadkom. Povie len problém, ktorý našla dve noci po sebe, a každý povie raz. Keď problém
 zmizne a neskôr sa vráti, je to nový problém. Agent, ktorý dom staval, končí tým, že mu človek odoberie prístup. Že je dom
 odovzdaný, preto zistí a povie táto kontrola. Pred ňou dom uprace po výpadku prúdu: odomkne stroje a zmaže rozpísané zálohy.
-Samotná kontrola na strojoch nič nemení, zapíše si len vlastný stav a výsledok odovzdania.
+Pred kontrolou odovzdania obnoví aj premenlivé údaje v doklade. Samotné overenie len číta.
 """
 from __future__ import annotations
 
@@ -57,6 +57,8 @@ def problemy(k, kroky: dict) -> tuple:
             preskocene.add(id_)
             continue
         try:
+            if hasattr(krok, "obnov_doklad"):
+                krok.obnov_doklad(k)
             zistenia = K.over_krok(_BezOpakovania(krok) if hasattr(krok, "vlastne") else krok, k)
         except Exception as e:       # beží to samo, o nečakanej chybe by sa inak nikto nedozvedel
             zistenia = [K.Zistenie(False, f"Krok {id_} sa nedá skontrolovať: {e}", f"Spustite bin/domov over {id_}.")]

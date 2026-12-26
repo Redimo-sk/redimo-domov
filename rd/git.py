@@ -6,6 +6,7 @@ balík nevidí sieť, Git domu ani mená domácnosti. Prístup k hostiteľovi za
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import re
 import secrets
@@ -222,14 +223,15 @@ def _novy_pristup(k, a: dict, clovek) -> tuple:
     return None, "", "Nič sa nepripojilo. Keď to opravíte, spustite príkaz znova."
 
 
-def pripoj(k, adresa: str, clovek) -> tuple[int, list]:
+def pripoj(k, adresa: str, clovek, *, zamok=contextlib.nullcontext) -> tuple[int, list]:
     """`clovek` je terminál človeka: povedz, potvrd, opytaj a tajne. Kým hostiteľ prístup neprijme, nič sa neuloží."""
-    kod, v = zosulad(k)
-    if kod:
-        return 1, v["vety"]
-    kod, a = program(k, "adresa", {"adresa": adresa})
-    if kod:
-        return 1, a["vety"]
+    with zamok():
+        kod, v = zosulad(k)
+        if kod:
+            return 1, v["vety"]
+        kod, a = program(k, "adresa", {"adresa": adresa})
+        if kod:
+            return 1, a["vety"]
     novy = not a["pripojene"] or clovek.potvrd(f"Tento sklad je už pripojený ako {a['meno']}.", "Zadať k nemu nový prístup? Napíšte áno: ")
     if not a["pripojene"] and not clovek.potvrd(text_pripojenia(a), "Pripojiť? Napíšte áno: "):
         return 1, ["Nič sa nezmenilo, z domu nič neodišlo."]
@@ -238,16 +240,20 @@ def pripoj(k, adresa: str, clovek) -> tuple[int, list]:
         tajne, zaznam["server"], preco = _novy_pristup(k, a, clovek)
         if preco:
             return 1, [preco]
-        s = k.stroje["mozog"]
-        _uloz_pristupy(s, {**_pristupy(s), a["meno"]: tajne})
     zaznam["samo"] = clovek.potvrd("Dom môže každú zmenu doplnkov poslať sám, do štvrťhodiny. Inak pošle len vtedy, keď spustíte bin/domov "
                                    "git posli.", "Posielať samo? Napíšte áno: ")
-    kod, v = program(k, "pridaj", zaznam)
-    if kod:
-        return 1, v["vety"]
-    kod, v = program(k, "posli", {"meno": a["meno"]})
-    return kod, [f"Hostiteľ {a['host']} je pripojený ako {a['meno']}, zmeny sa posielajú {'samy' if zaznam['samo'] else 'na váš pokyn'}.",
-                 *v["vety"], f"Odpojíte ho príkazom bin/domov git odpoj {a['meno']}."]
+    with zamok():
+        if program(k, "adresa", {"adresa": adresa}) != (0, a):
+            return 3, ["Pripojenie sa medzitým zmenilo. Skontrolujte bin/domov git stav a príkaz zopakujte."]
+        if novy:
+            s = k.stroje["mozog"]
+            _uloz_pristupy(s, {**_pristupy(s), a["meno"]: tajne})
+        kod, v = program(k, "pridaj", zaznam)
+        if kod:
+            return 1, v["vety"]
+        kod, v = program(k, "posli", {"meno": a["meno"]})
+        return kod, [f"Hostiteľ {a['host']} je pripojený ako {a['meno']}, zmeny sa posielajú {'samy' if zaznam['samo'] else 'na váš pokyn'}.",
+                     *v["vety"], f"Odpojíte ho príkazom bin/domov git odpoj {a['meno']}."]
 
 
 def odpoj(k, meno: str | None) -> tuple[int, list]:
@@ -310,32 +316,34 @@ def posli(k, meno: str | None, clovek) -> tuple[int, list]:
     return kod, v["vety"]
 
 
-def stiahni(k, vetva: str | None, meno: str | None, clovek) -> tuple[int, list]:
+def stiahni(k, vetva: str | None, meno: str | None, clovek, *, zamok=contextlib.nullcontext) -> tuple[int, list]:
     """Z hostiteľa len návrhy. O každom rozhodne človek príkazom schval, rovnako ako o návrhu agenta."""
-    kod, v = zosulad(k)
-    if kod:
-        return 1, v["vety"]
-    zamietnute = [n["zapis"] for n in od_hostitelov(k) if n["stav"] == "zamietnuty"]
-    kod, v = program(k, "stiahni", {"vetva": vetva, "meno": meno, "zamietnute": zamietnute})
-    vety = v["vety"]
-    for n in v.get("navrhy", []):
-        zle, odpoved = N.program(k, "od-hostitela", vstup=json.dumps(n, ensure_ascii=False))
-        kod = kod or zle
-        vety = vety + odpoved["vety"]
+    with zamok():
+        kod, v = zosulad(k)
+        if kod:
+            return 1, v["vety"]
+        zamietnute = [n["zapis"] for n in od_hostitelov(k) if n["stav"] == "zamietnuty"]
+        kod, v = program(k, "stiahni", {"vetva": vetva, "meno": meno, "zamietnute": zamietnute})
+        vety = v["vety"]
+        for n in v.get("navrhy", []):
+            zle, odpoved = N.program(k, "od-hostitela", vstup=json.dumps(n, ensure_ascii=False))
+            kod = kod or zle
+            vety = vety + odpoved["vety"]
     for p in v.get("ponechaj", []):
-        zle, dalsie = _ponechaj(k, p, clovek)
+        zle, dalsie = _ponechaj(k, p, clovek, zamok=zamok)
         kod, vety = kod or zle, vety + dalsie
     return kod, vety
 
 
-def _ponechaj(k, p: dict, clovek) -> tuple[int, list]:
+def _ponechaj(k, p: dict, clovek, *, zamok=contextlib.nullcontext) -> tuple[int, list]:
     if p["vetva"] != "domov":
         return 1, [p["dovod"], "Návrh z toho nebude. Nech autor svoju vetvu spojí s vetvou domov a skúste to znova."]
     otazka = "Má platiť stav domu? Zmena ostane len v histórii. Napíšte áno: "
     if clovek is None or not clovek.potvrd(p["dovod"], otazka):
         return (3 if clovek is None else 1), [p["dovod"], "Nič sa nezmenilo. Buď zmenu u hostiteľa opravte, alebo nech človek vo svojom "
                                                           "termináli spustí bin/domov git stiahni a potvrdí, že platí stav domu."]
-    kod, v = program(k, "ponechaj", {x: p[x] for x in ("zrkadlo", "vetva", "zapis")})
+    with zamok():
+        kod, v = program(k, "ponechaj", {x: p[x] for x in ("zrkadlo", "vetva", "zapis")})
     return kod, v["vety"]
 
 
@@ -349,29 +357,30 @@ def _uzol(s) -> str:
         return ""
 
 
-def ponukni(k, co: list, opis: str | None, clovek) -> tuple[int, list]:
+def ponukni(k, co: list, opis: str | None, clovek, *, zamok=contextlib.nullcontext) -> tuple[int, list]:
     """Balík pre ostatné domácnosti ako súbor na tomto počítači. Nikam sa neposiela."""
-    kod, v = zosulad(k)
-    if kod:
-        return 1, v["vety"]
     if co and not opis:
         if clovek is None:
             return 2, ["Povedzte jednou vetou, čo zmena robí: bin/domov git ponukni <doplnok> --opis \"…\""]
         opis = clovek.opytaj("Čo zmena robí a prečo, bez mien a adries: ").strip()
-    kod, v = program(k, "ponukni", {"doplnky": [c for c in co if c != "program"], "program": "program" in co, "opis": opis or "",
-                                    "uzol": _uzol(k.stroje["mozog"])})
-    if kod:
-        return 1, v["vety"]
-    if "mozne" in v:
-        mozne = [*v["mozne"]["doplnky"], *(["program"] if v["mozne"]["program"] else [])]
-        return 0, [f"Ponúknuť sa dá: {', '.join(mozne)}. Vyberte si, napríklad bin/domov git ponukni {mozne[0]}." if mozne else
-                   "Zatiaľ nie je čo ponúknuť, dom nemá vlastný doplnok ani zmenu programu."]
-    h, cesta = k.stroje["hostitel"], f"{PONUKY}/ponuka-{v['sha256'][:12]}.bundle"
-    h.spusti(["install", "-d", "-m", "700", PONUKY])
-    h.zapis(cesta, base64.b64decode(v["balik"]))
-    return 0, [f"Ponuka je pripravená v súbore {cesta}.", f"Odtlačok: {v['sha256']}",
-               "Je v nej len toto:", *(f"  {c}" for _, c in v["subory"]),
-               "Nie je v nej vaše meno, e-mail, presný čas ani história. Nikam sa neposlala, dajte ju, komu chcete."]
+    with zamok():
+        kod, v = zosulad(k)
+        if kod:
+            return 1, v["vety"]
+        kod, v = program(k, "ponukni", {"doplnky": [c for c in co if c != "program"], "program": "program" in co, "opis": opis or "",
+                                        "uzol": _uzol(k.stroje["mozog"])})
+        if kod:
+            return 1, v["vety"]
+        if "mozne" in v:
+            mozne = [*v["mozne"]["doplnky"], *(["program"] if v["mozne"]["program"] else [])]
+            return 0, [f"Ponúknuť sa dá: {', '.join(mozne)}. Vyberte si, napríklad bin/domov git ponukni {mozne[0]}." if mozne else
+                       "Zatiaľ nie je čo ponúknuť, dom nemá vlastný doplnok ani zmenu programu."]
+        h, cesta = k.stroje["hostitel"], f"{PONUKY}/ponuka-{v['sha256'][:12]}.bundle"
+        h.spusti(["install", "-d", "-m", "700", PONUKY])
+        h.zapis(cesta, base64.b64decode(v["balik"]))
+        return 0, [f"Ponuka je pripravená v súbore {cesta}.", f"Odtlačok: {v['sha256']}",
+                   "Je v nej len toto:", *(f"  {c}" for _, c in v["subory"]),
+                   "Nie je v nej vaše meno, e-mail, presný čas ani história. Nikam sa neposlala, dajte ju, komu chcete."]
 
 
 def prijmi(k, balik: bytes) -> tuple[int, list]:

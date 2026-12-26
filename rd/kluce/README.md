@@ -4,8 +4,8 @@ V tomto priečinku sú verejné kľúče (`*.pub`, formát PEM), ktorými domác
 vydania a zoznamu vydaní. Súkromné kľúče sem nikdy nepatria. Sú len v trezore Redima a vydávací nástroj ich nikdy nevypíše
 ani neuloží na disk.
 
-Ostré kľúče sem dodá Redimo pred prvým ostrým vydaním. Kým tu nie sú, nástroj ostré vydanie nezostaví a domácnosť žiadne
-neprijme: nemá čím overiť podpis.
+Ostré kľúče sú tu od prvého vydania, `2026.12.1`. Bez nich nástroj ostré vydanie nezostaví a domácnosť žiadne neprijme: nemá čím
+overiť podpis. Povie vtedy, že vydania ešte nezačali, a zo zoznamu vydaní nič nesťahuje.
 
 ## Dva kľúče
 V každom ostrom vydaní sú práve dva rôzne kľúče. Úlohu určuje poradie mien, meno nesie rok a poradie:

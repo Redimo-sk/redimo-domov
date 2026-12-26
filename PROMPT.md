@@ -1,8 +1,8 @@
 # Prompt pre vášho agenta
 
 **Vývojová verzia, zatiaľ sme ju neotestovali plnohodnotne.** Celá inštalácia prešla len na virtuálnom počítači na našom serveri, v
-skutočnej domácnosti ešte nie, a verzia nemá podpis vydania. Skúšajte ju len na samostatnom počítači, na ktorom nič nepotrebujete, inštalácia vymaže celý jeho disk. Podpísané vydania
-budú až od verzie 1.0, ako sa podpis overuje, opisuje [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
+skutočnej domácnosti ešte nie. Skúšajte ju len na samostatnom počítači, na ktorom nič nepotrebujete, inštalácia vymaže celý jeho disk. Vydania sú
+od verzie 2026.12.1 podpísané. Ako sa podpis overuje, opisuje [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
 1. Pripravte počítač podľa [docs/POZIADAVKY.md](docs/POZIADAVKY.md) a nainštalujte naň Proxmox VE podľa
    [docs/NAVOD-CLOVEK.md](docs/NAVOD-CLOVEK.md).
@@ -16,7 +16,7 @@ Návod a všetky súbory sú na https://github.com/Redimo-sk/redimo-domov, vetva
 neprepisuj to a opýtaj sa ma.
 
 Ako máš pracovať:
-0. Toto je vývojová verzia bez podpisu vydania. Skôr než na počítači čokoľvek zmeníš, opýtaj sa ma, či je skúšobný
+0. Toto je vývojová verzia. Skôr než na počítači čokoľvek zmeníš, opýtaj sa ma, či je skúšobný
    a či na ňom nič nepotrebujem. Bez môjho jasného „áno“ nepokračuj. Pred prvým krokom mi povedz verziu zo súboru VERZIA.
 1. Najprv si celý prečítaj docs/NAVOD-AGENT.md a docs/POZIADAVKY.md. Potom mi v piatich vetách povedz,
    čo urobíš a čo budeš potrebovať odo mňa.

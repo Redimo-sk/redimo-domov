@@ -11,11 +11,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from pathlib import Path
 
 from rd.kroky import Krok, Zistenie, pozri_zaznam
 from rd.kroky.k00_pripravenost import rozbor_meminfo
-from rd.stroj import ChybaPrikazu
+from rd.stroj import ChybaPrikazu, Nasucho
 
 REPO = Path(__file__).resolve().parents[2]
 ZAMOK_CESTA = REPO / "instalacia" / "mozog" / "litellm.lock"
@@ -96,6 +97,57 @@ def chybajuce_baliky(text: str, baliky: list[str]) -> list[str]:
 
 
 STAV_BALIKOV = ["dpkg-query", "-W", "-f=${db:Status-Status} ${Package}\\n"]
+BEZ_OTAZOK = ["env", "DEBIAN_FRONTEND=noninteractive"]
+DPKG = [*BEZ_OTAZOK, "dpkg", "--force-confold"]
+CAKANIE_BALIKOV = 600
+ZAMKY_BALIKOV = {"/var/lib/dpkg/lock", "/var/lib/dpkg/lock-frontend"}
+
+
+def rozrobene_baliky(s, do=None) -> bool | None:
+    """None znamená, že stav ešte nie je konečný. Existencia súboru zámku sama o sebe nič nehovorí."""
+    def cas():
+        zvysok = 120 if do is None else do - time.monotonic()
+        if zvysok <= 0:
+            raise ChybaPrikazu("Inštalácia balíkov beží aj po desiatich minútach. Počkajte, kým skončí, a krok zopakujte.")
+        return min(120, zvysok)
+
+    audit = s.spusti(["dpkg", "--audit"], cita=True, over=False, cas=cas())
+    sprava = (audit.text + audit.chyba).lower()
+    if "locked the database" in sprava or "lock was locked by another process" in sprava:
+        return None
+    zamky = s.spusti(["lslocks", "-rn", "-o", "PATH"], cita=True, cas=cas())
+    if ZAMKY_BALIKOV.intersection(zamky.text.splitlines()):
+        return None
+    return bool(audit.text.strip())
+
+
+def over_baliky(s, meno: str, krok: str) -> Zistenie | None:
+    stav = rozrobene_baliky(s)
+    if stav is None:
+        return Zistenie(True, f"Na stroji {meno} práve beží inštalácia balíkov.")
+    if stav:
+        return Zistenie(False, f"Na stroji {meno} ostali rozrobené balíky.",
+                        f"Spustite bin/domov sprav {krok}, dokončí prerušenú inštaláciu balíkov.")
+    return None
+
+
+def dokonci_baliky(s) -> None:
+    """Po výpadku treba najprv dokončiť aj balíky, ktoré rozbalili nočné opravy."""
+    do = time.monotonic() + CAKANIE_BALIKOV
+    while (stav := rozrobene_baliky(s, do)) is None:
+        if isinstance(s, Nasucho):
+            return
+        time.sleep(max(0, min(5, do - time.monotonic())))
+    if stav:
+        s.spusti([*DPKG, "--configure", "-a"], cas=900)
+
+
+def instaluj_baliky(s, baliky: list[str], cas=900) -> None:
+    dokonci_baliky(s)
+    stav = s.spusti([*STAV_BALIKOV, *baliky], over=False, cita=True)
+    if chybaju := chybajuce_baliky(stav.text, baliky):
+        s.spusti([*BEZ_OTAZOK, "apt-get", "update"], cas=300)
+        s.spusti([*BEZ_OTAZOK, "apt-get", "install", "-y", "--no-install-recommends", *chybaju], cas=cas)
 
 
 def rozbor_os_release(text: str) -> dict[str, str]:
@@ -182,6 +234,8 @@ class Mozog(Krok):
             "Použite čistý Debian 13 v kontajneri so spusteným systemd.",
         ))
 
+        if chyba := over_baliky(s, "mozog", self.id):
+            z.append(chyba)
         zaklad = _baliky_zaklad()
         out = s.spusti([*STAV_BALIKOV, *zaklad],
                        over=False, cita=True)
@@ -318,15 +372,7 @@ class Mozog(Krok):
         s.zapis(ZNACKA, "Tento stroj spravuje inštalátor Redimo Domov.\n", prava=0o644)
 
     def _instaluj_baliky(self, s) -> None:
-        zaklad = _baliky_zaklad()
-        out = s.spusti([*STAV_BALIKOV, *zaklad],
-                       over=False, cita=True)
-        chybaju = chybajuce_baliky(out.text, zaklad)
-        if not chybaju:
-            return
-        s.spusti(["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "update"], cas=300)
-        s.spusti(["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install",
-                  "-y", "--no-install-recommends", *chybaju], cas=900)
+        instaluj_baliky(s, _baliky_zaklad())
 
     def _nastav_jazyk_a_cas(self, s, k) -> None:
         pasmo = getattr(k.profil, "casove_pasmo", None) or PREDLADANE_PASMO
@@ -406,7 +452,8 @@ class Mozog(Krok):
                     "Zopakujte krok; ak sa to stane znova, neinštalujte ho a napíšte podpore."
                 )
             # Naše nastavenie platí, balík sa naň nemá pýtať.
-            s.spusti(["env", "DEBIAN_FRONTEND=noninteractive", "dpkg", "--force-confold", "-i", deb], cas=300)
+            dokonci_baliky(s)
+            s.spusti([*DPKG, "-i", deb], cas=300)
             s.spusti(["rm", "-f", deb])
             zmena = True
         aktivny = s.spusti(["systemctl", "is-active", "qdrant"],
@@ -436,9 +483,10 @@ class Mozog(Krok):
         # Službu brány modelov v tomto kroku nespúšťame.
 
     def _nastav_bezpecnostne_opravy(self, s) -> None:
+        dokonci_baliky(s)
         out = s.spusti([*STAV_BALIKOV, "unattended-upgrades"], over=False, cita=True)
         if chybajuce_baliky(out.text, ["unattended-upgrades"]):
-            s.spusti(["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install",
+            s.spusti([*BEZ_OTAZOK, "apt-get", "install",
                       "-y", "--no-install-recommends", "unattended-upgrades"], cas=600)
         sablona = (REPO / "instalacia" / "mozog" / "apt" / "52-redimo-domov").read_text(
             encoding="utf-8")

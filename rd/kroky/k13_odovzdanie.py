@@ -13,6 +13,7 @@ import json
 import os
 import re
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 from rd import aktualizacia as A
@@ -46,6 +47,7 @@ KARTICKA_NAVOD = (
     ("p", f"Vo svojom počítači otvorte príkazový riadok a napíšte `{KARTICKA_PRIKAZ}`. Namiesto ADRESA patrí adresa, na ktorej "
           "otvárate Proxmox, bez `https` a čísla za dvojbodkou. Súbor potom otvorte v prehliadači a vytlačte."))
 DOKLAD_MOZOG = "/etc/kardea/odovzdanie.md"             # odtiaľ ho číta program pre Home Assistant
+PREMENLIVE = "/var/lib/redimo-domov/odovzdanie-stav.json"
 VYSLEDKY = "/var/lib/redimo-domov/odovzdanie.json"
 POMOC = "/opt/kardea/bin/kardea_ha_pomoc.py"
 PROGRAMY = ("kardea_ha_pomoc.py", "kardea_ha_priprava.py", "kardea_domacnost.py")
@@ -215,9 +217,8 @@ class Odovzdanie(Krok):
             odlozena=k12.datum(kedy, self.miestny) if kedy else "",
             kroky=tuple(m for m, krok in KROKY_MODULOV.items() if krok in self.kroky()))
 
-    def _doklady(self, k) -> list:
+    def _doklady(self, k, f: O.Fakty) -> list:
         """Čo má kde byť: (stroj, cesta, text, práva, vlastník)."""
-        f = self._fakty(k)
         bloky = [*O.doklad(f), *KARTICKA_NAVOD]
         h, md = k.stroje["hostitel"], O.markdown(bloky)
         return [(h, DOKLAD_HTML, O.html(bloky), 0o644, "root:root"), (h, DOKLAD_MD, md, 0o644, "root:root"),
@@ -295,8 +296,19 @@ class Odovzdanie(Krok):
                                    f"zapnuté. {RADA}")]
         return [Zistenie(True, f"Domácnosť beží z podpísaného vydania {verzia}.")]
 
+    def _povodne(self, k, f: O.Fakty) -> O.Fakty:
+        """Pri kontrole necháme v doklade vtedajší stav. Miesto a čas zálohy aj poskytovatelia ostávajú dnešné."""
+        try:
+            stav = json.loads(_text(k.stroje["hostitel"], PREMENLIVE) or "{}")
+            zalohy = {**f.zalohy, "bezi": stav["bezi"]} if f.zalohy else None
+            return replace(f, zalohy=zalohy, ucty_stav=tuple(stav["ucty_stav"]), skuska=stav["skuska"],
+                           aktualizacie=stav["aktualizacie"], odlozena=stav["odlozena"])
+        except (ValueError, KeyError, TypeError):
+            return f
+
     def _over_doklad(self, k) -> list:
-        ok = all(self._sedi(*d[:3]) for d in self._doklady(k))
+        f = self._fakty(k)
+        ok = all(self._sedi(*d[:3]) for d in self._doklady(k, self._povodne(k, f)))
         return [Zistenie(ok, "Doklad o odovzdaní zodpovedá dnešnému stavu domácnosti." if ok
                          else "Doklad o odovzdaní chýba alebo nezodpovedá dnešnému stavu domácnosti.", RADA)]
 
@@ -339,16 +351,32 @@ class Odovzdanie(Krok):
                                f"priečinok a krok zopakujte.")
         self._vydanie(k, h)
         self._casovace(h)
-        for s, cesta, text, prava, vlastnik in self._doklady(k):
-            if not self._sedi(s, cesta, text):
-                s.spusti(["mkdir", "-p", os.path.dirname(cesta)])
-                s.zapis(cesta, text, prava=prava, vlastnik=vlastnik)
-        self._stranka(k, h)
+        self._zapis_doklady(k, self._fakty(k))
         k.zapis(f"Doklad pre človeka je v {DOKLAD_HTML}. Skopírujte mu ho, nech si ho prečíta a vytlačí. "
                 f"Kartička k hlasovej jednotke pre hostí je v {KARTICKA_HTML}. Na tlač ju do iného počítača skopíruje "
                 f"{KARTICKA_PRIKAZ}")
         k.zapis("Keď agent skončí, človek mu odoberie prístup:\n" + "\n".join(
             f"{i}. {x.replace('`', '')}" for i, x in enumerate(O.ODOBRATIE, 1)))
+
+    def obnov_doklad(self, k) -> None:
+        """Pred nočnou kontrolou obnoví len doklad, v ktorom sa zmenili premenlivé údaje."""
+        f = self._fakty(k)
+        povodne = self._povodne(k, f)
+        if f != povodne and all(self._sedi(*d[:3]) for d in self._doklady(k, povodne)):
+            self._zapis_doklady(k, f)
+
+    def _zapis_doklady(self, k, f: O.Fakty) -> None:
+        h = k.stroje["hostitel"]
+        for s, cesta, text, prava, vlastnik in self._doklady(k, f):
+            if not self._sedi(s, cesta, text):
+                s.spusti(["mkdir", "-p", os.path.dirname(cesta)])
+                s.zapis(cesta, text, prava=prava, vlastnik=vlastnik)
+        self._stranka(k, h)
+        stav = json.dumps({"bezi": f.zalohy and f.zalohy["bezi"], "ucty_stav": f.ucty_stav, "skuska": f.skuska,
+                           "aktualizacie": f.aktualizacie, "odlozena": f.odlozena}, ensure_ascii=False) + "\n"
+        if not self._sedi(h, PREMENLIVE, stav):
+            h.spusti(["mkdir", "-p", os.path.dirname(PREMENLIVE)])
+            h.zapis(PREMENLIVE, stav)
 
     def _vydanie(self, k, h) -> None:
         if isinstance(h, Nasucho):               # vydanie sa zapisuje priamo na disk, nie cez stroj

@@ -4,7 +4,7 @@
 nepotvrdí, nič na ňom nemeň. Celá inštalácia prešla trikrát od čistého disku po odovzdanie, zatiaľ však len na virtuálnom
 počítači s Proxmox VE 9. Kroky človeka v nej hral program a zariadenia boli vymyslené. Na skutočnom počítači ešte neprebehla. Čo je
 vyskúšané, hovorí tabuľka krokov nižšie.
-Verzia nemá podpis vydania: podpísané vydania budú až od verzie 1.0. Ako sa podpis overuje, opisuje [VYDAVANIE.md](VYDAVANIE.md).
+Prvé podpísané vydanie má číslo `2026.12.1`. Ako sa podpis overuje, opisuje [VYDAVANIE.md](VYDAVANIE.md).
 
 Slová dom, uzol, domáca skupina a ďalšie používaj tak, ako ich človeku vysvetľuje [NAVOD-CLOVEK.md](NAVOD-CLOVEK.md), časť Slová.
 
@@ -15,8 +15,9 @@ Slová dom, uzol, domáca skupina a ďalšie používaj tak, ako ich človeku vy
 2. **Prihlásenie kľúčom.** Heslo správcu Proxmoxu zadáva len človek a výzvu naň ty obslúžiť nevieš. Vytvor si preto kľúč bez hesla
    a človek ho raz pošle na počítač zo svojho okna terminálu. Na otázku, či počítaču dôveruje, odpovie `yes`. Heslo sa pri písaní
    neukazuje.
-   - Ty: `ssh-keygen -t ed25519 -N "" -C agent-redimo-domov -f ~/.ssh/redimo-domov`. V PowerShelli daj namiesto `~` celú cestu a
-     namiesto `""` napíš `'""'`, inak prázdne heslo zmizne.
+   - V bashi a v PowerShelli 7.3 a novšom použi `ssh-keygen -t ed25519 -N "" -C agent-redimo-domov -f ~/.ssh/redimo-domov`.
+     Vo Windows PowerShelli 5.1 použi `-N '""'`. V PowerShelli nahraď `~` celou cestou k svojmu domovskému priečinku.
+     Ak si verziou nie si istý, vynechaj prepínač `-N` aj jeho hodnotu a pri otázkach na heslo dvakrát stlač Enter.
    - Človek, Linux a macOS: `ssh-copy-id -i ~/.ssh/redimo-domov.pub root@ADRESA`
    - Človek, Windows: `type $env:USERPROFILE\.ssh\redimo-domov.pub | ssh root@ADRESA "cat >> /root/.ssh/authorized_keys"`
    - Ty na overenie: `ssh -o BatchMode=yes -i ~/.ssh/redimo-domov root@ADRESA pveversion`
@@ -46,17 +47,19 @@ Slová dom, uzol, domáca skupina a ďalšie používaj tak, ako ich človeku vy
   `14-siet`, `15-aplikacia`, `16-git` a `17-sluzby`.
 - `bin/domov kroky` ukáže stav všetkých krokov. Ten aj `dalsi` končia kódom 0, aj keď niečo chýba, preto čítaj ich text.
   `bin/domov over <krok>` len číta. `bin/domov sprav <krok>` mení, na konci sa sám
-  skontroluje a dá sa zopakovať. Naraz spúšťaj len jeden príkaz.
+  skontroluje a dá sa zopakovať. Naraz môže dom meniť len jeden príkaz. Čítať stav môžeš aj počas neho.
 - Pridaj `--json`, keď chceš výsledok spracovať, a k `sprav` aj `--nasucho`, keď chceš vidieť príkazy bez vykonania.
-- **Návratový kód:** 0 v poriadku. 1 niečo treba opraviť: čítaj riadky so znakom ✗ a ich radu a oprav to sám. 2 chybné použitie
-  alebo krok čaká na iný. 3 čaká sa už len na človeka: jeho úloha je za slovami „Treba človeka“. Povedz mu ju, a keď ju urobí,
-  krok spusti znova.
+- **Návratový kód** 0 znamená, že je všetko v poriadku. Pri kóde 1 čítaj riadky so znakom ✗ a podľa rady oprav chybu.
+  Pri kóde 2 skontroluj použitie príkazu, závislosti kroku a či už nebeží iný krok. Pri kóde 3 sa čaká na človeka.
+  Povedz mu úlohu za slovami „Treba človeka“ a keď ju urobí, krok spusti znova.
 - **Dlhý krok** (`01`, `02`, `04`, `06`, `08`, `09`, `10`, `13`, prvú zálohu a skúšku obnovy) spusti na pozadí. Inak ho preruší
-  odpojenie alebo časový strop tvojho nástroja. Skončil, keď je posledný riadok „Kód“. Prerušený krok stačí spustiť znova.
+  odpojenie alebo časový strop tvojho nástroja. Počkaj na posledný riadok „Kód“ vo výpise pôvodného behu.
+  Keď sa skončí len `tail`, krok môže ďalej bežať. Spusti znova iba `tail`. Krok zopakuj až po overení, že sa prerušil.
   ```
   nohup sh -c 'bin/domov sprav 08-hlas; echo "Kód $?"' > /root/krok.log 2>&1 < /dev/null &
   tail -n 30 /root/krok.log
   ```
+- Ak kontrola hlási rozrobené balíky, zopakuj krok z jej rady. Pred inštaláciou dokončí prerušené nastavenie balíkov.
 - **Príkaz na stroji `mozog`** spustíš cez `pct exec ČÍSLO -- príkaz`. Číslo je v `/var/lib/redimo-domov/stroje.json`. Rada „na
   stroji mozog pozrite journalctl -u SLUŽBA“ je teda `pct exec ČÍSLO -- journalctl -u SLUŽBA -n 50 --no-pager`. Keď rada spomenie
   `domov-trezor napln` alebo `domov-trezor zoznam`, spusti ich tam tiež: `pct exec ČÍSLO -- /usr/local/sbin/domov-trezor napln`.
@@ -94,7 +97,7 @@ preto ho človeku nesľubuj.
 | `15-aplikacia` | server aplikácie pre telefóny a tablet na stene ([popis](../jadro/aplikacia/README.md)), len v domácej sieti na `https://domov.local` | nič; keď príde balík pre Android, vo svojom termináli spustí `bin/domov aplikacia pozvi` a QR kód odfotí v aplikácii | asi 40 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; obrazovky aplikácie už nesie, telefón sa k nim ešte neprihlási |
 | `16-git` | Git domu na stroji `mozog`: hlavná verzia z vydania a doplnky domácnosti ([SIET.md](SIET.md), Git domu) | nič; kópiu u hostiteľa si môže pripojiť kedykoľvek neskôr | asi 20 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; s ozajstným hostiteľom tiež nie |
 | `17-sluzby` | rozhranie pre služby v domácej sieti, napríklad televíznu ([SLUZBY.md](SLUZBY.md)); samo nič nepripája | nič; službu pripojí kedykoľvek neskôr vo svojom termináli príkazom `bin/domov sluzba pridaj <adresa>` a správca to potvrdí v telefóne | asi 20 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; so skutočnou službou tiež nie |
-| `13-odovzdanie` | overí celok, zapne nočnú kontrolu a aktualizácie, pripraví doklad pre človeka | vyskúša tri veci, prečíta si doklad a odoberie ti prístup | asi 3 minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
+| `13-odovzdanie` | overí celok, zapne nočnú kontrolu a podľa voľby aj aktualizácie, pripraví doklad pre človeka | vyskúša tri veci, prečíta si doklad a odoberie ti prístup | asi 3 minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
 
 Portál ešte len pripravujeme, krok naň nie je a modul `portal` nechaj vypnutý. Balík aplikácie pre
 Android prinesie neskoršie vydanie, jej server z kroku 15 dovtedy len beží.
@@ -122,6 +125,7 @@ Pýtaj sa po jednej a vlastnými slovami, za človeka nerozhoduj. Keď nevie, po
 | `12-zalohy` | „Kam sa má domácnosť zálohovať? Na iný disk v počítači, sieťový disk alebo USB disk?“ | kapitola Zálohy v kroku 12; keď nemá kam, smie zálohu odložiť |
 | `14-siet` | „Súhlasíte so sieťou domácností?“, len keď sa krok pýta alebo keď má človek pozvánku, a až keď mu ukážeš celý text | kapitola Sieť domácností v kroku 14 |
 | pred `13-odovzdanie` | „Máte ešte iný dom, v ktorom Redimo Domov beží alebo bude?“ | kapitola Domáca skupina |
+| pred `13-odovzdanie` | „Dom sa raz za hodinu pozrie na GitHub, či vyšlo nové podpísané vydanie. GitHub pritom uvidí internetovú adresu domácnosti. Ktoré aktualizácie chcete dostávať – všetky, len bezpečnostné alebo žiadne?“ | `bin/domov suhlas aktualizacie` a jedna z možností `vsetky`, `bezpecnostne`, `ziadne`. Bez odpovede príkaz nespúšťaj. Dom nezapíše adresu vydaní a nič nestiahne. |
 | `13-odovzdanie` | „Fungovalo to?“ pri každej z troch vecí | kapitola Odovzdanie v kroku 13 |
 | pred poslednou správou | otázky z `bin/domov suhlas`, napríklad na prirodzený hlas | kapitola Na čo sa verzia pýta |
 
@@ -308,7 +312,8 @@ Ty domácnosť len inštaluješ. Agent, ktorý ju bude neskôr zlepšovať, bež
 Vec, ktorá potrebuje osobitný súhlas domácnosti (nové údaje von, poskytovateľ AI, kamera, mikrofón, zámok), prichádza vypnutá.
 1. Po poslednom kroku inštalácie a po každej aktualizácii spusti `bin/domov suhlas`. Ukáže najviac jednu otázku.
 2. Prečítaj ju človeku presne tak, ako je. Nerozhoduj zaň ani mu odpoveď nenavrhuj.
-3. Odpoveď zapíš: `bin/domov suhlas <vec> ano`, alebo `nie`. Potom príkaz ukáže ďalšiu otázku. Bez odpovede ostane vec vypnutá.
+3. Pri aktualizáciách zapíš jednu z troch možností podľa tabuľky otázok a znova spusti `bin/domov suhlas`. Ostatné odpovede
+   zapíš príkazom `bin/domov suhlas <vec> ano` alebo `nie`. Bez odpovede ostane vec vypnutá.
 
 ## Odovzdanie v kroku 13
 1. `bin/domov sprav 13-odovzdanie` zapne časovače a pripraví doklad `/etc/redimo-domov/odovzdanie.html`. Skopíruj ho človeku do
@@ -329,7 +334,8 @@ Vec, ktorá potrebuje osobitný súhlas domácnosti (nové údaje von, poskytova
 6. **Posledná správa.** Najprv vybav otázky z `bin/domov suhlas`. Potom napíš „hotovo“ a čo ostalo nedokončené alebo odložené,
    napríklad zálohu. Skonči úlohou, ktorú kontrola vypísala za slovami „Treba človeka“: ako ti má odobrať prístup a čím si to
    overí. Potom už nič nespúšťaj. Keby na overenie zabudol, skontroluje sa dom v noci sám a napíše mu, že je odovzdaný.
-7. Keď sa neskôr zmenia moduly, zálohy alebo účty, spusti krok 13 znova, doklad sa obnoví. Aj vtedy skončí kódom 3, kým ti človek
+7. Zmenu stavu účtu, zálohy, skúšky obnovy alebo aktualizácií zapíše dom do dokladu v noci sám. Keď sa zmenia moduly,
+   poskytovatelia účtov alebo miesto či čas záloh, spusti krok 13 znova. Aj vtedy skončí kódom 3, kým ti človek
    prístup neodoberie.
 
 `/opt/redimo-domov` po inštalácii nemaž. Spúšťajú sa odtiaľ aktualizácie aj nočná kontrola (`bin/domov over --samo`).

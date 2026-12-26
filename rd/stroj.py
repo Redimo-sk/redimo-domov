@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 
@@ -38,6 +39,8 @@ def _otazka(a) -> bool:
 
 _CITACIE = {
     "cat": None, "stat": None, "test": None, "id": None, "df": None, "getent": None,
+    "lslocks": lambda a: a == ["-rn", "-o", "PATH"],
+    "dpkg": lambda a: a == ["--audit"],
     "dpkg-query": None, "pveversion": None, "readlink": None, "ls": None,
     "date": lambda a: len(a) == 1 and a[0].startswith("+"),
     "ss": lambda a: a == ["-ltnH"],
@@ -162,6 +165,9 @@ def bez_pct(prikaz: list) -> list | None:
     return None
 
 
+ZAMOK_KROKU_FD = ContextVar("zamok_kroku", default=None)
+
+
 class Lokalny(Stroj):
     CISTA_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -183,13 +189,21 @@ class Lokalny(Stroj):
         return vystup
 
     def _beh(self, prikaz: list, obsah: bytes | None, cas, over: bool) -> Vystup:
+        prostredie = {"LANG": "C.UTF-8", "PATH": self.CISTA_PATH}
+        zdedene = ()
+        # Aktualizácia volá krok z iného vydania. Len jemu odovzdá otvorený zámok aj na prípad, že sama skončí skôr.
+        fd = ZAMOK_KROKU_FD.get()
+        if (fd is not None and prikaz[:3] == ["python3", "-I", "-B"] and prikaz[4:5] == ["sprav"]
+                and prikaz[3].endswith("/bin/domov") and "--tento-strom" in prikaz):
+            prostredie["REDIMO_DOMOV_ZAMOK_FD"] = str(fd)
+            zdedene = (fd,)
         try:
             hotovo = subprocess.run(
                 prikaz,
                 **({"stdin": subprocess.DEVNULL} if obsah is None else {"input": obsah}),
                 capture_output=True,
                 timeout=cas,
-                env={"LANG": "C.UTF-8", "PATH": self.CISTA_PATH},
+                env=prostredie, pass_fds=zdedene,
             )
         except subprocess.TimeoutExpired as e:
             raise ChybaPrikazu(

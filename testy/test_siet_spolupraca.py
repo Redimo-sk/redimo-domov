@@ -79,6 +79,7 @@ class Pocitac(Stroj):
         (self.tmp / "opt" / "VERZIA").write_text("2027.1.0\n")
         self.zapni_cesty()
         self.nastav()
+        A.zapis_stav(suhlas_aktualizacie=True)                  # bez odpovede dom opravu z iného domu neprevezme
         self.v_ha = self.vypln()
 
     def _uprav_json(self, meno, zmen):
@@ -127,7 +128,7 @@ class Pocitac(Stroj):
                 return Vystup(kod, "\n".join(riadky), "")
             except ChybaSiete as e:
                 return Vystup(1, "", str(e))
-        if prikaz[0] in ("test", "find"):
+        if prikaz[0] in ("test", "find", "dpkg", "lslocks"):                    # balíky sú hotové a nič ich neinštaluje
             return Vystup(0, "", "")
         if prikaz[0] in ("rm", "install"):
             ciel, znacka = self.opt / "doplnky" / "svetla", self.opt / "doplnky" / ".svetla.z-domu"

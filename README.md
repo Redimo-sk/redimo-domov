@@ -43,7 +43,7 @@ a nevypne alarm, takú žiadosť musí potvrdiť človek.
 | Prirodzený hlas cez účet AI | vyskúšaný s programom, ktorý účet AI nahrádzal, so skutočným účtom ešte nie |
 | Potvrdzovanie dverí, brány a alarmu | vyskúšané v Home Assistante s vymyslenými zariadeniami, na skutočnom telefóne ešte nie |
 | Agent AI, ktorý v domácnosti ostáva a navrhuje zmeny | napísané, krok inštalácie prešiel, skutočný agent AI v ňom ešte nepracoval |
-| Samočinné aktualizácie | dom sa po inštalácii sám neaktualizuje, táto vývojová verzia ich nemá nastavené, a tak ostáva na verzii, ktorú ste nainštalovali. Samotné aktualizovanie sme vyskúšali na virtuálnom počítači, v skutočnej domácnosti ešte nie |
+| Samočinné aktualizácie | Pri inštalácii si vyberiete, ktoré aktualizácie si dom nainštaluje sám bez ďalšieho pýtania: všetky, len bezpečnostné alebo žiadne. Pri prvých dvoch voľbách sa raz za hodinu pozrie na GitHub, či je nové podpísané vydanie. Počas aktualizácie môže byť ovládanie domu na chvíľu nedostupné, pri zlyhaní sa dom sám vráti na predošlú verziu. Vyskúšané na virtuálnom počítači, v skutočnej domácnosti ešte nie. |
 | Výpis údajov domácnosti | vyskúšané na virtuálnom počítači, v skutočnej domácnosti ešte nie |
 | Podpora cez Redimo ID | napísané, ešte nebeží |
 | Sieť domácností | dva naše skúšobné domy si v nej 25. 12. 2026 vymenili správy, aj keď bol jej hlavný server vypnutý; zatiaľ sa do nej vstupuje len na pozvánku a požiadať o ňu sa ešte nedá |
