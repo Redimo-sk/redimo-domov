@@ -1,0 +1,28 @@
+{
+ "format": 1,
+ "poradie": 2,
+ "vydane": "2026-12-26T17:46:21Z",
+ "plati_do": "2027-01-25T17:46:21Z",
+ "vydania": [
+  {
+   "verzia": "2026.12.1",
+   "zavaznost": "bezna",
+   "najstarsia": "0.0.0",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Dom sa vie aktualizovať sám. Pri inštalácii si vyberiete všetky aktualizácie, len bezpečnostné alebo žiadne. Kým si nevyberiete, dom nič nehľadá ani neinštaluje. Podrobnosti sú v návode, v časti Aktualizácie.",
+    "Opravy inštalácie, návratu na predošlú verziu, domácej skupiny a dokladu o odovzdaní."
+   ],
+   "cesta": "2026.12.1/",
+   "velkost": 3081950,
+   "odtlacok_supisu": "0f017f43edceefb24263e9a0905c56e7b3189f73cee777d9e1dc9aa50b59d7c5",
+   "zapis": "ac91293dbd433eb978cc3332ca493da6920d11f5",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  }
+ ],
+ "prilohy": "https://github.com/Redimo-sk/redimo-domov/releases/download/"
+}
