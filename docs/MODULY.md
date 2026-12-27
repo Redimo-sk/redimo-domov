@@ -195,8 +195,8 @@ sama, do piatich minút sa raz opýta, v ktorej je miestnosti, a po odpovedi ho 
 - Odpoveď je v balíku v `intent_script` s rovnakým menom zámeru. Modul používa len vlastné pravidlá a zoznamy
   `redimo_domov_<id>_…` a z Home Assistanta `area`, `floor` a `name`.
 - Slová „prosím“ a „môžeš“ Home Assistant z vety vynechá, vo vzore preto nesmú byť.
-- Keď odpoveď na vetu končí otáznikom, hlasová jednotka po nej počúva ďalej bez oslovenia, modul sa o to nestará. Otázkou preto
-  nekonči nič, na čo sa odpovedať nemá.
+- Po každej odpovedi hlasová jednotka prestane počúvať. Ak sa dom potrebuje opýtať, povie aj to, že človek musí pred odpoveďou
+  znova vysloviť budiace slovo. Počúvanie bez oslovenia sa vráti v niektorej z ďalších verzií, keď bude bezpečne rozlišovať ticho.
 - Odpoveď je krátka, v ženskom rode, bez skratiek, čísla a časy slovom tak, ako sa povedia nahlas.
 - `vzorky.json` má aspoň desať viet, ako ich ľudia naozaj povedia, a tri podobné, ktorým modul rozumieť nemá:
 ```json

@@ -17,13 +17,11 @@ ostatné moduly, preto tento modul nechajte zapnutý.
 - Sleduje, či je ešte niekto hore: podľa pohybu, vypínačov, televízora, hudby, hlasu a dverí. Kým je, dom nič nezhasne,
   nestíši ani neuberie z tepla len preto, že je veľa hodín. Tento údaj z domu neodchádza a nikde sa nezbiera.
 
-**Rozhovor bez oslovovania.** Keď sa vás Kardea opýta, hlasová jednotka počúva ďalej a stačí odpovedať. Ak chcete, počúva ešte
-chvíľu po každej odpovedi. Keď nerozumie, raz to povie, a keď máte účet AI, hneď znova počúva.
-- Takéto počúvanie trvá najviac 15 sekúnd. Po otázke ich po sebe ide najviac osem, inak tri, potom ju treba znova osloviť.
-- Po obyčajnej odpovedi nepočúva v noci, v tichom režime ani vtedy, keď v izbe hrá televízor alebo hudba.
-- Čo jednotka začuje, ide na prepis tam, kam aj povely. Ak ho robí váš účet AI, odíde to k nemu a platíte za to.
+**Pred každou odpoveďou ju oslovte.** Hlasová jednotka po každej vete domu prestane počúvať, aj keď sa vás Kardea niečo opýta.
+Veta z televízora alebo hudby sa tak nestane povelom. Keď Kardea nerozumie, raz to povie a pripomenie nové oslovenie.
+- Počúvanie bez oslovenia je v tejto verzii úplne vypnuté. Vráti sa v niektorej z ďalších verzií, keď bude bezpečne fungovať
+  iba v tichej izbe.
 - Rozhovor skončíte slovom „ticho“, „nič“ alebo „to je všetko“. Kým zvoní budík, vypnete ním budík.
-- Staršia jednotka, ktorá pokračovať nevie, funguje ako doteraz.
 
 **Prirodzený hlas.** Keď máte účet Google alebo Mistral a dovolíte to, Kardea môže hovoriť prirodzenejšie. Povedzte „predstav
 hlasy“ a z troch si jeden vyberte. Kým nevyberiete, hovorí miestny. Google má prednosť, hlasy Mistralu majú po slovensky prízvuk.
@@ -48,7 +46,8 @@ nevie, to Kardea prizná.
 „Zapni tichý režim.“ „Už hovor zase nahlas.“ „Ideme na dovolenku.“ „Vrátili sme sa z dovolenky.“
 „Kto si?“ „Si človek?“ „Nahrávaš ma?“ „Kde sú moje slová?“ Odpovie aj bez internetu a podľa toho, čo dom naozaj používa.
 „Zopakuj to.“ „Čo si povedala?“ Povie znova, čo v tej izbe naposledy zaznelo, najviac desať minút staré.
-„Počúvaj aj po odpovedi.“ „Počúvaj, len keď sa opýtaš.“ „Nepočúvaj bez oslovenia.“ „Ticho.“ „To je všetko.“
+„Počúvaj aj po odpovedi.“ povie, že je to v tejto verzii vypnuté. „Nepočúvaj bez oslovenia.“ potvrdí súčasný stav.
+„Ticho.“ „To je všetko.“
 „Predstav hlasy.“ „Druhý hlas.“ „Hovor miestnym hlasom.“
 „Vypni súhrn dňa.“ „Zapni súhrn dňa.“ Platí to pre rozhovor s AI, keď ste ho povolili.
 
@@ -65,7 +64,6 @@ Oboje funguje, len keď to správca povolil v profile domácnosti (`citlive` v `
 | Tichý režim | nič sa nepovie nahlas, len napíše |
 | Noc od, Noc do | v noci platí to isté; na začiatku je to od desiatej večer do šiestej ráno |
 | Dovolenka | dom vie, že ste dlhšie preč; využívajú to ďalšie moduly |
-| Po odpovedi počúvať ďalej | nikdy, po otázke alebo vždy; na začiatku je to po otázke |
 | Hlas asistentky | miestny alebo jeden z troch prirodzených; vidíte to, až keď ste ich povolili |
 | Rozhovor vie o dnešku | súhrn dňa pre AI; vidíte ho, až keď ste ho povolili |
 

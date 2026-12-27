@@ -113,13 +113,12 @@ def test_over_nic_nemeni_nastav_raz_a_druhy_beh_nic(pamat):
     assert ha.zmeny == [] and pamat.read_bytes() == zapisane and pamat.stat().st_mtime_ns == cas
 
 
-@pytest.mark.parametrize("vie, povie", [(3, False), (1, True), (None, False)])
-def test_jednotka_ktora_nevie_pocuvat_dalej_to_povie_a_porucha_to_nie_je(vie, povie):
+@pytest.mark.parametrize("vie", [3, 1, None])
+def test_jednotka_ktora_nepocuva_dalej_nehlasi_poruchu(vie):
     ha = FalosnyHa()
     ha.su[JEDNOTKA]["attributes"] = {} if vie is None else {"supported_features": vie}
     kod, z = beh(ha)
-    assert kod == 0 and (KLUC + "pocuvanie" in z) is povie
-    assert not povie or "treba ju znova osloviť" in z[KLUC + "pocuvanie"]["co"]
+    assert kod == 0 and KLUC + "pocuvanie" not in z
 
 
 def test_volbu_cloveka_necha_aj_ked_potom_citlivost_znizi():

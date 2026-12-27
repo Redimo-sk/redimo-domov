@@ -456,6 +456,9 @@ async def stav_strazcu(ha, povolene: set) -> list:
     z = [zistenie("straz", s["straz"], "Strážca v Home Assistante overuje každý povel hlasu a AI." if s["straz"]
                   else "Strážca po zmene v Home Assistante neplatí. Citlivé zariadenia stiahol z ponuky pre hlas.",
                   "Aktualizujte Redimo Domov a spustite krok 08-hlas.")]
+    if s.get("pocuvanie") is False:
+        z.append(zistenie("pocuvanie", False, "Zákaz počúvania bez nového oslovenia sa v Home Assistante nenasadil.",
+                          "Do opravy jednotku nenechávajte pri zapnutom televízore, prípadne vypnite jej mikrofón."))
     z += _clenovia(s.get("clenovia") or {})
     if not s["ziadosti"]:
         z.append(zistenie("ziadosti", False, "Žiadosti o potvrdenie človekom v Home Assistante nefungujú.",

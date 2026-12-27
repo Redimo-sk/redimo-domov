@@ -130,6 +130,10 @@
     }
   },
   "issues": {
+    "pocuvanie": {
+      "title": "Zákaz počúvania bez oslovenia sa nenasadil",
+      "description": "Home Assistant sa pravdepodobne zmenil aktualizáciou a aspoň jedna ochranná vrstva sa nenasadila. Hlasová jednotka preto môže po otázke pokračovať v počúvaní bez nového oslovenia. Do opravy ju nenechávajte pri zapnutom televízore, prípadne vypnite jej mikrofón. Aktualizujte Redimo Domov a spustite krok 08-hlas."
+    },
     "straz": {
       "title": "Strážca citlivých zariadení nebeží",
       "description": "Home Assistant sa pravdepodobne zmenil aktualizáciou a strážca v ňom prestal platiť. Zámky, brány, alarm, uzávery a ohrev som preto stiahla z ponuky pre hlas a AI. Nové ani premenované zariadenia sa teraz posudzujú len raz za päť minút. Povedzte svojmu agentovi, aby aktualizoval Redimo Domov a spustil krok 08-hlas."

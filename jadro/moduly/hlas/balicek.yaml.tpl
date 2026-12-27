@@ -85,11 +85,11 @@ input_select:
     options: [[ vyber_hlasu | y ]]
 [% endif %]
 [% if s_jednotkou %]
-  # Počúvanie bez oslovenia riadi integrácia redimo_domov (pocuvanie.py), tu si ho človek len vyberie.
+  # Voľba ostáva kvôli aktualizácii starších domov, no počúvanie bez oslovenia je vždy vypnuté.
   redimo_domov_pocuva_dalej:
     name: "Po odpovedi počúvať ďalej"
     icon: mdi:ear-hearing
-    options: ["nikdy", "po otázke", "vždy"]
+    options: ["nikdy"]
 
 [% endif %]
 input_datetime:
@@ -184,7 +184,7 @@ automation:
                             druh: hlasene
 
 [% if s_jednotkou %]
-  # Niekto hovoril a prepis je prázdny. Že sa to povie len raz za sebou, stráži integrácia, ona aj vie, či jednotka smie počúvať.
+  # Niekto hovoril a prepis je prázdny. Že sa to povie len raz za sebou, stráži integrácia.
   - id: redimo_domov_nerozumela
     alias: "Redimo Domov: nerozumela som"
     mode: parallel
@@ -193,30 +193,18 @@ automation:
       - trigger: event
         event_type: redimo_domov_nerozumela
     variables:
-      veta: [[ ("Nerozumela som, " ~ skuste ~ " to ešte raz.") | y ]]
+      veta: [[ ("Nerozumela som. " ~ ("Oslov ma" if tyka else "Oslovte ma") ~ " a " ~ skuste ~ " to znova.") | y ]]
     conditions:
       - condition: template
         value_template: "{% from 'redimo_domov.jinja' import je_ticho %}{{ je_ticho() != 'true' }}"
     actions:
-      - if: "{{ trigger.event.data.pocuva | default(false) }}"
-        then:
-          - action: assist_satellite.start_conversation
-            continue_on_error: true
-            target:
-              entity_id: "{{ trigger.event.data.jednotka }}"
-            data:
-              start_message: "{{ veta }}"
-              preannounce: false
-              # Na čo človek odpovedal, pridá AI až integrácia. Volanie služby vidia aj cudzie integrácie.
-              extra_system_prompt: "Prepis reči bol prázdny, preto si povedala: {{ veta }}"
-        else:
-          - action: assist_satellite.announce
-            continue_on_error: true
-            target:
-              entity_id: "{{ trigger.event.data.jednotka }}"
-            data:
-              message: "{{ veta }}"
-              preannounce: false
+      - action: assist_satellite.announce
+        continue_on_error: true
+        target:
+          entity_id: "{{ trigger.event.data.jednotka }}"
+        data:
+          message: "{{ veta }}"
+          preannounce: false
 
 [% endif %]
   # Akt o umelej inteligencii, čl. 50: človek sa dozvie, že hovorí s umelou inteligenciou. Vypnúť sa to nedá.
@@ -338,7 +326,7 @@ automation:
         id: rozhovor
       - variables:
           satelit: "{{ trigger.entity_id }}"
-      # Počká na koniec rozhovoru. Keď jednotka hneď počúva ďalej, čaká znova.
+      # Počká, kým jednotka prestane počúvať alebo odpovedať.
       - repeat:
           sequence:
             - wait_template: "{{ is_state(satelit, 'idle') }}"
@@ -957,7 +945,7 @@ script:
 [% endif %]
                   + (['vety, ktorým sama nerozumiem']
                      if states.conversation | rejectattr('entity_id', 'eq', 'conversation.home_assistant') | list else []) -%}
-              Nahrávky si neukladám. Počúvam, až keď ma [[ ("oslovíš" if tyka else "oslovíte") | safe ]], a niekedy ešte chvíľu po odpovedi.
+              Nahrávky si neukladám. Počúvam, až keď ma [[ ("oslovíš" if tyka else "oslovíte") | safe ]]. Pred každou ďalšou odpoveďou ma treba osloviť znova.
               {% if von -%}
               Cez internet posielam poskytovateľovi umelej inteligencie {{ zoznam_slovom(von) }}. Kto to je, [[ ("nájdeš" if tyka else "nájdete") | safe ]] na stránke Domov v časti Pomoc.
               {%- else -%}
@@ -1084,7 +1072,7 @@ intent_script:
       text: >-
         {% from 'redimo_domov.jinja' import je_noc, cas_slovom %}Tichý režim je vypnutý.
         {%- if je_noc() %} Teraz je noc, nahlas začnem hovoriť {{ cas_slovom(states('input_datetime.redimo_domov_noc_do'), 'o') }}.{% endif %}
-  # Kedy počúva mikrofón a čo ide k AI, smie zmeniť len človek vlastnou vetou. Zámer pre druh zariadení, ktorý v ponuke hlasu
+  # Človek sa môže opýtať na počúvanie; v tejto verzii sa vždy nastaví bezpečné „nikdy“. Zámer pre druh zariadení, ktorý v ponuke hlasu
   # nikdy nie je, Home Assistant medzi nástroje AI nedá. Text z kalendára by ju inak vedel nahovoriť.
   # Koniec je bez slov: jednotka stíchne a ďalej nepočúva. Kým zvoní budík, človek myslí jeho.
   RedimoDomovHlasKoniec:
@@ -1119,12 +1107,12 @@ intent_script:
         target:
           entity_id: input_select.redimo_domov_pocuva_dalej
         data:
-          option: "{{ rezim if rezim in ['nikdy', 'vždy'] else 'po otázke' }}"
+          option: "nikdy"
     speech:
       text: >-
-        {{ {'nikdy': 'Dobre, počúvať budem len po oslovení.',
-            'vždy': 'Dobre, po každej odpovedi budem ešte chvíľu počúvať. V noci, v tichom režime a keď v izbe niečo hrá, nie.'}
-           .get(rezim, 'Dobre, ďalej budem počúvať, len keď sa opýtam.') }}
+        {{ ('Áno, bez oslovenia nepočúvam. ' if rezim == 'nikdy'
+            else 'V tejto verzii je počúvanie bez oslovenia vypnuté. ')
+           ~ 'Pred každou odpoveďou ma musí[[ ("š" if tyka else "te") | safe ]] osloviť.' }}
 [% else %]
     speech:
       text: "Hlasovú jednotku dom zatiaľ nemá."

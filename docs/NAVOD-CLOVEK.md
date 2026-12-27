@@ -87,14 +87,17 @@ Vyskúšali sme to v Home Assistante s vymyslenými zariadeniami. Napríklad:
 Čo dom nemá čím zistiť, to povie, napríklad keď v izbe nie je teplomer. Predpoveď počasia je z internetu. Kto je doma a čo je
 v spoločnom kalendári, povie každému, kto sa opýta, aj návšteve. Ďalšie príklady vám dá na otázku „Čo vieš?“ Na voľný rozhovor treba účet AI.
 
+**Pred každou odpoveďou hlasovú jednotku oslovte znova,** aj keď sa vás dom niečo opýta. Počúvanie bez oslovenia je v tejto
+verzii vypnuté, aby sa veta z televízora alebo hudby nestala povelom. Vráti sa v niektorej z ďalších verzií, keď bude bezpečne
+fungovať iba v tichej izbe.
+
 **Keď si účet AI pripojíte,** jeho poskytovateľ dostane vety, ktorým dom sám nerozumie, a celý ten rozhovor. K tomu názov domácnosti,
 oslovenia ľudí a názvy zariadení s miestnosťami. Stav zariadenia alebo zapamätanú vetu dostane, len keď ich AI potrebuje na odpoveď.
 Spracúva to podľa svojich podmienok a používanie si zvyčajne účtuje podľa spotreby. Všetko vymenúva [UDAJE.md](UDAJE.md).
 
 **Zvuk povelov ostáva doma.** Prepisuje ho dom a pomýli si asi každé desiate slovo. Na konci inštalácie alebo po aktualizácii sa vás
-opýta, či smie povely prepisovať váš účet AI. Ten im rozumie spoľahlivejšie. K poskytovateľovi potom odíde zvuk každého povelu aj to,
-čo jednotka začuje, keď po odpovedi ešte počúva. Kým neodpoviete, platí nie. S účtom Anthropic prepisuje vždy dom, lebo ten prepis
-reči nemá.
+opýta, či smie povely prepisovať váš účet AI. Ten im rozumie spoľahlivejšie. K poskytovateľovi potom odíde zvuk každého povelu.
+Kým neodpoviete, platí nie. S účtom Anthropic prepisuje vždy dom, lebo ten prepis reči nemá.
 
 Rozhodnutie zmeníte kedykoľvek. V Proxmoxe vyberte svoj počítač, potom Shell, a napíšte `cd /opt/redimo-domov`. Prepis cez účet
 povolíte príkazom `bin/domov suhlas prepis_uctom ano`, vypnete ho príkazom `bin/domov suhlas prepis_uctom nie`.

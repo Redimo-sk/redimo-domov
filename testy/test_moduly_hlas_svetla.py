@@ -388,35 +388,33 @@ def test_suhrn_dna_do_rozhovoru_sa_vypne_vetou_a_bez_suhlasu_sa_zapnut_neda():
         assert "správca" in dom.povedz("RedimoDomovHlasDnesZapni") and prepinac not in dom.stavy
 
 
-@pytest.mark.parametrize("pocuva, sluzba, pole", [(True, "assist_satellite.start_conversation", "start_message"),
-                                                  (False, "assist_satellite.announce", "message")])
-def test_prazdny_prepis_prizna_a_ked_to_ide_pocuva_dalej(pocuva, sluzba, pole):
-    udaje = {"jednotka": "assist_satellite.vzor_kuchyna", "pocuva": pocuva}
+def test_prazdny_prepis_prizna_bez_otvorenia_mikrofonu():
+    udaje = {"jednotka": "assist_satellite.vzor_kuchyna", "pocuva": True}
     povely = ("assist_satellite.start_conversation", "assist_satellite.announce")
-    dom = hlasny(sluzby={"assist_satellite.start_conversation": hovori()})
+    dom = hlasny()
     dom._udalost("redimo_domov_nerozumela", udaje)
     dom.cakaj(1)
     ((povel, d),) = dom.sluzby_volane(*povely)
-    assert povel == sluzba and d[pole] == "Nerozumela som, skúste to ešte raz." and d["entity_id"] == [udaje["jednotka"]]
-    assert d["preannounce"] is False and ("Prepis reči bol prázdny" in d.get("extra_system_prompt", "")) is pocuva
+    assert povel == "assist_satellite.announce"
+    assert d["message"] == "Nerozumela som. Oslovte ma a skúste to znova." and d["entity_id"] == [udaje["jednotka"]]
+    assert d["preannounce"] is False and "extra_system_prompt" not in d
     for ticho in (hlasny(teraz=NOC), hlasny(input_boolean__redimo_domov_ticho="on")):
         ticho._udalost("redimo_domov_nerozumela", udaje)                         # v noci a v tichom režime nikoho nebudí
         ticho.cakaj(1)
         assert ticho.sluzby_volane(*povely) == []
     tyka = uprav(vzor(), asistentka=uprav(vzor().asistentka, oslovovanie="tykanie"))
-    dom = hlasny(tyka, sluzby={"assist_satellite.start_conversation": hovori()})
+    dom = hlasny(tyka)
     dom._udalost("redimo_domov_nerozumela", udaje)
     dom.cakaj(1)
-    assert dom.sluzby_volane(sluzba)[0][1][pole] == "Nerozumela som, skús to ešte raz."
+    assert dom.sluzby_volane("assist_satellite.announce")[0][1]["message"] == "Nerozumela som. Oslov ma a skús to znova."
 
 
-def test_ako_dlho_pocuvat_si_clovek_vyberie_vetou():
+def test_pocuvanie_bez_oslovenia_ostane_vypnute():
     volba = "input_select.redimo_domov_pocuva_dalej"
-    dom = hlasny(**{volba.replace(".", "__"): "po otázke"})
-    for rezim, cast in (("vždy", "po každej odpovedi"), ("nikdy", "len po oslovení"), ("po otázke", "keď sa opýtam")):
-        assert cast in dom.povedz("RedimoDomovHlasPocuvanie", rezim=rezim) and dom.states(volba) == rezim
-    dom.povedz("RedimoDomovHlasPocuvanie", rezim="stále")                        # čo AI nepozná, to mikrofón neotvorí
-    assert dom.states(volba) == "po otázke"
+    dom = hlasny(**{volba.replace(".", "__"): "nikdy"})
+    for rezim in ("vždy", "po otázke", "stále"):
+        assert "vypnuté" in dom.povedz("RedimoDomovHlasPocuvanie", rezim=rezim) and dom.states(volba) == "nikdy"
+    assert "nepočúvam" in dom.povedz("RedimoDomovHlasPocuvanie", rezim="nikdy") and dom.states(volba) == "nikdy"
     bez = hlasny(bez_jednotky())
     assert "Hlasovú jednotku" in bez.povedz("RedimoDomovHlasPocuvanie", rezim="vždy") and volba not in bez.stavy
 
@@ -787,7 +785,7 @@ def test_novy_clen_pocka_kym_jeho_telefon_ide():
     assert do_telefonu(novy) == [(JEHO, CELA)] and novy.states(CAKA) == ""
 
 
-NAHRAVKY = "Nahrávky si neukladám. Počúvam, až keď ma oslovíte, a niekedy ešte chvíľu po odpovedi. "
+NAHRAVKY = "Nahrávky si neukladám. Počúvam, až keď ma oslovíte. Pred každou ďalšou odpoveďou ma treba osloviť znova. "
 HISTORIA = " Text povelov ostáva doma v histórii Home Assistanta, zvyčajne desať dní."
 
 

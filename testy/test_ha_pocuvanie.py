@@ -1,8 +1,4 @@
-"""Rozhovor bez opakovania oslovenia: kedy jednotka počúva ďalej, kedy nie a že sa to vždy skončí.
-
-Udalosti jednotky majú tvar z Home Assistanta 2026.12. Jednotka robí to isté čo firmvér ESPHome: po odpovedi začne znova počúvať,
-len keď jej to povie príznak v udalosti intent-end, a po odpovedi bez slov nikdy.
-"""
+"""Rozhovor hlasovej jednotky: po každej odpovedi skončí a ďalšia veta potrebuje nové oslovenie."""
 import sys
 from types import SimpleNamespace
 
@@ -92,81 +88,28 @@ def skus(monkeypatch, praca, volba="po otázke", ha=None, zmeny=None, **k):
     beh(monkeypatch, cele, ha=ha or domacnost(), zmeny=zmeny)
 
 
-def test_po_otazke_pocuva_dalej_ci_sa_pyta_ai_alebo_dom(monkeypatch):
+def test_po_otazke_ai_ani_domu_nepocuva_dalej(monkeypatch):
     async def praca(ha, izba):
-        assert izba.povie("zapni svetlo", AI, ai=True)
-        assert izba.povie("zabudni na kľúče", "Zabudnem na toto: kľúče. Mám to naozaj zmazať?")
+        assert not izba.povie("zapni svetlo", AI, ai=True)
+        assert not izba.povie("zabudni na kľúče", "Zabudnem na toto: kľúče. Mám to naozaj zmazať?")
         assert not izba.povie("áno", "Zabudla som na to.")
         assert [u.type for u in izba.jednotka.prislo[:3]] == ["stt-start", "stt-vad-start", "stt-end"]        # nič sa nestratí
     skus(monkeypatch, praca)
 
 
-def test_nikdy_znamena_nikdy_a_bez_volby_je_vsetko_ako_doteraz(monkeypatch):
-    async def nikdy(ha, izba):
-        assert not izba.povie("zapni svetlo", AI, ai=True) and not izba.povie("zabudni", "Naozaj?")
-    skus(monkeypatch, nikdy, "nikdy")
-
-    async def cudzia(ha, izba):
-        assert not izba.povie("turn on the light", "Which one?", ai=True)       # „nikdy“ platí pre každý jazyk
-        izba.povie("")
-        assert izba.nerozumela() == []                                          # po slovensky jej však dom nič nehovorí
-    ha = domacnost()
-    ha.asistentka.language = "en"
-    skus(monkeypatch, cudzia, "nikdy", ha=ha)
-
-    async def doteraz(ha, izba):
-        assert izba.povie("zapni svetlo", AI, ai=True) and not izba.povie("zabudni", "Naozaj?")
-        izba.povie("")
-        assert izba.nerozumela() == []
-    skus(monkeypatch, doteraz, volba=None)                                      # modul hlas nie je alebo je starší
-    ha = domacnost()
-    ha.asistentka.language = "en"                                               # túto asistentku si človek vybral sám
-    skus(monkeypatch, doteraz, "vždy", ha=ha)
-
-
-def test_kratke_pocuvanie_po_kazdej_odpovedi_len_ked_si_ho_clovek_vybral(monkeypatch):
-    async def nie(ha, izba):
-        assert not izba.povie("koľko je hodín", "Je päť hodín.")
-    skus(monkeypatch, nie)
-
-    async def ano(ha, izba):
-        assert izba.povie("koľko je hodín", "Je päť hodín.")
-        assert not izba.povie("", rec=False) and izba.nerozumela() == []        # nikto nič nepovedal: ticho a koniec
-        assert not izba.povie("zhasni", "")                                     # potvrdenie pípnutím alebo bez slov nepokračuje
-        ha.stav("input_boolean.redimo_domov_ticho", "on")
-        assert not izba.povie("koľko je hodín", "Je päť hodín.") and izba.povie("zapni svetlo", AI, ai=True)
-        ha.stav("input_boolean.redimo_domov_ticho", "off")
-        ha.stav("input_datetime.redimo_domov_noc_od", "22:00:00")
-        ha.stav("input_datetime.redimo_domov_noc_do", "06:00:00")               # hodiny v skúške ukazujú 3:04
-        assert not izba.povie("koľko je hodín", "Je päť hodín.")
-    skus(monkeypatch, ano, "vždy")
-
-
-def test_televizor_nespusti_nekonecny_rozhovor(monkeypatch):
+@pytest.mark.parametrize("volba", ["nikdy", "po otázke", "vždy", None])
+def test_kazda_stara_volba_znamena_nikdy(monkeypatch, volba):
     async def praca(ha, izba):
-        def kol(odpoved, ai=False):
-            """Koľko ráz po sebe jednotka počúva, keď televízor stále hovorí a AI mu stále odpovedá."""
-            dalej, n = izba.povie("správy o siedmej", odpoved, ai, oslovenie=True), 0
-            while dalej and n < 50:
-                dalej, n = izba.povie("a teraz počasie", odpoved, ai), n + 1
-            return n
-        assert kol("Rozumiem.") == 3 and kol(AI, ai=True) == 8 and kol("Rozumiem.") == 3        # po oslovení sa počíta odznova
-        ha.pridaj("media_player.vzor_tv", "Televízor", "on", trieda="tv", oblast="vzor_obyvacka")
-        assert kol("Rozumiem.") == 0
-        ha.stav("media_player.vzor_tv", "off")
-        ha.pridaj("media_player.vzor_radio", "Rádio", "playing", oblast="vzor_pivnica")
-        assert kol("Rozumiem.") == 3                                            # hrá v inej izbe
-        ha.pridaj("media_player.vzor_radio2", "Rádio", "playing", oblast="vzor_obyvacka")
-        assert kol("Rozumiem.") == 0
-    skus(monkeypatch, praca, "vždy")
+        assert not izba.povie("zapni svetlo", AI, ai=True) and not izba.povie("zabudni", "Naozaj?")
+    skus(monkeypatch, praca, volba)
 
 
 @pytest.mark.parametrize("slovo", ["Ticho.", "nič", "Už nič!", "to je všetko", "Ďakujem, to je všetko.", "stačí"])
 def test_ticho_alebo_nic_rozhovor_skonci(monkeypatch, slovo):
     async def praca(ha, izba):
-        assert izba.povie("zapni svetlo", AI, ai=True)
+        assert not izba.povie("zapni svetlo", AI, ai=True)
         assert not izba.povie(slovo, "Dobre. Potrebujete ešte niečo?", ai=True)
-        assert izba.povie("nič nehovorím o svetle", AI, ai=True)                # slovo vo vete rozhovor nekončí
+        assert not izba.povie("nič nehovorím o svetle", AI, ai=True)            # slovo vo vete rozhovor nekončí
     skus(monkeypatch, praca, "vždy")
 
 
@@ -174,18 +117,12 @@ def test_prazdny_prepis_prizna_raz_za_sebou(monkeypatch):
     async def praca(ha, izba):
         izba.povie("zapni svetlo", AI, ai=True)
         izba.povie("")
-        assert izba.nerozumela() == [{"jednotka": JEDNOTKA, "pocuva": True}]                  # zbernicu vidí každá integrácia
-        await izba.veta("v kuchyni", po_ai=True, zadanie="Prepis bol prázdny.")
-        await izba.veta("v kuchyni", po_ai=True, zadanie="Prepis bol prázdny.")
-        assert ha.k_ai == [("v kuchyni", f"Prepis bol prázdny. Človek pritom odpovedal na toto: {AI}"),
-                           ("v kuchyni", "Prepis bol prázdny.")]                                     # AI to dostane priamo a raz
+        assert izba.nerozumela() == [{"jednotka": JEDNOTKA}]                         # zbernicu vidí každá integrácia
         izba.povie("")
         assert izba.nerozumela() == []                                          # druhý raz za sebou je ticho
         izba.povie("zapni lampu", "Svieti.")
         izba.povie("")
-        assert izba.nerozumela() == [{"jednotka": JEDNOTKA, "pocuva": True}]
-        await izba.veta("zapni lampu", po_ai=True, zadanie="Prepis bol prázdny.")
-        assert ha.k_ai[-1] == ("zapni lampu", "Prepis bol prázdny.")                                 # nový rozhovor
+        assert izba.nerozumela() == [{"jednotka": JEDNOTKA}]
         izba.povie("")
         ha.cas += 61
         izba.povie("")
@@ -201,19 +138,12 @@ def test_prazdny_prepis_prizna_raz_za_sebou(monkeypatch):
     skus(monkeypatch, praca)
 
 
-def test_kto_nevie_zacat_pocuvat_len_povie_ze_nerozumel(monkeypatch):
+def test_prazdny_prepis_len_povie_ze_nerozumel(monkeypatch):
     async def praca(ha, izba):
         izba.povie("")
-        assert izba.nerozumela()[0]["pocuva"] is False
-    skus(monkeypatch, praca, supported_features=1)                              # starší firmvér
+        assert izba.nerozumela() == [{"jednotka": JEDNOTKA}]
+    skus(monkeypatch, praca, supported_features=1)
     skus(monkeypatch, praca, "nikdy")
-    ha = domacnost()
-    ha.asistentka.conversation_engine = "conversation.home_assistant"           # bez účtu AI to Home Assistant nedovolí
-    skus(monkeypatch, praca, ha=ha)
-
-    async def otazka(ha, izba):
-        assert izba.povie("zabudni", "Naozaj?")                                 # na otázku domu sa odpovedá aj bez AI
-    skus(monkeypatch, otazka, ha=ha)
 
 
 @pytest.mark.parametrize("po_ai", [False, True])
@@ -360,8 +290,10 @@ def test_ina_funkcia_home_assistanta_ostane_aka_je(monkeypatch, caplog):
 def test_iny_home_assistant_jednotku_nezastavi(monkeypatch):
     """Chyba tejto časti ani premenovaná metóda nesmie jednotke vziať odpoveď."""
     async def praca(ha, izba):
-        izba.udalost("intent-end", intent_output={"iné": 1})
+        vystup = {"iné": 1, "continue_conversation": True}
+        izba.udalost("intent-end", intent_output=vystup)
         izba.udalost("tts-end")
+        assert vystup["continue_conversation"] is False
         assert [u.type for u in izba.jednotka.prislo] == ["intent-end", "tts-end"]
     skus(monkeypatch, praca)
 

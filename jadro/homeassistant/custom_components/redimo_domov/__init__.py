@@ -72,7 +72,7 @@ except Exception:
 try:
     from . import pocuvanie
 except Exception:
-    _LOGGER.exception("Pokračovanie rozhovoru sa nepodarilo načítať, jednotka počúva len po oslovení")
+    _LOGGER.exception("Zákaz pokračovania rozhovoru sa nepodarilo načítať, jednotka môže počúvať bez oslovenia")
     pocuvanie = None
 try:
     from . import tts as hlas_domu
@@ -93,7 +93,7 @@ class Domov:
         self._povolene = povolene                           # skripty zapnutých modulov pre AI s odtlačkom obsahu
         self.strazca = self.vybavenie = self.pravda = self.clenovia = self.aplikacia = self.sluzby = self.nove = None
         self.dnes = self.hlas = None
-        self.nastavenie_plati = True
+        self.nastavenie_plati, self.pocuvanie_plati = True, False
 
     # --- výsledok povelu ----------------------------------------------------------------------------------
 
@@ -300,11 +300,18 @@ class Domov:
             _LOGGER.exception("Súhrn dňa sa nepodarilo spustiť, rozhovor o dnešku nič nevie")
 
     def nasad_pocuvanie(self) -> None:
-        """Bez tejto časti jednotka po odpovedi počúva ďalej len vtedy, keď to robí sám Home Assistant."""
+        """Zabráni Home Assistantu pokračovať v počúvaní bez nového oslovenia."""
+        self.pocuvanie_plati = False
         try:
-            pocuvanie.Pocuvanie(self.hass, lambda: self.vybavenie.nastavenie.miestnosti if self.vybavenie else {}).nasad()
+            if pocuvanie is None:
+                _LOGGER.error("Zákaz pokračovania rozhovoru nie je dostupný")
+            else:
+                self.pocuvanie_plati = pocuvanie.Pocuvanie(
+                    self.hass, lambda: self.vybavenie.nastavenie.miestnosti if self.vybavenie else {}).nasad()
         except Exception:
-            _LOGGER.exception("Pokračovanie rozhovoru sa nepodarilo nasadiť")
+            _LOGGER.exception("Zákaz pokračovania rozhovoru sa nepodarilo nasadiť")
+            self.pocuvanie_plati = False
+        self._oprava("pocuvanie", not self.pocuvanie_plati)
 
     async def spusti_hlas(self) -> None:
         """Bez tejto časti niet prirodzeného hlasu. Krok 08-hlas potom asistentke vráti miestny."""
@@ -343,11 +350,14 @@ class Domov:
         plati = self.skontroluj_straz()
         v = self.vybavenie
         potvrdia, nepotvrdia = v.kto_potvrdi() if v else ([], [])
-        return {"straz": plati, "ziadosti": v is not None and self.nastavenie_plati, "obchadzky": await self.obchadzky(),
-                "potvrdia": potvrdia, "nepotvrdia": nepotvrdia,
-                "tlacidlo": bool(v and v.tlacidla()), "zle_tlacidla": self.zle_tlacidla(),
-                "spustace": self._spustace(True), "spustace_neiste": self._spustace(False),
-                "clenovia": await self.clenovia.stav() if self.clenovia else None}
+        vysledok = {"straz": plati, "ziadosti": v is not None and self.nastavenie_plati,
+                    "obchadzky": await self.obchadzky(), "potvrdia": potvrdia, "nepotvrdia": nepotvrdia,
+                    "tlacidlo": bool(v and v.tlacidla()), "zle_tlacidla": self.zle_tlacidla(),
+                    "spustace": self._spustace(True), "spustace_neiste": self._spustace(False),
+                    "clenovia": await self.clenovia.stav() if self.clenovia else None}
+        if not self.pocuvanie_plati:                      # staršia úspešná odpoveď ostáva spätne zlučiteľná
+            vysledok["pocuvanie"] = False
+        return vysledok
 
 
 @websocket_api.require_admin
@@ -413,6 +423,7 @@ async def async_unload_entry(hass, entry) -> bool:
 async def async_setup(hass, config) -> bool:
     domov = hass.data[DOMAIN] = Domov(hass, dict(config.get("intent_script") or {}), urcene_zariadenia(config.get(DOMAIN)),
                                       povolene_skripty(config.get(DOMAIN)))
+    domov.nasad_pocuvanie()                               # nesmie ho zastaviť chyba žiadnej ďalšej časti štartu
     domov.nasad_strazcu()
     domov.skontroluj_straz()
     domov.pusti_vetvu()
@@ -424,7 +435,6 @@ async def async_setup(hass, config) -> bool:
     await domov.spusti_nove()
     domov.spusti_aplikaciu()
     await domov.spusti_dnes()
-    domov.nasad_pocuvanie()
     await domov.spusti_hlas()
     domov.spusti_dennik()
     async_at_started(hass, domov.skontroluj)                # až po štarte sú známe všetky zariadenia a automatizácie

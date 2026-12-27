@@ -2,6 +2,16 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.3
+Súhlas: žiadny
+
+**Bezpečnostné vydanie, opravuje chybu hlasového ovládania.** Ak máte hlasovú jednotku a verziu 2026.12.1 alebo 2026.12.2, nainštalujte ho čo najskôr. Pri voľbe Všetky alebo Len bezpečnostné ho dom nainštaluje sám. Pri voľbe Žiadne, alebo ak ste si ešte nevybrali, ho nainštalujte podľa návodu, časť Aktualizácie. Redimo Domov je vývojová verzia, v skutočnej domácnosti sme ju ešte neskúšali.
+
+- Hlasová jednotka počúva už len po oslovení, aj keď sa Kardea na niečo opýta. Pred každou odpoveďou ju preto oslovte. Predtým sa veta z televízora mohla stať povelom, napríklad zhasnúť svetlá.
+- Voľba „Po odpovedi počúvať ďalej“ na stránke Domov zmizne, nič netreba nastavovať.
+- Keď vám Kardea nerozumie, povie to a požiada, aby ste ju oslovili znova.
+- Rozhovor bez oslovovania vrátime v niektorej z ďalších verzií, termín zatiaľ nepoznáme.
+
 ## 2026.12.2
 Súhlas: žiadny
 
@@ -14,7 +24,7 @@ Súhlas: žiadny
 - Ostáva jediné hlásenie, o poruche kamery, nie o ľuďoch: keď niektorá kamera vyše hodiny nedáva obraz, dom to napíše do všetkých telefónov bez jej názvu a miesta. Ktorá to je, uvidí správca v Home Assistante.
 - Upozornenia vrátime v niektorej z ďalších verzií, termín zatiaľ nepoznáme.
 - Snímky, ktoré už prišli do telefónov, vydanie nevymaže.
-- Známe obmedzenie: ak ste telefóny zadali agentovi ručne a dva majú rovnaký názov, dom ich môže zameniť. Minútka spustená v telefóne alebo predstavenie nového člena potom príde inému človeku. Opravu pripravujeme do verzie 2026.12.3.
+- Známe obmedzenie: ak ste telefóny zadali agentovi ručne a dva majú rovnaký názov, dom ich môže zameniť. Minútka spustená v telefóne alebo predstavenie nového člena potom príde inému človeku. Opravu pripravujeme do niektorej z ďalších verzií.
 - Ak sa vás to týka, dajte každému telefónu iný názov. V telefóne v aplikácii Home Assistant otvorte jej nastavenia a zmeňte názov zariadenia, potom Home Assistant reštartujte. Nový názov povedzte agentovi.
 
 **Známa chyba hlasového ovládania.** Keď sa vás Kardea na niečo opýta, hlasová jednotka počúva odpoveď bez oslovenia aj vtedy, keď v izbe hrá televízor alebo hudba. Veta z filmu sa tak môže stať povelom, napríklad zhasnúť svetlá, zmeniť teplotu alebo zapnúť režim Odchádzame, ktorý zhasne svetlá, zastaví hudbu a zníži kúrenie.
@@ -27,7 +37,7 @@ Odomknutie dverí, otvorenie brány, vypnutie alarmu a zapnutie ohrevu, napríkl
 
 Ak správca v nastavení domácnosti povolil hlasové povely pre zámky, alarm, brány, vodu alebo ohrev, veta z filmu môže bez potvrdenia zamknúť dvere, zapnúť alarm, zatvoriť vodu, plyn alebo bránu a vypnúť ohrev. Skontrolujte ich preto, keď sa Kardea opýtala pri zapnutom televízore. Na začiatku tieto povely povolené nie sú. Ak si nie ste istí, opýtajte sa správcu.
 
-Oprava ešte nie je vydaná. Vyjde ako verzia 2026.12.3 a nájdete ju tu medzi vydaniami.
+Opravuje to verzia 2026.12.3, nájdete ju tu medzi vydaniami.
 
 S otázkami sa ozvite cez https://redimo.sk/kontakt/.
 

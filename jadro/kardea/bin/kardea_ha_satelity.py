@@ -32,7 +32,6 @@ PREDVOLENA = "preferred"                         # výber asistentky, ktorý čl
 # Voľba „Wake word sensitivity“ jednotky Voice PE od najnižšej po najvyššiu; prvá je z výroby.
 CITLIVOST = ("Slightly sensitive", "Moderately sensitive", "Very sensitive")
 NEZNAME = (None, "unavailable", "unknown")
-VIE_ZACAT = 2                                    # AssistSatelliteEntityFeature.START_CONVERSATION
 RADA = "Spustite krok 09-moduly."
 BEZ_JEDNOTKY = "Hlasovú jednotku Home Assistant nemá. Povely sa dajú písať aj hovoriť v aplikácii Home Assistant."
 
@@ -151,15 +150,6 @@ def budiace_slovo(j: Jednotka, konf: dict, chcem: str, pocuva: dict) -> dict:
                                      f"({vymenuj(ponuka.values())}) zapnete v Home Assistante na stránke zariadenia.")
 
 
-def pocuvanie(j: Jednotka, su: dict) -> list:
-    """Že jednotka po otázke ďalej nepočúva, nie je porucha. Človek má však vedieť, prečo ju musí znova osloviť."""
-    vie = (su[j.entita].get("attributes") or {}).get("supported_features")
-    if vie is None or vie & VIE_ZACAT:
-        return []
-    return [j.zistenie("pocuvanie", True, f"„{j.meno}“ po otázke ďalej nepočúva, treba ju znova osloviť. Pomôcť môže novší "
-                                          "firmvér.")]
-
-
 async def skuska(ha, j: Jednotka) -> dict:
     """Jednotka si zvuk stiahne a prehrá. Či ho bolo počuť, Home Assistant nevie."""
     try:
@@ -184,7 +174,6 @@ async def jedna(ha, menit: bool, profil, j: Jednotka, su: dict, pamat: dict, sku
         z.append(await asistentka(ha, menit, j, su, konf))
         z += await citlivost(ha, menit, j, su, pamat["citlivost"])
         z.append(budiace_slovo(j, konf, profil.asistentka.budiace_slovo, pamat["slova"]))
-        z += pocuvanie(j, su)
     except ChybaHa as e:
         return [*z, j.zistenie("nastavenie", False, f"„{j.meno}“ sa nepodarilo skontrolovať: {e}.", RADA)]
     if skusat:

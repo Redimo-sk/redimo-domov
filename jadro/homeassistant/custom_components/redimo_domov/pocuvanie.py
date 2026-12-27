@@ -1,9 +1,7 @@
-"""Rozhovor bez opakovania oslovenia: po otázke hlasová jednotka počúva ďalej a prázdny prepis dom prizná.
+"""Hlasová jednotka po odpovedi vždy skončí; prázdny prepis dom prizná.
 
-Home Assistant nechá jednotku počúvať ďalej len po otázke, ktorú položila AI. Tu sa jej to isté povie aj po otázke od domu, a keď
-si to človek vybral, po každej odpovedi. Každé počúvanie sa skončí samo najneskôr po 15 sekundách a bez oslovenia ich po sebe ide
-len niekoľko, inak by sa televízor rozprával s AI dokola. Jednotka, ktorá pokračovať nevie, si príznak nevšíma a funguje ako
-doteraz.
+Home Assistant môže po otázke od AI nastaviť pokračovanie rozhovoru. Integrácia príznak zruší skôr, než s odpoveďou urobí čokoľvek
+ďalšie, aby jednotka nikdy nepočúvala bez nového oslovenia.
 
 „Ticho“, „nič“ alebo „to je všetko“ sa ďalej nedostane: ani k zámerom, ani k AI. Smie len vypnúť budík, ktorý práve zvoní, a
 skončiť rozhovor.
@@ -28,16 +26,10 @@ from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er, intent
 
 from .triedenie import _norm
-from .vybavenie import je_ticho
-
 _LOGGER = logging.getLogger(__name__)
-VOLBA = "input_select.redimo_domov_pocuva_dalej"            # modul hlas; bez neho sa Home Assistantu do rozhovoru nič nemení
-NIKDY, VZDY = "nikdy", "vždy"                               # tretia možnosť je „po otázke“
+VOLBA = "input_select.redimo_domov_pocuva_dalej"            # prítomnosť znamená, že je zapnutý modul hlas
 UDALOST = "redimo_domov_nerozumela"                         # čo na ňu dom povie, je v balíku modulu hlas
-PO_OTAZKE_NAJVIAC, PO_ODPOVEDI_NAJVIAC = 8, 3               # koľko ráz po sebe sa smie počúvať bez oslovenia
 ZNOVA = 60                                                  # sekúnd, kým sa smie „nerozumela som“ zopakovať
-VIE_ZACAT = 2                                               # AssistSatelliteEntityFeature.START_CONVERSATION
-MIESTNA = "conversation.home_assistant"                     # s ňou Home Assistant začať počúvať sám nedovolí
 ZAMER_KONIEC = "RedimoDomovHlasKoniec"                      # modul hlas: vypne zvoniaci budík, inak nič
 ZAMER_ZNOVA = "RedimoDomovHlasZnova"                        # vety má modul hlas
 PAMATA_SI = 600                                             # sekúnd, kým sa posledná odpoveď smie zopakovať
@@ -70,13 +62,8 @@ def _zrozumitelne(vysledok, jazyk: str | None):
 
 @dataclass
 class Rozhovor:
-    kolo: int = 0                       # koľko ráz po sebe jednotka počúvala bez oslovenia
-    pokracuje: bool = False             # najbližšie počúvanie patrí k tomuto rozhovoru
     zacula: bool = False                # v tomto počúvaní niekto hovoril
-    koniec: bool = False                # človek povedal, že stačí
     bez_textu: bool = False
-    odpoved: str = ""
-    predtym: str = ""                   # na čo človek odpovedal, keď mu dom nerozumel; raz to dostane AI
     priznala: float = float("-inf")     # kedy naposledy povedala, že nerozumela
 
 
@@ -87,22 +74,34 @@ class Pocuvanie:
         self._znova: dict = {}                      # miesto → čo sa tam práve opakuje, aby sa to nezapísalo ako nové
         self._hlasenia: dict = {}                   # (hlásenie, id miestnosti) → text, kým sa nevie, či zaznel
 
-    def nasad(self) -> None:
-        """Obalí tri funkcie Home Assistanta. Ktorá v ňom chýba alebo berie niečo iné, než poznáme, tá ostane, aká je."""
+    def nasad(self) -> bool:
+        """Obalí tri funkcie Home Assistanta; nezhoda jednej nesmie zastaviť ostatné."""
+        vysledky = []
         for kde, meno, polia, obal in (
                 (AssistSatelliteEntity, "_internal_on_pipeline_event", "self event", self._obal_udalosti),
                 (conversation, "async_handle_sentence_triggers", "hass user_input chat_log", self._obal_viet),
                 (conversation, "async_converse", "hass text conversation_id context language agent_id device_id satellite_id "
                                                  "extra_system_prompt", self._obal_rozhovoru)):
-            povodna = getattr(kde, meno, None)
-            if callable(povodna) and list(inspect.signature(povodna).parameters) == polia.split():
-                setattr(kde, meno, obal(povodna))
-            else:
-                _LOGGER.warning("Tento Home Assistant má %s inak, než poznám. Rozhovor ostáva, aký v ňom je", meno)
+            vysledky.append(self._nasad(kde, meno, polia, obal))
 
         intent.async_register(self.hass, ZamerZnova(self))
         self.hass.bus.async_listen("call_service", self._hlasi)
         self.hass.bus.async_listen(ZAZNELO, self._ohlasene)
+        return all(vysledky)
+
+    @staticmethod
+    def _nasad(kde, meno: str, polia: str, obal) -> bool:
+        """Jednu vrstvu nasadí samostatne a prizná aj výnimku pri kontrole alebo zápise."""
+        try:
+            povodna = getattr(kde, meno, None)
+            if callable(povodna) and list(inspect.signature(povodna).parameters) == polia.split():
+                setattr(kde, meno, obal(povodna))
+                return True
+        except Exception:
+            _LOGGER.exception("Ochranný obal %s sa nepodarilo nasadiť", meno)
+            return False
+        _LOGGER.warning("Tento Home Assistant má %s inak, než poznám. Ochranný obal sa nenasadil", meno)
+        return False
 
     # --- zopakuj to ------------------------------------------------------------------------------------------------------
 
@@ -167,8 +166,12 @@ class Pocuvanie:
         """Prvé, kam ide veta z jednotky. Po otázke od AI ju Home Assistant pošle rovno do rozhovoru, preto treba aj ten."""
         async def s_koncom(hass, user_input, chat_log):
             if self._je_koniec(user_input.satellite_id, user_input.language, user_input.text):
-                return await self._skonci(user_input.satellite_id, user_input.text, user_input.context)
-            return await povodna(hass, user_input, chat_log)
+                vysledok = await self._skonci(user_input.satellite_id, user_input.text, user_input.context)
+            else:
+                vysledok = await povodna(hass, user_input, chat_log)
+            if user_input.satellite_id and hasattr(vysledok, "continue_conversation"):
+                vysledok.continue_conversation = False
+            return vysledok
         return s_koncom
 
     def _obal_rozhovoru(self, povodna):
@@ -177,10 +180,14 @@ class Pocuvanie:
             if self._je_koniec(satellite_id, language, text):
                 odpoved = intent.IntentResponse(language=language)
                 odpoved.async_set_speech(await self._skonci(satellite_id, text, context))
-                return conversation.ConversationResult(response=odpoved, conversation_id=conversation_id)
-            vysledok = await povodna(hass, text, conversation_id, context, language, agent_id, device_id, satellite_id,
-                                     self._s_otazkou(satellite_id, extra_system_prompt))
-            return _zrozumitelne(vysledok, language)
+                vysledok = conversation.ConversationResult(response=odpoved, conversation_id=conversation_id)
+            else:
+                vysledok = await povodna(hass, text, conversation_id, context, language, agent_id, device_id, satellite_id,
+                                         extra_system_prompt)
+                vysledok = _zrozumitelne(vysledok, language)
+            if satellite_id:
+                vysledok.continue_conversation = False
+            return vysledok
         return s_koncom
 
     def _je_koniec(self, satelit: str | None, jazyk: str | None, veta: str) -> bool:
@@ -200,47 +207,28 @@ class Pocuvanie:
             _LOGGER.warning("Koniec rozhovoru sa vybavil bez modulu hlas (%s)", type(e).__name__)
             return ""
 
-    def _s_otazkou(self, satelit: str | None, zadanie: str | None) -> str | None:
-        """Po „nerozumela som“ sa začne nový rozhovor. AI sa priamo, a len raz, dozvie, na čo človek odpovedal."""
-        r = self._rozhovory.get(satelit)
-        if not zadanie or r is None or not r.predtym:
-            return zadanie
-        predtym, r.predtym = r.predtym[:300], ""
-        return f"{zadanie} Človek pritom odpovedal na toto: {predtym}"
-
-    # --- počúvať ďalej? ---------------------------------------------------------------------------------------------
-
     @callback
     def _posud(self, jednotka, druh: str, data: dict) -> None:
+        # Home Assistant môže pokračovanie nastaviť po otázke AI. Zakážeme ho ešte pred každou ďalšou operáciou, aby ho
+        # nevrátila ani chyba pri spracovaní odpovede.
+        if druh == "intent-end":
+            data["intent_output"]["continue_conversation"] = False
         r = self._rozhovory.setdefault(jednotka.entity_id, Rozhovor())
-        if druh == "wake_word-end":
-            r.pokracuje = False
-        elif druh == "stt-start":
-            r.kolo = r.kolo + 1 if r.pokracuje else 0
-            r.pokracuje = r.zacula = r.koniec = r.bez_textu = False
+        if druh == "stt-start":
+            r.zacula = r.bez_textu = False
         elif druh == "stt-vad-start":
             r.zacula = True
         elif druh == "stt-end":
-            r.koniec = _slova(data["stt_output"]["text"]) in KONIEC
             r.priznala = float("-inf")
         elif druh == "intent-end":
             vystup = data["intent_output"]
-            r.odpoved = str(((vystup["response"].get("speech") or {}).get("plain") or {}).get("speech") or "").strip()
-            self._zapamataj(self._miesto(jednotka.entity_id), r.odpoved)
-            r.pokracuje = vystup["continue_conversation"] = self._dalej(jednotka, r, bool(vystup["continue_conversation"]))
+            odpoved = str(((vystup["response"].get("speech") or {}).get("plain") or {}).get("speech") or "").strip()
+            self._zapamataj(self._miesto(jednotka.entity_id), odpoved)
         elif druh == "error":
             r.bez_textu = data.get("code") == "stt-no-text-recognized" and r.zacula
         elif druh == "run-end" and r.bez_textu:
             r.bez_textu = False
             self._nerozumela(jednotka, r)
-
-    def _volba(self, jednotka) -> str | None:
-        """„Nikdy“ platí pre každú jednotku. None: domácnosť voľbu nemá alebo jednotka nehovorí po slovensky a platí, čo robí
-        Home Assistant sám."""
-        volba = self.hass.states.get(VOLBA)
-        if volba is None or volba.state != NIKDY and not self._po_slovensky(jednotka):
-            return None
-        return volba.state
 
     def _po_slovensky(self, jednotka) -> bool:
         return self._pipeline(jednotka).language.startswith("sk")
@@ -248,40 +236,14 @@ class Pocuvanie:
     def _pipeline(self, jednotka):
         return async_get_pipeline(self.hass, jednotka._resolve_pipeline())
 
-    def _dalej(self, jednotka, r: Rozhovor, pyta_sa_ai: bool) -> bool:
-        """Má jednotka po tejto odpovedi počúvať ďalej bez oslovenia?"""
-        volba = self._volba(jednotka)
-        if volba is None:
-            return pyta_sa_ai
-        if volba == NIKDY or r.koniec or not r.odpoved:
-            return False
-        if pyta_sa_ai or r.odpoved.endswith("?"):
-            return r.kolo < PO_OTAZKE_NAJVIAC
-        return volba == VZDY and r.kolo < PO_ODPOVEDI_NAJVIAC and not je_ticho(self.hass) and not self._hraje(jednotka)
-
-    def _hraje(self, jednotka) -> bool:
-        """Hrá v tej istej izbe televízor alebo hudba? Ich slová by jednotka brala ako reč človeka."""
-        register = er.async_get(self.hass)
-
-        def izba(eid: str) -> str | None:
-            zaznam = register.async_get(eid)
-            return er.async_get_effective_area_id(self.hass, zaznam) if zaznam else None
-        tu = izba(jednotka.entity_id)
-        return any(s.state in ("playing", "buffering") or s.state == "on" and s.attributes.get("device_class") == "tv"
-                   for s in self.hass.states.async_all("media_player") if tu and izba(s.entity_id) == tu)
-
     def _nerozumela(self, jednotka, r: Rozhovor) -> None:
-        """Niekto hovoril a prepis je prázdny. Povie sa to raz, po druhom raze za sebou je ticho. Otázku, ktorú položil iný
-        modul, si vybaví on."""
-        volba, teraz = self._volba(jednotka), self.hass.loop.time()
-        if (volba is None or not self._po_slovensky(jednotka) or teraz - r.priznala < ZNOVA
+        """Niekto hovoril a prepis je prázdny. Povie sa to raz, po druhom raze za sebou je ticho."""
+        teraz = self.hass.loop.time()
+        if (self.hass.states.get(VOLBA) is None or not self._po_slovensky(jednotka) or teraz - r.priznala < ZNOVA
                 or getattr(jednotka, "_ask_question_future", None) is not None):
             return
         r.priznala = teraz
-        r.pokracuje = (volba != NIKDY and r.kolo < PO_OTAZKE_NAJVIAC and bool(jednotka.supported_features & VIE_ZACAT)
-                       and self._pipeline(jednotka).conversation_engine not in (None, MIESTNA))
-        r.predtym = r.odpoved if r.pokracuje and r.kolo else ""
-        self.hass.bus.async_fire(UDALOST, {"jednotka": jednotka.entity_id, "pocuva": r.pokracuje})
+        self.hass.bus.async_fire(UDALOST, {"jednotka": jednotka.entity_id})
 
 
 class ZamerZnova(intent.IntentHandler):

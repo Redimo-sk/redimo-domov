@@ -466,7 +466,8 @@ def test_spolocne_udaje_s_mozgom():
     assert set(triedenie.DRUHY) == set(kardea_domacnost.ZNAME_CITLIVE)
     preklady = [json.loads((ph.ZDROJ / "translations" / f"{j}.json").read_text("utf-8")) for j in ("sk", "en")]
     assert preklady[0] == preklady[1] and set(preklady[0]["issues"]) == {
-        "straz", "obchadzka", "tlacidlo", "ziadosti", "spravca_navyse", "ucet_ostal", "ciastocne", "novy_kod", "nove_zariadenia"}
+        "straz", "obchadzka", "tlacidlo", "ziadosti", "spravca_navyse", "ucet_ostal", "ciastocne", "novy_kod", "nove_zariadenia",
+        "pocuvanie"}
     assert set(triedenie.DOMENY) == set(kardea_domacnost.VZDY_CITLIVE) and triedenie.BEZNE == kardea_domacnost.BEZNE
 
 

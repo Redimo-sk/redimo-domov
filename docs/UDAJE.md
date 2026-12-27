@@ -97,7 +97,7 @@ Platí to, len keď ste si účet AI pripojili. Povel, ktorému rozumie dom sám
 
 | Čo | Kedy |
 |---|---|
-| zvuk povelu a toho, čo jednotka začuje, keď po odpovedi počúva ďalej | len so súhlasom `prepis_uctom`; bez neho prepisuje dom sám a zvuk ostáva doma |
+| zvuk povelu po oslovení jednotky | len so súhlasom `prepis_uctom`; bez neho prepisuje dom sám a zvuk ostáva doma |
 | veta, ktorej dom sám nerozumie, a celý ten rozhovor | vždy |
 | meno domácnosti a oslovenia ľudí, zariadenia ponúknuté hlasu s ich menami a miestnosťami | v každom rozhovore |
 | stav zariadenia alebo zapamätaná veta, ktorú si AI vypýta nástrojom | keď sa na to pýtate |
