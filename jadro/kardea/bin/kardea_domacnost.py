@@ -140,9 +140,13 @@ class Domacnost:
 
     def urcene_zariadenia(self) -> dict:
         """Čo o zariadeniach povedal vlastník. Termostat z roly kurenie.kotol spúšťa kotol, preto je vždy ohrev. Vypínač v role
-        závlahy púšťa vodu, preto je vždy ventil, aj keď to z mena nevidno."""
+        závlahy púšťa vodu, preto je vždy ventil, aj keď to z mena nevidno. Snímač osôb z rolí kamier prezradí, kto je vonku,
+        preto ho hlas ani AI nedostanú."""
         voda = [e for rola in ("zavlaha.okruhy", "zavlaha.hlavny") for e in self.roly_zoznam(rola) if e.startswith("switch.")]
-        return {**self.zariadenia, **dict.fromkeys(self.roly_zoznam("kurenie.kotol"), "ohrev"), **dict.fromkeys(voda, "ventily")}
+        osoby = [e for rola in self.roly if rola == "kamery.osoby" or rola.startswith("kamery.osoba_")
+                 for e in self.roly_zoznam(rola)]
+        return {**self.zariadenia, **dict.fromkeys(self.roly_zoznam("kurenie.kotol"), "ohrev"), **dict.fromkeys(voda, "ventily"),
+                **dict.fromkeys(osoby, "kamery")}
 
     def osoba(self, id_osoby: str) -> Osoba | None:
         for o in self.osoby:

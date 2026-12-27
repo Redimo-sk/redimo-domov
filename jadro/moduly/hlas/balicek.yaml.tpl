@@ -500,9 +500,11 @@ script:
       ciele: >-
         {{ izby | list if surne and vsade | default(false) | bool(false)
            else hlasenia if miesto == 'dom' else [miesto] if miesto else hlasenia if surne else [] }}
-      # Tieto dve polia dáva len iný modul, AI ani človek ich nemá.
+      # Tieto polia dáva len iný modul, AI ani človek ich nemá.
       kym: "{{ plati_kym | default('', true) }}"
       kym_od: "{{ plati_od | default(0, true) }}"
+      # S len_nahlas sa hlásenie, ktoré nikde nezaznie, nenapíše do telefónov ani do aplikácie. Kamery ho tak nepošlú všetkým.
+      napisat: "{{ not len_nahlas | default(false) | bool(false) }}"
       # Naliehavé hlásenie pre celý dom. Budík, minútka alebo otázka v jednej izbe zaznie aj v noci, na rad však počká.
       poplach: "{{ surne and kym == '' and miesto in ['dom', ''] }}"
     sequence:
@@ -512,7 +514,7 @@ script:
         then:
           - action: script.redimo_domov_povedz_[[ rad ]]
             data:
-[% for x in ["sprava", "prislo", "surne", "ciele", "kym", "kym_od", "poplach"] %]
+[% for x in ["sprava", "prislo", "surne", "ciele", "kym", "kym_od", "poplach", "napisat"] %]
               [[ x ]]: "{{ [[ x ]] }}"
 [% endfor %]
             response_variable: vysledok
@@ -520,7 +522,7 @@ script:
             response_variable: vysledok
 [% endfor %]
 [% else %]
-      - if: "{{ sprava != '' and [[ ziadane() ]] }}"
+      - if: "{{ sprava != '' and napisat and [[ ziadane() ]] }}"
         then:
           - action: script.redimo_domov_napis
             data:
@@ -569,11 +571,13 @@ script:
       # Nenaliehavá správa sa v tichu alebo po minúte čakania už len napíše.
       - if: "{{ not ciele or (not surne and (ticho or neskoro)) }}"
         then:
-          - action: script.redimo_domov_napis
-            data:
-              text: "{{ sprava }}"
+          - if: "{{ napisat }}"
+            then:
+              - action: script.redimo_domov_napis
+                data:
+                  text: "{{ sprava }}"
           - variables:
-              vysledok: {povedane: false, napisane: true}
+              vysledok: "{{ {'povedane': false, 'napisane': napisat} }}"
           - stop: "Správa je napísaná."
             response_variable: vysledok
       - repeat:
@@ -611,7 +615,7 @@ script:
             {{ (state_attr('sensor.redimo_domov_povedane', 'pocute') or [])
                if is_state('sensor.redimo_domov_povedane', hovor) else [] }}
           # Prerušené hlásenie sa nezopakuje. Kto ho nepočul celé, nájde ho v telefóne.
-          pisat: "{{ [[ ziadane() ]] and (pocute | length == 0 or prerusene and pocute | length < ciele | length) }}"
+          pisat: "{{ napisat and [[ ziadane() ]] and (pocute | length == 0 or prerusene and pocute | length < ciele | length) }}"
           vysledok: "{{ {'povedane': pocute | length > 0, 'napisane': pisat} }}"
       - if: "{{ pisat }}"
         then:
@@ -917,15 +921,17 @@ script:
                   nebud: "{{ nebud }}"
                   znacka: "{{ znacka }}"
 [% if telefony %]
-      - if: "{{ dostupne | length > 0 and not len_im }}"
+      # Súkromná správa má tú istú náhradnú cestu, len pre vymenované osoby a nikdy nie do spoločnej aplikácie.
+      - if: "{{ (ich if len_im else dostupne) | length > 0 }}"
         then:
           - action: script.turn_on
             target:
               entity_id: script.redimo_domov_doslo
             data:
               variables:
-                komu: "{{ dostupne }}"
-                s_obrazkom: "{{ ich if snimka != '' else dostupne if volby or nebud else [] }}"
+                komu: "{{ ich if len_im else dostupne }}"
+                sukromna: "{{ len_im }}"
+                s_obrazkom: "{{ [] if not (snimka != '' or volby or nebud) else ich if len_im or snimka != '' else dostupne }}"
                 sprava: "{{ sprava }}"
                 znacka: "{{ znacka }}"
 [% endif %]
@@ -985,7 +991,9 @@ script:
                       sprava: "{{ sprava }}"
                       snimka: ""
                       znacka: "{{ znacka }}"
-      - if: "{{ komu | map('regex_replace', '^', znacka ~ ' ') | select('in', [[ prijate ]]) | list | length == 0 }}"
+      - if: >-
+          {{ not sukromna | default(false) | bool(false)
+             and komu | map('regex_replace', '^', znacka ~ ' ') | select('in', [[ prijate ]]) | list | length == 0 }}
         then:
           - action: persistent_notification.create
             data:

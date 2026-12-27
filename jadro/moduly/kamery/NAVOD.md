@@ -1,66 +1,52 @@
 # Kamery
 
-## Čo povedať
-„Pošli mi snímku.“
+## Čo je v tejto verzii vypnuté
+Upozornenia a snímky z kamier sú v tejto verzii vypnuté pre všetkých, aj pre správcu. Dom nehlási osobu vonku, nič nehovorí
+nahlas, neposiela snímky a neodpovedá, kto bol vonku. Ani si nezapisuje, kedy kto pri dome bol.
 
-Keď máte viac kamier, povedzte aj miesto: „Pošli mi snímku z dvora.“ „Ukáž mi fotku spred brány.“ „Pošli mi snímku
-z kamery kuchyňa.“ „Ukáž kameru pri bráne.“ „Čo je pri bráne?“ „Kto je pri dverách?“ Obraz príde do telefónu.
+Prečo: o tom, kto bol pri dome a kedy, sa dom vedel prezradiť aj inému človeku, než komu to patrilo. Telefóny s rovnakým názvom
+sa dali zameniť a pomocný snímač modulu niesol časy osôb. Kým to nebude bezpečné pre každého, je to vypnuté. Upozornenia a snímky
+sa vrátia v niektorej z ďalších verzií, dátum zatiaľ nepoznáme.
 
-So snímačom osôb sa môžete aj opýtať: „Je niekto vonku?“ „Vidíš niekoho na dvore?“ „Kedy bol niekto pri bráne?“ Odpoveď
-platí za posledných 24 hodín, po reštarte Home Assistanta od neho.
+Obraz z kamier sa dá ďalej pozerať priamo v Home Assistante. Kto tam má účet, vidí ho, preto účet nedávajte hosťom ani na
+spoločný tablet pri dverách.
 
 ## Čo to robí
-- **Osoba vonku:** v noci, alebo keď nikto nie je doma, príde do telefónov správa s miestom a snímkou. Cez deň, keď je
-  niekto doma, nepríde nič.
-- **Domácich sa snaží nehlásiť:** osoba musí ostať vonku aspoň 10 sekúnd a vchodové dvere sa dve minúty pred jej
-  príchodom ani potom nesmeli otvoriť. To isté miesto ohlási najviac raz za 10 minút.
-- **Kamera bez obrazu:** keď je v Home Assistante nedostupná viac než hodinu, raz to napíše.
+- **Vypnuté:** upozornenia, snímky a odpovede o ľuďoch sú v tejto verzii vypnuté pre všetkých, aj pre správcu.
+- **Kamera bez obrazu:** keď je kamera v Home Assistante nedostupná viac než hodinu, raz to napíše do všetkých telefónov,
+  pri kamere, ktorá vypadáva stále dokola, najviac raz denne. Ktorá kamera to je, správa nepovie, lebo ju môže dostať aj hosť.
+  Uvidí to správca v Home Assistante.
+- **Staré snímky:** snímky, ktoré na disku ostali z verzie 2026.12.1, hneď po aktualizácii prepíše prázdnym obrázkom. Ak sa to
+  nepodarí, skúša to každú polhodinu. Nové snímky nerobí.
 
-Osobu rozpoznáva kamera alebo program Frigate, nie tento modul. Bez takého snímača o osobách nič nehlási a na otázku
-povie, že nevie. Snímač sa môže pomýliť, preto modul nenahrádza alarm.
+## Čo povedať
+Na „Je niekto vonku?“, „Kedy bol niekto pri bráne?“, „Pošli mi snímku“ a podobné vety dom každému odpovie rovnako:
+„Upozornenia a snímky z kamier sú v tejto verzii vypnuté.“ Tieto otázky nedostane ani AI.
 
 ## Čo nastaviť
-| Kde | Čo | Na začiatku |
-|---|---|---|
-| Povedať o osobe vonku nahlas aj v noci | povie to, len keď je niekto doma a nie je zapnutý tichý režim | vypnuté |
-| Noc od, Noc do | kedy je noc; patrí k modulu Hlásenia | 22:00 až 6:00 |
-
 Tieto veci povedzte svojmu agentovi, zapíše ich do `roly.json` v profile domácnosti:
 
 | Rola | Čo doň patrí |
 |---|---|
-| `kamery.zoznam` | kamery, ktoré má modul používať; bez nich sa nezapne |
-| `kamery.osoba_dvor` | snímač osoby vonku na danom mieste; za podčiarkovníkom je id z `miestnosti.json` |
-| `kamery.osoby` | ďalšie snímače osôb vonku; snímač vnútri domu sem nepatrí, v noci by hlásil domácich |
+| `kamery.zoznam` | kamery, ktoré má modul sledovať; bez nich sa nezapne |
 | `kamery.nehlasit` | kamery, ktorých výpadok nechcete hlásiť |
-| `dvere.vchod` | snímače na vchodových dverách |
-| `oznamenia.telefony` | telefóny na správy; bez nich sa správa ukáže v aplikácii Home Assistant, vždy bez obrazu |
+| `kamery.osoba_dvor`, `kamery.osoby` | snímače osôb; modul ich teraz nepoužíva, ale hlas ani AI ich preto nedostanú |
 
-- Kameru aj jej snímač osôb zaraďte v Home Assistante do rovnakej oblasti a pomenujte ich podľa miesta, napríklad Dvor.
-- Telefón má patriť svojmu človeku: v aplikácii je prihlásený jeho účtom a ten je v časti Ľudia priradený jeho osobe.
-- Prázdny dom sa pozná, len keď má každý člen domácnosti v profile svoju prítomnosť, alebo keď poviete „Odchádzame“.
+Ostatné roly a voľby z predošlej verzie môžu v profile ostať, nič nepokazia. Výpadok kamery bez telefónov ukáže aplikácia Home
+Assistant.
 
 ## Súkromie
-- Obraz príde len do telefónu správcu a dospelých členov. Dieťa a hosť dostanú iba text. Snímku na požiadanie dostane
-  ten, kto o ňu požiadal v aplikácii pod svojím účtom. Kto hovorí na hlasovú jednotku, dom nevie, preto ide správcom.
 - Hlasom sa kamera nedá vypnúť ani zapnúť a v izbe ju Kardea neukáže.
+- Snímače kamier a snímače osôb z rolí hlas ani AI nedostanú, ani keď ich ponúkne Home Assistant.
+- Obraz ani nič iné z kamier nedostane AI ani Redimo.
 - Kamera nemá snímať ulicu ani cudzí pozemok a ľudí na ňu treba upozorniť, napríklad tabuľkou pri vstupe.
-- Obraz nedostane AI ani Redimo. AI dostane len vetu, kedy bol niekto vonku.
-- Snímky sú len u vás v `/media/redimo_domov/kamery`, najviac dve z každej kamery. Do 24 hodín ich prepíše prázdny
-  obrázok, po dlhšom výpadku hneď po zapnutí. Kto má v Home Assistante účet, vidí v ňom kamery aj tieto snímky, preto ho
-  nedávajte hosťom ani na spoločný tablet pri dverách.
 
 ## Keď to nejde
-- **Osobu neohlásila:** pozrite v Home Assistante, či snímač osobu naozaj zistil a či práve nebol deň s niekým doma.
-- **Hlási domácich:** doplňte vchodové dvere a skontrolujte, či medzi snímačmi nie je vnútorný.
-- **Správa prišla bez obrázka:** telefón sa nevie spojiť s domom, alebo nepatrí osobe, ktorá smie obraz vidieť. Vtedy
-  dom povie „Obraz nemám komu poslať“. Pozrite časť Čo nastaviť.
-- **Na obrázku je len znak Home Assistanta:** kamera vtedy obraz nedala, hoci v Home Assistante vyzerá v poriadku.
-- **Na obrázku je starý výjav:** niektoré kamery pri poruche pošlú poslednú snímku, ktorú mali. Dom to nespozná, preto si
-  v kamere zapnite čas v obraze.
-- **„Takú kameru nemám“:** kamera nemá miesto v názve ani správnu oblasť.
-- **„Neodpovedá mi snímač“:** skontrolujte, či má kamera prúd a sieť a či beží Frigate.
+- **Správa o výpadku neprišla:** kamera musí byť v Home Assistante nedostupná celú hodinu. Kamery v `kamery.nehlasit` sa
+  nehlásia.
+- **V priečinku `/media/redimo_domov/kamery` je stále obrázok s výjavom:** dom sa nevie spojiť sám so sebou. Pozrite, či Home
+  Assistant beží na adrese z profilu.
 
 ## Ako to vypnúť
-`bin/domov modul vypni kamery` a potom `bin/domov sprav 09-moduly`. Posledné snímky už potom nemá kto prepísať, preto
+`bin/domov modul vypni kamery` a potom `bin/domov sprav 09-moduly`. Staré snímky už potom nemá kto prepísať, preto
 povedzte svojmu agentovi, nech zmaže obsah priečinka `/media/redimo_domov/kamery`.

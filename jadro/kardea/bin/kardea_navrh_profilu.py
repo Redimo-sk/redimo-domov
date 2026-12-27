@@ -483,9 +483,9 @@ class _Najdene:
         if kamery and self.chce("kamery.zoznam"):            # prístroj s viacerými prúdmi obrazu je jedna kamera
             von["kamery.zoznam"] = kamery
             kolko = "kameru" if len(kamery) == 1 else f"kamery, spolu {len(kamery)}"
-            self.otazka("kamery", f"Našiel som {kolko}. Má dom v noci, a keď nikto nie je doma, napísať, že je vonku človek, a na "
-                        "požiadanie poslať snímku do telefónu? Bez vášho áno sa kamery nepoužijú.", "nie",
-                        "domacnost.json moduly.kamery, pri áno true",
+            self.otazka("kamery", f"Našiel som {kolko}. Má dom napísať do telefónov, keď niektorá kamera vyše hodiny nedáva "
+                        "obraz? Upozornenia a snímky o ľuďoch sú v tejto verzii vypnuté. Bez vášho áno sa kamery "
+                        "nepoužijú.", "nie", "domacnost.json moduly.kamery, pri áno true",
                         "domacnost", "moduly", "kamery")
         voda = [e for e in (*self._su("valve"), *self._su("switch"))
                 if _device_class(e, self.stavy) != "gas" and "hlavn" not in self._meno(e)

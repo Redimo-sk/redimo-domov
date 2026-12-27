@@ -97,6 +97,10 @@ nový. Zakladateľovi pomôže len obnovovací kód: v konzole stroja `mozog` za
 - **Pozastavený člen** nemá nijaké právo. Záznam o ňom aj jeho kľúč ostávajú a vrátiť ho vie len správca. Pozastavený správca nič nepodpíše
   a posledného správcu ani zakladateľa pozastaviť nejde.
 - Právo sa vyhodnotí pri každej požiadavke na uzle, kde domácnosť beží. Kópia reťaze inde nič nepovolí.
+- **Modul Kamery vo verzii 2026.12.2 o ľuďoch nič nehlási nikomu, ani správcovi:** žiadnu správu ani snímku o osobe vonku,
+  snímku na požiadanie, hlásenie nahlas ani odpoveď na otázku „Je niekto vonku?“. Právo `kamery` na tom nič nemení. Vrátia sa
+  v niektorej z ďalších verzií. Že kamera nedáva obraz, napíše modul všetkým, bez mena kamery. Obraz z kamier sa dá pozerať
+  priamo v Home Assistante, čo tam kto vidí, opisuje ďalšia časť.
 - **Osobné veci človeka** (kalendár, budík, čo o ňom dom vie, zoznam jeho domácností) vidí len on, správca nie. Nie je to medzi právami,
   lebo sa to nedá udeliť. Pred tým, kto má v rukách samotný počítač a jeho disk, ich však program neochráni.
 

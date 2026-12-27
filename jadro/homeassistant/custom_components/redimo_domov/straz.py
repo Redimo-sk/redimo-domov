@@ -75,6 +75,7 @@ class Strazca:
         self._navyse = {eid for eid, druh in self._urcene.items() if druh != BEZNE}
         self._zlyhal, self._ohlasene, self._skusky = False, False, 0
         self._nic = False                                   # nedá sa zistiť ani to, čo spúšťa automatizácie
+        self._kamery = None                                 # prístroje, na ktorých je kamera
 
     def nasad(self) -> None:
         """Najprv sledovanie zmien, až potom obal: strážca so starým obrazom domu by klamal."""
@@ -113,7 +114,7 @@ class Strazca:
         self._zabudni()
 
     def _zabudni(self) -> None:
-        self._dom, self._zlyhal = None, False
+        self._dom, self._zlyhal, self._kamery = None, False, None
 
     def povol(self, povolene: dict) -> None:
         """Nový zoznam skriptov po zmene modulov, bez reštartu."""
@@ -138,13 +139,22 @@ class Strazca:
 
     def citliva(self, eid: str) -> bool:
         domena = eid.partition(".")[0]
-        if domena in DOMENY:
+        if domena in DOMENY or domena not in ("light", "switch") and self._na_kamere(eid):
             return True
         stav = self.hass.states.get(eid)
         if domena not in POSUDZOVANE and (stav is None or "entity_id" not in stav.attributes):
             return self._je_navyse(eid)                     # svetlo či snímač, ktoré nie je skupinou
         dom = self.dom()
         return eid not in dom.druhy or bool(druhy_zariadenia(dom, eid))
+
+    def _na_kamere(self, eid: str) -> bool:
+        """Snímač osoby či pohybu, počet osôb aj snímka z prístroja kamery prezradia, kto je vonku. Snímače z rolí kamier
+        dostane strážca od vlastníka ako kamery (urcene_zariadenia v profile)."""
+        register = er.async_get(self.hass)
+        if self._kamery is None:
+            self._kamery = {e.device_id for e in register.entities.values() if e.entity_id.startswith("camera.")} - {None}
+        zaznam = register.async_get(eid)
+        return zaznam is not None and zaznam.device_id in self._kamery
 
     def _je_navyse(self, eid: str) -> bool:
         """Lacná odpoveď pre svetlá. Keď sa dom nedá zaradiť, platí posledné známe a hlas nedostane ani svetlá zo spúšťačov

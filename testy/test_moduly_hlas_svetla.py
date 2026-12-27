@@ -292,6 +292,22 @@ def test_chudobna_domacnost_aspon_napise():
     assert napisane(dom) == ["Ahoj."]
 
 
+@pytest.mark.parametrize("kde", ["nic-nehovori", "noc", "bez-hlaseni", "chudobna"])
+def test_s_len_nahlas_sa_hlasenie_ktore_nezaznie_nenapise(kde):
+    """Hlásenie z kamery nesmie nahradiť správa všetkým. Bez údaja len_nahlas sa nič nemení."""
+    def dom():
+        if kde == "chudobna":
+            return Dom(p.chudobna(), moduly=("hlas",))
+        if kde == "bez-hlaseni":
+            return hlasny(uprav(vzor(), miestnosti=tuple(uprav(m, hlasenia=False) for m in vzor().miestnosti)))
+        return hlasny(teraz=NOC if kde == "noc" else TERAZ,
+                      sluzby={"assist_satellite.announce": pokazene, "tts.speak": pokazene} if kde == "nic-nehovori" else None)
+    for polia, napise in (({}, True), ({"len_nahlas": True}, False)):
+        h = dom()
+        assert h.spusti("redimo_domov_povedz", text="Ahoj.", **polia) == {"povedane": False, "napisane": napise}
+        assert napisane(h) == (["Ahoj."] if napise else [])
+
+
 def test_pise_do_telefonov_a_chybny_nezastavi_dalsi():
     profil = vzor()
     profil = uprav(profil, roly={**profil.roly, "oznamenia.telefony": ("notify.sluzba_jana", "notify.telefon_peter")})

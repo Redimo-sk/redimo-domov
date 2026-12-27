@@ -224,7 +224,7 @@ aplikácii Home Assistant.
 | `tv` | televízor hlasom | televízor | vyskúšaný |
 | `hudba` | rádio a vlastná hudba | reproduktor | vyskúšaný |
 | `zavlaha` | polievanie po okruhoch | ventily alebo vypínače okruhov | vyskúšaný |
-| `kamery` | osoba vonku, snímka do telefónu | kamera | vyskúšaný |
+| `kamery` | napíše, že kamera nedáva obraz; upozornenia a snímky o ľuďoch sú v tejto verzii vypnuté | kamera | vyskúšaný |
 | `agenti` | želania a návrhy agenta domácnosti | účet Claude alebo ChatGPT | krok prešiel, skutočný agent v ňom ešte nepracoval |
 | `siet` | sieť domácností, v návrhu je zapnutá | pozvánka a súhlas v kroku 14 | vstup zatiaľ len na pozvánku |
 | `kanal` | spojenie s podporou | kľúč Redima vo vydaní, nechaj vypnutý | ešte nie |

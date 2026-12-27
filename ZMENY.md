@@ -2,6 +2,35 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.2
+Súhlas: žiadny
+
+**Bezpečnostné vydanie, pre chybu súkromia zatiaľ vypína upozornenia na osobu vonku a posielanie snímok z kamier.** Ak máte verziu 2026.12.1 a používate kamery, nainštalujte toto vydanie čo najskôr. Pri voľbe Všetky alebo Len bezpečnostné ho dom nainštaluje sám. Pri voľbe Žiadne, alebo ak ste si ešte nevybrali, ho nainštalujte podľa [návodu](https://github.com/Redimo-sk/redimo-domov/blob/main/docs/NAVOD-CLOVEK.md), časť Aktualizácie. Redimo Domov je vývojová verzia, v skutočnej domácnosti sme ju ešte neskúšali.
+
+- Upozornenia na osobu vonku sú zatiaľ vypnuté pre všetkých vrátane správcu. Nepríde správa ani snímka, nič nezaznie nahlas a na otázku, či bol niekto vonku, dom neodpovie. Nespoliehajte sa preto na ne a povedzte to aj ostatným v domácnosti.
+- Dôvod: vo verzii 2026.12.1 dostal snímku každý dospelý, aj ten, komu správca právo na kamery vypol, a správu bez obrázka aj dieťa a hosť. Kým toto vydanie nenainštalujete, platí to ďalej.
+- Pri samočinnej aktualizácii sa upozornenia vypnú aj bez vášho zásahu, nič netreba nastavovať.
+- Obraz z kamier si ďalej pozriete v Home Assistante. Vidí ho tam každý, kto v ňom má účet.
+- Ostáva jediné hlásenie, o poruche kamery, nie o ľuďoch: keď niektorá kamera vyše hodiny nedáva obraz, dom to napíše do všetkých telefónov bez jej názvu a miesta. Ktorá to je, uvidí správca v Home Assistante.
+- Upozornenia vrátime v niektorej z ďalších verzií, termín zatiaľ nepoznáme.
+- Snímky, ktoré už prišli do telefónov, vydanie nevymaže.
+- Známe obmedzenie: ak ste telefóny zadali agentovi ručne a dva majú rovnaký názov, dom ich môže zameniť. Minútka spustená v telefóne alebo predstavenie nového člena potom príde inému človeku. Opravu pripravujeme do verzie 2026.12.3.
+- Ak sa vás to týka, dajte každému telefónu iný názov. V telefóne v aplikácii Home Assistant otvorte jej nastavenia a zmeňte názov zariadenia, potom Home Assistant reštartujte. Nový názov povedzte agentovi.
+
+**Známa chyba hlasového ovládania.** Keď sa vás Kardea na niečo opýta, hlasová jednotka počúva odpoveď bez oslovenia aj vtedy, keď v izbe hrá televízor alebo hudba. Veta z filmu sa tak môže stať povelom, napríklad zhasnúť svetlá, zmeniť teplotu alebo zapnúť režim Odchádzame, ktorý zhasne svetlá, zastaví hudbu a zníži kúrenie.
+
+Týka sa to domácností s hlasovou jednotkou a verziou 2026.12.1 alebo 2026.12.2.
+
+**Čo urobiť hneď:** oslovte Kardeu a povedzte „Nepočúvaj bez oslovenia.“ Rovnaký účinok má nastavenie „Po odpovedi počúvať ďalej“ na stránke Domov v Home Assistante, zvoľte „nikdy“. Jednotka potom bez oslovenia nepočúva a pred každou odpoveďou ju treba osloviť.
+
+Odomknutie dverí, otvorenie brány, vypnutie alarmu a zapnutie ohrevu, napríklad bojlera, vždy čakajú na potvrdenie v telefóne alebo tlačidlom, ktoré na to určil správca. Ak príde žiadosť, ktorú ste nevyslovili, nepotvrdzujte ju a dom ju nevykoná.
+
+Ak správca v nastavení domácnosti povolil hlasové povely pre zámky, alarm, brány, vodu alebo ohrev, veta z filmu môže bez potvrdenia zamknúť dvere, zapnúť alarm, zatvoriť vodu, plyn alebo bránu a vypnúť ohrev. Skontrolujte ich preto, keď sa Kardea opýtala pri zapnutom televízore. Na začiatku tieto povely povolené nie sú. Ak si nie ste istí, opýtajte sa správcu.
+
+Oprava ešte nie je vydaná. Vyjde ako verzia 2026.12.3 a nájdete ju tu medzi vydaniami.
+
+S otázkami sa ozvite cez https://redimo.sk/kontakt/.
+
 ## 2026.12.1
 Súhlas: aktualizacie: Dom sa raz za hodinu pozrie na GitHub, či vyšlo nové podpísané vydanie. GitHub pritom uvidí internetovú adresu domácnosti. Ktoré aktualizácie chcete dostávať – všetky, len bezpečnostné alebo žiadne?
 

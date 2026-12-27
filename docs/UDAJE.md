@@ -86,7 +86,7 @@ Tabuľky databázy `kardea` sú na stroji `mozog`. „Pripravené“ znamená, �
 | Ktoré nové zariadenia čakajú na miestnosť a ktoré ste odmietli | Home Assistant: `.storage/redimo_domov_nove` | domácnosti | samo sa nemaže, sú to len čísla a mená zariadení | nie |
 | Z čoho sa skladá súhrn dňa pre rozhovor: kalendáre, počasie a ľudia z profilu | Home Assistant: `.storage/redimo_domov_dnes` | domácnosti | kým platí súhlas | nie, je to výber z profilu |
 | Čo dom dnes urobil sám, čo na ňom nejde a čo našla nočná kontrola | Home Assistant: stav `sensor.redimo_domov_samokontrola`, nálezy aj `/var/lib/kardea/kontrola.json` na stroji `mozog` | domácnosti | deň, v histórii Home Assistanta zvyčajne desať | nie, prehľad povie, kde sú |
-| Snímky z kamier | Home Assistant: `/media/redimo_domov/kamery` | domácnosti | do 24 hodín sa prepíšu | nie, prehľad povie, kde sú |
+| Snímky z kamier z verzie 2026.12.1 (nové nevznikajú) | Home Assistant: `/media/redimo_domov/kamery` | domácnosti | po aktualizácii sa hneď prepíšu prázdnym obrázkom | nie, prehľad povie, kde sú |
 | Záznamy z kamier, hudba | Home Assistant: Médiá, prípadne Frigate | domácnosti | podľa vášho nastavenia | nie, prehľad povie, kde sú |
 | Predošlé súbory Redima v Home Assistante | `/config/.redimo_domov_zalohy/` | domácnosti | posledných desať zmien | nie |
 | Zálohy strojov a snímky pred aktualizáciou | Proxmox, úložisko zo [ZALOHY.md](ZALOHY.md) | domácnosti | ak ste si neurčili inak, 7 denných, 4 týždenné a 3 mesačné; snímka deň | nie, sú v nich aj heslá |
