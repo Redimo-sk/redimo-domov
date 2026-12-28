@@ -1,0 +1,26 @@
+{
+  "zostava": "odporucana",
+  "ulozisko": null,
+  "most": "vmbr0",
+  "siet": {
+    "rezim": "dhcp"
+  },
+  "stroje": {
+    "ha": {
+      "pamat": 6144,
+      "jadra": 4,
+      "disk": 64
+    },
+    "mozog": {
+      "pamat": 8192,
+      "jadra": 4,
+      "disk": 100
+    },
+    "agenti": {
+      "pamat": 8192,
+      "jadra": 4,
+      "disk": 100
+    }
+  },
+  "zalohy": null
+}

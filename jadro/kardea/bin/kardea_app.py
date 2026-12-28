@@ -198,9 +198,9 @@ class Obal:
         try:
             z, dnes = json.loads(self._znacka.read_text(encoding="utf-8")), datetime.fromtimestamp(self._cas(), timezone.utc)
             return self.cislo <= z["cislo"] and (z["do"] is None or cas(dnes) < z["do"])
-        except OSError:
+        except FileNotFoundError:
             return False
-        except (ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError):
             return True
 
     # --- poradie; metódy s podčiarkovníkom sa volajú pod zámkom ---
@@ -214,7 +214,7 @@ class Obal:
             s.update(prve=None, od=None, stiahlo=None)
         if z is None or z["skuska"] or z["cislo"] >= self.cislo or self.stoja():
             return False
-        if s["overene"] >= self.cislo:
+        if s["overene"] == self.cislo:
             return True
         if not z["samy"]:                               # na človeka, ktorý vydanie potvrdí, by čakali všetky ostatné
             return False
@@ -247,7 +247,7 @@ class Obal:
     def vydaj(self, ident: str) -> bool:
         """Smie si zariadenie balík stiahnuť? Od prvého sa odteraz čaká, že sa novým vydaním ozve."""
         with self._zamok:
-            smie = self._smie(ident)
+            smie = not self._okolo_budika() and self._smie(ident)
             if smie and ident == self._s["prve"] and self._s["stiahlo"] is None:
                 self._s["stiahlo"] = self._cas()
                 self._uloz()
@@ -256,27 +256,35 @@ class Obal:
     def hlasenie(self, zariadenie: str, udaje: dict, skuska: bool) -> int | None:
         """Prihlásené zariadenie hovorí, čo na ňom beží. Vráti číslo vydania, ktoré si práve teraz smie nainštalovať, 0 žiadne
         a None, keď sa nepredstavilo."""
-        ident, cislo, t = udaje.get("id", ""), _cele(udaje.get("cislo"), 1, 10 ** 9), self._cas()
+        ident, cislo = udaje.get("id", ""), _cele(udaje.get("cislo"), 1, 10 ** 9)
         if not IDENT.fullmatch(ident) or cislo is None:
             return None
         android, vysledok = udaje.get("android", ""), " ".join(udaje.get("vysledok", "").split())[:80]
         with self._zamok:
-            self._zapamataj_budik()
             s, stare = self._s, self._s["zariadenia"].get(ident)
+            if stare and stare["zariadenie"] != zariadenie:
+                return None
+            self._zapamataj_budik()
+            t = self._cas()
+            suvisle = (stare is not None and (stare["cislo"], stare["skuska"]) == (cislo, skuska)
+                       and type(stare["od"]) in (int, float) and type(stare["videne"]) in (int, float)
+                       and 0 <= stare["od"] <= stare["videne"] <= t and t - stare["videne"] <= self.ZDRAVE)
             nove = {"zariadenie": zariadenie, "cislo": cislo, "samy": udaje.get("samy") == "1", "skuska": skuska,
                     "android": android if ANDROID.fullmatch(android) else "", "vysledok": vysledok,
                     "bateria": _cele(udaje.get("percent"), 0, 100), "nabija": udaje.get("nabija") == "1",
                     "teplota": _cele(udaje.get("teplota"), -40, 120), "videne": t,
-                    "od": stare["od"] if stare and (stare["cislo"], stare["skuska"]) == (cislo, skuska) else t}
-            ma = {k: x for k, x in s["zariadenia"].items() if x["zariadenie"] != zariadenie and t - x["videne"] <= self.ZABUDNI}
+                    "od": stare["od"] if suvisle else t}
+            ma = {k: x for k, x in s["zariadenia"].items() if x["zariadenie"] != zariadenie
+                  and type(x["videne"]) in (int, float) and t - x["videne"] <= self.ZABUDNI}
             najnovsie = sorted(ma, key=lambda k: ma[k]["videne"])[1 - self.NAJVIAC:]
             s["zariadenia"] = {**{k: ma[k] for k in najnovsie}, ident: nove}
-            osvedcene = cislo == self.cislo and not skuska and s["overene"] < cislo and t - nove["od"] >= self.ZDRAVE
+            osvedcene = (cislo == self.cislo == s["vydanie"] and not skuska and s["overene"] != cislo
+                         and (s["stiahlo"] is None or s["prve"] == ident) and suvisle and t - nove["od"] >= self.ZDRAVE)
             if osvedcene:
                 s["overene"] = cislo
             smie = self._smie(ident) and not self._okolo_budika()
             zmena = stare is None or any(stare[k] != nove[k] for k in ("zariadenie", "cislo", "vysledok", "skuska"))
-            if osvedcene or zmena or t - self._zapisane >= self.ZAPIS:
+            if osvedcene or zmena or not suvisle or t - self._zapisane >= self.ZAPIS:
                 self._uloz()
             return self.cislo if smie else 0
 
@@ -301,7 +309,7 @@ class Obal:
         with self._zamok:
             s, t = self._s, self._cas()
             z = s["zariadenia"].get(s["prve"])
-            if not self.cislo or z is None or s["vydanie"] != self.cislo or s["overene"] >= self.cislo:
+            if not self.cislo or z is None or s["vydanie"] != self.cislo or s["overene"] == self.cislo:
                 return None
             if s["stiahlo"] is None:
                 if t - s["od"] >= self.NESTIAHLO:
@@ -320,13 +328,27 @@ class Obal:
         with self._zamok:
             self._s["povedane"] = 0
 
+    def stav_vydania(self) -> dict:
+        """Iba súčty ostrých hlásení. Výdaj súboru ešte nepotvrdzuje jeho nainštalovanie."""
+        with self._zamok:
+            s, t = self._s, self._cas()
+            prve = s["vydanie"] == self.cislo and s["prve"] in s["zariadenia"]
+            vsetky = [x for x in s["zariadenia"].values() if not x["skuska"]]
+            cerstve = [x for x in vsetky if type(x["videne"]) in (int, float) and 0 <= t - x["videne"] <= self.ZDRAVE]
+            zhoda = sum(x["cislo"] == self.cislo for x in cerstve)
+            return {"balik": self.cislo, "overene": self.cislo > 0 and s["overene"] == self.cislo,
+                    "vybrane": prve, "vydane": prve and s["stiahlo"] is not None,
+                    "zhoda": zhoda, "ine": len(cerstve) - zhoda, "necerstve": len(vsetky) - len(cerstve)}
+
     def prehlad(self) -> list:
         """[(číslo zariadenia, čo hlásilo, veta o novom vydaní)] pre stránku správcu."""
         with self._zamok:
             s, stoja, von = self._s, self.stoja(), []
             for ident, x in s["zariadenia"].items():
-                na_rade = s["overene"] >= self.cislo or s["prve"] == ident
+                na_rade = s["overene"] == self.cislo or s["vydanie"] == self.cislo and s["prve"] == ident
                 veta = ("Skúšobná zostava, ostré vydania nedostáva." if x["skuska"] else
+                        "Chýba čerstvé hlásenie aplikácie." if not 0 <= self._cas() - x["videne"] <= self.ZDRAVE else
+                        "Čaká sa na súvislé hlásenia." if x["cislo"] == self.cislo and s["overene"] != self.cislo else
                         "" if x["cislo"] >= self.cislo else
                         "Aktualizácie treba raz povoliť priamo v zariadení." if not x["samy"] else
                         "Aktualizácie sú pozastavené." if stoja else
@@ -383,6 +405,7 @@ class Jadro:
         self._domacnost, self._listiny, self._ludia, self._zariadenia = None, None, {}, {}
         self._zamok, self._vypocet, self._pohlady = threading.RLock(), threading.Lock(), {}
         self._zmena, self.verzia, self.prudov = threading.Condition(), 0, 0
+        self._vysledky = {}
         if dom is not None:
             obal.zvonenia = dom.zvonenia
 
@@ -666,9 +689,34 @@ class Jadro:
 
     # --- čo človek robí ---
 
-    def _do_domu(self, kto: kd.Kto, entita: str, akcia: str, hodnota) -> tuple:
-        von = self.ha.zavolaj("redimo_domov/aplikacia_povel", osoba=kto.osoba, entita=entita, akcia=akcia,
-                              **({} if hodnota is None else {"hodnota": hodnota}))
+    def _oznac(self, druh: str, stav: str) -> None:
+        with self._zamok:
+            self._vysledky[druh] = (stav, time.monotonic())
+
+    def _vybav(self, druh: str | None, *args, **kwargs) -> dict:
+        """Posledná dokončená požiadavka každého druhu. Pri strate odpovede povel neopakujeme."""
+        stav = "nezname"
+        try:
+            v = self.ha.zavolaj(*args, **kwargs)
+            if not isinstance(v, dict):
+                raise BezSpojenia("Chýba odpoveď domu.")
+            if druh == "rozhovor" and not (isinstance(v.get("veta"), str) and v["veta"].strip()):
+                v = {**v, "ok": False, "veta": "Nepodarilo sa získať odpoveď."}
+            if type(v.get("ok")) is bool:
+                stav = "potvrdene" if v["ok"] else "neuspesne"
+            return v
+        finally:
+            if druh:
+                self._oznac(druh, stav)
+
+    def _doklad(self) -> dict:
+        with self._zamok:
+            t = time.monotonic()
+            return {k: v for k, (v, kedy) in self._vysledky.items() if 0 <= t - kedy <= 600}
+
+    def _do_domu(self, kto: kd.Kto, entita: str, akcia: str, hodnota, *, spolu=False) -> tuple:
+        von = self._vybav(None if spolu else "povel", "redimo_domov/aplikacia_povel", osoba=kto.osoba, entita=entita,
+                          akcia=akcia, **({} if hodnota is None else {"hodnota": hodnota}))
         return von.get("ok") is True, str(von.get("veta") or "")
 
     def povel(self, kto: kd.Kto, udaje: dict) -> dict:
@@ -692,19 +740,25 @@ class Jadro:
         if akcia != "vypni":
             raise kd.ZlyPovel(kd.NEVIEM)
         if not self.dom.spojene:
+            self._oznac("povel", "nezname")
             raise BezSpojenia(MLCI)
 
-        def jedno(eid: str) -> bool:
-            with contextlib.suppress(BezSpojenia):
-                return self._do_domu(kto, eid, "vypni", None)[0]
-            return False
+        def jedno(eid: str) -> bool | None:
+            try:
+                return self._do_domu(kto, eid, "vypni", None, spolu=True)[0]
+            except BezSpojenia:
+                return None
         stav = {e: self.dom.svieti(e) for e in svetla}
         svietia, ticho = [e for e in svetla if stav[e]], [e for e in svetla if stav[e] is None]
         with ThreadPoolExecutor(NARAZ) as naraz:
-            zle = [e for e, ok in zip(svietia, naraz.map(jedno, svietia)) if not ok]
+            vysledky = list(naraz.map(jedno, svietia))
+        zle = [e for e, ok in zip(svietia, vysledky) if not ok]
+        if svietia or ticho:
+            self._oznac("povel", "neuspesne" if False in vysledky else
+                        "nezname" if ticho or None in vysledky else "potvrdene")
         vety = ["Nezhaslo: " + self._mena(zle)] if zle else ["Hotovo."] if svietia else []
         vety += ["Neodpovedá: " + self._mena(ticho)] if ticho else []
-        return not zle, " ".join(vety) or "Nič nesvieti."
+        return not (zle or ticho), " ".join(vety) or "Nič nesvieti."
 
     def _mena(self, entity: list) -> str:
         return ", ".join((self.dom.zariadenia.get(e) or {}).get("nazov") or "svetlo" for e in entity) + "."
@@ -716,10 +770,13 @@ class Jadro:
                 return 409, {"ok": False, "sprava": ZMENENY_BUDIK, **self.dom.budik(kto)}
             try:
                 for povel in self.dom.povely_budika(kto, udaje):
-                    podarilo, veta = self._do_domu(kto, *povel)
+                    podarilo, veta = self._do_domu(kto, *povel, spolu=True)
                     ok, vety = ok and podarilo, [*vety, veta]
+                if vety:
+                    self._oznac("povel", "potvrdene" if ok else "neuspesne")
                 vety = vety or ["Nič sa nezmenilo."]
             except (kd.ZlyPovel, BezSpojenia) as e:
+                self._oznac("povel", "nezname" if isinstance(e, BezSpojenia) else "neuspesne")
                 ok, vety = False, [*vety, str(e)]       # čo sa stihlo zmeniť, o tom človek vie tiež
         return 200, {"ok": ok, "sprava": " ".join(dict.fromkeys(filter(None, vety))), **self.dom.budik(kto)}
 
@@ -739,7 +796,8 @@ class Jadro:
         try:
             if udaje.get("nove") == "1":
                 r.rozhovor, r.konverzacia = [], None
-            v = self.ha.zavolaj("redimo_domov/aplikacia_rozhovor", 70, osoba=kto.osoba, text=otazka, konverzacia=r.konverzacia)
+            v = self._vybav("rozhovor", "redimo_domov/aplikacia_rozhovor", 70, osoba=kto.osoba, text=otazka,
+                            konverzacia=r.konverzacia)
             r.konverzacia, odpoved = v.get("konverzacia"), str(v.get("veta") or "")
             r.rozhovor = [*r.rozhovor, [otazka, odpoved]][-NAJVIAC_ROZHOVORU:]
             return 200, {"ok": v.get("ok") is True, "odpoved": odpoved}
@@ -765,6 +823,10 @@ class Jadro:
             stav = {"ha": self.dom.spojene, "dovod": self.ha.dovod, "zalozena": self.zalozena, "meno": self.meno,
                     "meno_obsadene": meno_obsadene(), "zariadeni": len(self._zariadenia), "subory": bool(self.subory.cesty),
                     "databaza": porucha is None}
+            if self.obal.cislo:
+                stav["vydanie_aplikacie"] = self.obal.stav_vydania()
+            if doklad := self._doklad():
+                stav["posledne"] = doklad
             if stav != zapisany or time.monotonic() - kedy > ZAPIS_STAVU:
                 zapisany, kedy = stav, time.monotonic()
                 zapis(STAV / "stav.json", {"tep": cas(teraz()), **stav})

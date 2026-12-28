@@ -32,7 +32,6 @@ from test_siet_zapis import h32, kod, par, vydany
 
 from siet import clenovia
 from siet import most
-from siet import ochrana_siet as oc
 from siet import preukaz as pr
 from siet import skupina
 from siet import sluzba_siet as sl
@@ -83,7 +82,11 @@ class Mozog(Stroj):
     def _systemctl(self, co, j):
         if co in ("is-active", "is-enabled"):
             ano = j in (self.bezi if co == "is-active" else self.zapnute)
-            return (0, "active" if co == "is-active" else "enabled") if ano else (3, "inactive")
+            if ano:
+                return 0, "active" if co == "is-active" else "enabled"
+            if co == "is-active":
+                return 3, "inactive"
+            return (1, "disabled") if f"/etc/systemd/system/{j}" in self.subory else (4, "not-found")
         if co in ("enable", "disable"):
             (self.zapnute.add if co == "enable" else self.zapnute.discard)(j)
         if co in ("start", "restart"):
@@ -850,6 +853,7 @@ def adresy(*a):
 
 
 def test_pravidla_pustia_len_rele_centralu_a_preklad_mien():
+    from siet import ochrana_siet as oc
     text = oc.text_pravidiel(998, adresy("192.0.2.1"), adresy("198.51.100.7", "2001:db8::7"))
     pravidla = [r.strip() for r in text.splitlines() if r.startswith("    ")][1:]
     assert pravidla[0] == "meta skuid != 998 accept"        # iných používateľov sa to netýka
@@ -863,11 +867,13 @@ def test_pravidla_pustia_len_rele_centralu_a_preklad_mien():
 
 
 def vypis(text, hook="output", **zmeny):
+    from siet import ochrana_siet as oc
     return json.dumps({"nftables": [{"table": {"name": "redimo_siet", **zmeny}}, {"chain": {"hook": hook, "type": "filter"}},
                                     {"rule": {"expr": []}}, {"rule": {"expr": [], "comment": f"redimo {oc.znacka(text)}"}}]})
 
 
 def test_ochrana_plati_len_s_prave_tymito_pravidlami():
+    from siet import ochrana_siet as oc
     text = oc.text_pravidiel(998, adresy("192.0.2.1"), [])
     ine = oc.text_pravidiel(998, adresy("192.0.2.2"), [])
     assert oc.plati(vypis(text), text)
@@ -876,6 +882,7 @@ def test_ochrana_plati_len_s_prave_tymito_pravidlami():
 
 
 def test_podsunuta_domaca_adresa_sa_nepusti(monkeypatch):
+    from siet import ochrana_siet as oc
     domaca = ".".join(("192", "168", "1", "1"))
     monkeypatch.setattr(oc.socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", (x, 443)) for x in (domaca, "198.51.100.7")])
     assert oc.preloz("rele1.redimo.sk") == adresy("198.51.100.7")
@@ -902,6 +909,7 @@ def test_podsunuta_domaca_adresa_sa_nepusti(monkeypatch):
 
 
 def test_nastav_nacita_pravidla_len_ked_neplatia(tmp_path, monkeypatch, capsys):
+    from siet import ochrana_siet as oc
     nacitane, volania = [""], []
 
     def nft(*a):
@@ -1013,6 +1021,7 @@ def test_kolo_vymeni_zapise_stav_a_nedostupni_ho_nezdrzia(tmp_path):
     assert "1 môj zápis" in " ".join(stav_["vety"]) and a.prekazka == ""
     # Reštart si pamätá, koľko sa dnes prenieslo a kedy bola posledná výmena.
     znova = sluzba(tmp_path, s)
+    assert stav_["spojeny"] and not znova.stav()["spojeny"]
     assert znova.strop.stav() == stav_["prenos"] and znova.posledna == stav_["posledna_vymena"]
     # Kontrola kroku rozumie tomu, čo služba píše.
     z = k14.zistenia_stavu(stav_, TERAZ)
@@ -1192,3 +1201,95 @@ def test_sluzba_najde_svoje_moduly_v_rozlozeni_ako_na_stroji(tmp_path):
            "('sluzba_siet.py', 'sluzba_skupiny.py', 'skupina.py')]; import kardea_kanal; print(kardea_kanal.__file__)")
     r = subprocess.run([sys.executable, "-I", "-c", kod], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and r.stdout.strip().startswith(str(koren)), r.stderr[-800:]
+
+
+def test_samostatny_uzol_bez_vypisu_identity_a_bez_zapisu(k, domov, capsys, monkeypatch):
+    monkeypatch.setattr(k14, "skusobny_pocitac", lambda: False)
+    s = zapoj(k)
+    s.zapisy.clear()
+    s.volania.clear()
+    s.stav_sluzby(preukaz_plati=True, spojeny=True)
+    assert domov(["siet", "uzol", "--json"]) == 0
+    vysledok = json.loads(capsys.readouterr().out)
+    assert vysledok["siet"] == 0 and "uzol-" not in str(vysledok)
+    assert S.JEDNOTKA not in s.subory                          # dom mimo skupiny súbor jej služby nemá
+    s.subory[S.JEDNOTKA] = b""                                 # a keby ostal vypnutý, platí to isté
+    assert k14.KROK.samostatny_uzol(k)[0] == 0
+    s.zapnute.add(S.SLUZBA)
+    assert k14.KROK.samostatny_uzol(k)[0] == 1
+    s.zapnute.discard(S.SLUZBA)
+    assert not s.zapisy and not s.zmeny()
+    s.zapnute.discard(k14.CASOVAC)
+    assert k14.KROK.samostatny_uzol(k)[0] == 1
+    s.zapnute.add(k14.CASOVAC)
+    s.v_skupine = True
+    assert k14.KROK.samostatny_uzol(k)[0] == 1
+
+
+def test_samostatny_uzol_neuzna_cakanie_ani_neplatnu_vymenu(k, monkeypatch):
+    monkeypatch.setattr(k14, "skusobny_pocitac", lambda: False)
+    assert k14.KROK.samostatny_uzol(k)[0] == 3
+    s = zapoj(k)
+    s.stav_sluzby(kto_som=None)
+    assert k14.KROK.samostatny_uzol(k)[0] == 3
+    s.stav_sluzby(preukaz_plati=True, spojeny=False)
+    assert k14.KROK.samostatny_uzol(k)[0] == 1
+    s.stav_sluzby(preukaz_plati=False, spojeny=True)
+    assert k14.KROK.samostatny_uzol(k)[0] == 1
+    for cas in (None, "2027-01-11T11:59:59Z", "2027-01-12T12:01:00Z"):
+        s.stav_sluzby(preukaz_plati=True, spojeny=True, posledna_vymena=cas)
+        assert k14.KROK.samostatny_uzol(k)[0] == 1
+
+
+def test_novy_uzol_nezdedi_vymenu_ineho_domu(tmp_path):
+    s = Siet(Podpisany("ab"), "ab")
+    (tmp_path / "a.json").write_text(json.dumps({
+        "kto_som": kod("b"), "posledna_vymena": "2027-01-12T11:50:00Z"}), encoding="utf-8")
+    a = sluzba(tmp_path, s)
+    a.zaklad()
+    stav = a.stav()
+    assert stav["kto_som"] == kod("a") and stav["preukaz_plati"]
+    assert stav["posledna_vymena"] is None
+
+
+def test_obnova_rele_neprida_druhu_centralu_ani_druhy_prijem(tmp_path, monkeypatch):
+    a = sluzba(tmp_path, Siet(Podpisany(), "a"))
+    pokusy, pauzy, prijmy = [], [], []
+    povodny_strop = a.strop.na_den
+
+    async def otvor(cesta, obsluhy):
+        pokusy.append(cesta)
+        if len(pokusy) == 1:
+            raise TimeoutError
+        if len(pokusy) == 2:
+            raise OSError("neuverejnit")
+
+    async def prijmi(cesta, obsluhy):
+        prijmy.append(cesta)
+
+    async def spi(cas):
+        pauzy.append(cas)
+
+    async def beh():
+        ulohy = await a.otvor_cesty()
+        assert len(ulohy) == 1 and "neuverejnit" not in a.prekazka
+        assert a.strop.na_den == povodny_strop - sl.REZIA_RELE * len(pokusy[0].rele)
+        await asyncio.gather(*ulohy)
+
+    a.kniznica = object()
+    monkeypatch.setattr(sp.CestaIroh, "spusti", otvor)
+    monkeypatch.setattr(sp.CestaIroh, "prijimaj", prijmi)
+    monkeypatch.setattr(sl.asyncio, "sleep", spi)
+    asyncio.run(beh())
+    assert len(pokusy) == 3 and len(pauzy) == 2 and pauzy[0] < pauzy[1]
+    assert pokusy == [pokusy[0]] * 3 and prijmy == [pokusy[-1]] and not a.prekazka
+    assert [type(c) for c in a.spojenia.cesty] == [sp.CestaHttps, sp.CestaIroh]
+    assert a.strop.na_den == povodny_strop - sl.REZIA_RELE * len(pokusy[-1].rele)
+
+
+def test_odmietnuta_vyzva_sa_nevypise_do_zaznamu(domov, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    vyzva = "v" * 22
+    assert domov(["siet", "preukaz", vyzva]) == 3
+    vystup = capsys.readouterr()
+    assert "len človek" in vystup.err and vyzva not in vystup.err + vystup.out

@@ -111,7 +111,10 @@ class Aplikacia(Krok):
             return [Zistenie(False, "Server aplikácie na stroji mozog nebeží.",
                              f"{RADA} Ak nepomôže, {pozri_zaznam('mozog', stoja[0])}.")]
         stav = self._stav(s)
-        if self._vek(stav) > MAX_VEK_STAVU:
+        vek = self._vek(stav)
+        if vek < 0:
+            return [Zistenie(False, "Čas hlásenia aplikácie je v budúcnosti.", "Skontrolujte hodiny oboch strojov.")]
+        if vek > MAX_VEK_STAVU:
             return [Zistenie(False, "Server aplikácie beží, ale dlho o sebe nedal vedieť.",
                              f"{RADA} Ak nepomôže, {pozri_zaznam('mozog', SLUZBA)}.")]
         adresa = f"https://{stav.get('meno') or 'domov.local'}"      # vlastné meno má dom, len čo má členov
@@ -126,7 +129,32 @@ class Aplikacia(Krok):
                                     "vlastným menom tohto domu alebo číselnou adresou z pozvánky."))
         if stav.get("subory") is not True:
             z.append(Zistenie(True, BEZ_SUBOROV))
+        z.extend(Zistenie(True, veta) for veta in self._vysledky(stav))
         return z
+
+    @staticmethod
+    def _vysledky(stav: dict) -> list[str]:
+        """Informácia pre správcu. Chýbajúci telefón ani nevydarený povel nezastavia opravu servera."""
+        vety = []
+        a = stav.get("vydanie_aplikacie")
+        if isinstance(a, dict) and type(a.get("balik")) is int and 0 < a["balik"] <= 10 ** 9 and all(
+                type(a.get(k)) is int and 0 <= a[k] <= 60 for k in ("zhoda", "ine", "necerstve")) and all(
+                type(a.get(k)) is bool for k in ("overene", "vybrane", "vydane")):
+            stav_balika = ("osvedčené" if a["overene"] else "výdaj začal, čaká sa na potvrdenie" if a["vydane"]
+                           else "vybrané prvé zariadenie" if a["vybrane"] else "zatiaľ neoverené")
+            vety.append(f"Android {a['balik']} ({stav_balika}). Čerstvé hlásenia rovnakej verzie {a['zhoda']}, "
+                        f"inej verzie {a['ine']}, bez čerstvého hlásenia {a['necerstve']}.")
+        elif a is not None:
+            vety.append("Stav vydania aplikácie sa nedá overiť.")
+        posledne = stav.get("posledne")
+        if isinstance(posledne, dict):
+            for druh, meno in (("povel", "Povel"), ("rozhovor", "Rozhovor")):
+                if druh in posledne:
+                    v = posledne[druh]
+                    text = ("služba potvrdila úspech" if v == "potvrdene" else
+                            "služba hlásila neúspech" if v == "neuspesne" else "výsledok neznámy")
+                    vety.append(f"{meno} v aplikácii – {text}.")
+        return vety
 
     # --- vykonanie (opakovateľné) ---------------------------------------------------------
 

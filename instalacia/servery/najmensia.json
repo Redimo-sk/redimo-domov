@@ -1,0 +1,26 @@
+{
+  "zostava": "najmensia",
+  "ulozisko": null,
+  "most": "vmbr0",
+  "siet": {
+    "rezim": "dhcp"
+  },
+  "stroje": {
+    "ha": {
+      "pamat": 4096,
+      "jadra": 2,
+      "disk": 32
+    },
+    "mozog": {
+      "pamat": 5120,
+      "jadra": 4,
+      "disk": 40
+    },
+    "agenti": {
+      "pamat": 4096,
+      "jadra": 4,
+      "disk": 40
+    }
+  },
+  "zalohy": null
+}

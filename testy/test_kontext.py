@@ -1,5 +1,6 @@
 """Testy pre rd/kontext.py: predvolené nastavenie, zostavy, chyby a pripojené stroje."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -233,3 +234,45 @@ def test_rozbor_stav_qm():
     assert KC.rozbor_stav_qm("status: running\n") is True
     assert KC.rozbor_stav_qm("status: stopped\n") is False
     assert KC.rozbor_stav_qm("") is False
+
+
+# --- zostavy, ktoré dostane správca nového uzla ------------------------------------
+
+SERVERY = Path(__file__).resolve().parents[1] / "instalacia" / "servery"
+
+
+def test_verejne_zostavy_bez_udajov_konkretneho_domu(hostitel, tmp_path):
+    stroj = hostitel()
+    for meno, stroje in KC.ZOSTAVY.items():
+        cesta = SERVERY / f"{meno}.json"
+        data = json.loads(cesta.read_text(encoding="utf-8"))
+        assert data == {"zostava": meno, "ulozisko": None, "most": "vmbr0", "siet": {"rezim": "dhcp"},
+                        "stroje": stroje, "zalohy": None}
+        k = KC.nacitaj(str(cesta), str(tmp_path / "bez-strojov.json"))
+        assert k.nastavenie == data
+        assert all(k.stroje[rola] is None for rola in KC.STROJE)
+    assert not stroj.volania
+
+
+def test_roly_zodpovedaju_strojom_startu_a_jednotkam_vydania(hostitel):
+    from rd.kroky import k00_pripravenost as k00, k01_stroje as k01
+    stroj = hostitel()
+    roly = json.loads((SERVERY / "roly.json").read_text(encoding="utf-8"))
+    assert roly["hostitel"]["najmenej"] == k00.MIN_PVE_MAZOR
+    assert tuple(roly["stroje"]) == KC.STROJE == k01.PORADIE
+    for rola, popis in {"hostitel": roly["hostitel"], **roly["stroje"]}.items():
+        jednotky = SERVERY.parent / rola / "systemd"
+        assert popis["jednotky"] == sorted(p.name for p in jednotky.glob("*") if p.is_file())
+        if rola == "hostitel":
+            continue
+        assert popis["meno"] == k01.MENA[rola]
+        assert popis["druh"] == KC.PRIPUSTNE_DRUHY[rola] == k01.DRUHY[rola]
+        vstup = (stroj, 101, popis["meno"], KC.ZOSTAVY["najmensia"][rola], "sklad", "vmbr0")
+        if popis["druh"] == "vm":
+            k01.KROK._vytvor_vm(*vstup, "obraz")
+        else:
+            k01.KROK._vytvor_ct(*vstup, {"rezim": "dhcp"}, "sablona", rola)
+        prikaz = stroj.volania[-1]
+        start = popis["start"]
+        assert prikaz[prikaz.index("--onboot") + 1] == str(start["onboot"])
+        assert prikaz[prikaz.index("--startup") + 1] == f"order={start['order']},up={start['up']}"

@@ -72,3 +72,40 @@ prepisovať sám, dovtedy vám hlasová jednotka nemusí rozumieť.
 ## Ako to vypnúť
 `bin/domov modul vypni samokontrola` a potom `bin/domov sprav 09-moduly`. Keď hlas prestane fungovať, zistíte to sami. Mesačná
 suma na AI tým prestane platiť, strop si nechajte v účte u poskytovateľa.
+
+## Čo dokladá posledný beh
+
+Miestny príkaz `kardea_strazca.py stav` číta už uložený výsledok. Nespustí ďalšiu skúšku.
+Položka `ok` hovorí, či krok môže pokračovať. Pole `vysledok` rozlišuje úspešnú miestnu
+kontrolu povelov, hlasu a prepisu (`overene`), poruchu (`porucha`), odloženie (`odlozene`),
+vypnutie (`vypnute`) a chýbajúci alebo starý doklad (`neoverene`).
+
+Príznak `kontroly_24h` platí po 24 hodinách úspešných miestnych kontrol bez prerušenia.
+Medzi dvomi dokončenými kontrolami smie uplynúť najviac desať minút. Rovnaká hranica platí
+pre vek posledného výsledku. Po odložení alebo poruche sa čas počíta od ďalšieho úspechu.
+Ani celý deň kontrol nedokladá fungovanie vzdialeného poskytovateľa, prácu agentov alebo
+dostupnosť medzi dvomi meraniami. Ukladajú sa iba stav a čas, bez nových nahrávok.
+
+## Keď kontrola nedobehne
+
+Strážca uloží začiatok práce ešte pred kontrolou. Kým neskončí, posledný úspech neplatí.
+Ak sa práca preruší, ďalšia dokončená kontrola začína novú sériu. Pred pokusom o opravu
+sa znova zisťuje údržba. Zachováva sa denný strop aj odstup medzi pokusmi.
+
+Prvý riadok výstupu `stav` rozlišuje aj tieto údaje.
+
+- `ai` vyjadruje výsledok rozhovoru alebo povolenej skúšky. Čerstvá skutočná odpoveď môže
+  nahradiť platenú otázku najviac na hodinu. Ak dôkaz chýba, stav je `neoverene`.
+  Vypnutá skúška ani odložená otázka nedokazuje opravu účtu.
+- `rozpocet` porovnáva miestny súčet s kladným mesačným stropom. Pri dosiahnutom strope
+  (`vycerpany`) alebo neocenených použitiach (`neuplny`) platená skúška počká.
+  `pod_stropom` opisuje iba zaúčtované náklady. Dostupnú kapacitu poskytovateľa z neho nepoznáme.
+  Chýbajúci doklad zostane `neoverene`. Pôvodný súhlas s platenou skúškou a ochrany brány platia naďalej.
+- `poruchy` uchováva posledný prípad každej sledovanej služby. Po troch neúspechoch, ktoré
+  pretrvajú do konca kontroly, dostane miestne číslo. Ďalšie zistenia tej istej poruchy ho zachovajú.
+  Prípad sa označí ako obnovený až po úspechu služby. Ďalšia porucha potom dostane nové číslo.
+  `najskor` je časová hranica podľa doterajších pokusov v sekundách od začiatku unixového času.
+  Prázdna hodnota neudeľuje súhlas s opravou. Prehľad prácu nikam neposiela.
+
+Pri obnove zo staršej zálohy porovnajte prípad s existujúcou evidenciou správcu. Samotné
+miestne číslo nechráni pred opakovaním práce po návrate k staršiemu stavu.

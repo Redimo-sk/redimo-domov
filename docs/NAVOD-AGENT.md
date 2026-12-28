@@ -8,6 +8,8 @@ Prvé podpísané vydanie má číslo `2026.12.1`. Ako sa podpis overuje, opisuj
 
 Slová dom, uzol, domáca skupina a ďalšie používaj tak, ako ich človeku vysvetľuje [NAVOD-CLOVEK.md](NAVOD-CLOVEK.md), časť Slová.
 
+Pred zásahom porovnaj cieľ s [definíciou serverov](SERVERY.md) a over, že patrí iba novému uzlu.
+
 ## Začiatok
 1. **Dve otázky.** „Je tento počítač skúšobný a nepotrebujete na ňom nič?“ a „Je to nový dom, alebo náhrada počítača, ktorý mal
    zálohu?“ Keď je záloha na disku, kroky nezačínaj a choď podľa [ZALOHY.md](ZALOHY.md), časť Obnova po výmene disku. Stroje
@@ -289,6 +291,8 @@ Ty domácnosť len inštaluješ. Agent, ktorý ju bude neskôr zlepšovať, bež
 8. **Preukaz.** Bez neho dom v sieti nič nepošle ani nedostane. Človek sa účtom z pozvánky prihlási v portáli Redimo ID, ten mu ukáže výzvu (22 znakov)
    a on vo svojom termináli spustí `bin/domov siet preukaz <výzva>`. Odpíše si obnovovací kód siete a žiadosť z obrazovky vloží
    v portáli. Preukaz si dom potom do desiatich minút stiahne sám.
+   Pri novom samostatnom uzle over vstup cez `bin/domov siet uzol --json`. Bežná kontrola kroku môže prejsť aj bez pozvánky.
+   [Význam výsledku](SIET.md#samostatný-uzol). Ak čaká na preukaz, nezakladaj druhú žiadosť ani domácu skupinu.
 9. **Zápis do siete** pripravíš ty, pošle ho človek. Na vstup `bin/domov siet napis` daj JSON podľa [SIET.md](SIET.md), Presné tvary,
    napríklad `{"druh": "sprava", "tema": null, "odpoved_na": null, "text": "Má niekto skúsenosť s…?"}`. Meno z domácnosti, adresa ani
    tajomstvo neprejdú. Človeku ukáž `bin/domov siet ukaz <číslo>`, odošle to on sám: `bin/domov siet posli <číslo>`.

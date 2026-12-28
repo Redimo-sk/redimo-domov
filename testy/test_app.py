@@ -2,6 +2,7 @@
 
 Falošný je len Home Assistant na druhom konci WebSocketu. Domácnosť, ľudia, zariadenia aj kľúče sú vymyslené, vznikajú za behu.
 """
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -1737,3 +1738,101 @@ def test_certifikat_dostane_meno_po_zalozeni_a_vypadok_databazy_mu_ho_nevezme(sv
     monkeypatch.setattr(app, "databaza", nejde)
     assert cert.main(["obnov"]) == 0 and (kde / cert.RETAZ).read_bytes() == retaz
     assert app.cislo_domu(SimpleNamespace(riadky=lambda _: [])) is None                    # domácnosť ešte nikto nezaložil
+
+
+def _obal_na_stole(tmp_path, hodiny):
+    (tmp_path / "redimo-domov.apk").write_bytes(b"abc")
+    sucet = hashlib.sha256(b"abc").hexdigest()
+    (tmp_path / "vydanie.txt").write_text(f"4 3 {sucet} vzor", encoding="ascii")
+    return app.Obal(tmp_path, tmp_path, lambda: hodiny[0])
+
+
+def test_obal_odmietne_zamenu_a_dlhu_medzeru(tmp_path):
+    t, udaje = [100], {"id": "a" * 32, "cislo": "4", "samy": "1"}
+    o = _obal_na_stole(tmp_path, t)
+    assert o.hlasenie("prve", udaje, False) == 0
+    t[0] += o.ZDRAVE
+    assert o.hlasenie("druhe", udaje, False) is None
+    assert o.patri(udaje["id"]) == "prve" and not o.stav_vydania()["overene"]
+    t[0] += 1
+    assert o.stav_vydania()["necerstve"] == 1
+    o.hlasenie("prve", udaje, False)
+    assert not o.stav_vydania()["overene"]
+    t[0] -= 50
+    o.hlasenie("prve", udaje, False)
+    t[0] += o.ZDRAVE
+    o.hlasenie("prve", udaje, False)
+    assert o.stav_vydania()["overene"]
+
+
+def test_vydaj_potrebuje_hlasenie_prveho_zariadenia(tmp_path):
+    t = [900]
+    o = _obal_na_stole(tmp_path, t)
+    a, b = {"id": "a" * 32, "cislo": "3", "samy": "1"}, {"id": "b" * 32, "cislo": "4"}
+    assert o.hlasenie("prve", a, False) == 4 and o.vydaj(a["id"])
+    o.hlasenie("druhe", b, False)
+    t[0] += o.ZDRAVE
+    o.hlasenie("druhe", b, False)
+    assert o.stav_vydania() == {"balik": 4, "overene": False, "vybrane": True, "vydane": True,
+                                "zhoda": 1, "ine": 1, "necerstve": 0}
+    a["cislo"] = "4"
+    o.hlasenie("prve", a, False)
+    t[0] += o.ZDRAVE
+    o.hlasenie("prve", a, False)
+    assert _obal_na_stole(tmp_path, t).stav_vydania()["overene"]
+
+
+def test_doklad_bez_obsahu_a_bez_opakovania(monkeypatch):
+    j = app.Jadro(None, None, "", None, None)
+    cas, pokusy = [100], []
+
+    def zavolaj(druh, **udaje):
+        pokusy.append(druh)
+        if druh == "skuska":
+            return {"ok": True, "veta": "  "}
+        raise app.BezSpojenia("výpadok")
+
+    j.ha = SimpleNamespace(zavolaj=zavolaj)
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: cas[0]))
+    assert not j._vybav("rozhovor", "skuska", text="vzor")["ok"]
+    with pytest.raises(app.BezSpojenia):
+        j._do_domu(SimpleNamespace(osoba="vzor"), "prvok", "zapni", None)
+    assert pokusy == ["skuska", "redimo_domov/aplikacia_povel"]
+    assert j._doklad() == {"povel": "nezname", "rozhovor": "neuspesne"}
+    cas[0] += 601
+    assert not j._doklad()
+
+
+def test_navrat_neprevezme_uspech_inej_verzie_ani_neobide_budik(tmp_path):
+    t = [900]
+    o = _obal_na_stole(tmp_path, t)
+    o._s.update(overene=5, vydanie=5)
+    a, b = {"id": "a" * 32, "cislo": "3", "samy": "1"}, {"id": "b" * 32, "cislo": "3", "samy": "1"}
+    assert o.hlasenie("prve", a, False) == 4 and o.hlasenie("druhe", b, False) == 0
+    o.zvonenia = lambda: [900]
+    assert not o.hlasenie("prve", a, False) and not o.vydaj(a["id"])
+    assert not o.stav_vydania()["vydane"]
+    t[0] += o.PO_BUDIKU + 1
+    assert "Chýba čerstvé hlásenie" in o.prehlad()[0][2]
+    assert o.hlasenie("prve", a, False) == 4
+    (tmp_path / "aktualizacie-stoja.json").mkdir()
+    assert not o.vydaj(a["id"])
+
+
+def test_spolocny_povel_neprekryje_poruchu_poslednym_uspechom():
+    j, kto = app.Jadro(None, None, "", None, None), SimpleNamespace(osoba="vzor")
+    stav = {"a": True, "b": True, "c": None}
+    j.dom = SimpleNamespace(spojene=True, svieti=stav.get, zariadenia={},
+                            budik=lambda kto: {"budik_stav": 1},
+                            povely_budika=lambda kto, udaje: [("a", "prvy", None), ("b", "druhy", None)])
+    volania = []
+
+    def zavolaj(cesta, entita, **udaje):
+        volania.append(entita)
+        return {"ok": entita == "b"}
+
+    j.ha = SimpleNamespace(zavolaj=zavolaj)
+    assert not j._zhasni(kto, ("a", "b"), "vypni")[0] and j._doklad()["povel"] == "neuspesne"
+    assert not j._zhasni(kto, ("b", "c"), "vypni")[0] and j._doklad()["povel"] == "nezname"
+    assert not j.budik(kto, {"budik_stav": 1})[1]["ok"] and j._doklad()["povel"] == "neuspesne"
+    assert sorted(volania[:2]) == ["a", "b"] and volania[2:] == ["b", "a", "b"]

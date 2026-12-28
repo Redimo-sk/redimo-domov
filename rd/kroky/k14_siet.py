@@ -528,6 +528,52 @@ class Siet(Krok):
                 "Vypnuté. Na domácnosť to nemá vplyv a sieť ide ďalej." if co == "rada" else "Vypnuté.")
         return 0
 
+    def samostatny_uzol(self, k) -> tuple[int, str]:
+        """Miestny odpočet bez zmeny stavu a bez výpisu identity či obsahu denníka."""
+        s = k.stroje.get("mozog")
+        if s is None:
+            return 1, "Najprv pripojte stroj mozog."
+        try:
+            vydanie = udaje_vydania()
+            if vydanie.get("skusobny") or not vydanie_uplne(vydanie):
+                return 1, "Toto vydanie alebo skúšobný stroj nepotvrdí pripojenie do ostrej siete."
+            if not self._zapnuta(s):
+                return 3, "Sieť je v profile vypnutá. Domácnosť pracuje miestne."
+            if not self._suhlasi(s):
+                return 3, "Chýba súhlas domácnosti. Podmienky vstupu ukáže bin/domov siet stav."
+            if not self._pripravena(s, vydanie) or s.spusti([OCHRANA, "over"], over=False, cita=True).kod:
+                return 1, "Príprava alebo ochrana siete nie je potvrdená. Skontrolujte krok 14-siet."
+            skupina = s.spusti(["mariadb", "kardea", "-N", "-B", "-e", S.OTAZKA_CLENA], over=False, cita=True)
+            # Dom, ktorý v skupine nikdy nebol alebo z nej odišiel, súbor jej služby nemá: „not-found“.
+            if (skupina.kod or skupina.text.strip() != "0" or self._otazka(s, "is-active", S.SLUZBA) != "inactive"
+                    or self._otazka(s, "is-enabled", S.SLUZBA) not in ("not-found", "disabled", "masked")):
+                return 1, "Neviem potvrdiť samostatnú domácnosť mimo domácej skupiny. Členstvo sa nezmenilo."
+            for jednotka in BEZIA:
+                if (self._otazka(s, "is-active", jednotka) != "active"
+                        or self._otazka(s, "is-enabled", jednotka) != "enabled"):
+                    return 1, f"Jednotka {jednotka} nebeží alebo sa po reštarte nezapne."
+            stav = self._json(s, STAV)
+            teraz = self._teraz(s)
+            zapis = _sekundy(stav.get("cas"))
+            if zapis is None or not 0 <= teraz - zapis <= MAX_VEK_STAVU:
+                return 1, "Chýba čerstvý stav siete. Skontrolujte službu a čas stroja."
+            uzol = stav.get("kto_som")
+            if uzol is None:
+                return 3, "Preukaz uzla zatiaľ nie je potvrdený. Ak už žiadosť odišla, neposielajte ju znova."
+            if not isinstance(uzol, str) or not re.fullmatch(r"uzol-[b-df-hj-np-tv-xz]{10}", uzol):
+                return 1, "Stav nemá platný tvar označenia uzla."
+            if stav.get("preukaz_plati") is not True:
+                return 1, "Stav nepotvrdil platný preukaz pre tento uzol. Skontrolujte vydanie a stav siete."
+            vymena = _sekundy(stav.get("posledna_vymena"))
+            if (stav.get("spojeny") is not True or vymena is None or vymena > zapis
+                    or teraz - vymena > MAX_VEK_STAVU):
+                return 1, "Preukaz je uložený. Čerstvá výmena ešte nie je potvrdená, služba pokračuje sama."
+            if stav.get("prekazka") or stav.get("ina_uzavierka") or not all(z.ok for z in zistenia_stavu(stav, teraz)):
+                return 1, "Sieť hlási prekážku alebo čakajúce zápisy. Podrobnosti ukáže bin/domov siet stav."
+        except (ChybaPrikazu, OSError, TypeError, ValueError, OverflowError, AttributeError):
+            return 1, "Stav uzla sa nepodarilo overiť. Skontrolujte krok 14-siet."
+        return 0, "Samostatný uzol má preukaz, čerstvú výmenu a služby zapnuté aj po reštarte."
+
     def stav(self, k) -> int:
         """Čo odchádza a čo nikdy, vždy, aj po súhlase. Otázka len vtedy, keď je čo rozhodnúť. Potom stav vetami."""
         s = k.stroje.get("mozog")

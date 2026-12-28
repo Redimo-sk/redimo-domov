@@ -58,6 +58,8 @@ a nevypne alarm, takú žiadosť musí potvrdiť človek.
 | vedieť, aký počítač a účty bude treba | [docs/POZIADAVKY.md](docs/POZIADAVKY.md) |
 | postaviť domácnosť s agentom AI; **vymaže sa pri tom celý disk počítača** | [PROMPT.md](PROMPT.md) a [docs/NAVOD-AGENT.md](docs/NAVOD-AGENT.md) |
 | vedieť, čo pri tom urobí človek | [docs/NAVOD-CLOVEK.md](docs/NAVOD-CLOVEK.md) |
+| vybrať servery, ich veľkosť a rozdelenie služieb | [Návod a dve zostavy](docs/SERVERY.md) |
+| pripraviť samostatný dom bez účtu AI a overiť jeho pripojenie | [docs/SAMOSTATNY-UZOL.md](docs/SAMOSTATNY-UZOL.md) |
 | poznať sieť domácností | [docs/SIET.md](docs/SIET.md) |
 | pripojiť vlastnú službu alebo server v domácej sieti | [docs/SLUZBY.md](docs/SLUZBY.md) |
 

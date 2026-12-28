@@ -1,0 +1,125 @@
+{
+  "verzia": 1,
+  "ucel": "Súpis rolí a dodaných jednotiek. Aktívne sú len tie, ktoré zapne príslušný krok podľa rozhodnutia správcu.",
+  "hostitel": {
+    "system": "Proxmox VE",
+    "najmenej": 8,
+    "rola": [
+      "správa strojov",
+      "zálohy",
+      "kontroly",
+      "aktualizácie"
+    ],
+    "jednotky": [
+      "redimo-domov-aktualizacia.service",
+      "redimo-domov-aktualizacia.timer",
+      "redimo-domov-kontrola.service",
+      "redimo-domov-kontrola.timer",
+      "redimo-domov-skusobna.service",
+      "redimo-domov-skusobna.timer",
+      "redimo-domov-zamky.service"
+    ]
+  },
+  "stroje": {
+    "ha": {
+      "meno": "redimo-domov-ha",
+      "druh": "vm",
+      "system": "Home Assistant OS",
+      "start": {
+        "onboot": 1,
+        "order": 2,
+        "up": 60
+      },
+      "rola": [
+        "zariadenia",
+        "automatizácie",
+        "Mosquitto",
+        "MQTT",
+        "hlasové doplnky"
+      ],
+      "jednotky": []
+    },
+    "mozog": {
+      "meno": "redimo-domov-mozog",
+      "druh": "ct",
+      "system": "Debian 13",
+      "start": {
+        "onboot": 1,
+        "order": 1,
+        "up": 20
+      },
+      "rola": [
+        "MariaDB",
+        "Qdrant",
+        "trezor",
+        "pamäť",
+        "brána modelov",
+        "profil",
+        "miestna aplikácia",
+        "sieť domácností",
+        "Git domu",
+        "kanál podpory"
+      ],
+      "jednotky": [
+        "kardea-kanal.service",
+        "kardea-litellm.service",
+        "kardea-pamat.service",
+        "qdrant.service",
+        "redimo-domov-aplikacia-cert.service",
+        "redimo-domov-aplikacia-cert.timer",
+        "redimo-domov-aplikacia.service",
+        "redimo-domov-brana.service",
+        "redimo-domov-clenovia.service",
+        "redimo-domov-git.service",
+        "redimo-domov-git.timer",
+        "redimo-domov-navrhy.socket",
+        "redimo-domov-navrhy@.service",
+        "redimo-domov-podpisovac.service",
+        "redimo-domov-ponuka.service",
+        "redimo-domov-ponuka.timer",
+        "redimo-domov-siet-adresy.service",
+        "redimo-domov-siet-adresy.timer",
+        "redimo-domov-siet-kolo.service",
+        "redimo-domov-siet-kolo.timer",
+        "redimo-domov-siet-ochrana.service",
+        "redimo-domov-siet-pero.service",
+        "redimo-domov-siet-podpis.service",
+        "redimo-domov-siet.service",
+        "redimo-domov-skupina-zapni.path",
+        "redimo-domov-skupina-zapni.service",
+        "redimo-domov-skupina.service",
+        "redimo-domov-sluzby.service",
+        "redimo-domov-strazca.service",
+        "redimo-domov-strazca.timer",
+        "redimo-domov-zariadenia.path",
+        "redimo-domov-zariadenia.service",
+        "trezor-kardea.service"
+      ]
+    },
+    "agenti": {
+      "meno": "redimo-domov-agenti",
+      "druh": "ct",
+      "system": "Debian 13",
+      "start": {
+        "onboot": 1,
+        "order": 1,
+        "up": 20
+      },
+      "rola": [
+        "oddelené pracovisko",
+        "návrhy doplnkov",
+        "voliteľná skúšobňa"
+      ],
+      "jednotky": []
+    }
+  },
+  "mimo_uzla": [
+    "Redimo ID",
+    "podpora",
+    "centrála siete",
+    "záložná centrála",
+    "relé",
+    "zdroj podpísaných vydaní",
+    "voliteľní poskytovatelia AI"
+  ]
+}

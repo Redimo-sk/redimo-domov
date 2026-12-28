@@ -18,6 +18,8 @@ Doplnok, ktorý sa osvedčí, bude môcť domácnosť ponúknuť Redimu cez kan�
 nejde, [podmienky pre prispievateľov](PRISPIEVANIE.md) sú len návrh.
 
 ## Stroje
+[Serverová sústava](SERVERY.md) uvádza presné zostavy, spúšťanie, rozhrania a hranice rozšírenej prevádzky.
+
 Na jednom počítači s Proxmox VE bežia tri oddelené stroje, jeden virtuálny a dva kontajnery:
 
 | Meno | Druh | Obsah |

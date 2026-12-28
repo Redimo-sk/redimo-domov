@@ -348,6 +348,7 @@ class Strazca:
         self.tyka = profil.asistentka.oslovovanie == "tykanie"
         self.rozhovor = False                         # niekto sa práve rozpráva, reštart by ho prerušil
         self.siet = None
+        self.vysledok = "neoverene"
         self.napocitane, self.prehlad, self.strop = naklady.nacitaj(), None, 0.0
 
     def _s(self, co: str) -> dict:
@@ -361,6 +362,7 @@ class Strazca:
     def _zisti(self, co: str, dovod: str) -> None:
         """Prázdny dôvod = ide."""
         s, teraz = self._s(co), self.cas()
+        s["merane"] = True
         s["opravy"] = [o for o in s["opravy"] if teraz - o < DEN]
         if dovod:
             s.update(zle=s["zle"] + 1, od=s["od"] or teraz, dobre=0, dovod=dovod)
@@ -408,24 +410,41 @@ class Strazca:
     async def _rozhovor_ai(self, povolene: bool) -> None:
         """Platená skúška: najviac raz za hodinu, aj po neúspechu. Poskytovateľ mohol zaúčtovať aj otázku bez odpovede."""
         z = self.napocitane["zlyhania"] if self.napocitane else {"za_sebou": 0}
+        t = self.cas()
+        if (z["za_sebou"] == 0 and 0 < z.get("cas", 0) <= t < z.get("cas", 0) + HODINA
+                and z["cas"] > self.stav["ai"]):
+            # Skutočná odpoveď po poslednej skúške nahradí platenú otázku. Jej čas neposúva strop čerpania.
+            self.stav.update(vysledok_ai="overene", odpoved_ai=z["cas"])
+            self._zisti("ai", "")
+            return
         if z["za_sebou"] >= NEUSPECHOV and z["kod"] in AI_KODY:       # ukázali to skutočné rozhovory, skúšať netreba
+            self.stav["vysledok_ai"] = "porucha"
             s = self._s("ai")
-            s.update(zle=z["za_sebou"], od=s["od"] or z["cas"], dobre=0, dovod=AI_KODY[z["kod"]])
+            s.update(merane=True, zle=z["za_sebou"], od=s["od"] or z["cas"], dobre=0, dovod=AI_KODY[z["kod"]])
             return
         if not povolene:
+            self.stav["vysledok_ai"] = "vypnute"
             if "ai" in self.stav["sluzby"]:
-                self._zisti("ai", "")
+                self._zabudni("ai")
+            return
+        if self.stav.get("rozpocet") in ("vycerpany", "neuplny"):
+            self.stav["vysledok_ai"] = "odlozene"
             return
         s = self._s("ai")
+        if z["za_sebou"] and z.get("cas", 0) >= self.stav["ai"]:
+            self.stav["vysledok_ai"] = "neoverene"
         if self.stav["sluzby"].get("brana", s)["zle"] or self.cas() - self.stav["ai"] < HODINA:
             return
         self.stav["ai"] = self.cas()
+        self.stav.pop("odpoved_ai", None)
+        self.stav["vysledok_ai"] = "neoverene"
         zapis_stav(self.stav)                          # vopred, prerušený beh by sa inak opýtal znova
         dovod = await asyncio.to_thread(self.mozog.ai)
         if dovod is None:                              # napríklad sa minula mesačná suma, o účte to nič nehovorí
             return
         if not dovod or await self._internet():        # bez internetu za to poskytovateľ nemôže a človek to vie
             self._zisti("ai", dovod)
+            self.stav["vysledok_ai"] = "porucha" if dovod else "overene"
 
     # --- náklady na AI a miestny prepis ---
 
@@ -436,10 +455,14 @@ class Strazca:
             naklady.zapis_strop(self.strop, stavy.get(VOLBA + "bez_stropu") == "on")
         except ValueError:                             # modul v dome ešte nie je alebo sa len načítava
             self.strop = naklady.doniesol_strop()
+        self.stav["rozpocet"] = "neoverene"
         if self.napocitane is None:
             return
         self.prehlad = naklady.prehlad(self.napocitane["dni"], time.strftime("%Y-%m-%d", time.localtime(self.cas())),
                                        self.napocitane["modely"])
+        if 0 < self.strop < float("inf") and 0 <= self.prehlad["mesiac"] < float("inf"):
+            self.stav["rozpocet"] = ("vycerpany" if self._minuta() else
+                                     "neuplny" if self.prehlad["bez_ceny"] else "pod_stropom")
         n = self.stav["naklady"]
         cas = naklady.NAPOCITANE.stat().st_mtime
         if cas != n["ulozene"]:
@@ -532,7 +555,8 @@ class Strazca:
         s, dovod = self._s(co), self._s(co)["dovod"]
         s["opravy"].append(self.cas())
         zapis_stav(self.stav)
-        if not await (asyncio.to_thread(self.mozog.restartuj, OPRAVY[co]) if co == "brana" else self._doplnok(ha, OPRAVY[co])):
+        if udrzba(self.cas()) or not await (asyncio.to_thread(self.mozog.restartuj, OPRAVY[co]) if co == "brana"
+                                             else self._doplnok(ha, OPRAVY[co])):
             s["opravy"].pop()                          # zastavil ju človek alebo tu nie je, nebolo čo reštartovať
             return
         koniec = self.cas() + NABEH
@@ -545,7 +569,7 @@ class Strazca:
 
     async def _doplnok(self, ha, slug: str) -> bool:
         info = await _doplnok_info(ha, slug)
-        if not info or info.get("state") not in ("started", "startup", "error"):
+        if not info or info.get("state") not in ("started", "startup", "error") or udrzba(self.cas()):
             return False
         with contextlib.suppress(ChybaHa, TimeoutError):       # či sa to podarilo, povie až ďalšia skúška
             await ha.supervisor(f"/addons/{slug}/restart", "post", cas=180)
@@ -635,11 +659,14 @@ class Strazca:
             self.stav["bol"] = None
             await self._pocuvaj(ha)
             await self._zaver(ha, stavy)
+            self.vysledok = "vypnute"
             return "Stráženie hlasu je vypnuté."
         if zalohuje_sa(stavy):
+            self.vysledok = "odlozene"
             return "Home Assistant práve zálohuje, kontrola počká."
         self._zisti("povely", await self._povely(ha))
-        if not self.rozhovor:                          # kto sa práve rozpráva, vie sám, že to ide; skúška by ho spomalila
+        skusame_rec = not self.rozhovor
+        if skusame_rec:                               # kto sa práve rozpráva, vie sám, že to ide; skúška by ho spomalila
             await self._rec(ha)
         await self._rozhovor_ai(stavy.get(VOLBA + "ai") == "on" and MODEL in self.mozog.modely())
         await self._pocuvaj(ha)
@@ -647,6 +674,12 @@ class Strazca:
         await self._oprav("hlas", lambda: self._len_hlas(ha), ha)
         await self._oprav("prepis", lambda: self._len_prepis(ha), ha)
         await self._zaver(ha, stavy)
+        if not skusame_rec:
+            self.vysledok = "odlozene"
+        elif any(self._s(c)["zle"] for c in ("ha", "povely", "hlas", "prepis")):
+            self.vysledok = "porucha"
+        else:
+            self.vysledok = "overene"
         return ""
 
     async def _zaver(self, ha, stavy: dict) -> None:
@@ -686,6 +719,7 @@ class Strazca:
         except Exception as e:
             if not vypadok(e):
                 raise
+            self.vysledok = "porucha"
             self._zisti("ha", f"neodpovedá ({type(e).__name__})")
             await self._oprav("brana", self._brana)
         zle = [c for c, s in self.stav["sluzby"].items() if s["zle"]]
@@ -695,6 +729,71 @@ class Strazca:
 
 # --- spustenie ------------------------------------------------------------------------------------------------
 
+MEDZERA = 10 * 60  # päťminútový časovač s rozptylom a časom na opravu
+
+
+def _zaznamenaj(stav: dict, vysledok: str, teraz: float) -> None:
+    """Eviduje iba výsledok a začiatok súvislého radu úspešných miestnych kontrol."""
+    od = stav.get("overene_od")
+    pokracuje = (stav.get("vysledok") == "overene" and type(od) in (float, int)
+                 and 0 < od <= stav["cas"] and 0 < teraz - stav["cas"] <= MEDZERA)
+    stav.update(cas=teraz, vysledok=vysledok)
+    if vysledok in ("overene", "porucha"):
+        _poruchy(stav, teraz)
+    if vysledok == "overene":
+        stav["overene_od"] = od if pokracuje else teraz
+    else:
+        stav.pop("overene_od", None)
+
+
+def _poruchy(stav: dict, teraz: float) -> None:
+    """Jediný miestny záznam na službu. Odloženie ani vypnutie nedokazuje zotavenie."""
+    zaznamy = stav.setdefault("poruchy", {})
+    for co, sluzba in stav["sluzby"].items():
+        if co not in MENA or not sluzba.get("merane"):
+            continue
+        stary = zaznamy.get(co)
+        if sluzba["zle"] >= NEUSPECHOV:
+            if not stary or stary.get("obnovene"):
+                stav["poradie"] = stav.get("poradie", 0) + 1
+                zaznamy[co] = {"cislo": stav["poradie"], "od": int(sluzba["od"] or teraz), "obnovene": 0}
+        elif stary and not stary["obnovene"] and stary["od"] <= sluzba["dobre"] <= teraz and sluzba["dobre"]:
+            stary["obnovene"] = int(sluzba["dobre"])
+
+
+def _odovzdanie(stav: dict, teraz: float, zistene: bool) -> list:
+    """Časová hranica opravy vyplýva z pokusov. Oprávnenie na zásah posudzuje až samotný strážca."""
+    von = []
+    for co in sorted(MENA):
+        p = stav.get("poruchy", {}).get(co)
+        if not p:
+            continue
+        s = stav["sluzby"].get(co, _nova())
+        trva = zistene and s.get("merane") and not p["obnovene"] and s["zle"] >= NEUSPECHOV
+        stav_veci = "obnovene" if p["obnovene"] else "trva" if trva else "neoverene"
+        pokusy = sorted(o for o in s["opravy"] if teraz - o < DEN)
+        hranica = None
+        if trva and co in OPRAVY and pokusy:
+            hranica = pokusy[-1] + MEDZI_OPRAVAMI
+            if len(pokusy) >= OPRAV_ZA_DEN:
+                hranica = max(hranica, pokusy[-OPRAV_ZA_DEN] + DEN)
+        von.append({"sluzba": co, "cislo": p["cislo"], "od": p["od"], "obnovene": p["obnovene"],
+                    "stav": stav_veci, "pokusy_24h": len(pokusy), "najskor": hranica})
+    return von
+
+
+def _doklad(stav: dict, teraz: float) -> tuple[str, bool]:
+    """Čerstvosť časovača a doklad o práci sú dve rôzne veci."""
+    vysledok, od = stav.get("vysledok"), stav.get("overene_od")
+    if stav.get("rozpracovane") or not 0 <= teraz - stav["cas"] <= MEDZERA:
+        return "neoverene", False
+    if vysledok in ("porucha", "vypnute", "odlozene"):
+        return vysledok, False
+    if vysledok != "overene" or type(od) not in (float, int) or not 0 < od <= stav["cas"]:
+        return "neoverene", False
+    return "overene", stav["cas"] - od >= DEN
+
+
 def raz(profil, token: str, **svet) -> str:
     """Jedna kontrola aj so zápisom stavu. Čas poslednej kontroly dostane len tá, ktorá sa dokončila: strážca, ktorý padá,
     nestráži."""
@@ -702,10 +801,24 @@ def raz(profil, token: str, **svet) -> str:
         if not sam:
             return "Iná kontrola hlasu ešte beží."
         stav, cas = nacitaj_stav(), svet.get("cas", time.time)
+        if stav.get("rozpracovane"):
+            stav.pop("overene_od", None)
+            stav.pop("vysledok_ai", None)
+        for sluzba in stav["sluzby"].values():
+            sluzba.pop("merane", None)
+        stav["rozpracovane"] = True
+        stav["rozpocet"] = "neoverene"
+        zapis_stav(stav)
         preco = udrzba(cas())
         try:
-            veta = f"{preco}, kontrola hlasu počká." if preco else asyncio.run(Strazca(profil, token, stav, **svet).raz())
-            stav["cas"] = cas()
+            if preco:
+                veta, vysledok = f"{preco}, kontrola hlasu počká.", "odlozene"
+            else:
+                strazca = Strazca(profil, token, stav, **svet)
+                veta = asyncio.run(strazca.raz())
+                vysledok = strazca.vysledok
+            _zaznamenaj(stav, vysledok, cas())
+            stav.pop("rozpracovane", None)
             return veta
         finally:
             zapis_stav(stav)
@@ -730,15 +843,47 @@ def vypni(profil, token: str, **svet) -> None:
         zapis_stav(stav)
 
 
+def _doklad_ai(stav: dict, teraz: float) -> str:
+    """Výsledok rozhovoru alebo povolenej skúšky ostáva oddelený od miestnych povelov a dostupnosti časovača."""
+    if stav.get("rozpracovane") or not 0 <= teraz - stav["cas"] <= MEDZERA:
+        return "neoverene"
+    if stav.get("vysledok") == "vypnute":
+        return "vypnute"
+    if stav.get("vysledok") not in ("overene", "porucha"):
+        return "neoverene"
+    if stav["sluzby"].get("brana", {}).get("zle"):
+        return "neoverene"
+    v = stav.get("vysledok_ai")
+    if v == "porucha" and not stav["sluzby"].get("ai", {}).get("merane"):
+        return "neoverene"
+    if v in ("vypnute", "porucha", "odlozene"):
+        return v
+    cas = stav.get("odpoved_ai", stav["ai"])
+    if v == "overene" and type(cas) in (int, float) and 0 < cas <= teraz < cas + HODINA:
+        return v
+    return "neoverene"
+
+
 def prehlad(profil, teraz: float) -> list:
     """Pre kontrolu domácnosti. Čo práve nejde, krok nezastaví: aktualizácia by sa inak vrátila pre výpadok poskytovateľa AI."""
     if not profil.modul(MODUL):
-        return [{"id": "strazca", "ok": True, "co": "Modul samokontrola je vypnutý, hlas nikto nestráži.", "rada": ""}]
+        return [{"id": "strazca", "ok": True, "vysledok": "vypnute", "kontroly_24h": False, "ai": "vypnute",
+                 "co": "Modul samokontrola je vypnutý, hlas nikto nestráži.", "rada": ""}]
     stav = nacitaj_stav()
     vek = int(teraz - stav["cas"])
     ok = -60 <= vek < CERSTVE
-    z = [{"id": "strazca", "ok": ok, "co": "Či hlas naozaj funguje, sa skúša každých päť minút." if ok
-          else "Či hlas funguje, teraz nikto nestráži.", "rada": "" if ok else RADA}]
+    vysledok, den = _doklad(stav, teraz)
+    veta = {"neoverene": "Výsledok miestnej kontroly hlasu nie je potvrdený.",
+            "odlozene": "Strážca beží, poslednú úplnú kontrolu hlasu odložil.",
+            "vypnute": "Stráženie hlasu je vypnuté.",
+            "porucha": "Posledná miestna kontrola hlasu odhalila poruchu.",
+            "overene": "Posledná miestna kontrola povelov, hlasu a prepisu prešla."}[vysledok]
+    z = [{"id": "strazca", "ok": ok, "vysledok": vysledok, "kontroly_24h": den, "ai": _doklad_ai(stav, teraz),
+          "co": veta if ok else "Či hlas funguje, teraz nikto nestráži.", "rada": "" if ok else RADA}]
+    zistene = vysledok in ("overene", "porucha")
+    z[0]["poruchy"] = _odovzdanie(stav, teraz, zistene)
+    limit = stav.get("rozpocet")
+    z[0]["rozpocet"] = limit if zistene and limit in ("vycerpany", "neuplny", "pod_stropom") else "neoverene"
     return z + [{"id": c, "ok": True, "rada": "", "povedane": bool(s["povedane"]),
                  "co": f"{_zoznam([MENA[c]])} teraz {_sloveso([MENA[c]], 'nejde', 'nejdú')} ({s['dovod']})."}
                 for c, s in stav["sluzby"].items() if ok and s["zle"] >= NEUSPECHOV and c != "ucet"]

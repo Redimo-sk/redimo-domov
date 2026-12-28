@@ -388,3 +388,23 @@ def test_zoznam_a_odhlasenie(k, domov, capsys):
         "id": "15-aplikacia", "aplikacia": 1, "hlasenia": ["Také zariadenie pridané nie je."]}
     for argv in (("odhlas",), ("odhlas", "A; ls"), ("pozvi", "x"), ("zariadenia", "x")):
         assert domov("aplikacia", *argv) == 2
+
+
+def test_krok_zobrazi_iba_zname_stavy_a_pocty():
+    stav = {"vydanie_aplikacie": {"balik": 5, "vybrane": True, "vydane": True, "overene": False,
+                                 "zhoda": 0, "ine": 1, "necerstve": 2},
+            "posledne": {"povel": "neznámy vstup", "rozhovor": "neuspesne"}}
+    vety = KROK._vysledky(stav)
+    assert "výdaj začal" in vety[0] and "rovnakej verzie 0" in vety[0]
+    assert vety[1:] == ["Povel v aplikácii – výsledok neznámy.", "Rozhovor v aplikácii – služba hlásila neúspech."]
+    stav["vydanie_aplikacie"]["zhoda"] = True
+    assert KROK._vysledky(stav)[0] == "Stav vydania aplikácie sa nedá overiť."
+
+
+def test_buduci_tep_nepotvrdi_server(monkeypatch):
+    monkeypatch.setattr(k15, "time", SimpleNamespace(time=lambda: 100))
+    monkeypatch.setattr(type(KROK), "_je", staticmethod(lambda *a: True))
+    monkeypatch.setattr(type(KROK), "_otazka", staticmethod(lambda *a: "active"))
+    monkeypatch.setattr(type(KROK), "_stav", staticmethod(lambda s: {"tep": "2099-01-01T00:00:00Z"}))
+    z = KROK._over_server(None)
+    assert not z[0].ok and "budúcnosti" in z[0].co

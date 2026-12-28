@@ -180,7 +180,16 @@ class Sluzba:
         self.sklad, self.semienko, self.par, self.vydanie, self.nastavenie = sklad, semienko, par, vydanie, nastavenie
         self.teraz, self.cesta_stavu, self.nahoda = teraz, cesta_stavu, nahoda or random.SystemRandom()
         stary = _json_subor(cesta_stavu)
-        self.posledna = stary.get("posledna_vymena")
+        # Výmena iného uzla ani neplatný dátum nie sú dôkazom spojenia po obnove.
+        self._spojeny = False  # po štarte musí prísť skutočná výmena tohto uzla
+        self._uzol_stavu = stary.get("kto_som")
+        self.posledna = None
+        try:
+            kedy = datetime.strptime(stary["posledna_vymena"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            if self._uzol_stavu and kedy <= teraz():
+                self.posledna = stary["posledna_vymena"]
+        except (KeyError, TypeError, ValueError):
+            pass
         self.strop = vy.Strop(teraz, miesto=miesto or (lambda: velkost_siete(sklad.db)), stav=stary.get("prenos"))
         self.vymena, self.schranka = vy.Vymena(sklad, None, par, teraz=teraz, strop=self.strop), Schranka(sklad)
         self.kniznica, self.skupina, self.prekazka = kniznica, None, ""
@@ -204,10 +213,14 @@ class Sluzba:
         moj = self.par.jwk["x"]
         for r in self.sklad.db.riadky("SELECT uzol, preukaz FROM siet_preukazy ORDER BY seria DESC"):
             if json.loads(r["preukaz"])["sietovy"] == moj:
-                self.vymena.uzol = r["uzol"]
+                if self._uzol_stavu != r["uzol"]:
+                    self._spojeny = False
+                    self.posledna = None
+                self._uzol_stavu = self.vymena.uzol = r["uzol"]
                 self._zapoj_radu()
                 return
-        self.vymena.uzol = None
+        self._spojeny = False
+        self._uzol_stavu = self.vymena.uzol = self.posledna = None
 
     def _zapoj_radu(self):
         """Programu člena rady povie, ktorý uzol som. Schránku rady dostane výmena, len keď dom v rade byť môže a človek to
@@ -267,6 +280,7 @@ class Sluzba:
         dobre = sum(1 for v in vysledky if isinstance(v, vy.Priebeh) and not v.dovod)
         if dobre:
             self.posledna = self.teraz().strftime("%Y-%m-%dT%H:%M:%SZ")
+        self._spojeny = dobre > 0 and not chyby
         self._kontakt(dict(zip(susedia, vysledky)))
         self.zapis_stav()
         if chyby:                       # databáza: o tom, že nejde sieť, hovorí Priebeh
@@ -396,8 +410,12 @@ class Sluzba:
     # --- stav ---
 
     def stav(self) -> dict:
+        uzly = self.sklad.uzly()
+        preukaz = uzly.get(self.vymena.uzol)
+        plati = preukaz is not None and preukaz["sietovy"] == self.par.jwk["x"]
         s = {"cas": self.teraz().strftime("%Y-%m-%dT%H:%M:%SZ"), "kto_som": self.vymena.uzol,
-             "uzlov": len(set(self.sklad.uzly()) - {self.vymena.uzol}), "posledna_vymena": self.posledna,
+             "preukaz_plati": plati, "spojeny": plati and self._spojeny,
+             "uzlov": len(set(uzly) - {self.vymena.uzol}), "posledna_vymena": self.posledna,
              "caka": self.vymena.caka() if self.vymena.uzol else {"pocet": 0, "od": None},
              "navrhy": self.pero.cakaju() if self.podpisovac else None,         # centrála zápisy takto nepíše
              "ina_uzavierka": self.vymena.ina_uzavierka, "umlcanych": self.vymena.susedia.umlcanych(),
@@ -418,23 +436,52 @@ class Sluzba:
 
     async def otvor_cesty(self) -> list:
         """HTTPS centrály a relé z podpísaného zoznamu. Keď iroh nejde, ostane centrála a stav povie prečo."""
-        z, n = self.vydanie["zoznam"], self.nastavenie
+        z = self.vydanie["zoznam"]
         if z["centrala"]:
             self.spojenia.cesty.append(sp.CestaHttps(z["centrala"], self.par, self.kluc_centraly(), teraz=self.teraz))
         obsluhy = {sp.OZNACENIE_SIETE: self.vymena.odpovedz, sp.OZNACENIE_SKUPINY: self._odpovedz_skupine}
+        # Aj pri dočasnej chybe má relé jedinú prijímaciu úlohu. Centrála
+        # a bežné kolá medzitým pokračujú. Podpísaný zoznam a voľby sa nemenia.
+        n = self.nastavenie
         try:
-            c = sp.CestaIroh(zapis.z_b64url(self.semienko), sp.vyber_rele(z, n.get("dobrovolnicke_rele") is True),
-                             priame=n.get("priame_spojenie") is True, kniznica=self.kniznica)
-            await c.spusti(obsluhy)
+            cesta = sp.CestaIroh(zapis.z_b64url(self.semienko), sp.vyber_rele(z, n.get("dobrovolnicke_rele") is True),
+                                 priame=n.get("priame_spojenie") is True, kniznica=self.kniznica)
         except ChybaSiete as e:
             self.prekazka = str(e)
             return []
-        except Exception as e:          # chyba knižnice pri štarte nesmie zobrať aj cestu cez centrálu
-            self.prekazka = f"Spojenie cez relé sa nepodarilo otvoriť ({type(e).__name__}). Skúsi sa po reštarte služby."
+        except Exception as e:
+            self.prekazka = f"Príprava relé zlyhala ({type(e).__name__}). Skontrolujte knižnicu a vydanie."
             return []
-        self.spojenia.cesty.append(c)
-        self.strop.na_den -= REZIA_RELE * len(c.rele)       # knižnica to minie sama, človeku sľúbený strop však platí spolu
-        return [asyncio.create_task(c.prijimaj(obsluhy))]
+        # Réžiu odlož ešte pred prvým kolom cez centrálu. Pri obnove ju neodrátaj znova.
+        self.strop.na_den -= REZIA_RELE * len(cesta.rele)
+        otvorena = await self._otvor_rele(cesta, obsluhy)
+        if otvorena is None:
+            return []
+        return [asyncio.create_task(self._prijem_rele(cesta, obsluhy, otvorena))]
+
+    async def _otvor_rele(self, cesta, obsluhy) -> bool | None:
+        """Pri chybe ochrany sa o ďalšie otvorenie nepokúšame."""
+        try:
+            await asyncio.wait_for(cesta.spusti(obsluhy), timeout=sp.CAS_SPOJENIA)
+        except ChybaSiete as e:
+            self.prekazka = str(e)
+            return None
+        except Exception as e:
+            self.prekazka = f"Relé sa nepodarilo otvoriť ({type(e).__name__}). Spojenie obnovím automaticky."
+            return False
+        self.spojenia.cesty.append(cesta)
+        self.prekazka = ""
+        return True
+
+    async def _prijem_rele(self, cesta, obsluhy, otvorena):
+        """Opakujeme iba otvorenie po dočasnej chybe, nikdy odoslanie zápisu."""
+        pauza = INTERVAL_BEZ_NIKOHO
+        while otvorena is False:
+            await asyncio.sleep(pauza * self.nahoda.uniform(0.9, 1.1))
+            pauza = min(INTERVAL, 2 * pauza)
+            otvorena = await self._otvor_rele(cesta, obsluhy)
+        if otvorena:
+            await cesta.prijimaj(obsluhy)
 
     async def _slucka(self, praca, interval, budik=None):
         """Chyba jedného kola nezastaví ďalšie. Do záznamu ide len jej druh, nikdy obsah."""
@@ -471,6 +518,10 @@ class Sluzba:
         try:
             await asyncio.gather(*ulohy)
         finally:
+            # Pred uzavretím ciest ukonči aj čakajúcu obnovu relé.
+            for uloha in ulohy:
+                uloha.cancel()
+            await asyncio.gather(*ulohy, return_exceptions=True)
             if self.podpisovac is not None:
                 self.zapecat()
             await self.spojenia.zavri()

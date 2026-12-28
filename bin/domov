@@ -58,6 +58,7 @@ Použitie:
   domov balik <meno>              skontroluje doplnok domácnosti a vyrobí z neho archív, nič neodošle
   domov balik <meno> --ponuknut   pripraví aj ponuku pre Redimo, schváli ju človek cez kanal schval
                                   (--podakovat ano: domácnosť chce byť uvedená pri poďakovaní)
+  domov siet uzol                 miestne overí samostatný uzol, bez výpisu identity a bez odosielania
   domov siet stav                 čo do siete domácností odchádza a čo nikdy, a ako je na tom (krok 14-siet)
   domov siet suhlasim             človek súhlasí so sieťou; celú ju kedykoľvek vypne: domov modul vypni siet
   domov siet rada zapnut|vypnut   či smie dom pomáhať sieti v rade, keď centrála mlčí; predvolene áno
@@ -911,18 +912,21 @@ def prikaz_siet(args) -> int:
     preukaz a zápisy."""
     from rd.kroky.k14_siet import VOLBY
     if _zle_pouzitie_siete(args, VOLBY):
-        print("Použitie: bin/domov siet stav | suhlasim | rada|priame|dobrovolnicke zapnut|vypnut | preukaz <výzva> | "
+        print("Použitie: bin/domov siet stav | uzol | suhlasim | rada|priame|dobrovolnicke zapnut|vypnut | preukaz <výzva> | "
               "napis [balík] | odide | ukaz|posli|zahod <číslo> | precitaj [druh]. Celú sieť vypne bin/domov modul vypni siet.",
               file=sys.stderr)
         return 2
     if args.co in ("preukaz", "posli") and not (sys.stdin.isatty() and (VYSTUP or sys.stdout).isatty()):
-        print(f"Toto smie len človek. Nech vo svojom termináli spustí: bin/domov siet {args.co} {args.hodnota}", file=sys.stderr)
+        udaj = "<výzva>" if args.co == "preukaz" else "<číslo>"
+        print(f"Toto smie len človek. Nech vo svojom termináli spustí: bin/domov siet {args.co} {udaj}", file=sys.stderr)
         return 3
     krok, kontext, hlasenia, text = K.nacitaj_kroky(extra_cesta())["14-siet"], vytvor_kontext(), [], ""
     if args.json:
         kontext.zapis = hlasenia.append
     if args.co == "suhlasim":
         kod = krok.suhlas(kontext)
+    elif args.co == "uzol":
+        kod, text = krok.samostatny_uzol(kontext)
     elif args.co == "stav":
         kod = krok.stav(kontext)
     elif args.co in VOLBY:
@@ -946,8 +950,12 @@ def prikaz_siet(args) -> int:
             else:
                 with K.jeden_krok():
                     kod, text = krok.pero(kontext, "posli", args.hodnota, odtlacok)
+    elif args.co == "preukaz":
+        # Až po odmietnutí neinteraktívneho vstupu má zmysel zamknúť zmenu.
+        with K.jeden_krok():
+            kod, text = krok.pero(kontext, "ziadost", args.hodnota)
     else:
-        kod, text = krok.pero(kontext, {"preukaz": "ziadost"}.get(args.co, args.co), *([args.hodnota] if args.hodnota else []))
+        kod, text = krok.pero(kontext, args.co, *([args.hodnota] if args.hodnota else []))
     if args.json:
         vypis_json({"id": "14-siet", "siet": kod, "hlasenia": hlasenia + text.splitlines()})
     elif text:
@@ -1150,7 +1158,7 @@ def _meni_dom(args) -> bool:
         return args.vec is not None
     bez_zamku = {
         "zalohy": ("pockaj",), "pamat": ("zoznam",), "vetva": ("zoznam", "ukaz", "zapni"),
-        "kanal": ("stav", "navrhy", "ukaz", "schval"), "siet": ("stav", "odide", "ukaz", "precitaj", "napis", "posli"),
+        "kanal": ("stav", "navrhy", "ukaz", "schval"), "siet": ("stav", "uzol", "preukaz", "odide", "ukaz", "precitaj", "napis", "posli"),
         "skupina": ("stav", "ulohy"), "aplikacia": ("zariadenia",), "skusobna": ("stav", "zapni"),
         "git": ("stav", "pripoj", "stiahni", "ponukni"), "sluzba": ("stav", "pridaj"),
     }
@@ -1214,7 +1222,7 @@ def main(argv=None) -> int:
     pod.choices["balik"].add_argument("--ponuknut", action="store_true", help="pripraviť ponuku pre Redimo")
     pod.choices["balik"].add_argument("--podakovat", choices=("ano", "nie"),
                                       help="uviesť domácnosť pri poďakovaní, bez voľby nie")
-    pod.choices["siet"].add_argument("co", choices=("stav", "suhlasim", "rada", "priame", "dobrovolnicke", "preukaz", "napis",
+    pod.choices["siet"].add_argument("co", choices=("stav", "uzol", "suhlasim", "rada", "priame", "dobrovolnicke", "preukaz", "napis",
                                                     "odide", "ukaz", "posli", "zahod", "precitaj"))
     pod.choices["siet"].add_argument("hodnota", nargs="?", help="zapnut alebo vypnut, výzva z portálu, číslo zápisu, balík, druh")
     pod.choices["skupina"].add_argument("co", choices=("stav", "zaloz", "pridaj", "odid", "odober", "vypni", "zapni", "zaloha",

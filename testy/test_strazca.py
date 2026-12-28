@@ -958,6 +958,43 @@ def test_kym_sa_robi_krok_strazca_o_tom_vie(tmp_path):
 
 # --- príkazový riadok a jednotky --------------------------------------------------------------------------------------
 
+def test_strazca_rozlisi_pracu_od_cakania_a_poruchy(dom):
+    def vysledok():
+        return s.prehlad(PROFIL, dom.t)[0]["vysledok"]
+
+    assert vysledok() == "neoverene"
+    dom.beh()
+    assert vysledok() == "overene"
+    dom.stavy[STRAZ] = "off"
+    dom.beh()
+    assert vysledok() == "vypnute"
+    dom.stavy.pop(STRAZ)
+    dom.pokaz("povely")
+    dom.beh()
+    assert vysledok() == "porucha"
+    s.UDRZBA.write_text(str(int(dom.t) + 3600), encoding="ascii")
+    dom.beh()
+    assert vysledok() == "odlozene" and "overene_od" not in s.nacitaj_stav()
+
+
+def test_den_miestnych_kontrol_iba_bez_medzery_a_s_cerstvym_vysledkom():
+    stav = s._prazdny()
+    teraz = s.DEN
+    stav["cas"] = teraz
+    assert s._doklad(stav, teraz) == ("neoverene", False)
+    for cas in range(teraz, teraz + s.DEN, 300):
+        s._zaznamenaj(stav, "overene", cas)
+    teraz += s.DEN
+    assert not s._doklad(stav, teraz)[1]
+    s._zaznamenaj(stav, "overene", teraz)
+    assert s._doklad(stav, teraz) == ("overene", True)
+    assert s._doklad(stav, teraz - 1) == ("neoverene", False)
+    teraz += s.MEDZERA + 1
+    assert s._doklad(stav, teraz) == ("neoverene", False)
+    s._zaznamenaj(stav, "overene", teraz)
+    assert s._doklad(stav, teraz) == ("overene", False)
+
+
 def test_prehlad_vie_ci_strazca_zije_a_co_nejde(dom):
     assert not s.prehlad(PROFIL, dom.t)[0]["ok"]                                   # ešte nebežal
     dom.pokaz("povely")
@@ -994,3 +1031,89 @@ def test_jednotky_bezia_kazdych_pat_minut_a_nesmu_zapisovat_inam():
     assert sluzba["Service"]["ReadWritePaths"] == "/var/lib/kardea" and sluzba["Service"]["ProtectSystem"] == "strict"
     assert casovac["Timer"]["OnCalendar"] == "*:0/5" and casovac["Install"]["WantedBy"] == "timers.target"
     assert int(sluzba["Service"]["TimeoutStartSec"]) > len(s.OPRAVY) * (180 + s.NABEH + 90)     # reštart, nábeh, skúška
+
+
+def test_prerusena_kontrola_zrusi_suvisly_rad(dom, monkeypatch):
+    dom.beh()
+    veta = s.nacitaj_stav()
+    veta["overene_od"] = dom.t - s.DEN
+    s.zapis_stav(veta)
+    assert s.prehlad(PROFIL, dom.t)[0]["kontroly_24h"]
+
+    async def prerus(strazca):
+        assert s.nacitaj_stav()["rozpracovane"]
+        raise RuntimeError("prerušenie")
+
+    with monkeypatch.context() as m:
+        m.setattr(s.Strazca, "raz", prerus)
+        with pytest.raises(RuntimeError, match="prerušenie"):
+            dom.beh()
+    assert s.prehlad(PROFIL, dom.t)[0]["vysledok"] == "neoverene"
+    dom.beh()
+    assert s.nacitaj_stav()["overene_od"] == dom.t
+    assert not s.prehlad(PROFIL, dom.t)[0]["kontroly_24h"]
+
+
+def test_skutocna_odpoved_nahradi_platenu_otazku(dom):
+    dom.stavy[AI] = "on"
+    dom.naklady(1)
+    dom.beh()
+    assert s.prehlad(PROFIL, dom.t)[0]["ai"] == "overene" and not dom.mozog.otazky
+    dom.naklady(1, za_sebou=3, kod=401)
+    dom.beh()
+    z = s.prehlad(PROFIL, dom.t)[0]
+    assert z["vysledok"] == "overene" and z["ai"] == "porucha" and not dom.mozog.otazky
+    dom.naklady(1.1)
+    dom.beh()
+    assert s.prehlad(PROFIL, dom.t)[0]["ai"] == "overene" and not dom.mozog.otazky
+    assert s.prehlad(PROFIL, dom.t + s.HODINA)[0]["ai"] == "neoverene"
+
+
+def test_udrzba_po_zapise_pokusu_zastavi_opravu(dom, monkeypatch):
+    dom.pokaz("brana")
+    dom.beh(2)
+    zapis = s.zapis_stav
+
+    def zacni_udrzbu(stav, *args):
+        zapis(stav, *args)
+        if stav.get("sluzby", {}).get("brana", {}).get("opravy"):
+            monkeypatch.setattr(s, "udrzba", lambda teraz: "údržba")
+
+    monkeypatch.setattr(s, "zapis_stav", zacni_udrzbu)
+    dom.beh()
+    assert dom.mozog.restarty == [] and not s.nacitaj_stav()["sluzby"]["brana"]["opravy"]
+
+
+def test_jedna_porucha_az_do_skutocnej_obnovy(dom):
+    def zoznam():
+        return s.prehlad(PROFIL, dom.t)[0]["poruchy"]
+
+    dom.pokaz("brana", opravi=False)
+    dom.beh(3)
+    p, = zoznam()
+    assert p["sluzba"] == "brana" and p["stav"] == "trva" and p["pokusy_24h"] == 1
+    prvy = s.nacitaj_stav()["sluzby"]["brana"]["opravy"][0]
+    assert p["najskor"] == prvy + s.MEDZI_OPRAVAMI
+    dom.beh(3)
+    q, = zoznam()
+    assert q["cislo"] == p["cislo"] and q["pokusy_24h"] == 2 and q["najskor"] == prvy + s.DEN
+    dom.stavy[STRAZ] = "off"
+    dom.beh()
+    assert zoznam()[0]["stav"] == "neoverene"
+    dom.stavy[STRAZ], dom.mozog.brana_ide = "on", True
+    dom.beh()
+    assert zoznam()[0]["stav"] == "obnovene"
+    dom.pokaz("brana", opravi=False)
+    dom.beh(3)
+    assert zoznam()[0]["cislo"] > p["cislo"] and len(dom.mozog.restarty) == 2
+
+
+def test_rozpocet_zastavi_otazku_bez_vypnutia_miestnej_kontroly(dom):
+    dom.stavy.update({AI: "on", s.STROP_AI: "5"})
+    for suma, chyba, vysledok in ((5, 0, "vycerpany"), (3, 1, "neuplny")):
+        dom.naklady(suma, bez_ceny=chyba, za_sebou=1, kod=500)
+        dom.beh()
+        z = s.prehlad(PROFIL, dom.t)[0]
+        assert z["rozpocet"] == vysledok and z["ai"] == "odlozene" and z["vysledok"] == "overene"
+        assert not dom.mozog.otazky and s.nacitaj_stav()["ai"] == 0
+    assert s.prehlad(PROFIL, dom.t + s.HODINA)[0]["rozpocet"] == "neoverene"

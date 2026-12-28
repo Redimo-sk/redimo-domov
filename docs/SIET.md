@@ -1,7 +1,27 @@
 # Sieť domácností
 
-Návrh 0.28 z 25. 12. 2026. **Pre domácnosti sieť ešte nebeží: vydanie nemá údaje centrály.** Bez nich nejde ani domáca skupina, krok
-`14-siet` dovtedy nič nespustí. Otvorí sa, až keď centrála dostane ostré kľúče, dnes má len skúšobné.
+## Samostatný uzol
+
+Vstup je na pozvánku. Dom si pripraví vlastnú identitu. Neobnovujte ho zo zálohy iného domu a nepripájajte
+ho k domácej skupine. Nekopírujte účty, profil, kľúče ani denník. Pred súhlasom má človek vidieť celý výpis
+`bin/domov siet stav`. Ďalší postup je v [kroku 14](NAVOD-AGENT.md#sieť-domácností-v-kroku-14).
+
+Po vybavení preukazu použite `bin/domov siet uzol --json`. Príkaz číta len miestny stav. Nevolá centrálu,
+neodosiela zápisy a vo výsledku neuvádza označenie uzla ani údaje domácnosti. Na kontrolu nepotrebuje účet AI.
+
+| Kód | Čo znamená |
+|---|---|
+| 0 | Stav potvrdzuje samostatný dom mimo skupiny, ochranu, automatické spúšťanie, preukaz platný pri poslednej uzávierke a úspešnú výmenu v tomto behu najviac pred 45 minútami. |
+| 1 | Niektorý doklad chýba, je starý alebo služba hlási prekážku. Skontrolujte uvedený krok. |
+| 3 | Sieť je vypnutá, chýba súhlas alebo ešte čakáte na preukaz. Odoslanú žiadosť neopakujte. |
+
+Po súhlase beží služba nepretržite aj bez účtu poskytovateľa AI. Po dočasnej chybe pri otváraní relé skúsi
+obnoviť spojenie približne po dvoch, štyroch, ôsmich a potom každých desiatich minútach. Spojenie s centrálou
+medzitým ostáva dostupné, ak funguje internet aj centrála. Pri chybe pravidiel alebo nekompatibilnej knižnici
+služba oznámi príčinu v miestnom stave. Nezapne iný spôsob pripojenia. Kontrola uzla nepotvrdzuje členstvo
+v konkrétnej organizácii, inštaláciu aplikácie ani prácu agentov za celý deň.
+
+## Rozsah siete
 
 - **Hotové je:** denník, preukaz, podpisovač, sklad, pravidlá hodnotenia, rady a uzávierky, delenie na úseky, listiny členov, výmena
   zápisov medzi uzlami a ich spojenie, program domácej skupiny, program centrály (`docs/CENTRALA.md` v repozitári), žiadosť o preukaz
