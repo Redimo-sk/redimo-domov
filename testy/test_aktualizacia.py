@@ -86,6 +86,8 @@ class Hostitel(Stroj):
 
     def spusti(self, prikaz, *, vstup=None, cas=120, over=True, cita=False):
         self.volania.append(list(prikaz))
+        if prikaz == ["test", "-f", K.DOKLAD_HTML]:
+            return Vystup(1, "", "")
         if prikaz[0] == "df":
             return Vystup(0, f"Avail\n{self.volne}\n", "")
         if prikaz[0] in ("find", "systemctl", "rm"):
@@ -1515,6 +1517,32 @@ def test_prikazy_aktualizacie(dom, domov, capsys, monkeypatch, zamok_kroku):
     assert "práve beží" in json.loads(capsys.readouterr().out)["text"]
 
 
+def test_odovzdanie_a_udrzba_po_zmene_verzie(domov, monkeypatch, capsys):
+    k = SimpleNamespace(zapis=None)
+    volania = []
+    a = SimpleNamespace(k=k)
+
+    def vrat(**volby):
+        volby["zacni"]()
+        return a.vysledok
+
+    a.vrat = vrat
+    a.samo = lambda: a.vysledok
+    monkeypatch.setattr(domov, "vytvor_kontext", lambda: k)
+    monkeypatch.setattr(domov, "extra_cesta", lambda: None)
+    monkeypatch.setattr(domov, "_ohlas_udrzbu", lambda kontext, minut: volania.append(minut))
+    monkeypatch.setattr(domov.A, "Aktualizacia", lambda kontext, extra: a)
+    args = SimpleNamespace(json=True, samo=True, verzia=None, cislo=None, len_programy=False)
+    for prikaz in (domov.prikaz_aktualizuj, domov.prikaz_vrat):
+        for kod, udaje, ocakavane in ((0, {}, [60, 0]), (3, {"verzia": "2027.2.0"}, [60, 0]),
+                                        (3, {}, [60]), (1, {"verzia": "2027.1.0"}, [60])):
+            volania.clear()
+            a.vysledok = A.Vysledok(kod, "stav", udaje)
+            assert prikaz(args) == kod
+            assert volania == ocakavane
+            assert json.loads(capsys.readouterr().out)["ok"] is (kod == 0)
+
+
 def test_povodny_priecinok_spusti_zapnutu_verziu(tmp_path):
     nova = tmp_path / "2027.2.0" / "bin"
     nova.mkdir(parents=True)
@@ -1535,4 +1563,5 @@ def test_casovac_spusta_existujuci_prikaz():
     sluzba = (jednotky / "redimo-domov-aktualizacia.service").read_text(encoding="utf-8")
     casovac = (jednotky / "redimo-domov-aktualizacia.timer").read_text(encoding="utf-8")
     assert "ExecStart=/usr/bin/python3 -I -B /opt/redimo-domov/bin/domov aktualizuj --samo\n" in sluzba
+    assert [r for r in sluzba.splitlines() if r.startswith("SuccessExitStatus=")] == ["SuccessExitStatus=3"]
     assert {"OnCalendar=hourly", "Persistent=true"} <= set(casovac.splitlines()) and "RandomizedDelaySec=" in casovac

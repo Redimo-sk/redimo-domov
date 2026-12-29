@@ -2,6 +2,17 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.7
+Súhlas: žiadny
+
+Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V akom stave sú časti.
+
+- Ak váš dom už má doklad o odovzdaní, po aktualizácii aj po návrate dostane správne číslo verzie, aj keď ešte niečo
+  čaká na vás, napríklad odobratie prístupu agentovi.
+- Keď čaká už len odovzdanie, správa po aktualizácii to povie. Pri prvom prechode zo staršej verzie ho ešte môže uviesť
+  medzi vecami, ktoré nefungovali už predtým. Skutočný stav ukáže `bin/domov over 13-odovzdanie`.
+- Ostatné domy vašej skupiny sa vtedy o konci údržby dozvedia hneď, nie až asi po hodine.
+
 ## 2026.12.6
 Súhlas: žiadny
 

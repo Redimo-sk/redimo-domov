@@ -190,6 +190,10 @@ Zmenu, ktorá niečo citeľne zhorší alebo odoberie, Redimo oznámi vopred a d
 5. Urobí snímku strojov a zapamätá si časovače a služby počítača.
 6. Spustí kroky novej verzie z jej vlastného priečinka v poradí závislostí. Idú všetky hotové kroky, to, od čoho závisia, a
    nové kroky, ktoré už majú na čom stáť, aj uprostred poradia. Nový krok, ktorý potrebuje človeka, vydanie nezdrží a počká.
+   Ak už domácnosť používa doklad o odovzdaní, krok 13 ho obnoví aj pri čakaní na človeka. Pri návrate sa doklad
+   vytvorí zo stromu vrátenej verzie. Samotné prepísanie dokladu nepotvrdí súhlas ani neodoberie prístup agentovi.
+   Výsledok odovzdania ukáže `bin/domov over 13-odovzdanie`. Pri prvom prechode zo staršej verzie môže jej hlásenie
+   o aktualizácii uviesť čakanie medzi nevyriešenými krokmi.
 7. Na dokončenie inštalácie balíkov počká spolu najviac desať minút. Potom skontroluje, či je všetko hotové ako predtým,
    aj keď inštalácia ešte beží. Samotná prebiehajúca inštalácia o návrate verzie nerozhoduje.
    Kontrola zahŕňa aj reč. Krok `09-moduly` skúsi vzorové vety z vydania ladiacou otázkou,

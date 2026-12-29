@@ -9,6 +9,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
+from rd.odovzdanie import DOKLAD_HTML
 from rd.stroj import ZAMOK_KROKU_FD, ChybaPrikazu, LenCitanie, Nasucho
 
 ZAMOK_KROKU = "/run/redimo-domov/krok.lock"
@@ -269,6 +270,27 @@ def nasucho(kontext: Kontext) -> Kontext:
     return _obal(kontext, Nasucho)
 
 
+ODOVZDANIE = "13-odovzdanie"
+
+
+def ma_doklad(kontext: Kontext) -> bool:
+    """Rovnaká značka ako pri pripájaní domu k sieti. Samotné čakanie nie je dôvod začať novú inštaláciu."""
+    h = kontext.stroje["hostitel"]
+    if zaznam(kontext, ODOVZDANIE):
+        return True
+    kod = h.spusti(["test", "-f", DOKLAD_HTML], over=False, cita=True).kod
+    if kod not in (0, 1):
+        raise ChybaPrikazu("Nedá sa zistiť, či má domácnosť doklad o odovzdaní.")
+    return kod == 0
+
+
+def s_dokladom(kontext, hotove, pokazene, zname):
+    """Doklad používaného domu patrí do plánu aj bez posledného úspechu. Krok sa tým nestáva hotovým."""
+    if ODOVZDANIE in zname and ODOVZDANIE not in hotove and ODOVZDANIE not in pokazene and ma_doklad(kontext):
+        return [*pokazene, ODOVZDANIE]
+    return pokazene
+
+
 def _na_beh(kroky: dict, hotove: set, pokazene: set, zname: set) -> list:
     """[(id, musí po nasadení fungovať, je nový)] v poradí. Ide každý hotový krok aj všetko, od čoho závisí, a nový krok, ktorý
     má na čom stáť. Krok, ktorý domácnosť používa, ale teraz nefunguje, sa tiež skúsi, zdržať však nesmie."""
@@ -296,6 +318,8 @@ def plan(kontext: Kontext, extra_cesta=None, hotove=None, pokazene=(), zname=Non
     kroky = nacitaj_kroky(extra_cesta)
     if hotove is None:
         hotove = [i for i, s in stav(kontext, extra_cesta).items() if s == "hotovy"]
+    if zname is not None and ODOVZDANIE in kroky:     # aj keď aktualizáciu vedie staršie vydanie
+        pokazene = s_dokladom(kontext, hotove, pokazene, zname)
     skuska, vysledok = replace(nasucho(kontext), zapis=lambda veta: None), []
     stroje = {m: s for m, s in skuska.stroje.items() if s is not None}
     for id_, musi, novy in _na_beh(kroky, set(hotove), set(pokazene), set(kroky if zname is None else zname)):

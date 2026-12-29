@@ -11,3 +11,6 @@ Type=oneshot
 ExecStart=/usr/bin/python3 -I -B /opt/redimo-domov/bin/domov aktualizuj --samo
 # Nasadenie, sťahovanie a prípadný návrat trvajú aj hodiny, systém ich nesmie prerušiť.
 TimeoutStartSec=infinity
+# Pri automatickej aktualizácii kód 3 znamená, že odovzdanie čaká na človeka.
+# Kód ostáva v poslednom behu aj vo výstupe programu. Chyby 1 a 2 ostávajú chybami služby.
+SuccessExitStatus=3

@@ -68,6 +68,8 @@ class Falosny(Stroj):
                 "timedatectl": (0, "no\n", ""),
             }
         kod, text, chyba = odp.get(prikaz[0], (0, "", ""))
+        if list(prikaz) == ["test", "-f", K.DOKLAD_HTML]:       # dom, ktorý ešte nikto neodovzdal
+            kod = 1
         if over and kod != 0:
             raise ChybaPrikazu(f"Stroj {self.meno}: '{prikaz[0]}' skončil kódom {kod}: {chyba.strip()}")
         return Vystup(kod, text, chyba)
@@ -591,7 +593,7 @@ def test_domov_json_plati_pre_kazdy_prikaz(monkeypatch, capsys, zamok_kroku):
         domov.main([prikaz, *argumenty.get(prikaz, [])])
         assert capsys.readouterr().out.startswith("Veta pre človeka.\n")              # bez --json sa nič nemení
     with open(DOMOV, encoding="utf-8") as f:
-        assert f.read().count("json.dumps(") == 1                                    # iná cesta na výstup nie je
+        assert f.read().count("print(json.dumps(") == 1                              # iná cesta na výstup nie je
 
 
 def test_domov_dalsi_vypise_prvy_nehotovy(extra_adresar, tmp_path):

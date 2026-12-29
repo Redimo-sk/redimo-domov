@@ -601,6 +601,11 @@ def _ohlas_udrzbu(kontext, minut: int) -> None:
         pass
 
 
+def _koniec_udrzby(vysledok: A.Vysledok) -> bool:
+    """Po zmene verzie môže čakať už len odovzdanie. Samotné čakanie pred zmenou nestačí."""
+    return vysledok.kod == 0 or (vysledok.kod == A.KROK_CAKA and bool(vysledok.udaje.get("verzia")))
+
+
 def _s_aktualizaciou(args, praca, udrzba: bool = True) -> int:
     kontext, hlasenia = vytvor_kontext(), []
     if args.json:
@@ -611,7 +616,7 @@ def _s_aktualizaciou(args, praca, udrzba: bool = True) -> int:
         vysledok = praca(A.Aktualizacia(kontext, extra=extra_cesta()))
     except (ChybaPrikazu, ChybaNastavenia, ChybaVydania, OSError) as e:
         vysledok = A.Vysledok(1, f"Nepodarilo sa dokončiť: {e}")
-    if udrzba and vysledok.kod == 0:            # po chybe môžu stroje ešte nabiehať, ohlásenie vyprší samo
+    if udrzba and _koniec_udrzby(vysledok):     # po chybe môžu stroje ešte nabiehať, ohlásenie vyprší samo
         _ohlas_udrzbu(kontext, 0)
     return _ukaz(args, vysledok, hlasenia)
 
@@ -639,7 +644,7 @@ def prikaz_vrat(args) -> int:
             terminal = sys.stdin.isatty() and (VYSTUP or sys.stdout).isatty()
             vysledok = a.vrat(potvrd=potvrd if terminal else None, len_programy=args.len_programy,
                               zacni=lambda: _ohlas_udrzbu(a.k, 60), zamok=K.jeden_krok)
-            if vysledok.kod == 0:
+            if _koniec_udrzby(vysledok):
                 _ohlas_udrzbu(a.k, 0)
             return vysledok
 

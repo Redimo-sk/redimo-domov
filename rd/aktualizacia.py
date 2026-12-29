@@ -570,8 +570,10 @@ class Aktualizacia:
     def _plan(self, verzia: str, hotove: list, stavy: dict) -> list:
         """Celé nasadenie nasucho zo stromu danej verzie. Čo a v akom poradí pôjde, povie ona sama: pozná nové kroky aj to, čo
         na nich začalo stáť. Krok, ktorý nevie povedať, čo by zmenil, nasadenie zastaví skôr, než sa niečo zmení."""
+        # Pri návrate iba programov môže plán pripravovať staršia verzia, ktorá doklad ešte vynechá.
+        pokazene = K.s_dokladom(self.k, hotove, self._pokazene(hotove), stavy)
         out = self._domov(verzia, "plan", "--hotove", ",".join(hotove), "--zname", ",".join(stavy),
-                          "--pokazene", ",".join(self._pokazene(hotove)))
+                          "--pokazene", ",".join(pokazene))
         try:
             data = json.loads(out.text)
             chyby = {k["id"]: k["chyba"] for k in data["kroky"] if k["chyba"] and (k["musi"] or k["novy"])}
@@ -608,7 +610,10 @@ class Aktualizacia:
             if out.kod and not smie_zlyhat and (k["musi"] or out.kod != KROK_CAKA):
                 raise ChybaAktualizacie(f"Krok {k['id']} sa vo verzii {verzia} nedokončil: {(out.chyba or out.text)[-500:]}",
                                         f"krok.{k['id']}")
-            if out.kod:
+            if out.kod and k["id"] == K.ODOVZDANIE and smie_zlyhat:
+                # Nevraciame verziu pre už nehotové odovzdanie. Výsledok sprav ostáva aj po prerušení.
+                ostalo["kod_odovzdania"] = KROK_CAKA if out.kod == KROK_CAKA else 1
+            elif out.kod:
                 ostalo["pokazene" if smie_zlyhat else "cakaju"].append(k.get("nazov") or k["id"])
         return ostalo
 
@@ -734,8 +739,10 @@ class Aktualizacia:
         else:
             text = self._novinky(r)
             self._povedz_podpore(verzia, r["z_verzie"], "nasadena", None, r["cas"])
+        kod = r["ostalo"].get("kod_odovzdania", 0)
+        text += self._stav_odovzdania(kod)
         upozorni(self.k, NADPIS, text)
-        return Vysledok(0, text, {"verzia": verzia})
+        return Vysledok(kod, text, {"verzia": verzia})
 
     def _povedz_podpore(self, verzia: str, z_verzie: str, vysledok: str, kod: str | None, od: float) -> None:
         """Len pevné polia a len so zapnutým kanálom podpory. Či odídu bez pozretia, rozhodol majiteľ (docs/KANAL.md)."""
@@ -757,7 +764,15 @@ class Aktualizacia:
                         "agentovi.")
         if ostalo["cakaju"]:
             vety.append(f"Pribudlo: {', '.join(ostalo['cakaju'])}. Čaká to na vás, prejdite to s agentom (bin/domov dalsi).")
-        return " ".join(vety if otazka or ostalo["pokazene"] or ostalo["cakaju"] else [*vety, "Nemusíte robiť nič."])
+        return " ".join(vety if otazka or any(ostalo.values()) else [*vety, "Nemusíte robiť nič."])
+
+    @staticmethod
+    def _stav_odovzdania(kod: int) -> str:
+        if kod == KROK_CAKA:
+            return " Odovzdanie domácnosti čaká na vás. Pozrite si bin/domov over 13-odovzdanie."
+        if kod:
+            return " Kontrola odovzdania neprešla. Pozrite si bin/domov over 13-odovzdanie."
+        return ""
 
     def _otazka(self, verzia: str) -> str:
         """Prvá vec, na ktorú domácnosť ešte neodpovedala. Povie ju nová verzia: pozná aj otázky vydaní, ktoré dom preskočil."""
@@ -795,6 +810,16 @@ class Aktualizacia:
             zle = self._zle_kroky(spat, r["kroky"])
         if r.get("doplnok"):
             return self._vratena_oprava(r, s, zle)
+        # Snímka strojov nevracia doklad na hostiteľovi. Povinný krok už pokrýva kontrola a oprava vyššie.
+        odovzdanie = 0
+        if not r.get("vetva") and K.ODOVZDANIE not in r["kroky"]:
+            try:
+                if K.ma_doklad(self.k):
+                    odovzdanie = self._domov(spat, "sprav", K.ODOVZDANIE).kod
+            except (ChybaPrikazu, OSError):
+                odovzdanie = 1
+            if odovzdanie not in (0, KROK_CAKA):
+                zle.append(K.ODOVZDANIE)
         # Samo prerušenie ešte nehovorí nič o vydaní, dostane druhý pokus. Tretí už nie.
         vetva = r.get("vetva")                  # zlyhala vetva, o hlavnej verzii to nehovorí nič
         znova = not vetva and not r.get("neuspech") and s.get("prerusene") != verzia
@@ -821,12 +846,14 @@ class Aktualizacia:
             text = (f"Verzia {verzia} u vás neprešla kontrolou, preto ostáva verzia {spat}. Domácnosť je v stave z "
                     f"{kedy}. Znova sa to skúsi až s ďalším vydaním.")
         text += (" Niektoré časti ešte nefungujú ako predtým, povedzte prosím agentovi, nech ich pozrie." if zle
-                 else "" if r.get("rucne") else " Nemusíte robiť nič.")
+                 else "" if r.get("rucne") or odovzdanie else " Nemusíte robiť nič.")
+        text += self._stav_odovzdania(odovzdanie)
         if not vetva and not znova and _novsia(verzia, spat):
             self._povedz_podpore(verzia, spat, "vratena", r.get("neuspech") or "prerusene", r["cas"])
         upozorni(self.k, NADPIS, text)
         self._ohlas_doplnky()
-        return Vysledok(0 if r.get("rucne") and not zle else 1, text, {"verzia": spat, "kroky_na_pozretie": zle})
+        kod = odovzdanie if r.get("rucne") and not zle else 1
+        return Vysledok(kod, text, {"verzia": spat, "kroky_na_pozretie": zle})
 
     def _hotove_kroky(self, stavy: dict | None = None) -> list:
         kroky = [i for i, stav in (stavy or K.stav(self.k, self.extra)).items() if stav == "hotovy"]
