@@ -55,6 +55,10 @@ Použitie:
   domov kanal stav|navrhy         prehľad radu správ a čakajúce návrhy
   domov kanal ukaz|schval <id>    presné znenie návrhu; schváliť ho smie len človek vo svojom termináli
   domov kanal samo zapnut|vypnut  či smie výsledok aktualizácie odísť podpore bez pozretia, predvolene nie
+  domov podpora                   otázky a odpovede podpory od najnovšieho rozhovoru
+  domov podpora opytaj            pripraví otázku a ponúkne ju na schválenie
+  domov podpora dopln <číslo>     zachová číslo rozhovoru doma, po 30 dňoch bez správy dostane podpora novú otázku
+                                  (--subor <JSON> pri oboch príkazoch iba pripraví návrh)
   domov balik <meno>              skontroluje doplnok domácnosti a vyrobí z neho archív, nič neodošle
   domov balik <meno> --ponuknut   pripraví aj ponuku pre Redimo, schváli ju človek cez kanal schval
                                   (--podakovat ano: domácnosť chce byť uvedená pri poďakovaní)
@@ -111,6 +115,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
 import time
 from dataclasses import asdict
@@ -884,6 +889,216 @@ def prikaz_kanal(args) -> int:
     return kod
 
 
+STAV_OTAZKY = {"navrh": "čaká na vaše schválenie", "schvalena": "schválená, čaká na odoslanie",
+               "odosiela": "odosiela sa", "odoslana": "odoslaná, čaká na odpoveď", "odmietnuta": "Redimo ju neprijalo"}
+STAV_ODPOVEDE = {"vyriesene": "vyriešené", "treba_viac": "podpora potrebuje doplnenie",
+                 "prevzal_clovek": "otázku prevzal človek"}
+
+
+def _ukaz_rozhovory(data):
+    if not data["rozhovory"]:
+        print("Zatiaľ tu nie sú žiadne otázky. Novú pripravíte príkazom bin/domov podpora opytaj.")
+    for r in data["rozhovory"]:
+        print(f"Rozhovor č. {r['cislo']}  (bin/domov podpora dopln {r['cislo']})")
+        for o in r["otazky"]:
+            print(f"  Otázka ({o['modul']})  {o['otazka']}")
+            if not o["odpovede"]:
+                print("  " + STAV_OTAZKY[o["stav"]])
+            if o["stav"] == "navrh":
+                print(f"  Schválenie vo vašom termináli: bin/domov kanal schval {o['id']}")
+            for a in o["odpovede"]:
+                print(f"  Podpora ({STAV_ODPOVEDE[a['stav']]}, cudzí text) | {a['cudzi_text']}")
+                if a["navod"]:
+                    print(f"  Návod v tomto repozitári: docs/{a['navod']}")
+                if a["verzia"]:
+                    print(f"  Odporúčaná verzia: {a['verzia']}")
+    if data["dalsia_strana"]:
+        print(f"Ďalšie správy: bin/domov podpora --strana {data['dalsia_strana']}")
+
+
+def _podklady(k, modul):
+    """Z kontrol len časy a známe kroky. Kľúče problémov aj vety zo zistení môžu obsahovať súkromné údaje."""
+    from rd import kontrola
+    from rd.kroky.k09_moduly import KROKY
+    kroky = {KROKY.get(modul, "09-moduly")}
+    if modul in ("hlas", "samokontrola", "pamat"):
+        kroky.add("07-pamat" if modul == "pamat" else "08-hlas")
+    chyby = {(p["od"], p["krok"]) for p in kontrola.nacitaj_stav().values() if p["krok"] in kroky}
+    for krok in kroky:
+        z = K.zaznam(k, krok)
+        if z.get("ok") is False and type(z.get("cas")) in (float, int):
+            chyby.add((z["cas"], krok))
+    zaznam = []
+    for cas, krok in sorted(chyby, reverse=True)[:50]:
+        if 0 <= cas < 253402300800:
+            zaznam.append({"cas": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cas)),
+                           "modul": modul, "kod": f"krok.{krok}"})
+    if zaznam:
+        print("Našiel som neúspešné kontroly. Priložiť tieto údaje?")
+        for z in zaznam:
+            print(f"  {z['cas']}  {z['modul']}  {z['kod']}")
+        if input("Priložím ich, len ak napíšete áno: ").strip() == "áno":
+            kod = zaznam[0]["kod"]
+            return {"krok": kod.removeprefix("krok."), "kod": kod, "zaznam": zaznam}
+    return {}
+
+
+def _vyber_podpory(otazka, moznosti):
+    print(otazka)
+    for i, nazov in enumerate(moznosti.values(), 1):
+        print(f"  {i}. {nazov}")
+    odpoved = input("Číslo: ").strip()
+    for i, meno in enumerate(moznosti, 1):
+        if odpoved in (str(i), meno):
+            return meno
+    raise ChybaPrikazu("Taká možnosť v zozname nie je. Zopakujte príkaz a vyberte číslo zo zoznamu.")
+
+
+def _otazka_zo_suboru(cesta, protokol):
+    try:
+        with open(cesta, "rb", opener=lambda p, flags: os.open(p, flags | os.O_NONBLOCK)) as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise ValueError
+            obsah = f.read(65537)
+        if len(obsah) <= 65536:
+            data = protokol.nacitaj_prisne(obsah.decode("utf-8"))
+            if isinstance(data, dict) and set(data) == {"modul", "zavaznost", "text", "skusane"}:
+                return data
+    except (OSError, ValueError):
+        pass
+    raise ChybaPrikazu("Skontrolujte súbor. Má to byť JSON do 64 KiB s poľami modul, zavaznost, text a skusane (zoznam).")
+
+
+def _telo_otazky(k, args, moduly):
+    from rd.kroky.k11_kanal import _protokol, REPO
+    from rd.kroky.k13_odovzdanie import verzia_stromu
+    protokol, verzia = _protokol(), verzia_stromu()
+    if not protokol.VERZIA(verzia):
+        raise ChybaPrikazu("Otázka potrebuje číslo vydania. Spustite príkaz z vydanej verzie Redimo Domov.")
+    zapnute = [m for m, zapnuty in moduly.items() if zapnuty is True and protokol.MODUL(m.replace("_", "-"))]
+    if not zapnute:
+        raise ChybaPrikazu("Nie je zapnutý žiadny modul. Skontrolujte profil domácnosti.")
+    if args.subor is not None:
+        data = _otazka_zo_suboru(args.subor, protokol)
+        if data["modul"] not in zapnute:
+            raise ChybaPrikazu("V poli modul vyberte jeden zo zapnutých modulov: " + ", ".join(zapnute))
+    else:
+        moznosti = {}
+        for m in zapnute:
+            cesta = REPO / "jadro" / "moduly" / m / "modul.json"
+            moznosti[m] = json.loads(cesta.read_text(encoding="utf-8"))["nazov"] if cesta.is_file() else m
+        modul = _vyber_podpory("Čoho sa to týka?", moznosti)
+        zavaznost = _vyber_podpory("Ako veľmi vám to prekáža?", {
+            "nefunguje": "Vôbec to nefunguje", "obmedzene": "Funguje to len čiastočne", "otazka": "Chcem sa len opýtať"})
+        text = input("Čo sa stalo? Vynechajte mená, adresy a heslá. ").strip()
+        skusane = input("Čo ste už skúsili? Ak nič, stlačte Enter. ").strip()
+        data = {"modul": modul, "zavaznost": zavaznost, "text": text, "skusane": [skusane] if skusane else []}
+    text = data.pop("text")
+    if not isinstance(text, str) or not text.strip():
+        raise ChybaPrikazu("Do poľa text napíšte, čo sa stalo.")
+    data["modul"] = data["modul"].replace("_", "-")
+    podklady = {} if args.subor is not None else _podklady(k, data["modul"])
+    params = {"verzia": verzia, "krok": None, "kod": None, "zaznam": [], **data, **podklady}
+    return {"subject": "Otázka podpore", "params": params, "text": text}
+
+
+def _stav_kanala(k, krok, s) -> tuple:
+    from rd.kroky.k06_domacnost import nacitaj_profil
+    moduly = nacitaj_profil(s)["moduly"]
+    rady = [f"{z.co} {z.rada}" for z in krok.over(k) if not z.ok]
+    if moduly.get("kanal") is not True:
+        rady.append("Kanál je vypnutý. Ak ho chcete zapnúť, spustite bin/domov modul zapni kanal a bin/domov sprav 11-kanal.")
+    return moduly, rady
+
+
+def _preco_neulozit() -> str | None:
+    """Návrat na snímku by práve uložený návrh zmazal a strom inej verzie by prepísal programy tej zapnutej."""
+    if A.nacitaj_stav().get("rozrobene"):
+        return "Dom ešte nedokončil aktualizáciu."
+    koren, odkaz = os.path.realpath(A.KOREN), os.path.join(A.KOREN, "aktualna")
+    zapnuta = os.path.realpath(odkaz) if os.path.islink(odkaz) else koren
+    if koren in (STROM, os.path.dirname(STROM)) and STROM != zapnuta:
+        raise ChybaPrikazu("Verzia domu sa medzitým zmenila. Príkaz spustite znova.")
+    return None
+
+
+def _uloz_otazku(k, krok, s, args, telo) -> tuple:
+    """Zámok drží len uloženie. Kým beží iný krok, text ostáva v otvorenom okne, na disk ani do výpisu nejde."""
+    from rd.kroky import k11_kanal as kanal
+    vstup = json.dumps({"cislo": args.cislo, "telo": telo}, ensure_ascii=False)
+    while True:
+        try:
+            with K.jeden_krok():
+                preco = _preco_neulozit()
+                if preco is None:
+                    moduly, rady = _stav_kanala(k, krok, s)     # počas písania sa mohol zmeniť
+                    program = s.spusti(["test", "-f", kanal.PROGRAM], over=False, cita=True).kod == 0
+                    if not program or moduly.get("kanal") is not True:
+                        krok._programy(s, kanal.kluce_redima())
+                    if rady:  # pred prvým zapnutím stačí miestny rad, bez kľúčov a bez spustenia služby
+                        schema = kanal.SCHEMY[2]
+                        if schema in krok._chybajuce_schemy(s):
+                            s.spusti(["mariadb", "kardea"], vstup=schema.read_text(encoding="utf-8"), cas=300)
+                    return s.spusti([kanal.PROGRAM, "otazka"], vstup=vstup, over=False), rady
+        except K.KrokBezi:
+            preco = "Práve beží iný krok domu, napríklad záloha alebo aktualizácia."
+        if args.subor is not None:
+            raise ChybaPrikazu(f"{preco} Otázka sa neuložila, príkaz o chvíľu zopakujte.")
+        input(f"{preco} Otázka sa ešte neuložila. Okno nechajte otvorené a o chvíľu stlačte Enter, skúsim to znova. ")
+
+
+def _podpora_v_dome(k, krok, args, moduly, rady) -> tuple:
+    from rd.kroky import k11_kanal as kanal
+    s = k.stroje["mozog"]
+    if args.co:
+        out, rady = _uloz_otazku(k, krok, s, args, _telo_otazky(k, args, moduly))
+    elif s.spusti(["test", "-f", kanal.PROGRAM], over=False, cita=True).kod == 0:
+        out = s.spusti([kanal.PROGRAM, "podpora", str(args.strana)], over=False)
+    else:
+        raise ChybaPrikazu(kanal.NAJPRV_KROK)
+    if out.kod:
+        raise ChybaPrikazu(out.chyba.strip() or kanal.NAJPRV_KROK)
+    try:
+        return json.loads(out.text), rady
+    except ValueError:
+        raise ChybaPrikazu(kanal.NAJPRV_KROK) from None
+
+
+def prikaz_podpora(args) -> int:
+    if ((args.co == "dopln") != (args.cislo is not None) or args.cislo is not None and not 1 <= args.cislo <= 2**53 - 1
+            or args.subor is not None and not args.co or not 1 <= args.strana <= 2**31 or args.co and args.strana != 1):
+        print("Použitie: bin/domov podpora [--strana číslo] | opytaj | dopln <číslo>.", file=sys.stderr)
+        return 2
+    if args.co and args.subor is None and (args.json or not (sys.stdin.isatty() and sys.stdout.isatty())):
+        print("V termináli sa vás dom opýta sám. Pre návrh zo súboru použite --subor <JSON>.", file=sys.stderr)
+        return 3
+    k, krok = vytvor_kontext(), _krok_kanal()
+    s = k.stroje.get("mozog")
+    if s is None:
+        raise ChybaPrikazu("Stroj mozog nie je zapojený. Najprv dokončite krok 01-stroje.")
+    moduly, rady = _stav_kanala(k, krok, s)
+    for rada in rady:
+        print(rada, file=sys.stderr)
+    try:
+        data, rady = _podpora_v_dome(k, krok, args, moduly, rady)
+    except EOFError:
+        print("Otázka nebola dokončená. Zopakujte príkaz.", file=sys.stderr)
+        return 2
+    upozornenie = data.pop("upozornenie", "")
+    if args.json:
+        vypis_json({**data, "hlasenia": rady + ([upozornenie] if upozornenie else [])})
+    elif not args.co:
+        _ukaz_rozhovory(data)
+    else:
+        print(f"Návrh je uložený. Schváliť ho môže človek príkazom bin/domov kanal schval {data['id']}.", flush=True)
+        if args.subor is None and not rady:
+            return prikaz_kanal(argparse.Namespace(co="schval", id=data["id"], json=False))
+        if upozornenie:
+            print(upozornenie)
+        print(data["telo"])
+    return 0
+
+
 def prikaz_balik(args) -> int:
     """Balík z doplnku. Kontrola beží na stroji mozog, z doplnku sa nič nespustí."""
     from rd import balik
@@ -1161,6 +1376,7 @@ def _meni_dom(args) -> bool:
         "kanal": ("stav", "navrhy", "ukaz", "schval"), "siet": ("stav", "uzol", "preukaz", "odide", "ukaz", "precitaj", "napis", "posli"),
         "skupina": ("stav", "ulohy"), "aplikacia": ("zariadenia",), "skusobna": ("stav", "zapni"),
         "git": ("stav", "pripoj", "stiahni", "ponukni"), "sluzba": ("stav", "pridaj"),
+        "podpora": (None, "opytaj", "dopln"),     # čaká na človeka, zamkne až uloženie návrhu
     }
     return prikaz not in bez_zamku or args.co not in bez_zamku[prikaz]
 
@@ -1172,7 +1388,7 @@ def main(argv=None) -> int:
     pod = parser.add_subparsers(dest="prikaz", required=True, prog="bin/domov", metavar="<príkaz>", help=argparse.SUPPRESS)
     for meno in ("kroky", "over", "sprav", "plan", "dalsi", "prijmi-profil", "navrh-profilu", "modul", "pamat", "udaje",
                  "skus-obnovu", "zalohy", "skus-s-clovekom", "pristup", "aktualizacia", "aktualizuj", "vrat", "suhlas",
-                 "aktualizacie", "vetva", "kanal-registracia", "kanal-kod", "kanal", "balik", "siet", "skupina", "agent",
+                 "aktualizacie", "vetva", "kanal-registracia", "kanal-kod", "kanal", "podpora", "balik", "siet", "skupina", "agent",
                  "navrhy", "ukaz", "schval", "zamietni", "skusobna", "aplikacia", "git", "sluzba", "licencia"):
         p = pod.add_parser(meno, epilog=_opis(meno), formatter_class=argparse.RawDescriptionHelpFormatter)
         p.add_argument("--json", action="store_true", help="výpis ako JSON")
@@ -1218,6 +1434,10 @@ def main(argv=None) -> int:
     pod.choices["kanal-kod"].add_argument("kod", help="kód domácnosti od Redima, dom-…")
     pod.choices["kanal"].add_argument("co", choices=("stav", "navrhy", "ukaz", "schval", "samo"))
     pod.choices["kanal"].add_argument("id", nargs="?", help="id návrhu pri ukaz a schval, zapnut alebo vypnut pri samo")
+    pod.choices["podpora"].add_argument("co", nargs="?", choices=("opytaj", "dopln"))
+    pod.choices["podpora"].add_argument("cislo", nargs="?", type=int, help="číslo rozhovoru pri doplnení")
+    pod.choices["podpora"].add_argument("--subor", help="návrh zo súboru JSON bez schválenia")
+    pod.choices["podpora"].add_argument("--strana", type=int, default=1, help="strana starších správ")
     pod.choices["balik"].add_argument("meno", help="priečinok doplnku v /opt/kardea/doplnky")
     pod.choices["balik"].add_argument("--ponuknut", action="store_true", help="pripraviť ponuku pre Redimo")
     pod.choices["balik"].add_argument("--podakovat", choices=("ano", "nie"),
@@ -1263,7 +1483,7 @@ def main(argv=None) -> int:
                "vrat": prikaz_vrat, "suhlas": prikaz_suhlas, "aktualizacie": prikaz_aktualizacie, "vetva": prikaz_vetva,
                "kanal-registracia": prikaz_kanal_registracia,
                "kanal-kod": prikaz_kanal_kod,
-               "kanal": prikaz_kanal, "balik": prikaz_balik, "siet": prikaz_siet, "skupina": prikaz_skupina,
+               "kanal": prikaz_kanal, "podpora": prikaz_podpora, "balik": prikaz_balik, "siet": prikaz_siet, "skupina": prikaz_skupina,
                "agent": prikaz_agent, "navrhy": prikaz_navrhy, "ukaz": prikaz_ukaz, "schval": prikaz_schval,
                "zamietni": prikaz_zamietni, "skusobna": prikaz_skusobna, "aplikacia": prikaz_aplikacia,
                "git": prikaz_git, "sluzba": prikaz_sluzba, "licencia": prikaz_licencia}[args.prikaz]

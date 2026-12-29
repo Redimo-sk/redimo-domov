@@ -2,8 +2,8 @@
 
 Spotrebu sme merali týždeň v skutočnej prevádzke a potom na novej, prázdnej domácnosti.
 
-**S kúpou počítača počkajte, kým bude verzia pripravená na používanie.** Celá inštalácia prešla na virtuálnom počítači s najmenšou
-zostavou (4 jadrá, 16 GB pamäte, SSD 256 GB) asi za hodinu. Na skutočnom počítači z obchodu sme ju ešte neskúšali.
+**Pred kúpou počítača si prečítajte, [čo je vyskúšané](../README.md#v-akom-stave-sú-časti).** Inštalácia od pripraveného Proxmoxu prešla na virtuálnom
+počítači s najmenšou zostavou (4 jadrá, 16 GB pamäte, SSD 256 GB) asi za hodinu a aj na skutočnom mieste mimo nášho servera.
 
 ## Počítač
 Stačí jeden bežný stolný alebo malý počítač. Server do racku netreba.

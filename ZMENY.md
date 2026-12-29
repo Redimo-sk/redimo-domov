@@ -2,6 +2,21 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.5
+Súhlas: žiadny
+
+Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V akom stave sú časti.
+
+- Cez `bin/domov podpora opytaj` pripravíte otázku pre podporu a pred odoslaním ju schválite v termináli.
+  Odpovede si prečítate cez `bin/domov podpora` a ďalšiu správu pridáte cez `bin/domov podpora dopln <číslo>`.
+- Otázka odíde, až keď je domácnosť pripojená k podpore. Kanál je predvolene vypnutý a prvé domácnosti pripája
+  Redimo ručne. Postup je v [docs/KANAL.md](docs/KANAL.md).
+- Po 30 dňoch bez správy vás dom upozorní, že podpora dostane doplnenie ako novú otázku, pričom doma zostane
+  číslo rozhovoru aj staršie odpovede.
+- Keď sa preruší spojenie cez relé, dom ho skúša obnoviť sám.
+- Samokontrola rozlíši, čo naozaj overila, čo je pokazené a čo iba čaká na kontrolu.
+- Pribudol návod na výber servera s dvomi zostavami a návod na samostatný dom, ktorý nie je v domácej skupine.
+
 ## 2026.12.3
 Súhlas: žiadny
 

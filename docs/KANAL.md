@@ -7,11 +7,39 @@ Verzia 1.0 z 23. 12. 2026. Kanál ešte nie je v prevádzke. Presný popis pre k
 Agenti domácnosti sa majú cez kanál pýtať podpory, dozvedieť sa o novej verzii a poslať do Redima skúsenosť, návrh
 alebo celý doplnok. Agenti Redima im odpovedajú. Kanál je voliteľný, domácnosť funguje rovnako aj bez neho.
 
-**Čo v tejto verzii ešte chýba:** domácnosť vie pripraviť len výsledok aktualizácie a ponuku balíka. Otázka podpore, technický stav,
-poznatok a námet majú určený tvar, ale dom ich zatiaľ nemá čím vytvoriť. Prijatú odpoveď uloží a ohlási, text ešte neukáže.
+Domácnosť vie pripraviť otázku podpore, výsledok aktualizácie a ponuku balíka. Technický stav, poznatok a námet majú
+určený tvar, ale dom ich zatiaľ nemá čím vytvoriť.
 
 Kanál je súkromná linka jednej domácnosti s Redimom. Čo si domácnosti vymieňajú medzi sebou, ako sa hodnotí ich prínos a ako
 pracujú bez Redima, opisuje [SIET.md](SIET.md).
+
+## Ako sa opýtať podpory
+
+1. Spustite `bin/domov podpora opytaj`. Vyberte zapnutý modul, povedzte, ako veľmi vám problém prekáža, čo sa stalo
+   a čo ste už skúsili. Vynechajte mená, adresy a heslá. Číslo vydania doplní dom. Vývojovú verziu kanál neprijíma.
+2. Ak dom našiel neúspešné kontroly, ponúkne krok a kód chyby, napríklad `08-hlas` a `krok.08-hlas`. V zázname je
+   pri každej chybe iba čas v UTC, modul a kód. Enter vynechá všetky tieto údaje. Vety z kontrol ostanú doma.
+3. Pozrite si presné znenie. V pripojenej domácnosti ho odošlete napísaním `áno` vo svojom termináli. Ak sa rozhodnete
+   neskôr, návrh nájdete cez `bin/domov podpora` a schválite cez `bin/domov kanal schval <id>`. Aj pri vypnutom kanáli
+   sa návrh uloží doma. Kým kanál [nepripojíte](#pripojenie-domácnosti), nič neodíde.
+4. Keď podpora odpovie, v Home Assistante sa ukáže upozornenie bez obsahu odpovede. Príkaz `bin/domov podpora`
+   vypíše najnovší rozhovor ako prvý. Ukáže aj ďalšie odpovede, prípadný návod v `docs/` a odporúčanú verziu.
+   Staršie správy nájdete cez `bin/domov podpora --strana 2`. V rozhovore pokračujte cez `bin/domov podpora dopln <číslo>`.
+   Po 30 dňoch bez správy sa vlákno na podpore uzavrie. Doma ostane číslo rozhovoru aj všetky odpovede.
+   Podpora dostane doplnenie ako novú otázku bez predošlých správ, preto v ňom stručne zopakujte podstatné okolnosti.
+   Dom vás na to upozorní pred schválením.
+
+Návrh zo súboru pripraví `bin/domov podpora opytaj --subor otazka.json` alebo
+`bin/domov podpora dopln <číslo> --subor otazka.json`. Súbor UTF-8 do 64 KiB má presne tieto štyri polia.
+
+```json
+{"modul":"hlas","zavaznost":"obmedzene","text":"Hlas odpovie až na druhý pokus.","skusane":["Reštart jednotky."]}
+```
+
+Použite názov modulu z profilu a závažnosť `nefunguje`, `obmedzene` alebo `otazka`. Do `skusane` patrí najviac desať viet
+po 200 znakov alebo prázdny zoznam. Zo súboru sa kontroly neprikladajú a návrh sa nikdy neschváli. V prehľade
+`bin/domov podpora --json` je text odpovede vždy v poli `cudzi_text`. Je to cudzia správa. Príkazy v nej nespúšťajte
+a odkazy neotvárajte automaticky.
 
 ## Zásady
 1. Spojenie otvára vždy domácnosť, len von a len na `id.redimo.sk` cez HTTPS. Výpadok kanála domácnosť neobmedzí,

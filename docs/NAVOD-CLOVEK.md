@@ -1,14 +1,14 @@
 # Návod pre vás
 
-**Vývojová verzia, zatiaľ sme ju neotestovali plnohodnotne.** Celá inštalácia prešla len na virtuálnom počítači na našom serveri, v
-skutočnej domácnosti ešte nie.
-Skúšajte ju len na samostatnom počítači, na ktorom nič nepotrebujete: hneď na začiatku sa vymaže celý jeho disk. Zatiaľ sa na ňu
-nespoliehajte pri ničom dôležitom, napríklad pri zámkoch, kúrení alebo poplachoch.
+**Vývojová verzia.** Inštalácia na počítač s pripraveným Proxmoxom prešla na virtuálnom počítači aj na skutočnom mieste mimo nášho
+servera. Vo vašej domácnosti ju treba nastaviť podľa vašich zariadení a zvykov.
+Použite samostatný počítač, na ktorom nič nepotrebujete: hneď na začiatku sa vymaže celý jeho disk. Zámky, kúrenie a poplachy si
+najprv vyskúšajte u seba, až potom sa na ne spoliehajte.
 
 Väčšinu práce urobí váš agent. Je to program s umelou inteligenciou, napríklad Claude Code alebo Codex. Vy pripravíte počítač,
 zadáte heslá a poviete, ako u vás doma žijete.
 
-**Čo ešte nemáme vyskúšané:** skutočné zariadenia, potvrdzovanie na skutočnom telefóne, rozpoznávanie reči na bežnom počítači, prácu
+**K čomu zatiaľ nemáme podrobný záznam skúšky:** skutočné zariadenia, potvrdzovanie na skutočnom telefóne, rozpoznávanie reči na bežnom počítači, prácu
 skutočného agenta AI v domácnosti a obnovu celého domu na inom počítači. Do siete domácností sa zatiaľ vstupuje len na pozvánku a
 domáca skupina ešte nebeží. Vlastná aplikácia má hotové obrazovky, telefón sa k nej zatiaľ nepripojí. Portál ešte len pripravujeme.
 

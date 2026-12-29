@@ -9,6 +9,8 @@ Použitie:
   kardea_kanal.py kluce         verejné časti kľúčov domácnosti (chýbajúce vytvorí v trezore)
   kardea_kanal.py stav          prehľad radu
   kardea_kanal.py navrhy        návrhy a odmietnuté správy
+  kardea_kanal.py otazka       návrh otázky zo vstupu (JSON), aj pred pripojením
+  kardea_kanal.py podpora      rozhovory s podporou (JSON)
   kardea_kanal.py ukaz <id>     presné telo, ktoré odíde, pri doplnku aj obsah balíka a podmienky
   kardea_kanal.py schval <id>   schválenie presného znenia (len z terminálu)
   kardea_kanal.py vysledok      výsledok aktualizácie zo vstupu (JSON) ako návrh správy
@@ -23,6 +25,7 @@ Návratové kódy: 0 = v poriadku, 1 = operácia zlyhala, 2 = chybné použitie.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import contextlib
 import gzip
 import hashlib
@@ -108,7 +111,7 @@ T_NEZROZUMITELNE = ("Domácnosť nerozumie odpovediam Redima, preto správy od n
                     "Aktualizujte domácnosť na najnovšie vydanie.")
 T_MEDZERA = ("Niektoré správy od Redima neprišli a novšie na ne čakajú. "
              "Požiadajte svojho agenta, aby vám ukázal, ako ich preskočiť.")
-T_ODPOVED = "Prišla odpoveď od podpory Redimo. Požiadajte svojho agenta, aby vám ju ukázal."
+T_ODPOVED = "Podpora Redimo odpovedala. Odpoveď si prečítate príkazom bin/domov podpora."
 T_BALIK_ODMIETNUTY = ("Redimo váš doplnok neprijalo. Požiadajte svojho agenta, aby zistil príčinu "
                       "a pripravil opravený balík.")
 T_BALIK_ZMESKANY = ("Váš doplnok sa do Redima nepodarilo nahrať včas. "
@@ -434,11 +437,12 @@ class Kanal:
 
     def __init__(self, db, spojenie, podpisovy, kluce_redima, nastavenie, profil=None,
                  cesta_stop=CESTA_STOP, teraz=lambda: datetime.now(timezone.utc),
-                 nove_id=lambda: str(uuid.uuid4()), zaloz_prud=True, ponuky=PONUKY):
+                 nove_id=lambda: str(uuid.uuid4()), zaloz_prud=True, ponuky=PONUKY, ohlas=None):
         self.db, self.spoj = db, spojenie
         self.podpisovy, self.kluce_redima = podpisovy, kluce_redima
         self.nastavenie, self.projekt = nastavenie, nastavenie.domacnost
         self._mena = _mena_z_profilu(profil)
+        self.ohlas = ohlas
         self.cesta_stop, self._teraz, self._nove_id = Path(cesta_stop), teraz, nove_id
         self.ponuky = Path(ponuky)
         self._cakanie = {}  # smer: (nevolať pred časom, odstup v sekundách)
@@ -1193,8 +1197,11 @@ class Kanal:
             self.db.zmen("UPDATE kanal_vlakna SET id=NULL, zalozene=NULL WHERE slug=%s", slug)
         else:  # nový slug; odpoveď na ping z cudzieho vlákna ide do stáleho vlákna stav
             self._zapis_vlakno(slug, predmet, druh)
-        self.db.zmen("UPDATE kanal_odchadzajuce SET vlakno=%s WHERE vlakno=%s"
-                     " AND stav IN ('navrh','schvalena','odosiela')", slug, r["vlakno"])
+        # Pri otázkach patrí do toho istého miestneho rozhovoru aj história.
+        # Skutočné vlákno odoslanej správy ostáva v jej podpísanej obálke.
+        if slug != r["vlakno"]:
+            self.db.zmen("UPDATE kanal_odchadzajuce SET vlakno=%s WHERE vlakno=%s"
+                         " AND (stav IN ('navrh','schvalena','odosiela') OR akcia='podpora.otazka')", slug, r["vlakno"])
         self.db.zmen("UPDATE kanal_odchadzajuce SET vlakno_vymenene=1 WHERE id=%s", r["id"])
         self._podpis_nanovo(r, chyba)
         return True
@@ -1334,6 +1341,8 @@ class Kanal:
         telo = proto.nacitaj_prisne(r["telo"])
         if r["akcia"] == "podpora.odpoved":
             self._povedz(T_ODPOVED)
+            # V tej istej transakcii. Home Assistant môže byť pri prijatí nedostupný.
+            self.db.zmen("INSERT INTO kanal_upozornenia (kluc, text) VALUES (%s,%s)", f"odpoved-{r['seq']}", T_ODPOVED)
         elif r["akcia"] == "vydanie.oznam":
             verzia = telo["params"]["verzia"]
             self.upozorni(f"vydanie-{verzia}", T_VYDANIE.format(verzia))
@@ -1401,6 +1410,10 @@ class Kanal:
         self._over_po_tichu()
         vysledok = {"prijatie": self.prijmi(), "medzera": self.vyries_medzeru(),
                     "odoslanie": self.odosli_dalsiu(), "balik": self.nahraj_balik()}
+        if self.ohlas:
+            r = self.db.jeden("SELECT kluc FROM kanal_upozornenia WHERE kluc LIKE %s ORDER BY kluc", "odpoved-%")
+            if r and self.ohlas(r["kluc"]):
+                self._vyriesene(r["kluc"])
         return {k: v for k, v in vysledok.items() if v is not None}
 
 
@@ -1492,6 +1505,21 @@ def _nacitaj_nastavenie(cesta):
         raise ChybaKanala("nastavenie", "kanal.json", "Súbor nemá správny tvar.") from None
 
 
+def _ohlas_odpoved(adresa, kluc):
+    """Do Home Assistanta ide iba pevná veta. Opakovanie nahradí to isté upozornenie."""
+    async def posli():
+        from kardea_ha_upozornenie import ETC, Ha, trvale
+        token = (ETC / "ha_token").read_text(encoding="utf-8").strip()
+        async with asyncio.timeout(10):
+            async with Ha(adresa, {"token": token}) as ha:
+                await trvale(ha, "Podpora Redimo", T_ODPOVED, "redimo_domov_" + kluc)
+    try:
+        asyncio.run(posli())
+        return True
+    except Exception:  # výpadok ani chyba prihlásenia nesmú zastaviť kanál
+        return False
+
+
 def _zostav_kanal(zaloz_prud=True) -> Kanal:
     """Poskladá klienta z trezora, profilu domácnosti a nastavenia; len root."""
     import kardea_domacnost
@@ -1502,12 +1530,121 @@ def _zostav_kanal(zaloz_prud=True) -> Kanal:
     kluce_redima = json.loads(Path(data.get("cesta_kluce_redima", CESTA_KLUCOV_REDIMA))
                               .read_text(encoding="utf-8"))
     spoj = Spojenie()
+    profil = kardea_domacnost.nacitaj(data.get("profil_cesta"))
     kanal = Kanal(_mariadb(), spoj, _par_z_pem(hodnoty[TREZOR_PODPIS]), kluce_redima, nastavenie,
-                  profil=kardea_domacnost.nacitaj(data.get("profil_cesta")), zaloz_prud=zaloz_prud)
+                  profil=profil, zaloz_prud=zaloz_prud, ohlas=lambda kluc: _ohlas_odpoved(profil.adresa("ha"), kluc))
     spoj.prihlasenie = Prihlasenie(
         nastavenie.domacnost, _par_z_pem(hodnoty[TREZOR_PRIHLASENIE]), spoj.posli,
         lambda: datetime.now(timezone.utc), lambda: kanal.upozorni("prihlasenie", T_PRIHLASENIE))
     return kanal
+
+
+# --- podpora domácnosti -------------------------------------------------------------------------
+
+
+class _Miestne:
+    """Návrh môže vzniknúť aj bez registrácie. Nemá prúd, kľúče ani spojenie."""
+    domacnost = None
+    auto_schvalenie = ()
+    cesta_kontroly = Path(__file__).resolve().parents[1] / "nastroje" / "kontrola_udajov.py"
+
+
+# Pri rovnakom čase rozhodne stále id prvej otázky. Slug sa po uzavretí vlákna mení.
+ROZHOVORY = """WITH otazky AS (
+    SELECT vlakno, vytvorene, id, ROW_NUMBER() OVER (PARTITION BY vlakno ORDER BY vytvorene, id) AS poradie
+    FROM kanal_odchadzajuce WHERE akcia='podpora.otazka'
+), rozhovory AS (
+    SELECT vlakno, ROW_NUMBER() OVER (ORDER BY vytvorene, id) AS cislo FROM otazky WHERE poradie=1
+) """
+ODPOVEDE = """LEFT JOIN kanal_prijate p ON p.odpoved_na=o.id
+    AND p.akcia='podpora.odpoved' AND p.stav='spracovana'"""
+NA_STRANU = 50
+MAX_OTAZKA_BAJTOV = 128 * 1024
+
+
+def _upozornenie_podpory(db, vlakno):
+    """Čas ticha počítame od poslednej odoslanej otázky alebo prijatej odpovede. Návrh ho nepreruší."""
+    r = db.jeden(f"""SELECT MAX(o.odoslane) AS otazka, MAX(p.prijate) AS odpoved
+        FROM kanal_odchadzajuce o {ODPOVEDE}
+        WHERE o.vlakno=%s AND o.akcia='podpora.otazka'""", vlakno)
+    posledne = max(str(r["otazka"] or ""), str(r["odpoved"] or ""))
+    if posledne and posledne <= _cas(datetime.now(timezone.utc) - timedelta(days=30)):
+        return ("Po 30 dňoch bez správy dostane podpora doplnenie ako novú otázku bez predošlých správ. "
+                "Uveďte v ňom aj to podstatné z pôvodnej otázky.")
+    return ""
+
+
+def _otazka(db):
+    import kardea_domacnost
+    try:
+        obsah = sys.stdin.buffer.read(MAX_OTAZKA_BAJTOV + 1)
+        if len(obsah) > MAX_OTAZKA_BAJTOV:
+            raise ValueError
+        data = proto.nacitaj_prisne(obsah.decode("utf-8"))
+        cislo, telo = data["cislo"], data["telo"]
+        if cislo is not None and (type(cislo) is not int or cislo < 1):
+            raise ValueError
+        if not isinstance(telo, dict) or not isinstance(telo.get("text"), str) or not telo["text"].strip():
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise ChybaKanala("otazka", "vstup", "Skontrolujte číslo rozhovoru a text otázky.") from None
+    for pole, text in _texty(telo):
+        if any(z != "\n" and not _viditelny(z) for z in unicodedata.normalize("NFC", text)):
+            miesto = f"pole {pole}" if pole in ("text", "skusane") else "otázka"
+            raise ChybaKanala("skrytý znak", miesto, "Prepíšte text bez riadiacich a skrytých znakov.")
+    profil = kardea_domacnost.nacitaj()
+    kanal = Kanal(db, None, None, {}, _Miestne(), profil=profil, zaloz_prud=False)
+    vlakno = None
+    try:
+        with db.transakcia():  # počas výberu a zápisu nesmie odosielanie vymeniť vlákno
+            if cislo is not None:
+                r = db.jeden(ROZHOVORY + "SELECT vlakno FROM rozhovory WHERE cislo=%s", cislo)
+                if not r:
+                    raise ChybaKanala("rozhovor", "číslo", "Číslo rozhovoru si pozrite cez bin/domov podpora.")
+                vlakno = r["vlakno"]
+            id = kanal.navrhni("podpora.otazka", telo, vlakno)
+            navrh = db.jeden("SELECT id, telo FROM kanal_odchadzajuce WHERE id=%s", id)
+            if vlakno:
+                navrh["upozornenie"] = _upozornenie_podpory(db, vlakno)
+    except ChybaKanala as e:
+        if e.druh == "meno_z_profilu":
+            raise ChybaKanala("meno z profilu domácnosti", e.miesto, "Prepíšte túto časť bez mien a názvov.") from None
+        raise
+    return navrh
+
+
+def _viditelny(z):
+    return z.isprintable() and unicodedata.category(z)[0] != "M" and z not in "\u115f\u1160\u3164\uffa0\u2800"
+
+
+def _viditelne(text):
+    """Jeden riadok obyčajného textu aj pri pokuse podvrhnúť výzvu terminálu."""
+    return "".join(z if _viditelny(z) else " " for z in unicodedata.normalize("NFC", text or ""))
+
+
+def _rozhovory(db, strana):
+    # Odpoveď patrí jednej otázke, aj keď je vo vlákne otázok alebo odpovedí viac.
+    riadky = db.riadky(ROZHOVORY + f"""
+        SELECT r.cislo, o.id, o.telo, o.stav, p.telo AS odpoved,
+               MAX(COALESCE(p.prijate, o.vytvorene)) OVER (PARTITION BY r.cislo) AS posledne
+        FROM rozhovory r JOIN kanal_odchadzajuce o ON o.vlakno=r.vlakno
+        {ODPOVEDE}
+        WHERE o.akcia='podpora.otazka'
+        ORDER BY posledne DESC, r.cislo DESC, o.vytvorene DESC, o.id DESC, p.seq DESC
+        LIMIT %s OFFSET %s""", NA_STRANU + 1, (strana - 1) * NA_STRANU)
+    rozhovory = {}
+    for r in riadky[:NA_STRANU]:
+        otazky = rozhovory.setdefault(r["cislo"], {})
+        if r["id"] not in otazky:
+            telo = json.loads(r["telo"])
+            otazky[r["id"]] = {"id": r["id"], "modul": telo["params"]["modul"], "stav": r["stav"],
+                               "otazka": _viditelne(telo["text"] or telo["subject"]), "odpovede": []}
+        if r["odpoved"]:
+            telo = json.loads(r["odpoved"])
+            odpoved = {**telo["result"], "cudzi_text": _viditelne(telo["text"])}
+            otazky[r["id"]]["odpovede"].insert(0, odpoved)
+    return {"rozhovory": [{"cislo": c, "otazky": list(reversed(otazky.values()))} for c, otazky in rozhovory.items()],
+            "dalsia_strana": strana + 1 if len(riadky) > NA_STRANU else None}
 
 
 # --- príkazový riadok ---------------------------------------------------------------------------
@@ -1528,6 +1665,10 @@ def _potvrdi_clovek(otazka) -> bool:
 
 
 def _prikaz(args) -> int:
+    if args.prikaz in ("otazka", "podpora"):
+        db = _mariadb()
+        print(json.dumps(_otazka(db) if args.prikaz == "otazka" else _rozhovory(db, args.strana), ensure_ascii=False))
+        return 0
     if args.prikaz == "kluce":
         print(json.dumps(kluce(), ensure_ascii=False, indent=2))
         return 0
@@ -1556,6 +1697,10 @@ def _prikaz(args) -> int:
             raise ChybaKanala("navrh", args.prikaz, "Návrh s týmto id neexistuje.")
         if r["akcia"] == "balik.ponuka" and r["stav"] in ("navrh", "schvalena"):
             print(kanal.prehlad_balika(r))
+        if r["akcia"] == "podpora.otazka" and r["stav"] == "navrh":
+            upozornenie = _upozornenie_podpory(db, r["vlakno"])
+            if upozornenie:
+                print(upozornenie)
         print(f"{r['telo']}\ntelo_sha256={r['telo_sha256']}")
         if args.prikaz == "schval":
             if not _potvrdi_clovek("Odoslať presne toto znenie?"):
@@ -1593,7 +1738,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="kardea_kanal.py", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     pod = parser.add_subparsers(dest="prikaz", required=True, metavar="prikaz")
-    for meno in ("kluce", "stav", "navrhy", "vysledok", "pokracuj", "preskoc", "raz", "sluzba"):
+    pod.add_parser("podpora").add_argument("strana", type=int, nargs="?", default=1)
+    for meno in ("kluce", "stav", "navrhy", "otazka", "vysledok", "pokracuj", "preskoc", "raz", "sluzba"):
         pod.add_parser(meno)
     for meno in ("ukaz", "schval"):
         pod.add_parser(meno).add_argument("id")

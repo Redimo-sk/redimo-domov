@@ -1,8 +1,9 @@
 # Návod na inštaláciu pre agenta
 
-**Vývojová verzia, zatiaľ neotestovaná plnohodnotne.** Inštaluj ju len na počítač, na ktorom človek nič nepotrebuje. Kým ti to jasne
-nepotvrdí, nič na ňom nemeň. Celá inštalácia prešla trikrát od čistého disku po odovzdanie, zatiaľ však len na virtuálnom
-počítači s Proxmox VE 9. Kroky človeka v nej hral program a zariadenia boli vymyslené. Na skutočnom počítači ešte neprebehla. Čo je
+**Vývojová verzia.** Inštaluj ju len na počítač, na ktorom človek nič nepotrebuje. Kým ti to jasne
+nepotvrdí, nič na ňom nemeň. Inštalácia od pripraveného Proxmox VE 9 po odovzdanie prešla trikrát na virtuálnom
+počítači, kroky človeka v nej hral program a zariadenia boli vymyslené. Prešla aj na skutočnom mieste mimo nášho
+servera, potvrdil to jej správca; namerané časy a podrobný záznam z nej zatiaľ nemáme. Čo je
 vyskúšané, hovorí tabuľka krokov nižšie.
 Prvé podpísané vydanie má číslo `2026.12.1`. Ako sa podpis overuje, opisuje [VYDAVANIE.md](VYDAVANIE.md).
 
@@ -75,31 +76,31 @@ Pred zásahom porovnaj cieľ s [definíciou serverov](SERVERY.md) a over, že pa
   kód, ktorý vidí teraz. Kód domácnosti je po opakovaní iný.
 
 ## Tabuľka krokov
-Od čistého disku po odovzdanie prešla inštalácia trikrát na virtuálnom počítači s Proxmox VE 9 (4 jadrá, 16 GB pamäte, rýchly
-disk). Kroky človeka hral program, zariadenia boli vymyslené a kroky `11-kanal` a `14-siet` v tom behu nešli. Na skutočnom počítači
-ešte nebežala. Časy sú z posledného behu, pomalší počítač alebo internet ich predĺži. „Zmeria sa“ znamená, že čas ešte nepoznáme,
+Od pripraveného Proxmoxu po odovzdanie prešla inštalácia trikrát na virtuálnom počítači s Proxmox VE 9 (4 jadrá, 16 GB pamäte, rýchly
+disk). Kroky človeka hral program, zariadenia boli vymyslené a kroky `11-kanal` a `14-siet` v tom behu nešli.
+Časy sú z posledného behu, pomalší počítač alebo internet ich predĺži. „Zmeria sa“ znamená, že čas ešte nepoznáme,
 preto ho človeku nesľubuj.
 
 | Krok | Čo urobí | Čo robí človek | Trvanie | Stav |
 |---|---|---|---|---|
-| `00-pripravenost` | overí procesor, pamäť, disk, virtualizáciu, sieť, internet a čas | nič; čo chýba, opraví podľa rady | zmeria sa | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
-| `01-stroje` | stiahne a overí obrazy, vytvorí stroje `ha`, `mozog` a `agenti` | rezervuje strojom adresy v routeri | asi 6 minút; prvý štart Home Assistanta môže trvať aj 20 minút | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
-| `02-mozog` | systém, databáza, úložisko pre pamäť a brána modelov | nič | asi 4 minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
-| `03-trezor` | založí trezor domácnosti | v konzole zadá `domov-trezor obnovovaci-kluc`, kód odpíše, potvrdí a odloží | asi pol minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
-| `04-ha` | nastaví Home Assistant, doplnky Mosquitto a SSH a integráciu MQTT | vytvorí si účet správcu a v konzole vloží token | asi minútu | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
-| `05-ucty` | pripojí účty AI k bráne modelov a nový kľúč raz za zlomok centa vyskúša, bez účtu prejde tiež | ak chce rozhovor, v konzole vloží kľúč svojho účtu AI | asi 20 sekúnd bez účtu AI | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
-| `06-domacnost` | z Home Assistanta navrhne profil: ľudia, izby, zariadenia, moduly ([PROFIL.md](PROFIL.md)), a nasadí členov ([CLENOVIA.md](CLENOVIA.md)) | odpovie na otázky, potvrdí návrh a v konzole založí domácnosť | asi 2 minúty bez času na odpovede | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
-| `07-pamat` | pamäť, ktorá si zapamätá, o čo ju človek požiada, a zoznam pripomienok; bez internetu aj bez účtu AI | nič | asi pol minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
-| `08-hlas` | citlivé zariadenia dá mimo dosahu hlasu, bezpečné nové ponúka sám; slovenské povely bez internetu, miestny hlas a s účtom AI aj rozhovor; Home Assistant pri tom reštartuje | povie alebo napíše skúšobnú vetu, rozhodne o citlivých zariadeniach | asi 4 minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; potvrdzovanie na skutočnom telefóne ešte nie |
-| `09-moduly` | nasadí zapnuté moduly ([MODULY.md](MODULY.md)), poistku teploty, stránku Domov a hlasové jednotky | vyberie, čo chce, a odpovie, čo modulom chýba | asi 3 minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; stav každého modulu je v tabuľke modulov |
-| `10-agenti` | so zapnutým modulom `agenti` pripraví na stroji `agenti` pracovisko agenta domácnosti a jedinú cestu, ktorou odovzdá zmenu; s vypnutým nič | ak agenta chce, prihlási sa v ňom vlastným účtom | asi minútu | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; skutočný agent v ňom ešte nepracoval |
+| `00-pripravenost` | overí procesor, pamäť, disk, virtualizáciu, sieť, internet a čas | nič; čo chýba, opraví podľa rady | zmeria sa | prešiel na virtuálnom počítači s Proxmoxom |
+| `01-stroje` | stiahne a overí obrazy, vytvorí stroje `ha`, `mozog` a `agenti` | rezervuje strojom adresy v routeri | asi 6 minút; prvý štart Home Assistanta môže trvať aj 20 minút | prešiel na virtuálnom počítači s Proxmoxom |
+| `02-mozog` | systém, databáza, úložisko pre pamäť a brána modelov | nič | asi 4 minúty | prešiel na virtuálnom počítači s Proxmoxom |
+| `03-trezor` | založí trezor domácnosti | v konzole zadá `domov-trezor obnovovaci-kluc`, kód odpíše, potvrdí a odloží | asi pol minúty | prešiel na virtuálnom počítači s Proxmoxom |
+| `04-ha` | nastaví Home Assistant, doplnky Mosquitto a SSH a integráciu MQTT | vytvorí si účet správcu a v konzole vloží token | asi minútu | prešiel na virtuálnom počítači s Proxmoxom |
+| `05-ucty` | pripojí účty AI k bráne modelov a nový kľúč raz za zlomok centa vyskúša, bez účtu prejde tiež | ak chce rozhovor, v konzole vloží kľúč svojho účtu AI | asi 20 sekúnd bez účtu AI | prešiel na virtuálnom počítači s Proxmoxom |
+| `06-domacnost` | z Home Assistanta navrhne profil: ľudia, izby, zariadenia, moduly ([PROFIL.md](PROFIL.md)), a nasadí členov ([CLENOVIA.md](CLENOVIA.md)) | odpovie na otázky, potvrdí návrh a v konzole založí domácnosť | asi 2 minúty bez času na odpovede | prešiel na virtuálnom počítači s Proxmoxom |
+| `07-pamat` | pamäť, ktorá si zapamätá, o čo ju človek požiada, a zoznam pripomienok; bez internetu aj bez účtu AI | nič | asi pol minúty | prešiel na virtuálnom počítači s Proxmoxom |
+| `08-hlas` | citlivé zariadenia dá mimo dosahu hlasu, bezpečné nové ponúka sám; slovenské povely bez internetu, miestny hlas a s účtom AI aj rozhovor; Home Assistant pri tom reštartuje | povie alebo napíše skúšobnú vetu, rozhodne o citlivých zariadeniach | asi 4 minúty | prešiel na virtuálnom počítači s Proxmoxom; potvrdzovanie na skutočnom telefóne ešte nie |
+| `09-moduly` | nasadí zapnuté moduly ([MODULY.md](MODULY.md)), poistku teploty, stránku Domov a hlasové jednotky | vyberie, čo chce, a odpovie, čo modulom chýba | asi 3 minúty | prešiel na virtuálnom počítači s Proxmoxom; stav každého modulu je v tabuľke modulov |
+| `10-agenti` | so zapnutým modulom `agenti` pripraví na stroji `agenti` pracovisko agenta domácnosti a jedinú cestu, ktorou odovzdá zmenu; s vypnutým nič | ak agenta chce, prihlási sa v ňom vlastným účtom | asi minútu | prešiel na virtuálnom počítači s Proxmoxom; skutočný agent v ňom ešte nepracoval |
 | `11-kanal` | so zapnutým modulom `kanal` pripraví spojenie s podporou ([KANAL.md](KANAL.md)); s vypnutým nič | nič, v tejto verzii ho nezapínaj | zmeria sa | napísaný, čaká na kľúč Redima vo vydaní |
-| `12-zalohy` | denná záloha strojov na iný disk a skúška obnovy ([ZALOHY.md](ZALOHY.md)) | vyberie miesto zálohy, alebo zálohu výslovne odloží | asi 25 minút aj s prvou zálohou a skúškou obnovy | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
-| `14-siet` | sieť domácností ([SIET.md](SIET.md)): vlastný používateľ, kľúč, ochrana a služba | prečíta si, čo odchádza a čo nikdy, a rozhodne | zmeria sa | prešiel nanečisto, na skutočnom počítači ešte nie; vstup je zatiaľ na pozvánku, bez nej krok prejde, nič sa nepýta a nič nespustí |
-| `15-aplikacia` | server aplikácie pre telefóny a tablet na stene ([popis](../jadro/aplikacia/README.md)), len v domácej sieti na `https://domov.local` | nič; keď príde balík pre Android, vo svojom termináli spustí `bin/domov aplikacia pozvi` a QR kód odfotí v aplikácii | asi 40 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; obrazovky aplikácie už nesie, telefón sa k nim ešte neprihlási |
-| `16-git` | Git domu na stroji `mozog`: hlavná verzia z vydania a doplnky domácnosti ([SIET.md](SIET.md), Git domu) | nič; kópiu u hostiteľa si môže pripojiť kedykoľvek neskôr | asi 20 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; s ozajstným hostiteľom tiež nie |
-| `17-sluzby` | rozhranie pre služby v domácej sieti, napríklad televíznu ([SLUZBY.md](SLUZBY.md)); samo nič nepripája | nič; službu pripojí kedykoľvek neskôr vo svojom termináli príkazom `bin/domov sluzba pridaj <adresa>` a správca to potvrdí v telefóne | asi 20 sekúnd | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie; so skutočnou službou tiež nie |
-| `13-odovzdanie` | overí celok, zapne nočnú kontrolu a podľa voľby aj aktualizácie, pripraví doklad pre človeka | vyskúša tri veci, prečíta si doklad a odoberie ti prístup | asi 3 minúty | prešiel na virtuálnom počítači s Proxmoxom, na skutočnom počítači ešte nie |
+| `12-zalohy` | denná záloha strojov na iný disk a skúška obnovy ([ZALOHY.md](ZALOHY.md)) | vyberie miesto zálohy, alebo zálohu výslovne odloží | asi 25 minút aj s prvou zálohou a skúškou obnovy | prešiel na virtuálnom počítači s Proxmoxom |
+| `14-siet` | sieť domácností ([SIET.md](SIET.md)): vlastný používateľ, kľúč, ochrana a služba | prečíta si, čo odchádza a čo nikdy, a rozhodne | zmeria sa | prešiel nanečisto; vstup je zatiaľ na pozvánku, bez nej krok prejde, nič sa nepýta a nič nespustí |
+| `15-aplikacia` | server aplikácie pre telefóny a tablet na stene ([popis](../jadro/aplikacia/README.md)), len v domácej sieti na `https://domov.local` | nič; keď príde balík pre Android, vo svojom termináli spustí `bin/domov aplikacia pozvi` a QR kód odfotí v aplikácii | asi 40 sekúnd | prešiel na virtuálnom počítači s Proxmoxom; obrazovky aplikácie už nesie, telefón sa k nim ešte neprihlási |
+| `16-git` | Git domu na stroji `mozog`: hlavná verzia z vydania a doplnky domácnosti ([SIET.md](SIET.md), Git domu) | nič; kópiu u hostiteľa si môže pripojiť kedykoľvek neskôr | asi 20 sekúnd | prešiel na virtuálnom počítači s Proxmoxom; s ozajstným hostiteľom tiež nie |
+| `17-sluzby` | rozhranie pre služby v domácej sieti, napríklad televíznu ([SLUZBY.md](SLUZBY.md)); samo nič nepripája | nič; službu pripojí kedykoľvek neskôr vo svojom termináli príkazom `bin/domov sluzba pridaj <adresa>` a správca to potvrdí v telefóne | asi 20 sekúnd | prešiel na virtuálnom počítači s Proxmoxom; so skutočnou službou tiež nie |
+| `13-odovzdanie` | overí celok, zapne nočnú kontrolu a podľa voľby aj aktualizácie, pripraví doklad pre človeka | vyskúša tri veci, prečíta si doklad a odoberie ti prístup | asi 3 minúty | prešiel na virtuálnom počítači s Proxmoxom |
 
 Portál ešte len pripravujeme, krok naň nie je a modul `portal` nechaj vypnutý. Balík aplikácie pre
 Android prinesie neskoršie vydanie, jej server z kroku 15 dovtedy len beží.
@@ -232,7 +233,7 @@ aplikácii Home Assistant.
 | `kanal` | spojenie s podporou | kľúč Redima vo vydaní, nechaj vypnutý | ešte nie |
 | `portal` | zatiaľ nič, len ho pripravujeme | nechaj vypnutý | ešte nie |
 
-So skutočnými zariadeniami ešte nie je vyskúšaný žiadny modul. Povedz človeku, že sa môžu správať inak, než má napísané v návode.
+Podrobný záznam skúšky so skutočnými zariadeniami zatiaľ nemáme pri žiadnom module. Povedz človeku, že sa môžu správať inak, než má napísané v návode.
 
 ## Po krokoch 08 a 09
 1. Prečítaj celý výpis `bin/domov over 08-hlas`, aj riadky so znakom ✓. Vety, ktoré sa začínajú „Pozor“ alebo „Neviem“, vybav s

@@ -1,7 +1,7 @@
 # Prompt pre vášho agenta
 
-**Vývojová verzia, zatiaľ sme ju neotestovali plnohodnotne.** Celá inštalácia prešla len na virtuálnom počítači na našom serveri, v
-skutočnej domácnosti ešte nie. Skúšajte ju len na samostatnom počítači, na ktorom nič nepotrebujete, inštalácia vymaže celý jeho disk. Vydania sú
+**Vývojová verzia.** Inštalácia na počítač s pripraveným Proxmoxom prešla na virtuálnom počítači aj na skutočnom mieste mimo nášho
+servera, vo vašej domácnosti ju treba nastaviť podľa vás. Použite samostatný počítač, na ktorom nič nepotrebujete, inštalácia vymaže celý jeho disk. Vydania sú
 od verzie 2026.12.1 podpísané. Ako sa podpis overuje, opisuje [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
 1. Pripravte počítač podľa [docs/POZIADAVKY.md](docs/POZIADAVKY.md) a nainštalujte naň Proxmox VE podľa
