@@ -112,7 +112,7 @@ Zariadenie pridajte v Home Assistante podľa jeho pokynov. Ostatné urobí dom, 
 
 Keď pribudne veľa zariadení naraz, je to jedna otázka. Keď niektoré používať nechcete, zvoľte Nepoužívať alebo povedzte „nové
 zariadenie nepoužívaj“, dom sa naň už nespýta. Zámok, bránu, alarm, kameru, uzáver a ohrev hlas sám neovládne ani po odpovedi, o
-čo smie požiadať, určí správca v profile domácnosti. Na skutočnom telefóne sme to ešte nevyskúšali.
+čo smie požiadať, určí správca v profile domácnosti. Dvere a alarm si vyskúšajte so svojím telefónom.
 
 ## Noc začína, keď zaspíte
 Čas, od ktorého dom večer zhasína, stišuje alebo uberá z tepla, znamená „najskôr od“. Kým pozeráte film, chodíte po dome alebo sa
@@ -225,8 +225,8 @@ Hlas ani AI vám dom nikdy neotvoria samy. Smú o to len požiadať a rozhodnete
 3. Dom garáž otvorí, po desiatich sekundách sa pozrie, či sa to naozaj stalo, a povie vám to. Správca dostane oznam.
 
 Rovnako sa potvrdzuje odomknutie, vypnutie alarmu, otvorenie vody, polievanie a zapnutie bojlera, kotla či sauny. Zamknúť, zapnúť alarm, zatvoriť vodu či plyn
-alebo vypnúť bojler môžete hneď, bez potvrdenia. Plyn sa hlasom otvoriť nedá nikdy. Na skutočnom telefóne sme potvrdzovanie ešte
-nevyskúšali.
+alebo vypnúť bojler môžete hneď, bez potvrdenia. Plyn sa hlasom otvoriť nedá nikdy. Potvrdenie dverí a alarmu na skutočnom telefóne
+prešlo pri skutočnej inštalácii mimo nášho servera, potvrdil to autor projektu. So svojím telefónom ho vyskúšajte, skôr než sa naň spoľahnete.
 
 **Čo na to treba.** Povedzte agentovi, čoho sa to smie týkať a kto smie potvrdzovať. Každý z nich potrebuje vlastný účet v Home
 Assistante a ním prihlásenú aplikáciu Home Assistant v telefóne. Mimo domu sa potvrdiť dá, len keď máte v Home Assistante
