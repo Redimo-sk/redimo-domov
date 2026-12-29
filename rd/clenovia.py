@@ -14,7 +14,7 @@ from rd.kroky import CLOVEK, Zistenie, pozri_zaznam
 from rd.kroky.k02_mozog import REPO, schema_verzie
 from rd.kroky.k03_trezor import SABLONY_V_REPO, nahrad_subor, nasad_mapu
 from rd.kroky.k03_trezor import SPUSTAC as TREZOR
-from rd.stroj import ChybaPrikazu
+from rd.stroj import ChybaPrikazu, Nasucho
 
 ZAKLAD = "/opt/redimo-clenovia"
 SLUZBA, PODPISOVAC = "redimo-domov-clenovia.service", "redimo-domov-podpisovac.service"
@@ -73,18 +73,29 @@ def _chybajuce_schemy(s) -> list:
 
 
 def nasad(s) -> None:
-    zmena = _programy(s)
+    zmena = False
     for subor in _chybajuce_schemy(s):
         s.spusti(["mariadb", "kardea"], vstup=(REPO / "schema" / subor).read_text(encoding="utf-8"), cas=300)
     for kto, skupiny in ((POUZIVATEL_PODPISOVACA, []), (POUZIVATEL, ["--groups", "kardea"])):     # kardea číta profil
         if not _je(s, "id", kto):
             s.spusti(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", *skupiny, kto])
     s.spusti(["mariadb"], vstup="\n".join(prikazy_databazy()) + "\n", cas=60)
-    if not _je(s, "test", "-f", TREZOR_SUBOR):
+    # Pri prechode z .5 sa členovia spúšťajú skôr než krok 14. Systemd
+    # načíta súbor iba pri štarte, preto ho pripravíme už pred výmenou jednotky.
+    spojenie = "/run/kardea/trezor/skupina_spojenie"
+    prechod = _je(s, "test", "-f", "/run/kardea/trezor/siet_sietovy") and not _je(s, "test", "-f", spojenie)
+    if prechod:
+        s.spusti([TREZOR, "spojenie-skupiny"])
+    chyba_kluc = not _je(s, "test", "-f", TREZOR_SUBOR)
+    if chyba_kluc:
         s.spusti([TREZOR, "generuj", TREZOR_KLUC])          # hodnotu vytvorí trezor, tu ju nikto nevidí
+    if chyba_kluc or prechod:
         nasad_mapu(s)
         s.spusti([TREZOR, "napln"])
+        if prechod and not isinstance(s, Nasucho) and not _je(s, "test", "-f", spojenie):
+            raise ChybaPrikazu("Kľúč skupiny sa nepripravil. Služba členov ostala bez zmeny.")
         zmena = True
+    zmena |= _programy(s)
     if any([nahrad_subor(s, JEDNOTKY_V_REPO / j, f"/etc/systemd/system/{j}", 0o644) for j in JEDNOTKY]):
         s.spusti(["systemctl", "daemon-reload"])
         zmena = True

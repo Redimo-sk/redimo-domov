@@ -58,7 +58,7 @@ def vstup_je_otvoreny(monkeypatch):
 
 
 TREZOR = {k14.TREZOR_KLUC: "siet_sietovy", k14.TREZOR_PODPIS: "siet_podpisovy", S.TREZOR_KLUC: "skupina_ulozenie",
-          Z.STARY_KOD: "skupina_stary_kod"}
+          Z.STARY_KOD: "skupina_stary_kod", "KARDEA_SKUPINA_SPOJENIE": "skupina_spojenie"}
 
 
 class Mozog(Stroj):
@@ -123,9 +123,8 @@ class Mozog(Stroj):
             if "tables_priv" in otazka:
                 return f"{self.prava.get(otazka.split(chr(39))[1], 0)}\n"
             return f"{int(self.v_skupine)}\n" if "skupina_nastavenie" in otazka else ""
-        for verzia, tabulka in ((3, "siet_zapisy"), (4, "skupina_listiny"), (6, "clenovia_ucty"), (9, "siet_navrhy")):
-            if f"CREATE TABLE IF NOT EXISTS `{tabulka}`" in vstup:
-                self.schemy.add(verzia)
+        # Číslo zapíše schéma sama, aj tá, ktorá tabuľku nepridáva, len mení stĺpec.
+        self.schemy |= {int(v) for v in re.findall(r"INTO `rd_schema` \(`verzia`,`popis`\) VALUES \((\d+),", vstup)}
         self.tabulky |= set(re.findall(r"CREATE TABLE IF NOT EXISTS `(\w+)`", vstup))
         for pouzivatel in re.findall(r"^CREATE USER IF NOT EXISTS '([\w-]+)'", vstup, re.M):
             self.prava[pouzivatel] = len(re.findall(r"^GRANT ", vstup, re.M))
@@ -136,6 +135,8 @@ class Mozog(Stroj):
     def _domov_trezor(self, co, meno=None):
         if co == "zoznam":
             return "".join(f"{m}  2027-01-01  {'aktívny' if a else 'neaktívny'}\n" for m, a in sorted(self.trezor.items()))
+        if co == "spojenie-skupiny":
+            self.trezor["KARDEA_SKUPINA_SPOJENIE"] = True
         if co in ("generuj", "odober"):
             self.trezor[meno] = co == "generuj"
         for m, subor in TREZOR.items() if co == "napln" else ():
@@ -422,8 +423,8 @@ def test_kniznica_len_s_odtlackami_a_po_zlyhani_znova(k):
 @pytest.mark.parametrize("zmena, co", [
     (lambda s: s.stav_sluzby(cas="2027-01-12T10:00:00Z"), "dlho o sebe nedala"),
     (lambda s: s.subory.pop(k14.STAV), "dlho o sebe nedala"),
-    (lambda s: s.stav_sluzby(posledna_vymena="2027-01-11T11:00:00Z"), "viac než deň"),
-    (lambda s: s.stav_sluzby(posledna_vymena=None), "viac než deň"),
+    (lambda s: s.stav_sluzby(posledna_vymena="2027-01-11T11:00:00Z"), "nevymenil zápisy od 2027-01-11 o 11:00 UTC"),
+    (lambda s: s.stav_sluzby(posledna_vymena=None), "ani raz, odkedy má preukaz"),
     (lambda s: s.stav_sluzby(caka={"pocet": 1, "od": "2027-01-03"}), "už 9 dní"),
     (lambda s: s.stav_sluzby(navrhy={"pocet": 1, "od": "2027-01-03", "preco": "", "na_cloveka": 0}), "už 9 dní"),
     (lambda s: s.bezi.discard(k14.SLUZBA), "nebeží"),
@@ -471,7 +472,7 @@ def test_dom_ktory_je_sam_ma_len_programy_a_tabulky(k):
     s = zapoj(k)
     assert s.schemy == {1, 3, 4, 6, 9} and f"{k14.ZAKLAD}/jadro/siet/sluzba_skupiny.py" in s.subory
     assert s.pouzivatelia == SIETE and set(s.prava) == {k14.POUZIVATEL, k14.POUZIVATEL_RADY}
-    assert s.trezor == {k14.TREZOR_KLUC: True, k14.TREZOR_PODPIS: True}
+    assert s.trezor == {k14.TREZOR_KLUC: True, k14.TREZOR_PODPIS: True, "KARDEA_SKUPINA_SPOJENIE": True}
     assert S.JEDNOTKA not in s.subory and S.SLUZBA not in s.bezi | s.zapnute
     assert stav(k) == [(True, "Som uzol-bcdfghjklm. Poznám 12 uzlov.")]
     s.zlyhaj_po = None
@@ -504,6 +505,50 @@ def test_krok_pocka_kym_sluzby_o_sebe_daju_vediet(k, monkeypatch):
     assert len(pauzy) == 5 + k14.POKUSY
 
 
+def test_prechod_z_125_pripravi_spojenie_pred_vymenou_clenov(k, monkeypatch):
+    from rd import clenovia as C
+
+    s = k.stroje["mozog"]
+    stara = f"/etc/systemd/system/{C.SLUZBA}"
+    spojenie = "/run/kardea/trezor/skupina_spojenie"
+    s.trezor[k14.TREZOR_KLUC] = True
+    s.subory.update({C.TREZOR_SUBOR: b"x", stara: b"2026.12.5"})
+    s._domov_trezor("napln")
+    s.bezi.add(C.SLUZBA)
+    assert spojenie not in s.subory and "KARDEA_SKUPINA_SPOJENIE" not in s.trezor
+    zapis = s.zapis
+
+    def vymen(cesta, obsah, **kw):
+        if cesta == stara:
+            assert spojenie in s.subory
+        zapis(cesta, obsah, **kw)
+
+    monkeypatch.setattr(s, "zapis", vymen)
+    C.nasad(s)
+    assert s.trezor["KARDEA_SKUPINA_SPOJENIE"]
+    assert s.volania.index([C.TREZOR, "spojenie-skupiny"]) < s.volania.index([C.TREZOR, "napln"]) < s.volania.index(
+        ["systemctl", "restart", C.SLUZBA])
+    s.volania.clear()
+    C.nasad(s)
+    assert [C.TREZOR, "spojenie-skupiny"] not in s.volania
+    assert ["systemctl", "restart", C.SLUZBA] not in s.volania
+
+
+def test_neuplny_prechod_z_125_nevymeni_sluzbu_clenov(k, monkeypatch):
+    from rd import clenovia as C
+
+    s = k.stroje["mozog"]
+    stara = f"/etc/systemd/system/{C.SLUZBA}"
+    s.subory.update({C.TREZOR_SUBOR: b"x", stara: b"2026.12.5",
+                     "/run/kardea/trezor/siet_sietovy": b"x"})
+    s.bezi.add(C.SLUZBA)
+    monkeypatch.setattr(s, "_domov_trezor", lambda *args: "")
+    with pytest.raises(ChybaPrikazu, match="Kľúč skupiny"):
+        C.nasad(s)
+    assert s.subory[stara] == b"2026.12.5" and C.SLUZBA in s.bezi
+    assert not any(v[0] == "systemctl" for v in s.volania)
+
+
 def test_dom_v_skupine_dostane_sluzbu_a_druhy_raz_sa_nic_nemeni(k):
     s = v_skupine(k)
     assert {S.SLUZBA} <= s.bezi & s.zapnute and S.POUZIVATEL in s.pouzivatelia and s.trezor[S.TREZOR_KLUC]
@@ -513,6 +558,7 @@ def test_dom_v_skupine_dostane_sluzbu_a_druhy_raz_sa_nic_nemeni(k):
     s.volania.clear()
     k14.KROK.sprav(k)
     assert s.zapisy == [] and [v for v in s.zmeny() if v[0] in ("systemctl", "mariadb", k14.SPUSTAC)] == [
+        [k14.SPUSTAC, "spojenie-skupiny"],
         [k14.SPUSTAC, "generuj", k14.TREZOR_KLUC], [k14.SPUSTAC, "generuj", k14.TREZOR_PODPIS], [k14.SPUSTAC, "napln"],
         ["systemctl", "start", k14.SLUZBA_OCHRANY]]
     assert "tajne" not in str(s.volania) + str(s.vstupy) + str(k.hlasenia)
@@ -788,13 +834,14 @@ def test_stav_povie_co_by_odchadzalo_aj_ked_siet_este_nie_je_alebo_je_vypnuta(k,
 # --- jednotka systemd -----------------------------------------------------------------------------------------------------
 
 
-def test_jednotka_ma_vlastneho_pouzivatela_strop_a_len_sietovy_kluc():
+def test_jednotka_ma_vlastneho_pouzivatela_strop_a_len_kluce_spojeni():
     text = (REPO / "instalacia" / "mozog" / "systemd" / k14.SLUZBA).read_text(encoding="utf-8")
     riadky = [r for r in text.splitlines() if not r.startswith("#")]
     for r in ("User=redimo-siet", "MemoryMax=128M", "NoNewPrivileges=yes", "CapabilityBoundingSet=", "IPAddressDeny=multicast",
               f"Requires={k14.SLUZBA_OCHRANY}", f"ConditionPathExists={k14.SUHLAS}"):
         assert r in riadky, r
-    assert [r for r in riadky if r.startswith("LoadCredential")] == ["LoadCredential=sietovy:/run/kardea/trezor/siet_sietovy"]
+    assert [r for r in riadky if r.startswith("LoadCredential")] == [
+        "LoadCredential=sietovy:/run/kardea/trezor/siet_sietovy", "LoadCredential=skupina:/run/kardea/trezor/skupina_spojenie"]
     program = next(r for r in riadky if r.startswith("ExecStart=")).split()[2]
     assert program.removeprefix(f"{k14.ZAKLAD}/") in k14.PROGRAMY and program.startswith(k14.ZAKLAD)
     assert f"{sl.KREDENCIAL}:" in text and k14.STAV == sl.STAV and (k14.VYDANIE, k14.NASTAVENIE) == (sl.VYDANIE, sl.NASTAVENIE)
@@ -989,6 +1036,7 @@ def test_uzol_bez_preukazu_caka_a_nikoho_nevola(tmp_path):
     a.sklad.pridaj_preukaz(vydany("a", do="2031-01-01"))            # preukaz príde za behu
     a.zaklad()
     assert a.vymena.uzol == kod("a")
+    assert not a.stav()["preukaz_plati"] and not a.stav()["spojeny"]
 
 
 def test_kolo_vymeni_zapise_stav_a_nedostupni_ho_nezdrzia(tmp_path):
@@ -1174,7 +1222,7 @@ def test_skupinu_vedie_iny_proces_a_sluzba_siete_ma_len_most(monkeypatch, tmp_pa
     (tmp_path / "vydanie").write_text(json.dumps(UPLNE))
     monkeypatch.setattr(sl, "VYDANIE", tmp_path / "vydanie")
     monkeypatch.setattr(sl, "STAV", tmp_path / "stav")
-    monkeypatch.setattr(sl, "nacitaj_kluc", lambda: (SEMIENKO, par("a-sietovy")))
+    monkeypatch.setattr(sl, "nacitaj_kluc", lambda **kw: (SEMIENKO, par("a-sietovy")))
     monkeypatch.setattr(sl, "databaza", lambda *a: novy_sklad().db)
     monkeypatch.setattr(sl.Sluzba, "bez", bez)
     monkeypatch.setattr(most.socket, "AF_UNIX", 1, raising=False)

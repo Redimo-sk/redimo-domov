@@ -266,6 +266,32 @@ Preukaz centrála do denníka nezapisuje, uzly si ho odovzdajú samy. Zapisuje r
   stiahnuť čerstvú a vlastné neodoslané zápisy si nechať, to ešte nie je hotové. Pokyn `odchod` (značka a podpis, bez kódu aj obsahu) sa preto drží 120 dní
   ako doklad. Potom ostane natrvalo len značka, odtlačok kódu a obnovovacieho kľúča. Podľa nej uzly odmietnu starý preukaz aj zápisy, keby
   ich niekto priniesol znova. Značky nesie aj uzávierka, preto ich má každý uzol, aj ten, ktorý vznikne neskôr.
+- **Dom, ktorý odišiel, sa to dozvie** aj bez centrály a aj keď bol počas odchodu vypnutý. Keď ho sused nepozná ani po predložení preukazu, dom
+  sa ho najviac raz za hodinu opýta žiadosťou `odisiel`, každého suseda zvlášť. Sused odpovie aj neznámemu, v tom istom strope ako na iné
+  žiadosti neznámych, ale len pokynom, ktorého značka patrí predloženému preukazu a jeho sieťovému kľúču, alebo ničím. Predložený preukaz
+  musí niesť podpis jeho vydavateľa, inak by ho stačilo odpísať a vymeniť v ňom kľúč. Dom pokyn vykoná, až keď nesie značku jeho vlastného
+  preukazu a podpísal ho jeho obnovovací kľúč alebo súčasný kľúč centrály. Cudzí, podvrhnutý alebo starý pokyn nezmení nič.
+  Ak už sused nemá pokyn, dom si môže vypýtať podpísané uzávierky po tú, ktorá nesie jeho značku. Sused overí
+  ten istý preukaz aj držbu kľúča. Zápisy ani balíky neposiela. Dom overí podpisy a nadviazanie na vlastnú reťaz.
+  Samotná značka rady na výmaz nestačí.
+- **Po odchode** dom zmaže svoj preukaz a všetky sieťové záznamy o sebe, rozpísané a neodoslané zápisy človeka ostanú doma. Že odišiel,
+  zapíše v tej istej transakcii ako výmaz, nech pokyn prišiel odkiaľkoľvek, takže ani pád služby ho nevráti medzi domy bez preukazu.
+  Schválený alebo už podpísaný zápis, ktorý ešte nepotvrdil iný dom, sa vráti medzi zápisy čakajúce na človeka. Služba siete sa už sama
+  nikomu neozve a zavrie aj spojenie siete cez relé. Skupina má vlastné spojenie a stály kľúč v trezore,
+  ktorý sa pri novom pripojení do siete nemení. Pri prechode zo staršej verzie ostane pôvodná adresa po odchode iba skupine.
+  Ak krátky kód dom nenájde v zozname siete, použite celý text QR. Zvyšok domu ide ďalej. `bin/domov siet stav` aj
+  `bin/domov over 14-siet` povedia jednou vetou, kedy sa dom o odchode dozvedel (pokyn deň odhlásenia
+  nenesie, dom mohol byť vtedy vypnutý) a že sa pripojí znova príkazom `bin/domov siet pripoj`. Nie je to porucha a kontrola ju nehlási.
+- **Nové pripojenie:** `bin/domov siet pripoj` vyrobí nový sieťový aj podpisový kľúč. Nové vyrobí, až keď trezor potvrdí, že staré už nie
+  sú aktívne. Stav odchodu sa odstráni až po potvrdení oboch nových kľúčov. Priebeh ostane uložený až do spustenia služieb.
+  Po prerušení zopakujte rovnaký príkaz, potom `bin/domov siet preukaz <výzva>` ukáže nový obnovovací kód.
+- **Po štarte aj po obnove** dom s platným preukazom pokračuje aj bez centrály. Pri spojení sa pred výmenou zápisov
+  overia odchody a uzávierky. Po obnove starej zálohy môže dom dočasne komunikovať so susedom, ktorý tiež ešte
+  nevie o odchode. Zastaví sa, keď od informovaného uzla dostane platný pokyn alebo overenú uzávierku so svojou značkou.
+  Samotné odmietnutie nespôsobí výmaz. Samotné potvrdenie centrály nestačí ani na vymazanie návrhu.
+  Znenie a prípadný balík musí prevziať aspoň jeden ďalší dom.
+- **Dom bez spojenia:** keď si dom viac než 24 hodín s nikým nevymenil zápisy a pokyn o odchode nemá, `bin/domov over 14-siet` neprejde
+  a povie, odkedy sa nevie spojiť a že inak funguje ďalej.
 - **Lehoty podľa druhu** sú v `jadro/siet/lehoty.json` a zmení ich len vydanie: správy, nasadenia, trápenia a práca na cieľoch 12 mesiacov, hlasy, posudky a hodnotenia 36 mesiacov,
   potom ostanú len súčty. Keď uzol 24 mesiacov nič nepridá, jeho majiteľ dostane upozornenie a po ďalších 30 dňoch všetky uzly zmažú
   jeho kód a texty samy. Rátajú to z uzávierok, takže to funguje aj bez centrály. Vo veľkej sieti sa uplynuté zmaže o jednu uzávierku neskôr, aby sa
@@ -1037,6 +1063,8 @@ Stav rozhovoru drží len ten, kto sa pýta, a všetko prijaté hneď uloží. P
 | `rada` | `vyzva` centrály po spustení, inak `null`; pýta sa len ona | `vrchol` podpísaný týždenným kľúčom člena rady a `clenstvo` s jeho kľúčom na ďalší týždeň, inak `null` |
 | `schranka` | `cisla` častí schránky rady (16, podľa prvého znaku odtlačku), prázdne len porovnáva; `mam`: krátke odtlačky | `casti`: 16 odtlačkov, alebo `veci`: `{druh, udaj}`; komu nepatrí, dostane oboje prázdne |
 | `obrat` | `cislo` od 0; `odpoved` na predošlú žiadosť, prvá `null` | `ziadost` druhej strany, `null` na konci |
+| `doklad_odchodu` | `preukaz`: vlastný, `od`: číslo poslednej uzávierky, žiadosť má `v` 3 | `veci`: iba pre držiteľa preukazu so značkou odchodu. Dávka uzávierok najviac po vlastný odchod, po overení nadväznosti a podpisov. Starší sused odpovie `verzia`. |
+| `odisiel` | `preukaz`: vlastný; posiela sa s `v` 2, starší program preto odpovie `verzia` a nikoho nepotrestá | `pokyn` o odchode so značkou toho preukazu, keď ho pýtajúci drží sieťovým kľúčom, inak `null`; odpovedá sa aj neznámemu |
 
 Vo veľkej sieti pribudnú tieto správy, `usek` v nich je `[úsek, bity]`. Malá sieť ich nepoužíva a jej správy sa nezmenili.
 
@@ -1119,14 +1147,14 @@ Ovláda sa príkazom `bin/domov skupina`: `stav [dom]`, `zaloz`, `pridaj [--kod]
 | Bajt | Kľúč | Na čo |
 |---|---|---|
 | `01` | kľúč skupiny | záznamy, oznamy, povely, zálohy |
-| `02` | spoločný kľúč dvoch uzlov (X25519 z ich sieťových kľúčov, HKDF-SHA256) | listiny, súhlasy a odovzdanie kľúča skupiny |
+| `02` | spoločný kľúč dvoch uzlov (X25519 z ich kľúčov spojenia skupiny, HKDF-SHA256) | listiny, súhlasy a odovzdanie kľúča skupiny |
 | `03` | z kódu cez scrypt (n = 16 384, r = 8, p = 1) | prvé spojenie nového domu a stiahnutie zálohy |
 
 Správy kľúčom skupiny: `zaznam`, `oznam`, `oznam_vysledok`, `povel`, `povel_vysledok`, `kusok`, `drzim`, `vyzva`, `dokaz`. Polia sú
 v `TVARY_SPRAV`, neplatná správa sa zahodí. Pred odoslaním aj po prijatí rozhoduje `smie_vymenit()`.
 
 - **Pridanie domu.** Kód vydá dom, ktorý je v skupine najdlhšie. Má tvar `XXXX-XXXX-XXXX`: štyri znaky nájdu uzol, osem je tajných. Platí
-  10 minút, na jeden raz a najviac päť pokusov. QR nesie celý sieťový kľúč. Kód len spojí dva uzly a sám nič neotvorí. Potom do dňa potvrdí správca
+  10 minút, na jeden raz a najviac päť pokusov. QR nesie celý verejný kľúč spojenia skupiny. Krátky kód vyžaduje pôvodnú adresu v sieti. Kód len spojí dva uzly a sám nič neotvorí. Potom do dňa potvrdí správca
   nového domu súhlas a správca pozývajúceho domu prijatie. Oba domy ukážu rovnaké šesťmiestne kontrolné číslo.
 - **Odchod.** Zloženie sa zmení, preto starý kľúč hneď neplatí a zostávajúce domy si odovzdajú nový. Kópie sa zmažú hneď, keď sa dom
   o odchode dozvie, zašifrovaná záloha deň pred koncom 30-dňovej lehoty, aby sa ešte dala použiť.
@@ -1236,7 +1264,8 @@ Program je `jadro/siet/pero.py`, jeho príkazy volá `bin/domov siet`.
    Netreba to po reštarte samotnej služby (záznam v `/run`) ani štvrť hodiny po riadnom vypnutí počítača (pečať, ktorá platí raz). Ani jedno
    obnovu zo zálohy neprežije, preto sa po nej denník nerozdvojí. Po výpadku prúdu sa pýta vždy, a znova aj vtedy, keď sa zo zálohy
    vrátila len databáza a služba pritom bežala. Podpisovač o obnove sám nevie, o podpis ho preto služba žiada až po tejto dohode.
-5. Po odoslaní znenie z `siet_navrhy_obsah` zmizne, ostane v denníku. Kým zápis nemá nijaký iný dom, výmena sa opakuje po dvoch minútach.
+5. Znenie z `siet_navrhy_obsah` zmizne, až keď odoslaný zápis aj s balíkom potvrdí iný dom, potom ostane len v denníku. Kým zápis nemá
+   nijaký iný dom, výmena sa opakuje po dvoch minútach.
 
 Všetky služby domu píšu do spoločnej databázy po jednej (`GET_LOCK`). MariaDB od verzie 11.6 inak transakciu, ktorej iný proces zmenil riadok,
 ukončí chybou.

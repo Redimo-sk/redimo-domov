@@ -14,6 +14,7 @@ User=redimo-siet
 Group=redimo-siet
 ExecStart=/opt/redimo-siet/venv/bin/python -I /opt/redimo-siet/jadro/siet/sluzba_siet.py sluzba
 LoadCredential=sietovy:/run/kardea/trezor/siet_sietovy
+LoadCredential=skupina:/run/kardea/trezor/skupina_spojenie
 StateDirectory=redimo-siet
 StateDirectoryMode=0750
 # Kde končí denník domu. Reštart služby to prežije, obnova počítača zo zálohy nie, vtedy sa treba opýtať iných uzlov.

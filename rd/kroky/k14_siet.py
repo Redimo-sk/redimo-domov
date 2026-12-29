@@ -30,7 +30,7 @@ from rd import git as git_domu
 from rd import skupina as S
 from rd.kroky import CLOVEK, Krok, Zistenie, pozri_zaznam
 from rd.kroky.k02_mozog import REPO, schema_verzie
-from rd.kroky.k03_trezor import SPUSTAC, nahrad_subor, nasad_mapu
+from rd.kroky.k03_trezor import SPUSTAC, nahrad_subor, nasad_mapu, rozbor_zoznam
 from rd.kroky.k05_ucty import novsi_subor
 from rd.kroky.k06_domacnost import PROFIL
 from rd.odovzdanie import DOKLAD_HTML
@@ -56,6 +56,7 @@ VYDANIE = f"{NASTAVENIA}/vydanie.json"
 NASTAVENIE = f"{NASTAVENIA}/nastavenie.json"
 SUHLAS = f"{NASTAVENIA}/suhlas.json"
 STAV = "/var/lib/redimo-siet/stav.json"
+ROTACIA = f"{NASTAVENIA}/pripojenie.json"
 SCHEMA_SIETE, SCHEMA_PERA = REPO / "schema" / "003_siet.sql", REPO / "schema" / "009_siet_navrhy.sql"
 # Členov nasadil krok 06; na obnovovanom počítači ešte nebežal a záloha zo skupiny ich tabuľku už potrebuje.
 SCHEMY = {3: SCHEMA_SIETE, S.SCHEMA_VERZIA: S.SCHEMA, 6: REPO / "schema" / "006_clenovia.sql", 9: SCHEMA_PERA}
@@ -187,7 +188,9 @@ def zistenia_stavu(stav: dict, teraz: int) -> list[Zistenie]:
         return [Zistenie(True, vety)]
     z, posledna = [Zistenie(True, vety)], _sekundy(stav.get("posledna_vymena"))
     if posledna is None or teraz - posledna > MAX_BEZ_VYMENY:
-        z.append(Zistenie(False, "Domácnosť si viac než deň s nikým v sieti nevymenila zápisy.",
+        od = (f"od {stav['posledna_vymena'][:16].replace('T', ' o ')} UTC" if posledna is not None else
+              "ani raz, odkedy má preukaz")
+        z.append(Zistenie(False, f"Dom si s nikým v sieti nevymenil zápisy {od}. Inak funguje ďalej, zastavila sa len sieť.",
                           "Skontrolujte internet. Keď ide, počkajte, služba to skúša ďalej sama."))
     dni = max(_caka_dni(stav.get(co), teraz) for co in ("caka", "navrhy"))
     if dni > MAX_CAKA_DNI:
@@ -276,6 +279,7 @@ class Siet(Krok):
         return (self._json(s, VYDANIE) == vydanie and not self._chybajuce_schemy(s) and self._databaza_je(s)
                 and all(s.spusti(["test", "-f", c], over=False, cita=True).kod == 0
                         for c in (OCHRANA, *(f"/etc/systemd/system/{j}" for j in (SLUZBA, PERO, SLUZBA_PODPISU, CASOVAC_RADY)),
+                                  "/run/kardea/trezor/skupina_spojenie",
                                   "/run/kardea/trezor/siet_sietovy", "/run/kardea/trezor/siet_podpisovy")))
 
     # --- kontrola (len číta) -------------------------------------------------
@@ -309,6 +313,8 @@ class Siet(Krok):
         return z
 
     def _over_bezi(self, s, vydanie: dict) -> list[Zistenie]:
+        if self._json(s, ROTACIA):
+            return [Zistenie(False, "Pripojenie siete ešte neskončilo.", "Zopakujte bin/domov siet pripoj.")]
         if not self._pripravena(s, vydanie):
             return [Zistenie(False, "Sieť domácností na stroji mozog ešte nie je pripravená.", RADA)]
         if s.spusti([OCHRANA, "over"], over=False, cita=True).kod != 0:
@@ -360,13 +366,16 @@ class Siet(Krok):
         self._nasad(k, s, vydanie)
         return ""
 
-    def _nasad(self, k, s, vydanie: dict) -> bool:
+    def _nasad(self, k, s, vydanie: dict, *, po_rotacii=False) -> bool:
+        if not po_rotacii and self._json(s, ROTACIA):
+            raise ChybaPrikazu("Pripojenie ešte neskončilo. Zopakujte bin/domov siet pripoj.")
         zmena = self._pouzivatel_a_programy(s, vydanie)
         for schema in self._chybajuce_schemy(s):
             s.spusti(["mariadb", "kardea"], vstup=schema.read_text(encoding="utf-8"), cas=300)
         if not self._databaza_je(s) or zmena:
             s.spusti(["mariadb"], vstup="\n".join([*prikazy_databazy(), *prikazy_databazy(POUZIVATEL_RADY)]) + "\n", cas=60)
-        self._kluc(s)
+        if not po_rotacii:
+            self._kluc(s)
         zmena |= self._kniznica(s, k)
         zmena |= self._jednotky(s)
         self._spusti(s, zmena)
@@ -388,6 +397,7 @@ class Siet(Krok):
 
     def _kluc(self, s) -> None:
         """Sieťový a podpisový kľúč vytvorí trezor sám, krok ich hodnotu nevidí. Existujúce sa nemenia."""
+        s.spusti([SPUSTAC, "spojenie-skupiny"])
         for kluc in (TREZOR_KLUC, TREZOR_PODPIS):
             s.spusti([SPUSTAC, "generuj", kluc])
         nasad_mapu(s)
@@ -573,6 +583,57 @@ class Siet(Krok):
         except (ChybaPrikazu, OSError, TypeError, ValueError, OverflowError, AttributeError):
             return 1, "Stav uzla sa nepodarilo overiť. Skontrolujte krok 14-siet."
         return 0, "Samostatný uzol má preukaz, čerstvú výmenu a služby zapnuté aj po reštarte."
+
+    def pripoj(self, k) -> int:
+        """Dom, ktorý zo siete odišiel, dostane nový sieťový aj podpisový kľúč. Ak starú adresu používa aj skupina,
+        ostane len jej. Ďalej je to ako pri prvom pripojení: preukaz s novým obnovovacím kódom vypýta bin/domov siet preukaz."""
+        s = self._mozog_so_zapnutou(k)
+        if s is None:
+            return 1
+        faza = self._json(s, ROTACIA).get("faza")
+        if faza not in ("odober", "vytvor", "spusti") and not self._json(s, STAV).get("odisiel"):
+            k.zapis("Dom zo siete neodišiel, nové kľúče nepotrebuje. Stav ukáže bin/domov siet stav.")
+            return 1
+        if not self._suhlasi(s) or not vydanie_uplne(udaje_vydania()):
+            k.zapis(f"{BEZ_SUHLASU} Čo by odchádzalo a čo nikdy, ukáže bin/domov siet stav.")
+            return 1
+        self._zastav(s)                 # starý kľúč nesmie ísť von ani na chvíľu
+        if faza not in ("vytvor", "spusti"):
+            s.spusti([SPUSTAC, "spojenie-skupiny"])
+            self._faza(s, "odober")
+            for kluc in (TREZOR_KLUC, TREZOR_PODPIS):
+                s.spusti([SPUSTAC, "odober", kluc], over=False)
+            if self._kluce_v_trezore(s) != {TREZOR_KLUC: False, TREZOR_PODPIS: False}:
+                k.zapis("Staré kľúče siete sa nepodarilo odobrať. Sieť ostáva vypnutá. Zopakujte bin/domov siet pripoj.")
+                return 1
+            self._faza(s, "vytvor")
+        if faza != "spusti":
+            self._kluc(s)     # generuj ponechá aj prvú polovicu páru po prerušení
+        if self._kluce_v_trezore(s) != {TREZOR_KLUC: True, TREZOR_PODPIS: True}:
+            k.zapis("Nové kľúče siete nie sú potvrdené. Zopakujte bin/domov siet pripoj.")
+            return 1
+        self._faza(s, "spusti")
+        if self._json(s, STAV).get("odisiel"):
+            s.spusti(["rm", "-f", STAV])
+        self._nasad(k, s, udaje_vydania(), po_rotacii=True)
+        s.spusti(["rm", "-f", ROTACIA])
+        k.zapis("Dom má nové kľúče do siete. V portáli si vypýtajte výzvu a zadajte bin/domov siet preukaz <výzva>, ukáže aj nový "
+                "obnovovací kód.")
+        return 0
+
+    def _faza(self, s, faza):
+        # Mimo stavu služby, ktorú po štarte prepíše samotná služba.
+        doc = {"faza": faza}
+        s.zapis(ROTACIA + ".nova", json.dumps(doc) + "\n")
+        s.spusti(["mv", ROTACIA + ".nova", ROTACIA])
+        if self._json(s, ROTACIA) != doc:
+            raise ChybaPrikazu("Neviem potvrdiť krok pripojenia. Zopakujte bin/domov siet pripoj.")
+
+    def _kluce_v_trezore(self, s) -> dict:
+        """{položka: je aktívna} pre oba kľúče siete, prázdne, keď trezor neodpovedal."""
+        v = s.spusti([SPUSTAC, "zoznam"], over=False, cita=True)
+        zoznam = rozbor_zoznam(v.text) if v.kod == 0 else {}
+        return {m: zoznam[m] for m in (TREZOR_KLUC, TREZOR_PODPIS) if m in zoznam}
 
     def stav(self, k) -> int:
         """Čo odchádza a čo nikdy, vždy, aj po súhlase. Otázka len vtedy, keď je čo rozhodnúť. Potom stav vetami."""

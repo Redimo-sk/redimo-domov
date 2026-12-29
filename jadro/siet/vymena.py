@@ -15,6 +15,9 @@ všetky, a zápisy o našich uzloch.
 
 `kto` je sieťový kľúč druhej strany, ktorý overilo spojenie. Všetko prijaté prejde kontrolou skladu. Kto
 pošle dokázateľný nezmysel alebo priveľa správ, tomu sa na čas neodpovedá a nikto sa ho nepýta.
+
+Dom, ktorého sused nepozná ani s preukazom, sa ho najviac raz za hodinu opýta na pokyn o vlastnom odchode (`odisiel`). Pokyn
+vykoná, až keď nesie značku jeho preukazu a podpis, ktorý overí sklad. Potom `odisiel` drží pokyn, kým ho neprevezme služba.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from . import hodnotenie as ho
+from . import preukaz as pr
 from . import schranka as sch
 from . import useky as us
 from . import uzavierka as uz
@@ -38,6 +42,9 @@ from .sklad import DRZI_SUHRNY, KOPIE, NAMIETOK, TVAR_DOKAZU_KONCA, TYKA_SA, VSE
 from .zapis import ChybaSiete, proto
 
 VERZIA = 1
+# Žiadosť `odisiel` ide s týmto číslom. Starší program na ňu odpovie „verzia“ a nikoho nepotrestá, nový ju vybaví ako VERZIA.
+VERZIA_ODCHODU = 2
+VERZIA_DOKLADU = 3  # starší sused novú otázku slušne odmietne
 MAX_SPRAVA = 256 * 1024
 DAVKA = 128 * 1024              # po toľkoto bajtoch sa odpoveď uzavrie, zvyšok ide ďalšou
 KUSOK = 64 * 1024               # časť balíka v jednej správe
@@ -143,6 +150,9 @@ TVARY = {
     "kontakty": ({"usek": _USEK}, {"veci": _z(0, us.KONTAKTOV, _VEC)}),
     # Pýta sa len centrála: kde je podľa člena rady reťaz uzávierok a jeho kľúč na ďalší týždeň.
     "rada": ({"vyzva": _n(zapis.SOL)}, {"vrchol": _n(_VEC), "clenstvo": _n(_VEC)}),
+    # Pýta sa dom, ktorý sused nepozná ani s preukazom: pokyn o jeho odchode, alebo nič.
+    "odisiel": ({"preukaz": _VEC}, {"pokyn": _n(_VEC)}),
+    "doklad_odchodu": ({"preukaz": _VEC, "od": zapis.OD_NULY}, {"veci": _VECI}),
     # Len medzi kandidátmi rady: schránka, vďaka ktorej sa dohodnú bez centrály. Bez čísel častí sa len porovnáva.
     "schranka": ({"cisla": _z(0, sch.CASTI, _c(0, sch.CASTI - 1)), "mam": _z(0, 5000, _KRATKY)},
                  {"casti": _z(0, sch.CASTI, _KRATKY),
@@ -370,6 +380,8 @@ class Vymena:
         self._rozsahy = (None, None)
         self._nove, self._tiel = OrderedDict(), [None, 0]      # zápisy, ktoré pribudli za behu, a bajty ich textov dnes
         self.clen = None                # program člena rady: funkcia(výzva) -> {"vrchol": …, "clenstvo": …}
+        self.odisiel = None             # pokyn alebo uzávierka, ktorá tento dom zmazala, kým to neprevezme služba
+        self.pri_odchode = None         # funkcia bez argumentov: zapíše vlastný odchod v tej istej transakcii ako výmaz
         self.rada = None            # schranka.Schranka, keď sa dom smie a chce zúčastniť na rade
 
     @property
@@ -515,13 +527,17 @@ class Vymena:
 
     def odpovedz(self, kto: str, bajty: bytes):
         """Odpoveď na jednu žiadosť. None znamená zavrieť spojenie bez slova."""
-        if self.uzol is None or self.susedia.mlci(kto) or not self.strop.smie(kto):
+        if self.odisiel or self.uzol is None or self.susedia.mlci(kto) or not self.strop.smie(kto):
             return None
         bezne = False
         try:
             if not self.susedia.dalsia(kto):
                 raise Nezmysel("priveľa správ")
             m = _otvor(bajty)
+            if m.get("t") == "doklad_odchodu" and m.get("v") == VERZIA_DOKLADU:
+                m["v"] = VERZIA
+            if m.get("t") == "odisiel" and m.get("v") == VERZIA_ODCHODU:
+                m["v"] = VERZIA
             if m.get("v") != VERZIA and _c(1, 1000)(m.get("v")):
                 odpoved = sprava("nie", dovod="verzia")
             else:
@@ -542,7 +558,13 @@ class Vymena:
         """Odpoveď na žiadosť v správnom tvare. Komu, to rozhodne platný preukaz s týmto kľúčom."""
         uzol = self._podla_kluca().get(kto)
         if uzol is None:
-            if not self.susedia.dalsia(None, MAX_NEZNAMYCH) or not self._predstavil_sa(kto, m):
+            if not self.susedia.dalsia(None, MAX_NEZNAMYCH):
+                return sprava("nie", dovod="neznamy")
+            if m["t"] == "doklad_odchodu":
+                return sprava("doklad_odchodu", **self._daj_doklad_odchodu(None, kto, m))
+            if m["t"] == "odisiel":
+                return sprava("odisiel", **self._daj_odisiel(None, kto, m))
+            if not self._predstavil_sa(kto, m):
                 return sprava("nie", dovod="neznamy")
             uzol = self._podla_kluca()[kto]
         if m["t"] in BEZNE and not m.get("dolezite"):
@@ -768,6 +790,37 @@ class Vymena:
         vedie = uzol is not None and uzol in (self.sklad.centrala(n), self.sklad.centrala(n + 1))
         return self.clen(m["vyzva"]) if self.clen and vedie else {"vrchol": None, "clenstvo": None}
 
+    def _daj_odisiel(self, uzol, kto, m):
+        """Pokyn o odchode, ktorého značka patrí predloženému preukazu, len tomu, kto drží jeho sieťový kľúč. Inak nič: kto
+        preukaz len odpísal, sa nedozvie ani to, či jeho dom odišiel. Kto by do odpísaného preukazu dal svoj kľúč, toho prezradí
+        podpis vydavateľa, ktorý sa overí bez uloženia preukazu."""
+        znacka = self._znacka_pre(kto, m["preukaz"])
+        r = znacka and self.sklad.db.jeden("SELECT pokyn FROM siet_znacky WHERE znacka=%s AND pokyn IS NOT NULL", znacka)
+        return {"pokyn": json.loads(r["pokyn"]) if r else None}
+
+    def _znacka_pre(self, kto, p):
+        try:
+            pr.skontroluj(p)
+        except ChybaSiete:
+            return None
+        if p["sietovy"] != kto or self.sklad._kto_vydal(p)[1] is not None:
+            return None
+        return pr.znacka(p["uzol"], p["obnovovaci"])
+
+    def _daj_doklad_odchodu(self, uzol, kto, m):
+        """Po vypršaní pokynu iba podpísané uzávierky po odchod držiteľa, bez denníkov a textov."""
+        znacka = self._znacka_pre(kto, m["preukaz"])
+        if not znacka or not self.sklad.db.jeden("SELECT znacka FROM siet_znacky WHERE znacka=%s", znacka):
+            return {"veci": []}
+        # Číslo v siet_znacky môže označovať skorší pokyn. Rozhoduje prvá uzávierka so značkou.
+        koniec = self.sklad.db.jeden("SELECT cislo, telo FROM siet_uzavierky WHERE INSTR(telo, %s)>0 ORDER BY cislo",
+                                     '"' + znacka + '"')
+        if not koniec or znacka not in json.loads(koniec["telo"])["odchody"]:
+            return {"veci": []}
+        riadky = self.sklad.db.riadky("SELECT telo FROM siet_uzavierky WHERE cislo>%s AND cislo<=%s ORDER BY cislo LIMIT 100",
+                                      m["od"], koniec["cislo"])
+        return {"veci": _davka(json.loads(r["telo"]) for r in riadky)}
+
     def _v_schranke(self, uzol) -> bool:
         return bool(self.rada and uzol and self.rada.kandidat(uzol))
 
@@ -784,7 +837,7 @@ class Vymena:
             return sprava("nie", dovod="neznamy"), False
         o = self._obraty.get(kto)
         if m["cislo"] == 0:
-            o = self._obraty[kto] = _Obrat(self._tahaj(kto, Priebeh()), self.teraz())
+            o = self._obraty[kto] = _Obrat(self._tahaj(kto, Priebeh(), odchod=False), self.teraz())
             self._obraty.move_to_end(kto)
             while len(self._obraty) > 32:
                 self._obraty.popitem(last=False)
@@ -818,7 +871,7 @@ class Vymena:
         try:
             a = yield from self._drotom(kto, self._tahaj(kto, p))
             if a is None:
-                p.dovod = p.dovod or "odmietol"
+                p.dovod = p.dovod or ("odisiel" if self.odisiel else "odmietol")
                 return p
             if a["chce"] or not self._zhoda(kto, a) or self._treba_dorucit(kto) or p.schranka:
                 yield from self._otoc(kto)
@@ -894,7 +947,7 @@ class Vymena:
                 ziadost = kroky.send(vstup)
             except StopIteration as e:
                 return e.value
-            if not self.strop.smie(kto):
+            if self.odisiel or not self.strop.smie(kto):
                 return None
             von = proto.canonical(ziadost)
             dnu = yield von
@@ -915,12 +968,15 @@ class Vymena:
                 cislo, odpoved = cislo + 1, self._vybav(kto, m)
         return self._drotom(kto, kroky())
 
-    def _tahaj(self, kto, p):
-        """Stiahne od suseda, čo tu chýba: najprv odchody a výmazy, texty a balíky až po nich. Vráti jeho `ahoj`."""
-        a = yield from self._ahoj()
+    def _tahaj(self, kto, p, odchod=True):
+        """Stiahne od suseda, čo tu chýba: najprv odchody a výmazy, texty a balíky až po nich. Vráti jeho `ahoj`. Pri otočení
+        (`odchod` False) sa na odchod nepýta: žiadosť by išla vnútri správy `obrat` a tam by ju sused vzal za nezmysel."""
+        a = yield from self._ahoj(kto if odchod else None)
         if a is None:
             return None
         if a["odtlacok"] != self._odtlacok_pre(kto, False) and not (yield from self._rozdiely(p)):
+            return None
+        if self.odisiel:                # vlastný pokyn prišiel medzi odchodmi, ďalej sa dom nepýta na nič
             return None
         if not (yield from self._tela(kto, dolezite=True)):
             return None
@@ -937,12 +993,73 @@ class Vymena:
         yield from self._potvrdenky(kto)
         return a
 
-    def _ahoj(self):
-        """Preukaz sa posiela, len keď nás sused nepozná. Nový uzol ho má skôr než uzávierku, od ktorej platí."""
+    def _ahoj(self, kto=None):
+        """Preukaz sa posiela, len keď nás sused nepozná. Nový uzol ho má skôr než uzávierku, od ktorej platí. Kto nás nepozná
+        ani s ním, toho sa najviac raz za hodinu opýtame, či dom zo siete neodišiel. Každého suseda, aby sa to dom dozvedel aj
+        bez centrály."""
         a = yield sprava("ahoj", preukaz=None)
         if a is None and (moje := self.sklad._preukazy(self.uzol)):
-            a = yield sprava("ahoj", preukaz=json.loads(moje[-1]["preukaz"]))
+            p = json.loads(moje[-1]["preukaz"])
+            a = yield sprava("ahoj", preukaz=p)
+            if a is None and kto is not None and not self._pamata(self._nema, ("odisiel", kto)):
+                self._zapamataj(self._nema, ("odisiel", kto))
+                o = yield sprava("odisiel", v=VERZIA_ODCHODU, preukaz=p)
+                if o and o["pokyn"]:
+                    self._odchod(o["pokyn"], p)
+                elif o:
+                    yield from self._doklad_odchodu(p)
         return a
+
+    def _doklad_odchodu(self, p):
+        """Neveríme odmietnutiu ani značke od suseda. Overíme súvislú reťaz od vlastného stavu."""
+        znacka = pr.znacka(p["uzol"], p["obnovovaci"])
+        nove = []
+        while not self.odisiel and len(nove) < MAX_VETVA:
+            od = nove[-1].cislo if nove else self.sklad.posledna()["cislo"]
+            o = yield sprava("doklad_odchodu", v=VERZIA_DOKLADU, preukaz=p, od=od)
+            if not o or not o["veci"]:
+                return
+            for telo in o["veci"]:
+                if len(nove) >= MAX_VETVA:
+                    return
+                clanok = self._over_uzavierku(nove[-1] if nove else self._clanok(), telo)
+                if clanok is None:
+                    return
+                nove.append(clanok)
+                if znacka in clanok.telo["odchody"]:
+                    if uz.vyvracia(self._koniec_retaze() + nove, self.sklad.tep(self.sklad.centrala())):
+                        return
+                    for c in nove:
+                        if not self._uloz_uzavierku(c) or self.odisiel:
+                            break
+                    return
+
+    def _odchod(self, pokyn, p) -> bool:
+        """Vykoná pokyn o odchode tohto domu. Cudzí pokyn sa pozná podľa značky, podvrhnutý podľa podpisu: sklad prijme len
+        obnovovací kľúč domu alebo súčasný kľúč centrály. Sklad potom zmaže preukaz aj všetky záznamy o tomto uzle."""
+        if pokyn.get("znacka") != pr.znacka(self.uzol, p["obnovovaci"]) or self._prijmi_odchod(pokyn).stav != "prijaty":
+            return False
+        self.zmena()
+        return True
+
+    def _prijmi_odchod(self, pokyn):
+        return self._zmaze_ma([pokyn.get("znacka")] if isinstance(pokyn, dict) else [],
+                              lambda: self.sklad.prijmi_odchod(pokyn), pokyn)
+
+    def _zmaze_ma(self, znacky, uloz, doklad):
+        """`uloz()` vloží do skladu pokyn o odchode alebo uzávierku so značkami odchodov. Keď tým zmizne preukaz tohto domu,
+        odkiaľkoľvek pokyn prišiel, zapíše sa odchod v tej istej transakcii ako výmaz: dom bez preukazu a bez záznamu o odchode
+        by sa po reštarte služby pýtal na preukaz ako nový."""
+        with self.sklad.db.transakcia():
+            moje = {r["znacka"] for r in self.sklad._preukazy(self.uzol)} if self.uzol else set()
+            v = uloz()
+            zmazany = (bool(moje & {z for z in znacky if isinstance(z, str)}) and v.stav == "prijaty"
+                       and not self.sklad._preukazy(self.uzol))
+            if zmazany and self.pri_odchode:
+                self.pri_odchode()
+        if zmazany:
+            self.odisiel = doklad
+        return v
 
     def _prijmi(self, v, tresta=("tvar",), kluce=True):
         """Výsledok zo skladu. Potrestá sa len to, čo poctivý sused nemohol mať uložené."""
@@ -960,12 +1077,14 @@ class Vymena:
         moj = self._spolocne() if delena else self._suhrn()
         if o["odchody"] != moj["odchody"] and not (yield from self._odchody()):
             return False
+        if self.odisiel:
+            return False
         if o["poverenia"] != moj["poverenia"]:
             if (x := (yield sprava("poverenia"))) is None:
                 return False
             for v in x["veci"]:
                 self._prijmi(self.sklad.pridaj_poverenie(v), ("tvar", "podpis"))
-        if not (yield from self._uzavierky(o["uzavierka"])):
+        if not (yield from self._uzavierky(o["uzavierka"])) or self.odisiel:
             return False
         if self.sklad.deleny():
             # Kto sa o delení dozvedel práve teraz, opýta sa ešte raz a už len na svoj úsek.
@@ -1212,7 +1331,7 @@ class Vymena:
             if o is None:
                 return False
             for v in o["veci"]:
-                self._prijmi(self.sklad.prijmi_odchod(v))
+                self._prijmi(self._prijmi_odchod(v))
             if o["dalej"] is not None and o["dalej"] <= po:
                 raise Nezmysel("zoznam odchodov sa točí")
             po = o["dalej"]
@@ -1312,7 +1431,8 @@ class Vymena:
 
     def _uloz_uzavierku(self, c) -> bool:
         retaz = self._koniec_retaze()
-        if self._prijmi(self.sklad.pridaj_uzavierku(c.telo, self.teraz().date().isoformat())).stav != "prijaty":
+        if self._prijmi(self._zmaze_ma(c.telo.get("odchody") or (), lambda: self.sklad.pridaj_uzavierku(
+                c.telo, self.teraz().date().isoformat()), c.telo)).stav != "prijaty":
             return False
         self._zapamataj_retaz([*retaz, c])
         return True
@@ -1347,7 +1467,7 @@ class Vymena:
         if len(platna) == 1 or moja_vetva == [] == jeho_vetva:
             self._nerozhodnute(k + 1)
         elif jeho_vetva and platna[-1] is jeho_vetva[-1]:
-            if self.sklad.prejdi(k, [c.telo for c in platna[1:]], self.teraz().date().isoformat()):
+            if self._prejdi(k, [c.telo for c in platna[1:]]):
                 self._ticho = (None, [])
                 self.zmena()
                 self._rozhodnute()
@@ -1356,6 +1476,23 @@ class Vymena:
         else:
             self._rozhodnute()
         return True
+
+    def _prejdi(self, k, tela):
+        """Aj prijatá náhradná vetva môže obsahovať odchod tohto domu."""
+        moje = {r["znacka"] for r in self.sklad._preukazy(self.uzol)} if self.uzol else set()
+        doklad = next((t for t in tela if moje.intersection(t["odchody"]) and t["vydal"] != "rada"), None)
+        zmazany = False
+
+        def po_prechode():
+            nonlocal zmazany
+            zmazany = doklad is not None and not self.sklad._preukazy(self.uzol)
+            if zmazany and self.pri_odchode:
+                self.pri_odchode()
+
+        ok = self.sklad.prejdi(k, tela, self.teraz().date().isoformat(), po_prechode=po_prechode)
+        if ok and zmazany:
+            self.odisiel = doklad
+        return ok
 
     def _nerozhodnute(self, cislo):
         """Kým sa medzi reťazami nerozhodne, člen rady nepodpisuje."""

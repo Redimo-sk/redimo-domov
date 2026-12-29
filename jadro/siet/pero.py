@@ -27,6 +27,7 @@ from pathlib import Path
 
 if __package__ in (None, ""):               # spustené ako súbor, balík je o priečinok vyššie
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from siet import schranka as sch
 from siet import podpisovac as po
 from siet import preukaz as pr
 from siet import zapis
@@ -91,7 +92,7 @@ class Pero:
             _chyba("balik", "Balík nesedí s riešením, ku ktorému patrí. Nič sa neposlalo, riešenie pripravte znova.")
 
     def _obsah(self, cislo):
-        """(telo, balík), kým zápis neodišiel, inak None."""
+        """(telo, balík), kým zápis neprevzal iný dom, inak None."""
         r = self.db.jeden("SELECT telo, balik FROM siet_navrhy_obsah WHERE cislo=%s", cislo)
         return r and (json.loads(r["telo"]), None if r["balik"] is None else bytes(r["balik"]))
 
@@ -204,7 +205,34 @@ class Pero:
                 self.sklad.vloz_balik(balik)
             self.db.zmen("UPDATE siet_navrhy SET stav='odoslany', zapis=%s, prekazka='' WHERE cislo=%s",
                          zapis.id_zapisu(h), cislo)
-            self.db.zmen("DELETE FROM siet_navrhy_obsah WHERE cislo=%s", cislo)
+
+    def nova_ziadost(self, sietovy: str) -> None:
+        """Preukaz si smie vypýtať len sieťový kľúč, ktorý ho ešte nemá a s ktorým dom zo siete neodišiel."""
+        from siet import sluzba_siet as sl
+        for r in self.db.riadky("SELECT uzol, preukaz FROM siet_preukazy"):
+            if json.loads(r["preukaz"])["sietovy"] == sietovy:
+                _chyba("mam", f"Dom už preukaz má, v sieti je {r['uzol']}.")
+        if sch.Schranka(self.sklad).daj(sl.ODCHOD, sietovy):
+            _chyba("odisiel", "S týmito kľúčmi dom zo siete odišiel a už sa nepoužijú. Nové vyrobí bin/domov siet pripoj, potom "
+                              "zadajte tento príkaz znova.")
+
+    def prevzate(self, uzol: str) -> None:
+        """Znenie odoslaného zápisu zmizne, až keď ho aj s balíkom potvrdil iný dom. Dovtedy ho odchod domu vráti človeku."""
+        for r in self.db.riadky("SELECT n.cislo, n.zapis, o.telo, o.balik IS NOT NULL AS s_balikom FROM siet_navrhy n "
+                                "JOIN siet_navrhy_obsah o ON o.cislo=n.cislo WHERE n.stav='odoslany'"):
+            z = self.sklad._zapis(r["zapis"])
+            ine = self.sklad.centraly() | {uzol}
+            hotovo = z is not None and set(self.sklad.potvrdili(uzol, uzol, z["cislo"])) - ine
+            if hotovo and r["s_balikom"]:
+                hotovo &= set(self.sklad.potvrdili(json.loads(r["telo"])["odtlacok"], uzol))
+            if hotovo:
+                self.db.zmen("DELETE FROM siet_navrhy_obsah WHERE cislo=%s", r["cislo"])
+
+    def po_odchode(self) -> None:
+        """Dom odišiel zo siete a jeho denník zmizol. Čo neprevzal nikto iný, ani schválené, opäť čaká na človeka: s novým
+        preukazom to pôjde pod iným menom, preto o tom rozhodne znova."""
+        self.db.zmen("UPDATE siet_navrhy SET stav='caka', zapis=NULL, prekazka='' WHERE stav IN ('schvaleny','odoslany') "
+                     "AND cislo IN (SELECT cislo FROM siet_navrhy_obsah)")
 
     # --- čo je v sieti ---
 
@@ -317,9 +345,7 @@ def _prikaz(prikaz: str, argumenty: list) -> int:
         from siet import sluzba_siet as sl
         sietovy = sl.par_zo_semienka(Path(SIETOVY).read_text(encoding="ascii"))
         pero = _otvor()
-        for r in pero.db.riadky("SELECT uzol, preukaz FROM siet_preukazy"):
-            if json.loads(r["preukaz"])["sietovy"] == sietovy.jwk["x"]:
-                _chyba("mam", f"Dom už preukaz má, v sieti je {r['uzol']}.")
+        pero.nova_ziadost(sietovy.jwk["x"])
         ziadost_v_konzole(argumenty[0], sietovy, podpisovac)
     elif prikaz == "napis":
         druh, polia = _vstup()

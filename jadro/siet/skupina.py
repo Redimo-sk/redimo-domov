@@ -368,7 +368,7 @@ _TVAR_KODU = {"v": _cele(1, 1), "druh": proto._jedno("dom", "obnova"), "dom": cl
 
 
 class Jadro:
-    """`semienko` je sieťový kľúč uzla (32 bajtov), `uzol` jeho kód. `kluc_uzla(uzol)` je sieťový kľúč podľa preukazu,
+    """`semienko` je stály kľúč spojenia skupiny (32 bajtov), `uzol` jeho kód. `kluc_uzla(uzol)` je sieťový kľúč podľa preukazu,
     ak ho poznáme. `najdi_uzly(začiatok)` nájde sieťové kľúče podľa štyroch znakov kódu. `ulozenie` je tajomstvo z trezora,
     ktorým sú v databáze zamknuté kľúče skupiny. Bez `semienko` je jadro len kniha listín: dom sieť ešte nemá, alebo
     kľúče skupiny drží iný program."""
@@ -2537,7 +2537,7 @@ def otvor(db=None, semienko: str = "", ulozenie: str = "", len_kniha: bool = Fal
         return j
     if db is None:
         import kardea_kanal as kanal
-        db, semienko, ulozenie = kanal._mariadb(), _z_trezora("siet_sietovy"), _z_trezora("skupina_ulozenie")
+        db, semienko, ulozenie = kanal._mariadb(), _z_trezora("skupina_spojenie"), _z_trezora("skupina_ulozenie")
     if not zapis.KLUC(semienko):
         raise ChybaSiete("kluc", "Sieťový kľúč chýba. Najprv dokončite krok 14-siet.")
 
@@ -2559,7 +2559,10 @@ def urci_uzol(j: Jadro) -> None:
     moje = iter(()) if not j.kluc else (
         r["uzol"] for r in j.db.riadky("SELECT uzol, preukaz FROM siet_preukazy WHERE preukaz LIKE %s ORDER BY seria DESC",
                                        f"%{j.kluc}%") if json.loads(r["preukaz"])["sietovy"] == j.kluc)
-    j.uzol = _moj_uzol(j, next(moje, None))
+    uzol = _moj_uzol(j, next(moje, None))
+    if j.uzol != uzol:
+        j.uzol = uzol
+        j._podpis_listin = None     # aj uzol, na ktorom sa práva vyhodnocujú, patrí do obrazu listín
 
 
 def _moj_uzol(j: Jadro, z_preukazu) -> str:
@@ -2568,8 +2571,19 @@ def _moj_uzol(j: Jadro, z_preukazu) -> str:
     r = j.db.jeden("SELECT listina FROM skupina_listiny WHERE retaz=%s AND listina LIKE '%%\"uzol\":%%' "
                    "ORDER BY poradie DESC", j.ja or "")
     vlastny = j.nastavenie("uzol")
-    if z_preukazu and not (vlastny and r and json.loads(r["listina"]).get("uzol") == vlastny):
+    posledny = json.loads(r["listina"]).get("uzol") if r else None
+    if vlastny and vlastny == posledny:
+        return vlastny
+    if z_preukazu:
+        if z_preukazu == posledny:
+            j.nastav("uzol", z_preukazu)   # aj po potvrdení nového počítača, kým ešte má preukaz
         return z_preukazu
+    if posledny and j.kluc and not j.nastavenie("obnovena"):
+        # Pri prechode z .5 nemusel byť miestny kód uložený. Zakladacia listina patrí tomuto uzlu, len keď sedí aj jeho kľúč:
+        # nový počítač s kópiou databázy ho nemá a práva mu vráti až obnovovací kód.
+        miestny = j.db.jeden("SELECT uzol, kluc FROM skupina_domy WHERE dom=%s", j.ja)
+        if miestny and miestny["uzol"] == posledny and miestny["kluc"] == j.kluc:
+            return posledny
     if not vlastny:
         vlastny = "uzol-" + "".join(secrets.choice("bcdfghjkmnpqrstvwxz") for _ in range(10))
         j.nastav("uzol", vlastny)
@@ -2618,14 +2632,15 @@ def prikaz(j: Jadro, co: str, arg: str | None = None, vstup: str = "", *, kluc_t
                       f"{'Zapnúť' if co == 'zapni' else 'Vypnúť'} zdieľanie položky {arg}.")
     if co == "pridaj":
         k = j.vytvor_kod()
-        return 0, [f"Kód pre ďalší dom: {k['kod']}", "V druhom dome spustite bin/domov skupina pridaj --kod a prepíšte ho.",
+        return 0, [f"Kód pre ďalší dom: {k['kod']}", "V druhom dome spustite bin/domov skupina pridaj --kod "
+                   "a vložte celý text QR. Krátky kód stačí pri pôvodnej adrese v sieti.",
                    "Platí 10 minút a na jeden raz. Sám nič neotvorí, vstup potom potvrdí správca oboch domov.",
                    *_qr(k["qr"]), f"Text QR kódu: {k['qr']}"]
     if co == "vydaj-zalohu":
         d = j.najdi_dom(arg, [*j.ostatne(), *j.nastavenie("byvale", {})])
         k = j.vytvor_kod("obnova", d)
         return 0, [f"Kód na obnovu domu {j.nazov(d)}: {k['kod']}", "Na novom počítači spustite bin/domov skupina obnov a vložte "
-                   "celý text QR kódu. Krátky kód pozná len počítač, ktorý už v sieti domácností bol.",
+                   "celý text QR kódu. Krátky kód funguje len pri pôvodnej adrese známej zo siete.",
                    "Platí 10 minút a na jeden raz. Zálohu otvorí len papierový obnovovací kód trezora toho domu.",
                    f"Text QR kódu: {k['qr']}"]
     if co in ("zadaj-kod", "obnov"):

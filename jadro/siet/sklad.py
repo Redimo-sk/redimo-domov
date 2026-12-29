@@ -274,7 +274,7 @@ class Sklad:
 
     # --- prechod na inú reťaz ---
 
-    def prejdi(self, k: int, tela: list, dnes: str) -> bool:
+    def prejdi(self, k: int, tela: list, dnes: str, *, po_prechode=None) -> bool:
         """Uzávierky po čísle `k` nahradí vetvou, ktorá podľa pravidiel vyhrala; jej podpisy sú už overené. Naraz, alebo vôbec.
 
         Zápisy ostanú všetky. Tie, ktoré sa odvolávajú na prehraté uzávierky, počkajú a zaradia sa podľa víťazných čísel, rovnako
@@ -289,6 +289,8 @@ class Sklad:
                 self._prever_prechod(k)
                 if drzal is not None or self.deleny():
                     self._prestav(drzal)
+                if po_prechode:
+                    po_prechode()  # odchod musí prežiť pád presne vtedy, keď ho prežije celá výmena vetvy
         except BaseException as e:
             self._zabudni_vypocty()             # databáza sa vrátila, výpočty z nej musia tiež
             if not isinstance(e, ChybaSiete):

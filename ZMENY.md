@@ -2,6 +2,21 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.6
+Súhlas: žiadny
+
+Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V akom stave sú časti.
+
+- Dom, ktorý odhlásite zo siete domácností, sa to dozvie od ktoréhokoľvek iného domu. Nepotrebuje na to centrálu
+  a dozvie sa to aj vtedy, keď bol počas odhlásenia vypnutý.
+- Po odchode už dom sieti nič neposiela, ostatné v ňom ide ďalej a ľuďom ostanú ich práva.
+- Znova ho pripojíte príkazom `bin/domov siet pripoj`, ktorý pripraví nové kľúče, a potom
+  `bin/domov siet preukaz <výzva>`. Keď sa pripojenie preruší, príkaz zopakujte.
+- Text, ktorý ste schválili pre ostatné domácnosti, ostane u vás, kým ho neprevezme aspoň jeden iný dom.
+- Známe obmedzenie: po obnove staršej zálohy môže odhlásený dom chvíľu komunikovať so susedom, ktorý o odhlásení
+  ešte nevie. Skončí to, keď sa spojí s domom, ktorý o ňom vie.
+- Do siete domácností sa zatiaľ vstupuje len na pozvánku.
+
 ## 2026.12.5
 Súhlas: žiadny
 

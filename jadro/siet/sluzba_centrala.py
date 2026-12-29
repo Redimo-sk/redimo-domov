@@ -482,8 +482,8 @@ class VymenaCentraly(vy.Vymena):
     def _chcem_od(self, kto, uzol) -> bool:
         return super()._chcem_od(kto, uzol) or any(self._otazky(uzol))
 
-    def _tahaj(self, kto, p):
-        a = yield from super()._tahaj(kto, p)
+    def _tahaj(self, kto, p, odchod=True):
+        a = yield from super()._tahaj(kto, p, odchod)
         uzol = self._podla_kluca().get(kto)
         vyzva, kandidat = self._otazky(uzol) if a is not None and uzol else (None, False)
         if vyzva or kandidat:

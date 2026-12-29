@@ -514,6 +514,25 @@ def prikaz_vloz(meno: str, stdin=None) -> int:
     return 0
 
 
+def priprav_spojenie_skupiny() -> int:
+    """Existujúce listiny viažu dom na pôvodný kľúč. Pripni ho pred prvou výmenou kľúčov siete.
+    Nový dom dostane vlastný kľúč skupiny ešte pred vytvorením sieťového kľúča.
+    """
+    meno = "KARDEA_SKUPINA_SPOJENIE"
+    stare = "KARDEA_SIET_SIETOVY"
+    aes = sifra(nacitaj_kluc())
+    with db() as c:
+        vytvor_tabulky(c)
+        c.execute("SELECT bal FROM trezor_domov WHERE meno=%s AND aktivny=1 FOR UPDATE", (meno_over(meno),))
+        if c.fetchone():
+            return 0
+        c.execute("SELECT bal FROM trezor_domov WHERE meno=%s AND aktivny=1 FOR UPDATE", (meno_over(stare),))
+        povodny = c.fetchone()
+        data = rozbal(aes, stare, povodny[0]) if povodny else secrets.token_urlsafe(32).encode("ascii")
+        uloz_hodnotu(c, aes, meno, data, "generuj")
+    return 0
+
+
 def prikaz_generuj(meno: str, dlzka: int = 32) -> int:
     meno_over(meno)
     if not 1 <= dlzka <= 1024:
@@ -640,6 +659,7 @@ def main(argv=None) -> int:
     sub.add_parser("obnov", help="obnoví kľúč z obnovovacieho kódu (getpass)")
     p = sub.add_parser("vloz", help="uloží hodnotu pod menom")
     p.add_argument("meno")
+    sub.add_parser("spojenie-skupiny", help="pripraví stály kľúč domácej skupiny pred zmenou siete")
     p = sub.add_parser("generuj", help="vygeneruje náhodnú hodnotu, ak meno ešte nie je")
     p.add_argument("meno")
     p.add_argument("--dlzka", type=int, default=32)
@@ -664,6 +684,8 @@ def main(argv=None) -> int:
             return prikaz_obnov()
         if a.cmd == "vloz":
             return prikaz_vloz(a.meno)
+        if a.cmd == "spojenie-skupiny":
+            return priprav_spojenie_skupiny()
         if a.cmd == "generuj":
             return prikaz_generuj(a.meno, a.dlzka)
         if a.cmd == "zoznam":

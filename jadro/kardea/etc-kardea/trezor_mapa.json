@@ -20,6 +20,7 @@
     "kluce_domu": {"kluc": "KARDEA_KLUCE_DOMU", "volitelny": true},
     "siet_sietovy": {"kluc": "KARDEA_SIET_SIETOVY", "volitelny": true},
     "siet_podpisovy": {"kluc": "KARDEA_SIET_PODPISOVY", "volitelny": true},
+    "skupina_spojenie": {"kluc": "KARDEA_SKUPINA_SPOJENIE", "volitelny": true},
     "skupina_ulozenie": {"kluc": "KARDEA_SKUPINA_ULOZENIE", "volitelny": true},
     "skupina_stary_kod": {"kluc": "KARDEA_STARY_OBNOVOVACI_KOD", "volitelny": true},
     "app_autorita": {"kluc": "KARDEA_APP_AUTORITA", "volitelny": true},

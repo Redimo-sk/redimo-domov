@@ -73,6 +73,7 @@ class Most:
 
     def __init__(self, otvor=_otvor, hodiny=time.monotonic):
         self._otvor, self._hodiny, self._ticho_do = otvor, hodiny, float("-inf")
+        self.pritomna = False
 
     @contextlib.contextmanager
     def _spoj(self, co, kto):
@@ -96,7 +97,10 @@ class Most:
             return b""
 
     def clenovia(self) -> set:
-        return set(json.loads(self._spytaj("clenovia") or b"[]"))
+        odpoved = self._spytaj("clenovia")
+        # Aj prázdny zoznam môže znamenať, že prvý dom práve vydal pozvánku a čaká na spojenie.
+        self.pritomna = bool(odpoved)
+        return set(json.loads(odpoved or b"[]"))
 
     def caka_poplach(self) -> bool:
         return self._spytaj("poplach") == b"1"

@@ -791,6 +791,19 @@ def test_za_prostrednikom_drzi_strop_na_adresu_on():
     assert [beh(x) for x in (None, "127.0.0.1", "192.0.2.7")] == [[b""] * 3, [b"200"] * 3, [b""] * 3]
 
 
+def test_otocena_vymena_so_skutocnou_centralou_ide_dalej():
+    """Dom má zápis, ktorý centrála nemá, a výmenu otočí. Centrála sa pri tom na odchod nepýta a výmenu nepreruší."""
+    from test_siet_vymena import Podpisany, Siet
+    svet = Podpisany("abc")
+    s = Siet(svet, ("centrala", "a"))
+    sklad = s.uzly["centrala"].sklad
+    tabulky_centraly(sklad.db)
+    c = s.uzly["centrala"] = sc.VymenaCentraly(sklad, kod("centrala"), par("centrala-sietovy"), teraz=lambda: s.cas)
+    assert s.uzly["a"].sklad.vloz(*svet.zapis("a", vloz=False)).stav == "prijaty"
+    p = s.hovor("a", "centrala")
+    assert not p.dovod and len(c.sklad.dennik(kod("a"))) == 1
+
+
 def test_uzly_volaju_cez_https(siet, tmp_path):
     x = {"hlavny": HLAVNY, "poverenia": [POVERENIE], "preukaz_centraly": siet.preukaz_centraly,
          "zoznam": sp.zoznam_rele(par("pracovny"), seria=1, centrala=None, rele=NOVE_RELE)}

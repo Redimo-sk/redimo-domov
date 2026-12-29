@@ -12,7 +12,7 @@ Group=redimo-skupina
 # Skupina kardea číta profil domácnosti, redimo-siet smie otvoriť zásuvku.
 SupplementaryGroups=kardea redimo-siet
 ExecStart=/opt/redimo-siet/venv/bin/python -I /opt/redimo-siet/jadro/siet/sluzba_skupiny.py sluzba
-LoadCredential=sietovy:/run/kardea/trezor/siet_sietovy
+LoadCredential=sietovy:/run/kardea/trezor/skupina_spojenie
 LoadCredential=ulozenie:/run/kardea/trezor/skupina_ulozenie
 LoadCredential=ha_token:/run/kardea/trezor/ha_token
 # Keď prístup do Home Assistanta v trezore ešte nie je, služba aj tak sťahuje zálohu a hovorí s ostatnými domami.

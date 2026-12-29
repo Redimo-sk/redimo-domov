@@ -273,6 +273,27 @@ def test_generuj_raz_a_potom_uz_nemeni(prostredie, capsys):
 
 
 @KRYPTO
+@pytest.mark.parametrize("povodny", [False, True])
+def test_spojenie_skupiny_prezije_vymenu_siete(prostredie, povodny):
+    t.main(["zaloz"])
+    siet, skupina = "KARDEA_SIET_SIETOVY", "KARDEA_SKUPINA_SPOJENIE"
+
+    def daj(meno):
+        return t.rozbal(t.sifra(prostredie.kluc.read_bytes()), meno, prostredie.fake.hlavna[meno.encode()]["bal"])
+
+    if povodny:
+        t.main(["generuj", siet])
+    assert t.main(["spojenie-skupiny"]) == 0
+    prve = daj(skupina)
+    if povodny:
+        assert prve == daj(siet)
+        t.main(["odober", siet])
+    t.main(["generuj", siet])
+    assert t.main(["spojenie-skupiny"]) == 0
+    assert prve == daj(skupina) and prve != daj(siet)
+
+
+@KRYPTO
 def test_zoznam_a_odober(prostredie, capsys):
     t.main(["zaloz"])
     hodnota = "tajomstvo-zoznamu"

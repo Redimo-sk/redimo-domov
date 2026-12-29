@@ -3,14 +3,13 @@
 
   sluzba_siet.py sluzba    beží stále; spúšťa ju redimo-domov-siet.service
 
-Beží ako vlastný používateľ. Dostane len sieťový kľúč, z databázy vidí len tabuľky `siet_*` a von smie len tam, kam
+Beží ako vlastný používateľ. Dostane len kľúče spojení, z databázy vidí len tabuľky `siet_*` a von smie len tam, kam
 ju pustí redimo-domov-siet-ochrana.service. Keď sieť nejde, nič iné v domácnosti sa nezmení: služba skúša ďalej
 a stav v zrozumiteľných slovách zapisuje do súboru, ktorý číta krok 14-siet.
 
-Domáca skupina má tým istým spojením vlastný rozhovor (`Sluzba.pripoj_skupinu`). Vedie ho iný proces, táto služba len podáva
-zašifrované správy (`most.py`). Obsah nevidí a do stavu siete sa skupina nedostane. Sieťový kľúč však majú obe služby, bez neho
-sa uzol nespojí: kto by túto službu celkom ovládol, vedel by sa v skupine vydávať za tento dom. Oddeliť aj to by vedel len
-druhý kľúč domu zapísaný v jeho listinách.
+Domáca skupina má vlastný kľúč spojenia a vlastný rozhovor. Obsah pozná len druhý proces (`most.py`).
+Pri prechode zo staršej verzie ešte používajú oba protokoly tú istú adresu. Pri odchode sa toto spojenie
+vždy zavrie. Adresa zostane len skupine a pri novom pripojení dostane sieť iný kľúč.
 """
 
 from __future__ import annotations
@@ -58,6 +57,7 @@ RADA_PLATI = timedelta(hours=1)     # staršiu správu programu člena rady stav
 NARAZ = 4                       # rozhovorov súčasne, kvôli pamäti
 REZIA_RELE = 25 * 1024 * 1024   # denne: jedno relé, na ktorom dom drží spojenie a každú minútu tromi pokusmi meria odozvu
 SUBEH = ((1020,), (1205,), (1213,))     # MariaDB: riadok medzitým zmenil iný proces, čakalo sa na zámok; stačí ďalšie kolo
+ODCHOD = "odchod"               # riadok schránky podľa sieťového kľúča, s ktorým dom zo siete odišiel; ten sa už nepoužije
 
 
 def _teraz() -> datetime:
@@ -73,11 +73,11 @@ def par_zo_semienka(text: str):
     return proto.par(Ed25519PrivateKey.from_private_bytes(zapis.z_b64url(text)))
 
 
-def nacitaj_kluc(prostredie=os.environ):
+def nacitaj_kluc(prostredie=os.environ, meno=KREDENCIAL):
     """Kľúč podáva systemd (LoadCredential), nikdy nie je v prostredí ani v argumente."""
     priecinok = prostredie.get("CREDENTIALS_DIRECTORY")
     try:
-        text = Path(priecinok or "/nikde", KREDENCIAL).read_text(encoding="ascii")
+        text = Path(priecinok or "/nikde", meno).read_text(encoding="ascii")
     except (OSError, UnicodeDecodeError):
         raise ChybaSiete("kluc", "Služba nedostala sieťový kľúč. Zopakujte krok 14-siet.") from None
     return text.strip(), par_zo_semienka(text)
@@ -133,8 +133,18 @@ def _pocet(n: int, jeden: str, dva: str, vela: str) -> str:
     return f"{n} {jeden if n == 1 else dva if 2 <= n <= 4 else vela}"
 
 
+def veta_o_odchode(den: str) -> str:
+    """`den` je deň, keď sa to dom dozvedel. Kedy ho majiteľ odhlásil, pokyn nenesie: dom mohol byť vtedy vypnutý."""
+    d = datetime.strptime(den, "%Y-%m-%d")
+    return (f"Dom sa {d.day}. {d.month}. {d.year} dozvedel, že zo siete odišiel, doma ide všetko ďalej, rozpísané zápisy ostali "
+            "u vás a znova sa pripojí príkazom bin/domov siet pripoj.")
+
+
 def vety(s: dict) -> list:
-    """Stav zrozumiteľnými slovami. O domácej skupine tu nesmie byť ani slovo."""
+    """Stav zrozumiteľnými slovami. O domácej skupine tu nesmie byť ani slovo. Dom, ktorý zo siete odišiel, nemá poruchu: povie
+    sa to jedinou vetou."""
+    if s.get("odisiel"):
+        return [veta_o_odchode(s["odisiel"]["den"])]
     v = [f"Som {s['kto_som']}." if s["kto_som"] else
          "Ešte nemám preukaz siete, preto zatiaľ nič neposielam ani neprijímam. Požiada oň človek: bin/domov siet preukaz."]
     v.append(f"Poznám {_pocet(s['uzlov'], 'uzol', 'uzly', 'uzlov')}.")
@@ -176,7 +186,7 @@ class Sluzba:
 
     def __init__(self, sklad, semienko: str, par, vydanie: dict, nastavenie: dict, *, cesta_stavu=STAV, teraz=_teraz,
                  nahoda=None, miesto=None, kniznica=None, cesty=None, podpisovac=None, cesta_konca=KONIEC,
-                 cesta_pecate=PECAT):
+                 cesta_pecate=PECAT, skupinovy=None):
         self.sklad, self.semienko, self.par, self.vydanie, self.nastavenie = sklad, semienko, par, vydanie, nastavenie
         self.teraz, self.cesta_stavu, self.nahoda = teraz, cesta_stavu, nahoda or random.SystemRandom()
         stary = _json_subor(cesta_stavu)
@@ -192,17 +202,23 @@ class Sluzba:
             pass
         self.strop = vy.Strop(teraz, miesto=miesto or (lambda: velkost_siete(sklad.db)), stav=stary.get("prenos"))
         self.vymena, self.schranka = vy.Vymena(sklad, None, par, teraz=teraz, strop=self.strop), Schranka(sklad)
+        self.vymena.pri_odchode = self._uloz_odchod
         self.kniznica, self.skupina, self.prekazka = kniznica, None, ""
         self.spojenia = sp.Spojenia(cesty or [], teraz=teraz)
+        self.spojenia_skupiny = sp.Spojenia([], teraz=teraz)
+        self._sem_sk, par_sk = skupinovy or (semienko, par)
+        self._adresa_sk = par_sk.jwk["x"]
+        self._prijem_sk = None
         self.pero, self.podpisovac = pe.Pero(sklad, teraz=teraz), podpisovac
         self.cesta_konca, self.cesta_pecate, self._pecat = cesta_konca, cesta_pecate, None
         self._poplach, self._schvalene = asyncio.Event(), asyncio.Event()
         self._zalozeny = False
+        self._prijem_siete = None
 
     # --- kto som ---
 
     def zaklad(self):
-        """Kľúče centrály z vydania do skladu a vlastný kód podľa sieťového kľúča. Preukaz môže prísť aj neskôr."""
+        """Kľúče centrály z vydania do skladu. Dom s platným preukazom pokračuje aj bez centrály."""
         if not self._zalozeny:
             for p in self.vydanie["poverenia"]:
                 if self.sklad.pridaj_poverenie(p).dovod == "seria":     # pod tým číslom má dom poverenie od iného hlavného kľúča
@@ -211,8 +227,19 @@ class Sluzba:
             self.sklad.pridaj_preukaz(self.vydanie["preukaz_centraly"])
             self._zalozeny = True
         moj = self.par.jwk["x"]
+        if self.odisiel():
+            self.vymena.uzol = None
+            return
         for r in self.sklad.db.riadky("SELECT uzol, preukaz FROM siet_preukazy ORDER BY seria DESC"):
-            if json.loads(r["preukaz"])["sietovy"] == moj:
+            preukaz = json.loads(r["preukaz"])
+            if preukaz["sietovy"] == moj:
+                platny = self.sklad.preukaz(r["uzol"])
+                # Prvý už overený preukaz môže predbehnúť prvú uzávierku.
+                # Uzol sa musí predstaviť, aby ju získal. Stav ho ešte neoznačí za pripojený.
+                zacina = (preukaz["seria"] == 1 and self.sklad.posledna()["cislo"] == 0
+                          and not self.sklad._zrusenia(r["uzol"]))
+                if not zacina and (not platny or platny["sietovy"] != moj):
+                    continue
                 if self._uzol_stavu != r["uzol"]:
                     self._spojeny = False
                     self.posledna = None
@@ -232,6 +259,38 @@ class Sluzba:
         self.vymena.rada, self.vymena.clen = (self.schranka, self.schranka.pre_centralu) if smie else (None, None)
         # V malej sieti hodnotenie počíta každý, vo veľkej len výbor úseku.
         self.vymena.tabulky = not self.sklad.deleny() or any(uzol in (self.sklad.vybor(u) or ()) for u, _ in self.sklad.drzane())
+
+    def odisiel(self) -> dict | None:
+        """{"den"}, keď dom s týmto sieťovým kľúčom zo siete odišiel. S novými kľúčmi sa pripája ako nový dom."""
+        return self.schranka.daj(ODCHOD, self.par.jwk["x"])
+
+    def _uloz_odchod(self):
+        """Výmena ju volá v tej istej transakcii, v ktorej sklad zmazal všetko o tomto dome. Ostane len deň, keď sa to dom dozvedel,
+        a že sa tento kľúč viac neozve. Čo človek schválil a nikto iný ešte neprevzal, sa mu vráti na rozhodnutie."""
+        self.schranka.uloz(ODCHOD, self.par.jwk["x"], {"den": self.teraz().strftime("%Y-%m-%d")})
+        self.schranka.zmaz("ja")
+        self.pero.po_odchode()
+
+    def _odisiel(self):
+        """Odchod je už zapísaný, služba len zabudne, kým bola."""
+        self.vymena.odisiel = self.vymena.uzol = self.vymena.rada = self.vymena.clen = self.sklad._pise = None
+
+    def _bez_spojeni(self) -> bool:
+        return bool(self.odisiel())
+
+    async def _zavri_siet(self):
+        if self._prijem_siete:
+            self._prijem_siete.cancel()
+            await asyncio.gather(self._prijem_siete, return_exceptions=True)
+            self._prijem_siete = None
+        await self.spojenia.zavri()
+        self.spojenia.cesty.clear()
+        self._poplach.set()       # stará spoločná adresa môže ďalej slúžiť iba skupine
+
+    def _odpovedz_sieti(self, kto, bajty):
+        if self.odisiel() or self.vymena.odisiel:
+            return None
+        return self.vymena.odpovedz(kto, bajty)
 
     def kluc_centraly(self) -> str:
         centrala = self.sklad.centrala(self.sklad.posledna()["cislo"] + 1)      # aj tá, ktorá len preberá vedenie
@@ -257,12 +316,23 @@ class Sluzba:
         vybrani += self.nahoda.sample(kandidati, min(KANDIDATOV, len(kandidati)))
         return [centrala] + [p["sietovy"] for p in vybrani]
 
-    async def kolo(self) -> int:
+    async def kolo(self) -> int | None:
         """Jedna výmena so všetkými susedmi. Vráti, s koľkými sa podarila, a nulu, keď sa má zopakovať skôr. Nedostupný sused nikoho
-        nezdrží."""
+        nezdrží. Dom, ktorý zo siete odišiel, nevolá nikoho, len zapíše stav, a vráti None."""
         self.zaklad()
+        if self.odisiel():
+            self._odisiel()
+            if self.spojenia.cesty or self._prijem_siete:
+                await self._zavri_siet()
+            self.zapis_stav()
+            return None
         if self.vymena.uzol is None:
             await self._stiahni_preukaz()
+            if self.odisiel():
+                self._odisiel()
+                await self._zavri_siet()
+                self.zapis_stav()
+                return None
         if self.vymena.uzol is None:
             self.zapis_stav()
             return 0
@@ -282,6 +352,13 @@ class Sluzba:
             self.posledna = self.teraz().strftime("%Y-%m-%dT%H:%M:%SZ")
         self._spojeny = dobre > 0 and not chyby
         self._kontakt(dict(zip(susedia, vysledky)))
+        if self.vymena.odisiel:
+            self._odisiel()
+            self.zapis_stav()
+            await self._zavri_siet()
+            return None
+        if self.podpisovac is not None:
+            self.pero.prevzate(self.vymena.uzol)
         self.zapis_stav()
         if chyby:                       # databáza: o tom, že nejde sieť, hovorí Priebeh
             raise chyby[0]
@@ -389,7 +466,7 @@ class Sluzba:
     # --- domáca skupina ---
 
     def pripoj_skupinu(self, skupina: sp.Skupina):
-        """Druhý, oddelený rozhovor tým istým spojením. Obsah a kľúč dodá skupina."""
+        """Obsah a šifrovanie rozhovoru dodá skupina."""
         self.skupina = skupina
 
     def poplach(self):
@@ -400,12 +477,34 @@ class Sluzba:
         """Uzol bez skupiny odpovie rovnako ako uzol, ktorý volajúceho v skupine nemá: vôbec."""
         return self.skupina.odpovedz(kto, bajty) if self.skupina else None
 
+    async def _zavri_skupinu(self):
+        if self._prijem_sk:
+            self._prijem_sk.cancel()
+            await asyncio.gather(self._prijem_sk, return_exceptions=True)
+            self._prijem_sk = None
+        await self.spojenia_skupiny.zavri()
+        self.spojenia_skupiny.cesty.clear()
+
     async def kolo_skupiny(self):
         if self.skupina is None:
             return
-        moj = self.par.jwk["x"]
-        await asyncio.gather(*(self.spojenia.rozhovor(d, sp.OZNACENIE_SKUPINY, lambda d=d: self.skupina.rozhovor(d))
-                               for d in sorted(self.skupina.clenovia()) if d != moj), return_exceptions=True)
+        clenovia = self.skupina.clenovia()
+        if not clenovia and not getattr(self.skupina, "pritomna", False):
+            if self._prijem_sk:
+                await self._zavri_skupinu()
+            return
+        cesty = self.spojenia_skupiny
+        if self._adresa_sk == self.par.jwk["x"] and not self._bez_spojeni():
+            cesty = self.spojenia      # pôvodná adresa pred prvým odchodom
+        elif not cesty.cesty:
+            if self._bez_spojeni() and (self.spojenia.cesty or self._prijem_siete):
+                return                # kolo siete ešte zatvára pôvodné spojenie
+            ulohy = await self._rele(cesty, self._sem_sk, {sp.OZNACENIE_SKUPINY: self._odpovedz_skupine})
+            if not ulohy:
+                return
+            self._prijem_sk = ulohy[0]
+        await asyncio.gather(*(cesty.rozhovor(d, sp.OZNACENIE_SKUPINY, lambda d=d: self.skupina.rozhovor(d))
+                               for d in sorted(clenovia) if d != self._adresa_sk), return_exceptions=True)
 
     # --- stav ---
 
@@ -419,7 +518,7 @@ class Sluzba:
              "caka": self.vymena.caka() if self.vymena.uzol else {"pocet": 0, "od": None},
              "navrhy": self.pero.cakaju() if self.podpisovac else None,         # centrála zápisy takto nepíše
              "ina_uzavierka": self.vymena.ina_uzavierka, "umlcanych": self.vymena.susedia.umlcanych(),
-             "prenos": self.strop.stav(), "prekazka": self.prekazka, "rada": self._stav_rady()}
+             "prenos": self.strop.stav(), "prekazka": self.prekazka, "rada": self._stav_rady(), "odisiel": self.odisiel()}
         return {**s, "vety": vety(s)}
 
     def _stav_rady(self):
@@ -436,15 +535,25 @@ class Sluzba:
 
     async def otvor_cesty(self) -> list:
         """HTTPS centrály a relé z podpísaného zoznamu. Keď iroh nejde, ostane centrála a stav povie prečo."""
+        if self._bez_spojeni():
+            return []
         z = self.vydanie["zoznam"]
         if z["centrala"]:
             self.spojenia.cesty.append(sp.CestaHttps(z["centrala"], self.par, self.kluc_centraly(), teraz=self.teraz))
-        obsluhy = {sp.OZNACENIE_SIETE: self.vymena.odpovedz, sp.OZNACENIE_SKUPINY: self._odpovedz_skupine}
+        obsluhy = {sp.OZNACENIE_SIETE: self._odpovedz_sieti}
+        if self._adresa_sk == self.par.jwk["x"]:
+            obsluhy[sp.OZNACENIE_SKUPINY] = self._odpovedz_skupine
+        ulohy = await self._rele(self.spojenia, self.semienko, obsluhy)
+        self._prijem_siete = ulohy[0] if ulohy else None
+        return ulohy
+
+    async def _rele(self, cesty, semienko, obsluhy):
+        z = self.vydanie["zoznam"]
         # Aj pri dočasnej chybe má relé jedinú prijímaciu úlohu. Centrála
         # a bežné kolá medzitým pokračujú. Podpísaný zoznam a voľby sa nemenia.
         n = self.nastavenie
         try:
-            cesta = sp.CestaIroh(zapis.z_b64url(self.semienko), sp.vyber_rele(z, n.get("dobrovolnicke_rele") is True),
+            cesta = sp.CestaIroh(zapis.z_b64url(semienko), sp.vyber_rele(z, n.get("dobrovolnicke_rele") is True),
                                  priame=n.get("priame_spojenie") is True, kniznica=self.kniznica)
         except ChybaSiete as e:
             self.prekazka = str(e)
@@ -454,12 +563,12 @@ class Sluzba:
             return []
         # Réžiu odlož ešte pred prvým kolom cez centrálu. Pri obnove ju neodrátaj znova.
         self.strop.na_den -= REZIA_RELE * len(cesta.rele)
-        otvorena = await self._otvor_rele(cesta, obsluhy)
+        otvorena = await self._otvor_rele(cesty, cesta, obsluhy)
         if otvorena is None:
             return []
-        return [asyncio.create_task(self._prijem_rele(cesta, obsluhy, otvorena))]
+        return [asyncio.create_task(self._prijem_rele(cesty, cesta, obsluhy, otvorena))]
 
-    async def _otvor_rele(self, cesta, obsluhy) -> bool | None:
+    async def _otvor_rele(self, cesty, cesta, obsluhy) -> bool | None:
         """Pri chybe ochrany sa o ďalšie otvorenie nepokúšame."""
         try:
             await asyncio.wait_for(cesta.spusti(obsluhy), timeout=sp.CAS_SPOJENIA)
@@ -469,17 +578,17 @@ class Sluzba:
         except Exception as e:
             self.prekazka = f"Relé sa nepodarilo otvoriť ({type(e).__name__}). Spojenie obnovím automaticky."
             return False
-        self.spojenia.cesty.append(cesta)
+        cesty.cesty.append(cesta)
         self.prekazka = ""
         return True
 
-    async def _prijem_rele(self, cesta, obsluhy, otvorena):
+    async def _prijem_rele(self, cesty, cesta, obsluhy, otvorena):
         """Opakujeme iba otvorenie po dočasnej chybe, nikdy odoslanie zápisu."""
         pauza = INTERVAL_BEZ_NIKOHO
         while otvorena is False:
             await asyncio.sleep(pauza * self.nahoda.uniform(0.9, 1.1))
             pauza = min(INTERVAL, 2 * pauza)
-            otvorena = await self._otvor_rele(cesta, obsluhy)
+            otvorena = await self._otvor_rele(cesty, cesta, obsluhy)
         if otvorena:
             await cesta.prijimaj(obsluhy)
 
@@ -509,7 +618,14 @@ class Sluzba:
             self.prevezmi_pecat()
             asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)    # systemd zastavuje
         self.zaklad()
-        ulohy = await self.otvor_cesty()
+        async def dohliadni(prijem):
+            try:
+                await prijem
+            except asyncio.CancelledError:
+                if not self._bez_spojeni():
+                    raise
+
+        ulohy = [asyncio.create_task(dohliadni(u)) for u in await self.otvor_cesty()]
         ulohy += [asyncio.create_task(self._slucka(self.kolo, INTERVAL, self._schvalene)),
                   asyncio.create_task(self._slucka(self._sleduj_pero, INTERVAL_PERA)),
                   asyncio.create_task(self._slucka(self.kolo_skupiny, INTERVAL_SKUPINY, self._poplach))]
@@ -524,7 +640,7 @@ class Sluzba:
             await asyncio.gather(*ulohy, return_exceptions=True)
             if self.podpisovac is not None:
                 self.zapecat()
-            await self.spojenia.zavri()
+            await asyncio.gather(self._zavri_siet(), self._zavri_skupinu())
 
 
 def databaza(pouzivatel: str = POUZIVATEL):
@@ -545,7 +661,7 @@ def main(argv: list) -> int:
         vydanie = over_vydanie(_json_subor(VYDANIE))
         semienko, par = nacitaj_kluc()
         sluzba = Sluzba(sk.Sklad(databaza(), vydanie["hlavny"]), semienko, par, vydanie, _json_subor(NASTAVENIE),
-                        podpisovac=functools.partial(po.popros, pe.SOKET))
+                        podpisovac=functools.partial(po.popros, pe.SOKET), skupinovy=nacitaj_kluc(meno="skupina"))
         sluzba.pripoj_skupinu(most.Most())      # kým dom skupinu nemá, most mlčí
         with contextlib.suppress(asyncio.CancelledError):       # riadne zastavenie
             asyncio.run(sluzba.bez())

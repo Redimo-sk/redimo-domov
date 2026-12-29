@@ -14,7 +14,7 @@ Group=redimo-clenovia
 SupplementaryGroups=kardea
 ExecStart=/usr/bin/python3 -I /opt/redimo-clenovia/jadro/siet/clenovia.py sluzba
 LoadCredential=ha_token:/run/kardea/trezor/ha_token
-LoadCredential=sietovy:/run/kardea/trezor/siet_sietovy
+LoadCredential=sietovy:/run/kardea/trezor/skupina_spojenie
 LoadCredential=ulozenie:/run/kardea/trezor/skupina_ulozenie
 # Dom bez siete domácností ich nemá. Členovia vtedy fungujú, len ďalší dom sa nedá pridať.
 SetCredential=ha_token:nema

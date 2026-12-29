@@ -1304,6 +1304,49 @@ def test_prikazy_programu(trojica, monkeypatch, capsys):
     assert sk.prikaz(sam.j, "zaloz")[0] == sk.TREBA_CLOVEKA
 
 
+def test_po_odchode_a_pripojeni_zostanu_prava_vlastnika():
+    dom = Siet().uzol("breza")
+    db, vlastnik = dom.db, dom.dom.tel["Adam"].osoba
+    db.conn.c.execute("CREATE TABLE siet_preukazy (uzol, seria, preukaz)")
+    db.conn.c.execute("INSERT INTO siet_preukazy VALUES (?,1,?)",
+                      (dom.dom.uzol, json.dumps({"sietovy": dom.j.kluc})))
+
+    def over(jadro):
+        d = jadro.domacnost()
+        assert jadro.uzol == dom.dom.uzol and d.bezi_tu()
+        assert d.smie(vlastnik, "clenovia", None, dom.j.cas)
+
+    over(dom.j)
+    assert dom.j.nastavenie("uzol") is None  # pri založení na .5 bol preukaz
+    db.conn.c.execute("DELETE FROM siet_preukazy")
+    sk.urci_uzol(dom.j)
+    over(dom.j)
+    db.conn.c.execute("INSERT INTO siet_preukazy VALUES (?,2,?)",
+                      (kod_uzla("novy"), json.dumps({"sietovy": Siet().uzol("novy").j.kluc})))
+    po = sk.otvor(db, proto.b64url(dom.semienko), "ulozenie", len_kniha=True)
+    over(po)
+    over(sk.otvor(db, proto.b64url(dom.semienko), "ulozenie"))
+
+
+def test_odchod_nevrati_prava_povodnemu_pocitacu_po_presune():
+    dom = Siet().uzol("breza")
+    dom.db.conn.c.execute("CREATE TABLE siet_preukazy (uzol, seria, preukaz)")
+    dom.zmen("umiestnenie", uzol=kod_uzla("iny"), adresa=dom.dom.adresa)
+    sk.urci_uzol(dom.j)
+    assert not dom.j.domacnost().bezi_tu()
+    assert not dom.j.domacnost().smie(dom.dom.tel["Adam"].osoba, "clenovia", None, dom.j.cas)
+
+
+def test_po_obnove_bez_preukazu_nemoze_dom_prevziat_cudzi_uzol():
+    dom = Siet().uzol("breza")
+    db = dom.db
+    db.conn.c.execute("CREATE TABLE siet_preukazy (uzol, seria, preukaz)")
+    dom.j.nastav("obnovena", {"zladena": False})
+    novy = sk.otvor(db, proto.b64url(h32("iny pocitac")), "ulozenie")
+    assert novy.uzol != dom.dom.uzol
+    assert not novy.domacnost().bezi_tu()
+
+
 def test_kod_uzla_bez_centraly():
     s = Siet()
     novy = s.uzol("novy", dom=False)

@@ -263,11 +263,12 @@ class Svet:
         self.sklad, self.pop = sklad or s_perom(self.svet.sklad()), podpisovac(tmp_path / "p")
 
     def dom(self, sklad=None):
-        return sl.Sluzba(sklad or self.sklad, zapis.z_b64url(proto.b64url(h32("a"))), par("a-sietovy"), VYDANIE, {},
+        dom = sl.Sluzba(sklad or self.sklad, zapis.z_b64url(proto.b64url(h32("a"))), par("a-sietovy"), VYDANIE, {},
                          cesta_stavu=self.cesta / "stav.json", cesta_konca=self.cesta / "koniec.json",
                          cesta_pecate=self.cesta / "pecat.json",
                          teraz=lambda: self.siet.cas, miesto=lambda: 0, kniznica=Kniznica(self.internet, kluc("a")),
                          podpisovac=self.pop)
+        return dom
 
     def kolo(self, dom, bezia):
         async def beh():
