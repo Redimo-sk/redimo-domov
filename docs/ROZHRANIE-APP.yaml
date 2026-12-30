@@ -123,6 +123,7 @@ components:
         verzia: {type: string, description: Vydanie súborov aplikácie. Keď sa líši od bežiaceho, obrazovka sa v pokoji sama obnoví.}
         relacia: {$ref: "#/components/schemas/Relacia"}
         domacnost: {type: object, description: Zvolená domácnosť, properties: {id: {type: [integer, string, "null"]}, nazov: {type: string}, hlavna: {type: boolean, description: "Domácnosť, v ktorej tento server býva"}}}
+        asistentka: {type: string, description: "Meno asistentky, ktoré si domácnosť zvolila. Používa sa len v prvom páde."}
         spolocny: {$ref: "#/components/schemas/Spolocny"}
         domacnosti:
           type: array

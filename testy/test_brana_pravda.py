@@ -195,6 +195,33 @@ def test_povel_na_neskor_este_nie_je_hotovy():
     assert naraz(tah("o chvíľu zhasni", [(ZAPNI, NEPOZNA), neskor]), "Hotovo.").endswith(este)
 
 
+def test_povel_na_neskor_od_integracie_povie_kedy_a_odmietnutie_neskryje():
+    prijaty = "Dobre, o 3:24 urobím: zhasni lampu. Keď sa to nepodarí, poviem to."
+    neskor = ("redimo_domov__neskor", vysledok((), rec=prijaty))
+    assert naraz(tah("o dvadsať minút zhasni lampu", [neskor]), "Hotovo, zhasla som lampu.") == prijaty
+    assert naraz(tah("o dvadsať minút zhasni lampu", [neskor]), "Dobre, o dvadsať minút zhasnem.") == "Dobre, o dvadsať minút zhasnem."
+    nie = "Zámky, brány, alarm, vodu ani ohrev na neskôr neodkladám."
+    odmietnuty = ("redimo_domov__neskor", {"data": {"speech": {"plain": {"speech": nie}}, "response_type": "error",
+                                                    "data": {"code": "failed_to_handle"}}, "error": False})
+    assert naraz(tah("o hodinu odomkni", [odmietnuty]), "Hotovo, odomkla som.") == nie
+
+
+def test_cudzi_casovac_povelov_ai_neponukne():
+    def nastroj(meno):
+        return {"type": "function", "function": {"name": meno, "parameters": {}}}
+    data = {"model": "kardea-auto", "tools": [nastroj(ZAPNI), nastroj("intent__schedule_command"), nastroj("redimo_domov__neskor")],
+            "tool_choice": nastroj("intent__schedule_command")}
+    assert asyncio.run(p.kontrola.async_pre_call_hook(None, None, data, "completion")) is data
+    assert [n["function"]["name"] for n in data["tools"]] == [ZAPNI, "redimo_domov__neskor"] and data["tool_choice"] == "auto"
+    sam = {"model": "kardea-auto", "tools": [nastroj("schedule_command")], "tool_choice": "auto", "parallel_tool_calls": True}
+    asyncio.run(p.kontrola.async_pre_call_hook(None, None, sam, "completion"))
+    assert sam == {"model": "kardea-auto"}
+    for bez in ({"model": "kardea-stt"}, {"tools": "nie je zoznam"}, {"tools": [nastroj(ZAPNI)], "tool_choice": "required"}):
+        povodne = json.dumps(bez)
+        asyncio.run(p.kontrola.async_pre_call_hook(None, None, bez, "completion"))
+        assert json.dumps(bez) == povodne
+
+
 @pytest.mark.parametrize("obsah", ["toto nie je JSON", "timeout", "", '{"success": false}', '{"nieco": 1}', None,
                                    '{"error": false, "data": {}}', '{"error": false, "data": "text"}'])
 def test_neznamy_vysledok_nie_je_uspech(ai, obsah):

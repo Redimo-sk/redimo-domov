@@ -1,6 +1,6 @@
 // Tablet na stene: čas, počasie, jedna veta o dome, vlákno dňa, izby a šesť dlaždíc, cez ktoré sa ovláda celý byt.
 import {h, ikona, vymenIkonu, text, znak, skry, zoznam, stupne, teplota as teplotaIzby, pocet, hodiny, denSlovom, datum, hodina, mena, merane, velke} from "./zaklad.js";
-import {dom, stav, prvok, teraz} from "./spojenie.js";
+import {asistentka, dom, stav, prvok, teraz} from "./spojenie.js";
 import {vlakno} from "./vlakno.js";
 import {otvor, smieKurit} from "./panely.js";
 import {mriezka} from "./kamery.js";
@@ -62,7 +62,7 @@ export const maMeniny = () => dom.stena.meniny ? (dom.stena.meniny.includes(" a 
 // Budík, alarm a otvorené dvere: značky pod ľuďmi, vždy na tom istom mieste a celým slovom, aby aj z diaľky povedali, čoho sa týkajú.
 export function znacky() {
   const {budik, alarm, otvorene = []} = dom.stena, von = [];
-  if (dom.popis.rozhovor && document.documentElement.dataset.forma === "stena") von.push({ikona: "kardea", co: "kardea", druh: "kardea", text: "Kardea", popis: "Napísať Kardei"});
+  if (dom.popis.rozhovor && document.documentElement.dataset.forma === "stena") von.push({ikona: "kardea", co: "kardea", druh: "kardea", text: asistentka(), popis: "Napísať správu"});
   const kto = odomknute();
   if (kto) von.push({ikona: "zamok", co: "zamkni", druh: "kardea", text: kto.meno, odpocet: true, popis: "Zamknúť. Teraz odomkol: " + kto.meno});
   else if (daSaOdomknut()) von.push({ikona: "zamok", co: "pin", text: "Odomknúť", popis: "Odomknúť viac PIN-om"});

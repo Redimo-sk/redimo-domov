@@ -22,6 +22,12 @@
 - Aby dom spoznal váš telefón, musí byť v profile medzi telefónmi, kam smie písať (`oznamenia.telefony`), a prihlásený vaším
   účtom. Telefón, ktorý dlho leží, môže správu ukázať o chvíľu neskôr. Kde ide o sekundy, povedzte minútku hlasovej jednotke.
 - Na určitú hodinu alebo deň je pripomienka: „Pripomeň mi o šiestej zavolať mame.“ „O hodinu vypni rúru“ je tiež pripomienka.
+- **Povel na neskôr** vie dom s účtom AI: „O dvadsať minút zhasni v kuchyni.“ Najviac o 24 hodín a desať naraz. Keď sa v tom čase nepodarí,
+  alebo chýba potvrdenie, povie to pri pôvodnej hlasovej jednotke. Z telefónu odpovedá súkromne na ten istý telefón.
+  V tichu nehovorí. Hosť dostane odpoveď len v pôvodnej izbe po skončení ticha. Ak súkromnú správu nemožno doručiť,
+  zostane uložená a dom skúsi doručiť iba správu. Aj nedoručené správy zaberajú miesto v desiatich záznamoch.
+  Zámky, brány, alarm, vodu ani ohrev neodloží. „Čo máš naplánované?“ a „Zruš, čo si mala spraviť neskôr“ fungujú
+  aj bez účtu AI. Po reštarte sa povel nikdy nespustí dodatočne. Pri prerušení výkonu treba skontrolovať stav zariadenia.
 - Pozastaviť minútku sa nedá, len predĺžiť, skrátiť alebo zrušiť.
 
 ## Ako to vypnúť

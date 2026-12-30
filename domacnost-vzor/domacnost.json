@@ -4,8 +4,11 @@
   "nazov": "Vzorová domácnosť",
   "jazyk": "sk",
   "casove_pasmo": "Europe/Bratislava",
-  "asistentka": {
+  "asistent": {
     "meno": "Kardea",
+    "vybrala_sama": false
+  },
+  "asistentka": {
     "budiace_slovo": "hej kardea",
     "oslovovanie": "vykanie"
   },

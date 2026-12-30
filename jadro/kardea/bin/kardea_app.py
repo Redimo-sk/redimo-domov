@@ -1214,6 +1214,13 @@ def sluzba() -> int:
     jadro.ha.start()
     threading.Thread(target=jadro.strazca, args=(lambda: ohlasovac.obsadene, lambda: _profil_na_disku(profil.cesta) != odtlacky),
                      daemon=True).start()
+    # /app/dom.json smie čítať len prihlásený telefón. Potvrdenie pre miestny proces ostáva v súkromnom /run.
+    if beh := os.environ.get("INVOCATION_ID"):
+        try:
+            znacka = kardea_domacnost.doklad_mena(beh, jadro.dom.profil.asistentka.meno)
+            KLUC_V_PAMATI.with_name(znacka).touch(mode=0o600, exist_ok=False)
+        except OSError:
+            print("Aplikácia nepotvrdila načítanie mena. Skontrolujte krok 15-aplikacia.", file=sys.stderr, flush=True)
     server.serve_forever()
     return 0
 

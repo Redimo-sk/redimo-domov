@@ -101,20 +101,80 @@ class Vybavenie:
         domácnosť podpísané členstvo, rozhoduje ono; `kde` je miestnosť zariadenia."""
         if clenovia := self._clenovia():
             return clenovia.potvrdia_citlive({o.id for o in self.nastavenie.osoby}, kde)
-        aplikacia = self.hass.data.get("mobile_app") or {}
-        if "notify" not in aplikacia:
-            return {}
         najdene = {}
         for osoba in self.nastavenie.osoby:
-            ucty = [s.attributes.get("user_id") for s in self.hass.states.async_all("person")
-                    if s.entity_id == osoba.entita or osoba.entita in (s.attributes.get("device_trackers") or ())]
-            if len(ucty) != 1 or not ucty[0]:
-                continue
-            telefony = [w for w, zaznam in aplikacia["config_entries"].items()
-                        if zaznam.data.get("user_id") == ucty[0] and supports_push(self.hass, w)]
-            if telefony:
-                najdene[osoba.id] = ucty[0], telefony
+            if (ucet := self._ucet_osoby(osoba)) and (telefony := self._telefony_aplikacie(ucet)):
+                najdene[osoba.id] = ucet, telefony
         return najdene
+
+    def _ucet_osoby(self, osoba: zi.Osoba) -> str | None:
+        if not osoba.entita:
+            return None
+        ucty = [s.attributes.get("user_id") for s in self.hass.states.async_all("person")
+                if s.entity_id == osoba.entita or osoba.entita in (s.attributes.get("device_trackers") or ())]
+        return ucty[0] if len(ucty) == 1 else None
+
+    def telefony_uctu(self, ucet: str | None) -> list[str]:
+        """Súkromný oznam o vlastnom povele nevyžaduje oprávnenie potvrdiť citlivú žiadosť."""
+        if not ucet:
+            return []
+        if clenovia := self._clenovia():
+            c = clenovia.podla_uctu(ucet)
+            return list(clenovia.telefony(c)) if c and clenovia.je_platny(c) and c.get("uloha") != "host" else []
+        ludia = self.nastavenie.ludia or self.nastavenie.osoby
+        jeho = [o for o in ludia if self._ucet_osoby(o) == ucet]
+        if len(jeho) != 1:
+            return []
+        osoba = jeho[0]
+        if osoba.host is not False and not (osoba.host is None and osoba.vlastnik):
+            return []                      # bez príznaku hosťa vieme s istotou zaradiť iba vlastníka
+        return self._telefony_aplikacie(ucet)
+
+    def _telefony_aplikacie(self, ucet: str) -> list[str]:
+        aplikacia = self.hass.data.get("mobile_app") or {}
+        if "notify" not in aplikacia:
+            return []
+        return [w for w, z in (aplikacia.get("config_entries") or {}).items()
+                if z.data.get("user_id") == ucet and supports_push(self.hass, w)]
+
+    def telefon_uctu(self, ucet: str | None, telefon: str) -> str | None:
+        """Až pri doručení zistí aktuálny cieľ. Do plánu patrí len číslo záznamu, nikdy kľúč upozornenia."""
+        zaznamy = (self.hass.data.get("mobile_app") or {}).get("config_entries") or {}
+        return next((w for w in self.telefony_uctu(ucet) if zaznamy[w].entry_id == telefon), None)
+
+    def povod_neskor(self, device_id: str | None, satellite_id: str | None,
+                     ucet: str | None) -> tuple[str, str | None, str | None]:
+        """Odkiaľ prišiel povel, kde smie zaznieť odpoveď a ktorý telefón ju smie dostať.
+
+        None dovoľuje telefóny účtu pri hlase a v aplikácii bez zariadenia. Prázdny reťazec zakazuje náhradný cieľ.
+        """
+        neznamy = ("aplikácia", None, "")
+        if not device_id:
+            return neznamy if satellite_id else ("aplikácia", None, None)
+        zariadenie = dr.async_get(self.hass).async_get(device_id)
+        cisla = {i for domena, i in getattr(zariadenie, "identifiers", ()) if domena == "mobile_app"}
+        zapisy = getattr(zariadenie, "config_entries", ())
+        zaznamy = (self.hass.data.get("mobile_app") or {}).get("config_entries") or {}
+        zhody = [z for z in zaznamy.values() if z.entry_id in zapisy or z.data.get("device_id") in cisla
+                 or z.data.get("device_id") == device_id]
+        if zhody or cisla:
+            if len(zhody) != 1 or not self.telefon_uctu(ucet, zhody[0].entry_id):
+                return neznamy
+            return "aplikácia", None, zhody[0].entry_id
+
+        # Samotné priradenie zariadenia do oblasti nestačí. Jednotka musí patriť práve tomuto prístroju.
+        if zariadenie is None or getattr(zariadenie, "entry_type", None) == "service":
+            return neznamy
+        register = er.async_get(self.hass)
+        for stav in self.hass.states.async_all("assist_satellite"):
+            if stav.state in ("unavailable", "unknown") or satellite_id and satellite_id != stav.entity_id:
+                continue
+            e = register.async_get(stav.entity_id)
+            if not e or e.device_id != device_id or e.platform == "mobile_app" or not self._fyzicke(e):
+                continue
+            if er.async_get_effective_area_id(self.hass, e) == dr.async_get_effective_area_id(self.hass, zariadenie):
+                return (*self._povod(device_id), None)
+        return neznamy
 
     def _fyzicke(self, zaznam) -> bool:
         """Patrí entita skutočnému prístroju? Vypočítané tlačidlo by vedel stlačiť aj hlas cez iné zariadenie."""
@@ -195,13 +255,16 @@ class Vybavenie:
             return False
         return True
 
-    async def povedz(self, miestnost: str | None, text: str, naliehave: bool = False) -> bool:
+    async def povedz(self, miestnost: str | None, text: str, naliehave: bool = False, *, len_nahlas: bool = False) -> bool:
         """Povie vetu v miestnosti. True, len keď naozaj zaznela."""
         if not miestnost:
             return False
         try:
+            udaje = {"text": text, "miestnost": miestnost, "naliehave": naliehave}
+            if len_nahlas:
+                udaje["len_nahlas"] = True  # bez spoločnej správy pri výpadku hlasu alebo zmene ticha
             odpoved = await self.hass.services.async_call(
-                "script", POVEDZ, {"text": text, "miestnost": miestnost, "naliehave": naliehave},
+                "script", POVEDZ, udaje,
                 blocking=True, return_response=True)
         except Exception as e:
             _LOGGER.warning("Hlásenie v miestnosti sa nepodarilo (%s)", type(e).__name__)
@@ -455,6 +518,7 @@ class Vybavenie:
 
 class Zamer(intent.IntentHandler):
     """Zámer pre slovenské vety aj nástroj pre AI."""
+    odmietnutie_chybou = False                          # AI aj brána modelov majú vedieť, že sa nič nestalo ani nestane
 
     def __init__(self, vybavenie: Vybavenie, typ: str, popis: str, akcie: dict):
         self.intent_type, self.description = typ, popis
@@ -482,7 +546,10 @@ class Zamer(intent.IntentHandler):
         except zi.Nenajdene as e:
             odpoved.async_set_error(intent.IntentResponseErrorCode.NO_VALID_TARGETS, str(e))
         except zi.Odmietnutie as e:
-            odpoved.async_set_speech(str(e))
+            if self.odmietnutie_chybou:
+                odpoved.async_set_error(intent.IntentResponseErrorCode.FAILED_TO_HANDLE, str(e))
+            else:
+                odpoved.async_set_speech(str(e))
         return odpoved
 
 

@@ -370,7 +370,7 @@ def test_bez_telefonu_sa_opyta_na_obrazovke_a_bez_strazcu_neponukne_nic(monkeypa
         prikaz = next(p for p in h.prikazy if p.__name__ == "_ws_nove")                 # časovač na stroji mozog
         von = []
         await prikaz(h, SimpleNamespace(send_result=lambda _id, v: von.append(v)), {"id": 1})
-        assert von == [{"vybavene": ["cislo-light-vzor_1"], "zaradit": []}] and pozna(h, "light.vzor_1")
+        assert von == [{"vybavene": ["cislo-light-vzor_1"], "zaradit": [], "meno": False}] and pozna(h, "light.vzor_1")
         assert [o["komu"] for o in h.oznamy] == ["obrazovka"] and "Nastavenia, Systém, Opravy" in h.oznamy[0]["text"]
     beh(monkeypatch, skuska, ha=ha)
 

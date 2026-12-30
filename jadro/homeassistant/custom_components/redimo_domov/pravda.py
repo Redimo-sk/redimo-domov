@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextvars import ContextVar
 
 from homeassistant.core import callback
 from homeassistant.helpers import intent
@@ -14,6 +15,10 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.util import color as farby
 
 _LOGGER = logging.getLogger(__name__)
+
+# Len počas jedného odloženého povelu. Aj súbežné nástroje AI dedia ten istý zoznam,
+# iný rozhovor má vlastný. Kým sa cieľ neoverí, pokus zostáva nepotvrdený.
+OVERENIA = ContextVar("redimo_domov_overenia", default=None)
 
 ZAPNI, VYPNI, SVETLO, TEPLOTA, POLOHA = (
     "HassTurnOn", "HassTurnOff", "HassLightSet", "HassClimateSetTemperature", "HassSetPosition")
@@ -219,6 +224,10 @@ class Pravda:
 
     def _obal(self, zamer: str, povodne):
         async def overene(ziadost, *zhoda):
+            vysledky = OVERENIA.get()
+            if vysledky is not None:
+                miesto = len(vysledky)
+                vysledky.append(False)
             do = self.hass.loop.time() + STROP
             pred = {s.entity_id: s for s in self.hass.states.async_all()}
             try:
@@ -232,7 +241,10 @@ class Pravda:
                     name=s.name, type=intent.IntentResponseTargetType.ENTITY, id=s.entity_id) for s in stavy])
                 self._chyba(odpoved, "Nepodarilo sa mi to urobiť.")
             try:
-                await self._over(zamer, ziadost, odpoved, pred, do)
+                overene_ciele = await self._over(zamer, ziadost, odpoved, pred, do)
+                if vysledky is not None and overene_ciele:
+                    druh = odpoved.response_type
+                    vysledky[miesto] = getattr(druh, "value", druh) == "action_done"
             except Exception as e:                          # kontrola nesmie pokaziť povel, ktorý sa už vykonal
                 _LOGGER.error("Výsledok povelu sa nepodarilo overiť (%s)", type(e).__name__)
             return odpoved
@@ -243,14 +255,16 @@ class Pravda:
     def _chyba(odpoved, text: str) -> None:
         odpoved.async_set_error(intent.IntentResponseErrorCode.FAILED_TO_HANDLE, text)
 
-    async def _over(self, zamer: str, ziadost, odpoved, pred: dict, do: float) -> None:
+    async def _over(self, zamer: str, ziadost, odpoved, pred: dict, do: float) -> bool:
         hodnoty = {k: v.get("value") for k, v in ziadost.slots.items()}
         entity = [c for c in odpoved.success_results if c.type == intent.IntentResponseTargetType.ENTITY and c.id in pred]
         zlyhane = {c.id: NEREAGUJE if c.id in pred and neodpoveda(pred[c.id]) else NEPRIJIMA for c in odpoved.failed_results}
         zlyhane.update({c.id: NEREAGUJE for c in entity if neodpoveda(pred[c.id])})
         zlyhane.update(await self._pockaj(zamer, hodnoty, {c.id: pred[c.id] for c in entity if c.id not in zlyhane}, do))
         if not zlyhane:
-            return
+            return bool(entity) and all(c.type != intent.IntentResponseTargetType.ENTITY or
+                                        (c.id in pred and self.hass.states.get(c.id) is not None)
+                                        for c in odpoved.success_results)
         zle = [c for c in (*entity, *odpoved.failed_results) if c.id in zlyhane]
         dobre = [c for c in odpoved.success_results if c.id not in zlyhane]
         dobre_entity = [c for c in entity if c.id not in zlyhane]
@@ -259,11 +273,12 @@ class Pravda:
         if not dobre_entity:
             odpoved.async_set_results([], zle)
             self._chyba(odpoved, self._o_teplote(zle[0], hodnoty) if zlyhane[zle[0].id] == INA_TEPLOTA else text)
-            return
+            return False
         odpoved.async_set_results(dobre, zle)
         # Keď sú všetky ciele v izbe s hlasovou jednotkou, Home Assistant namiesto vety len pípne. Toto treba povedať.
         odpoved.async_set_states([])
         odpoved.async_set_speech(text)
+        return False
 
     async def _pockaj(self, zamer: str, hodnoty: dict, pred: dict, do: float) -> dict:
         """Čaká, len kým niečo mlčí. Vráti tých, čo sa nezmenili, aj s dôvodom."""

@@ -19,6 +19,7 @@
     "domacnost": {
       "id": "skusobna-domacnost",
       "nazov": "Skúšobná domácnosť",
+      "asistent": {"meno": "Iris", "vybrala_sama": false},
       "asistentka": {"budiace_slovo": "Okay Nabu"},
       "osoby": [
         {"meno": "Jana Vzorová", "oslovenie": "Jana", "rola": "vlastnik"},

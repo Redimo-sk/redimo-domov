@@ -98,6 +98,7 @@ class Osoba:
     meno: str
     entita: str
     vlastnik: bool
+    host: bool | None = None               # staršie nastavenie nerozlišovalo hosťa od člena
 
 
 @dataclass(frozen=True)
@@ -135,8 +136,8 @@ def nacitaj_nastavenie(dane) -> Nastavenie:
     if NEISTE in urcene.values() or len(urcene) != len(dane.get("zariadenia") or {}):
         raise ValueError("neznámy druh v poli zariadenia")
     fyzicke = tuple(t for t in zoznamy["tlacidla"] if t.startswith(("event.", "binary_sensor.")))
-    osoby, ludia = (tuple(Osoba(o["id"], o["meno"], o["entita"], o["vlastnik"] is True) for o in dane.get(kto) or [])
-                    for kto in ("osoby", "ludia"))
+    osoby, ludia = (tuple(Osoba(o["id"], o["meno"], o["entita"], o["vlastnik"] is True, o.get("host"))
+                          for o in dane.get(kto) or []) for kto in ("osoby", "ludia"))
     miestnosti = {oblast: {"id": m["id"], "nazov": m["nazov"], "hovori": m["hovori"] is True}
                   for oblast, m in (dane.get("miestnosti") or {}).items()}
     return Nastavenie(frozenset(zoznamy["povolene"]), frozenset(zoznamy["brany_s_ochranou"]), osoby,

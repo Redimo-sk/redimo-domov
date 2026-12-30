@@ -14,6 +14,7 @@ KOREN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KOREN / "jadro" / "kardea" / "bin"))
 import kardea_brana_config  # noqa: E402
 import kardea_domacnost  # noqa: E402
+import kardea_ha_povely  # noqa: E402
 import kardea_ha_rozhovor as r  # noqa: E402
 
 PROFIL = kardea_domacnost.nacitaj(KOREN / "domacnost-vzor")
@@ -307,6 +308,22 @@ def test_nove_zadanie_sa_zapise_ale_upravene_clovekom_ostane():
     assert kod == 0 and ha.zmeny == [] and "upravila domácnosť" in z["rozhovor"]["co"]
 
 
+def test_nove_meno_premenuje_doterajsi_rozhovor(tmp_path, monkeypatch):
+    monkeypatch.setattr(kardea_ha_povely, "ASISTENTKA", tmp_path / "asistentka.json")
+    ha = hotovy()
+    entita = ha.polozky("conversation")[0]["entita"]
+    iris = dataclasses.replace(PROFIL, asistentka=dataclasses.replace(PROFIL.asistentka, meno="Iris"))
+    zadanie = r.zadanie(iris, SABLONA)
+    assert "\nSi Iris," in zadanie and "Kardea" not in zadanie
+    kardea_ha_povely.zapamataj("p1", "Iris")                       # asistentku už premenoval predošlý program
+    ha.asistentka["name"] = "Iris"
+    assert beh(ha, False, profil=iris, text=zadanie)[0] == 1 and ha.zmeny == []
+    assert beh(ha, True, profil=iris, text=zadanie)[0] == 0
+    (rozhovor,) = ha.polozky("conversation")
+    assert (rozhovor["title"], rozhovor["volby"]["prompt"], rozhovor["entita"]) == ("Iris", zadanie, entita)
+    assert ha.asistentka["conversation_engine"] == entita
+
+
 def test_vypnute_ovladanie_sa_so_zmenou_zadania_nezapne():
     ha = hotovy()
     volby = ha.polozky("conversation")[0]["volby"]
@@ -470,7 +487,7 @@ def test_zadanie_z_profilu():
         assert cast in TEXT
     zle = PROFIL.asistentka.__class__("Kar{{dea}}\n", "hej", "tykanie")
     text = r.zadanie(PROFIL.__class__(**{**PROFIL.__dict__, "asistentka": zle}), SABLONA)
-    assert "Si Kar dea," in text and "Ľuďom tykaj." in text
+    assert "Si Kardea," in text and "Kar dea" not in text and "Ľuďom tykaj." in text
     assert "{" not in text.partition("\n")[2] and not any(r.nemenene(t) for t in (None, "", TEXT + "x"))
 
 

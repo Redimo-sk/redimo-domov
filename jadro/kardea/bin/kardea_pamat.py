@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pamäť domácnosti: čo si má Kardea zapamätať, nájsť a zabudnúť. Údaje sú v databáze domácnosti, v tabuľke znalosti.
+"""Pamäť domácnosti: čo si má asistentka zapamätať, nájsť a zabudnúť. Údaje sú v databáze domácnosti, v tabuľke znalosti.
 
   kardea_pamat.py sluzba        rozhranie pre Home Assistant na porte 4010, spúšťa ho kardea-pamat.service
   kardea_pamat.py zoznam        všetko zapamätané

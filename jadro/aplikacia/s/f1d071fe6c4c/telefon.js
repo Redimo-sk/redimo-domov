@@ -11,7 +11,7 @@ export function telefon() {
   const riadokVety = h("button.s-veta", {type: "button", onclick: kVete}, bodka, vetaText, dalsie);
   const osoby = h("span.osoby"), doma = h("p.s-doma", {}, ikona("domov"), osoby), plan = h("ul.plan"), planTl = h("button.m-plan", {type: "button", onclick: () => otvor("den"), "aria-label": "Plán dneška a zajtrajška"}, plan);
   const dok = h("nav.m-dok", {"aria-label": "Ovládanie domu"}), izby = h("nav.m-izby", {"aria-label": "Miestnosti"}), pata = h("p.s-pata", {role: "status"}), riadokZnaciek = h("div.s-znacky");
-  const kardea = h("button.m-kardea", {type: "button", onclick: () => otvor("kardea")}, ikona("kardea"), "Napíšte Kardei");
+  const kardea = h("button.m-kardea", {type: "button", onclick: () => otvor("kardea")}, ikona("kardea"), "Napíšte správu");
   const el = h("main.telefon", {}, h("header.m-hlava", {}, h("div", {}, h("div.m-nazov", {}, nazov, prepni), den), h("p.m-pocasie", {}, pocIkona, teplota, pocText)),
     pata, riadokVety, planTl, dok, nadpisIzieb, izby, kamery.el, h("div.s-stav", {}, doma, riadokZnaciek), kardea);
   let popis = null, obnovIzby = [], obnovDok = [];

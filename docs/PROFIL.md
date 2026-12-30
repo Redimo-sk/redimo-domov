@@ -22,7 +22,8 @@ Vzorová (vymyslená) domácnosť je v `domacnost-vzor/`.
 | `id` | `^[a-z0-9][a-z0-9-]{2,31}$` |
 | `nazov`, `casove_pasmo` | neprázdny reťazec, napr. `Europe/Bratislava` |
 | `jazyk` | len `"sk"` |
-| `asistentka` | `meno`, `budiace_slovo`, `oslovovanie`: `vykanie`/`tykanie` |
+| `asistent` | nepovinné; `meno` asistentky a `vybrala_sama`: `true`, keď si ho vybrala sama, inak `false`; bez neho platí staršie platné alebo predvolené meno, pravidlá sú v časti Meno asistentky |
+| `asistentka` | `budiace_slovo`, `oslovovanie`: `vykanie`/`tykanie`; `meno` je len v starších profiloch a pri chýbajúcom poli `asistent` sa tiež kontroluje |
 | `osoby` | zoznam: `id` (`^[a-z0-9_]{2,24}$`), `meno`, `oslovenie`, `rola` (`vlastnik`/`dospely`/`dieta`/`host`), `pritomnost` (entity_id alebo `null`); aspoň jeden `vlastnik`; id bez duplicít |
 | `moduly` | meno známeho modulu → `true`/`false`; známe: hlas, svetla, hudba, budik, rano_vecer, kurenie, portal, pamat, kamery, tv, zavlaha, agenti, kanal, odchod (odchod a príchod), dohlad (upozornenia na vodu, mrazničku, batérie, okná), siet (sieť domácností), samokontrola (či hlas funguje a čo v dome nejde), nakup (nákupný zoznam), casovac (minútky), spotrebice (práčka, sušička, umývačka, vysávač), vzduch (vlhkosť, ventilátor, čistička), otazky (odpovede na bežné otázky bez AI); čo z nich zapne návrh, je v časti Čo navrhne program; vlastný modul domácnosti sa volá `doplnok_<meno>`, pozri [MODULY.md](MODULY.md), časť Doplnky |
 | `miesta` | nepovinné; zoznam `{ id, nazov, kde, opis }`: domov a ďalšie miesta, o ktorých sa hovorí, napríklad chata; `opis` je jedna veta alebo `null` |
@@ -141,8 +142,30 @@ Vypínač alebo tlačidlo, pri ktorom ani meno, ani svetlo na tom istom zariaden
 neponúkne a raz sa naň opýta. Keď mu odpoviete, v `zariadenia` ho označíte ako `bezne` alebo mu dáte jasné meno, napríklad
 „Lampa“, ponúkne ho. Neznámy vypínač, ktorý už v ponuke je, z nej nesťahuje, ale povie o ňom.
 
-Rozhovor s Kardeou má mať na ovládanie vybraný len Assist. Iné rozhranie ponuku pre hlas obchádza, `bin/domov over
+Rozhovor s asistentkou má mať na ovládanie vybraný len Assist. Iné rozhranie ponuku pre hlas obchádza, `bin/domov over
 08-hlas` to povie ako chybu a rozhodnutie nechá na človeka.
+
+### Meno asistentky
+
+`"asistent": {"meno": "Iris", "vybrala_sama": false}`. Odtiaľto ide meno do odpovedí, správ, aplikácie, kartičky aj do zadania pre AI.
+Ak pole chýba, dom použije platné staršie meno z `asistentka.meno`. Ak staršie meno chýba alebo nespĺňa pravidlá,
+dom použije predvolené meno. Pôvodný profil sa pri čítaní nemení.
+
+- Má 2 až 20 písmen latinky s diakritikou, najviac dve slová, a píše sa v prvom páde.
+- Nesmie sa volať ako člen domácnosti (ani podobne, „Janu“ znie ako Jana), miestnosť, zariadenie alebo modul, ani použiť slovo
+  z povelov alebo slovo, na ktoré počúva hlasová jednotka. Profil také meno odmietne a povie prečo. Vlastné `hej <meno>` nevadí.
+- Keď si ho má asistentka vybrať sama, do poľa `meno` v návrhu napíšte „nech si vyberie sama“. Bez účtu AI si ho vyberie zo
+  zoznamu, s účtom navrhne tri a jedno potvrdí správca.
+- Hlasom: „Odteraz sa voláš Iris“ alebo „vyber si meno sama“. Kým zmenu nepotvrdí správca v telefóne, nič sa nezmení. Potvrdené
+  meno zapíše do profilu stroj `mozog`, doterajší profil odloží. Kým ho nezapíše, ďalšiu zmenu dom neprijme. Z vety sa uberie len
+  interpunkcia na konci; iné znaky meno odmietnu. Zariadením je aj vypnuté alebo nedostupné zariadenie z Home Assistanta.
+
+Ak je nainštalovaná aplikácia pre telefóny, jej server sa po zmene znova spustí aj vtedy, keď nebežal.
+Každý nový beh potvrdí načítané meno miestnou značkou v súkromnom adresári `/run/redimo-app`. Po troch neúspešných pokusoch
+ostane žiadosť otvorená. Skontrolujte krok `15-aplikacia`. Dom potom čaká na potvrdenie bez ďalších reštartov.
+
+**Meno nie je budiace slovo.** Jednotka počúva len na slová, pre ktoré má model. Dom to povie pri voľbe aj na otázku „ako sa voláš?“
+a uvedie, na čo počúva teraz.
 
 ### Budiace slovo
 

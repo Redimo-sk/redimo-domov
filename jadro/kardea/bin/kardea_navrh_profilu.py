@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from kardea_domacnost import izbove_kurenie, spoj_roly
+from kardea_domacnost import PREDVOLENE_MENO, izbove_kurenie, meno_asistentky, spoj_roly
 
 CESTA_TOKEN = Path("/etc/kardea/ha_token")
 TVARY = Path(__file__).resolve().parents[1] / "data" / "miestnosti_tvary.json"
@@ -323,6 +323,14 @@ def _opytaj_sa_na_jednotky(mid: str, nazov: str, najdene: dict, otazka) -> None:
         if len(najdene.get(kluc) or []) > 1:
             otazka(f"{kluc}-{mid}", text.format(nazov), najdene[kluc][0], f"miestnosti.json [{mid}].{kluc}",
                    "miestnosti", mid, kluc)
+
+
+def _otazka_mena(jednotky: dict) -> str:
+    """Meno a budiace slovo sú dve veci: jednotka počúva len na slovo, pre ktoré má model."""
+    zapnute = list(dict.fromkeys(s for j in jednotky.values() for s in j[0]))
+    teraz = f"Teraz počúva na „{'“, „'.join(zapnute)}“." if zapnute else "Na meno ešte nepočúva."
+    return ("Ako sa má volať vaša asistentka? Meno napíšte, alebo napíšte: nech si vyberie sama. Hlasovú jednotku budete "
+            f"ďalej oslovovať jej budiacim slovom. {teraz}")
 
 
 def _budiace_slovo(jednotky: dict, otazka) -> str:
@@ -685,8 +693,8 @@ def navrh_z_udajov(oblasti, zariadenia_list, entity_list, stavy_list,
             "nazov": "Nová domácnosť",
             "jazyk": "sk",
             "casove_pasmo": "Europe/Bratislava",
-            "asistentka": {"meno": "Kardea", "budiace_slovo": SLOVO_BEZ_JEDNOTKY,
-                           "oslovovanie": "vykanie"},
+            "asistent": {"meno": PREDVOLENE_MENO, "vybrala_sama": False},
+            "asistentka": {"budiace_slovo": SLOVO_BEZ_JEDNOTKY, "oslovovanie": "vykanie"},
             "osoby": osoby,
             "moduly": moduly,
         }
@@ -696,6 +704,9 @@ def navrh_z_udajov(oblasti, zariadenia_list, entity_list, stavy_list,
                "domacnost.json nazov, id", "domacnost", "nazov")
 
     jednotky = {e["entity_id"]: (slova or {}).get(e["entity_id"], ([], [])) for e in entity_list if _je_jednotka(e)}
+    if ex_dom is None:                              # dom, ktorý už beží, sa na meno sám nepýta
+        otazka("meno-asistentky", _otazka_mena(jednotky), PREDVOLENE_MENO, "domacnost.json asistent.meno",
+               "domacnost", "asistent", "meno")
     asistentka = domacnost.get("asistentka") or {}
     nevybrane = _slova(asistentka.get("budiace_slovo") or SLOVO_BEZ_JEDNOTKY) == SLOVO_BEZ_JEDNOTKY
     prva = not any(m.get("satelit") for m in ex_miestnosti or [])
@@ -704,8 +715,7 @@ def navrh_z_udajov(oblasti, zariadenia_list, entity_list, stavy_list,
 
     if "citlive" not in domacnost:                  # rozhodnutie vlastníka sa už nemení
         domacnost["citlive"] = _citlive_navrh()
-        meno = (domacnost.get("asistentka") or {}).get("meno") or "Kardea"
-        text = _otazka_citlive(entity_list, stavy, meno)
+        text = _otazka_citlive(entity_list, stavy, meno_asistentky(domacnost, ex_miestnosti or miestnosti, ex_roly))
         if text:
             otazka("citlive", text, "nie", "domacnost.json citlive (true len to, čo správca povolí)", "domacnost", "citlive")
 
@@ -771,7 +781,7 @@ def navrh_z_udajov(oblasti, zariadenia_list, entity_list, stavy_list,
     nove = {o["id"] for o in otazky} | {"vlastnik"}                # či je správca určený, vidno z návrhu
     otazky += [o for o in ex_otazky if o.get("id") not in nove]
     # vlastník najdôležitejší, potom identita, citlivé zariadenia, súkromie a voda, potom ostatné v poradí vzniku
-    poradie = ["vlastnik", "nazov-domacnosti", "citlive", "novinky", "kamery", "zavlaha", "kalendar"]
+    poradie = ["vlastnik", "nazov-domacnosti", "meno-asistentky", "citlive", "novinky", "kamery", "zavlaha", "kalendar"]
     otazky.sort(key=lambda o: poradie.index(o["id"]) if o["id"] in poradie else len(poradie))
     return {**vysledok, "otazky": otazky[:MAX_OTAZOK], "nepolozene": len(otazky[MAX_OTAZOK:])}
 

@@ -2,6 +2,22 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.8
+Súhlas: žiadny
+
+Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V akom stave sú časti.
+
+- Asistentku, ktorá sa na začiatku volá Kardea, môžete premenovať, napríklad „Odteraz sa voláš Iris“, alebo si meno vyberie
+  sama. Zmenu potvrdí správca v telefóne. Hlasová jednotka ďalej počúva len na svoje budiace slovo, na nové meno nie.
+- S účtom AI môžete povel odložiť najviac o 24 hodín, napríklad „o dvadsať minút zhasni v kuchyni“. Keď sa nepodarí alebo sa
+  jeho výsledok nepotvrdí, dom to povie v izbe alebo pošle do telefónu. Keď sa podarí, neozve sa.
+- Zámky, brány, alarm, vodu ani ohrev odložiť nejde. Tie sa ovládajú len hneď.
+- Po reštarte dom odložené povely nevykoná, len povie, ktoré neurobil.
+- Známe obmedzenie: pri hudbe a niektorých iných poveloch dom nevie overiť výsledok. Aj keď sa odložený povel vykoná,
+  povie, že výsledok nepotvrdil.
+- Ak skôr nastavené meno asistentky nespĺňa pravidlá pre mená, dom bude používať meno Kardea. Uložené nastavenie neprepíše.
+- Keď po premenovaní vrátite staršiu verziu a necháte si dnešné údaje, nové meno ostane.
+
 ## 2026.12.7
 Súhlas: žiadny
 
@@ -48,9 +64,9 @@ Súhlas: žiadny
 
 **Bezpečnostné vydanie, opravuje chybu hlasového ovládania.** Ak máte hlasovú jednotku a verziu 2026.12.1 alebo 2026.12.2, nainštalujte ho čo najskôr. Pri voľbe Všetky alebo Len bezpečnostné ho dom nainštaluje sám. Pri voľbe Žiadne, alebo ak ste si ešte nevybrali, ho nainštalujte podľa návodu, časť Aktualizácie. Redimo Domov je vývojová verzia, v skutočnej domácnosti sme ju ešte neskúšali.
 
-- Hlasová jednotka počúva už len po oslovení, aj keď sa Kardea na niečo opýta. Pred každou odpoveďou ju preto oslovte. Predtým sa veta z televízora mohla stať povelom, napríklad zhasnúť svetlá.
+- Hlasová jednotka počúva už len po oslovení, aj keď sa asistentka na niečo opýta. Pred každou odpoveďou ju preto oslovte. Predtým sa veta z televízora mohla stať povelom, napríklad zhasnúť svetlá.
 - Voľba „Po odpovedi počúvať ďalej“ na stránke Domov zmizne, nič netreba nastavovať.
-- Keď vám Kardea nerozumie, povie to a požiada, aby ste ju oslovili znova.
+- Keď vám asistentka nerozumie, povie to a požiada, aby ste ju oslovili znova.
 - Rozhovor bez oslovovania vrátime v niektorej z ďalších verzií, termín zatiaľ nepoznáme.
 
 ## 2026.12.2
@@ -68,15 +84,15 @@ Súhlas: žiadny
 - Známe obmedzenie: ak ste telefóny zadali agentovi ručne a dva majú rovnaký názov, dom ich môže zameniť. Minútka spustená v telefóne alebo predstavenie nového člena potom príde inému človeku. Opravu pripravujeme do niektorej z ďalších verzií.
 - Ak sa vás to týka, dajte každému telefónu iný názov. V telefóne v aplikácii Home Assistant otvorte jej nastavenia a zmeňte názov zariadenia, potom Home Assistant reštartujte. Nový názov povedzte agentovi.
 
-**Známa chyba hlasového ovládania.** Keď sa vás Kardea na niečo opýta, hlasová jednotka počúva odpoveď bez oslovenia aj vtedy, keď v izbe hrá televízor alebo hudba. Veta z filmu sa tak môže stať povelom, napríklad zhasnúť svetlá, zmeniť teplotu alebo zapnúť režim Odchádzame, ktorý zhasne svetlá, zastaví hudbu a zníži kúrenie.
+**Známa chyba hlasového ovládania.** Keď sa vás asistentka na niečo opýta, hlasová jednotka počúva odpoveď bez oslovenia aj vtedy, keď v izbe hrá televízor alebo hudba. Veta z filmu sa tak môže stať povelom, napríklad zhasnúť svetlá, zmeniť teplotu alebo zapnúť režim Odchádzame, ktorý zhasne svetlá, zastaví hudbu a zníži kúrenie.
 
 Týka sa to domácností s hlasovou jednotkou a verziou 2026.12.1 alebo 2026.12.2.
 
-**Čo urobiť hneď:** oslovte Kardeu a povedzte „Nepočúvaj bez oslovenia.“ Rovnaký účinok má nastavenie „Po odpovedi počúvať ďalej“ na stránke Domov v Home Assistante, zvoľte „nikdy“. Jednotka potom bez oslovenia nepočúva a pred každou odpoveďou ju treba osloviť.
+**Čo urobiť hneď:** oslovte asistentku a povedzte „Nepočúvaj bez oslovenia.“ Rovnaký účinok má nastavenie „Po odpovedi počúvať ďalej“ na stránke Domov v Home Assistante, zvoľte „nikdy“. Jednotka potom bez oslovenia nepočúva a pred každou odpoveďou ju treba osloviť.
 
 Odomknutie dverí, otvorenie brány, vypnutie alarmu a zapnutie ohrevu, napríklad bojlera, vždy čakajú na potvrdenie v telefóne alebo tlačidlom, ktoré na to určil správca. Ak príde žiadosť, ktorú ste nevyslovili, nepotvrdzujte ju a dom ju nevykoná.
 
-Ak správca v nastavení domácnosti povolil hlasové povely pre zámky, alarm, brány, vodu alebo ohrev, veta z filmu môže bez potvrdenia zamknúť dvere, zapnúť alarm, zatvoriť vodu, plyn alebo bránu a vypnúť ohrev. Skontrolujte ich preto, keď sa Kardea opýtala pri zapnutom televízore. Na začiatku tieto povely povolené nie sú. Ak si nie ste istí, opýtajte sa správcu.
+Ak správca v nastavení domácnosti povolil hlasové povely pre zámky, alarm, brány, vodu alebo ohrev, veta z filmu môže bez potvrdenia zamknúť dvere, zapnúť alarm, zatvoriť vodu, plyn alebo bránu a vypnúť ohrev. Skontrolujte ich preto, keď sa asistentka opýtala pri zapnutom televízore. Na začiatku tieto povely povolené nie sú. Ak si nie ste istí, opýtajte sa správcu.
 
 Opravuje to verzia 2026.12.3, nájdete ju tu medzi vydaniami.
 
@@ -99,7 +115,7 @@ Súhlas: rozhovor_dnes: Smie dom k vašej otázke pridať pre AI krátky súhrn 
 - Pripomienky sa opakujú: odpad večer vopred, narodeniny ráno, sezónne práce podľa výberu na stránke Domov. Budík na pracovné dni
   pozná sviatky aj voľno z kalendára a v izbe zvoní viacerým: „Zobuď Petra o šiestej.“ Kde už zvonil, zvoní cez sviatky ďalej, kým
   nepoviete „cez sviatky ma nebuď“.
-- Na „mám si vziať dáždnik?“ alebo „čo ma dnes čaká?“ odpovie Kardea hneď, keď dovolíte, aby AI dostala krátky súhrn dňa.
+- Na „mám si vziať dáždnik?“ alebo „čo ma dnes čaká?“ odpovie asistentka hneď, keď dovolíte, aby AI dostala krátky súhrn dňa.
   Keď sa opýta ona, hlasová jednotka počúva ďalej a netreba ju znova osloviť. Rozhovor skončíte slovom „ticho“ alebo „nič“.
 - Keď uprostred nočnej zálohy vypadne prúd, dom sa po zapnutí počítača rozbehne sám. Predtým časť domu ostala zamknutá.
 - Po aktualizácii si dom sám vyskúša, či rozumie vetám, ktorým rozumel predtým. Keď niektorej nerozumie, vráti sa na predošlú verziu.
@@ -107,7 +123,7 @@ Súhlas: rozhovor_dnes: Smie dom k vašej otázke pridať pre AI krátky súhrn 
   nejde a čo ide ďalej. Bez internetu vás hlasové jednotky počúvajú ďalej, reč vtedy prepisuje dom sám.
 - Na stránke Domov vidíte odhad, koľko stojí AI. Môžete jej určiť mesačnú sumu: po minutí voľný rozhovor do konca mesiaca stojí,
   povely idú ďalej.
-- Kardea vedie nákupný zoznam: „Pridaj mlieko na nákup“, „čo mám kúpiť“. Je aj na stránke Domov. Minútka sa ozve tam, kde ste
+- Asistentka vedie nákupný zoznam: „Pridaj mlieko na nákup“, „čo mám kúpiť“. Je aj na stránke Domov. Minútka sa ozve tam, kde ste
   ju spustili, a prežije aj reštart domu.
 - Dom raz povie, že práčka, sušička alebo umývačka skončila, v noci až ráno. Vysávač poslúchne „povysávaj“ a „vysávač domov“ a na
   otázku povie, prečo dnes neupratal. Keď to zapnete, upratuje, kým nikto nie je doma.
@@ -118,6 +134,6 @@ Súhlas: rozhovor_dnes: Smie dom k vašej otázke pridať pre AI krátky súhrn 
   za deň pripomenie vyvetranie. Čo prepnete vy, dve hodiny nemení.
 - Na „čo je v neporiadku?“, „čo si dnes robila?“ a „prečo si zhasla?“ dom odpovie, aj čo urobil sám. Keď na noc ostane otvorené
   okno, vchod alebo garáž, raz vám to napíše; v dome, ktorý už beží, si to zapnite na stránke Domov.
-- Kardea vie hovoriť prirodzenejším hlasom cez váš účet Google alebo Mistral. Zapne sa, až keď to dovolíte a vyberiete si jeden
+- Asistentka vie hovoriť prirodzenejším hlasom cez váš účet Google alebo Mistral. Zapne sa, až keď to dovolíte a vyberiete si jeden
   z troch hlasov. Keď sa do dvoch sekúnd neozve alebo nejde internet, tú istú vetu povie miestny hlas. Google môže byť aj účtom na
   rozhovor a prepis reči.

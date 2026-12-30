@@ -13,7 +13,7 @@ Použitie:
   domov navrh-profilu             nový návrh, keď v Home Assistante pribudla izba alebo zariadenie
   domov navrh-profilu --uprav     návrh z platného profilu, keď v ňom človek chce niečo zmeniť; potvrdí ho prijmi-profil
   domov modul zapni|vypni <id>    zapne alebo vypne modul v profile (krok 09-moduly ho potom nasadí)
-  domov pamat                     všetko, čo si Kardea pamätá, s číslami; len pre človeka v jeho termináli
+  domov pamat                     všetko, čo si asistentka pamätá, s číslami; len pre človeka v jeho termináli
   domov pamat oprav <číslo>       nové znenie vety
   domov pamat zmaz <číslo>|vsetko
   domov udaje vyber               všetko, čo dom o domácnosti vie, v jednom zašifrovanom súbore; len pre človeka v jeho termináli
@@ -408,7 +408,7 @@ def _spytaj_sa(otazka: str) -> str:
 
 
 def prikaz_pamat(args) -> int:
-    """Čo si Kardea pamätá. Obsah vidí len človek pri termináli, výpis agenta by odišiel do jeho účtu AI."""
+    """Čo si asistentka pamätá. Obsah vidí len človek pri termináli, výpis agenta by odišiel do jeho účtu AI."""
     cislo = args.cislo or ""
     if not re.fullmatch({"zoznam": "", "oprav": r"\d+", "zmaz": r"\d+|vsetko"}[args.co], cislo):
         print("Použitie: bin/domov pamat | pamat oprav <číslo> | pamat zmaz <číslo>|vsetko. Čísla vypíše bin/domov pamat.",
@@ -418,7 +418,7 @@ def prikaz_pamat(args) -> int:
         print("Pamäť domácnosti číta a mení len človek. Nech vo svojom termináli spustí: "
               + " ".join(filter(None, ("bin/domov pamat", args.co != "zoznam" and args.co, cislo))), file=sys.stderr)
         return 3
-    vsetko = "Zmaže sa všetko, čo si Kardea pamätá. Vrátiť to vie len záloha. Napíšte áno: "
+    vsetko = "Zmaže sa všetko, čo si asistentka pamätá. Vrátiť to vie len záloha. Napíšte áno: "
     if cislo == "vsetko" and _spytaj_sa(vsetko).lower() not in ("áno", "ano"):
         print("Nič sa nezmazalo.", file=sys.stderr)
         return 1

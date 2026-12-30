@@ -571,9 +571,9 @@ class ZamerNove(Zamer):
 @websocket_api.async_response
 async def _ws_nove(hass, connection, msg) -> None:
     """Časovač pre istotu: keby udalosť nikto nepočul, dom si nové zariadenia všimne teraz."""
-    nove = hass.data[DOMENA].nove
-    await nove.prezri()
-    connection.send_result(msg["id"], nove.stav())
+    domov = hass.data[DOMENA]
+    await domov.nove.prezri()
+    connection.send_result(msg["id"], {**domov.nove.stav(), "meno": bool(domov.meno and domov.meno.zmena)})
 
 
 @websocket_api.require_admin

@@ -110,6 +110,19 @@ def zapis_ziadost(co: str, kam: str = SKUPINA_ZIADOST) -> None:
     Path(kam).write_text(co + "\n", encoding="ascii")
 
 
+def posud_meno(m: dict) -> dict:
+    """Smie sa asistentka volať `meno`, alebo z čoho si má vybrať, keď ho nemá povedané. Pravidlá aj mená sú v profile, `odpoved`
+    je text od AI. Číta sa vždy nanovo, profil sa mohol zmeniť."""
+    import kardea_domacnost
+    try:
+        profil = kardea_domacnost.nacitaj()
+    except kardea_domacnost.ChybaProfilu:
+        raise ChybaSiete("profil", "Profil domácnosti teraz nie je platný, meno sa zmeniť nedá.") from None
+    if "meno" in m:
+        return {"teraz": profil.asistentka.meno, "chyba": kardea_domacnost.chyba_mena_v_dome(profil, m["meno"])}
+    return {"teraz": profil.asistentka.meno, "mena": kardea_domacnost.mena_na_vyber(profil, str(m.get("odpoved") or ""))}
+
+
 class Kniha:
     """Členovia domu. `j` je jadro skupiny nad databázou domu (`skupina.Jadro`), `podpisovac(prikaz, **polia)` sa opýta
     podpisovača, `miestnosti` a `nazov` sú z profilu. `siet()` povie, či dom má sieť domácností, `oznam(co)` dá vedieť, že
@@ -536,6 +549,8 @@ class Sluzba:
                 udaje = self._kod_domu(co, m)
             elif co == "zariadenia":                    # zoznam si správca stroja vyzdvihne z Home Assistanta sám
                 udaje = zapis_ziadost("zarad", ZARIADENIA) or {}
+            elif co == "meno":
+                udaje = posud_meno(m)
             else:
                 raise ChybaSiete("co", "Stroj mozog túto otázku nepozná. Aktualizujte Redimo Domov.")
             return {"ok": True, "udaje": udaje, "snimka": k.snimka()}

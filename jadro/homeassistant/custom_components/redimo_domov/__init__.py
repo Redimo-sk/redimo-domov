@@ -65,6 +65,11 @@ except Exception:
     _LOGGER.exception("Ponuku nových zariadení sa nepodarilo načítať, ponúkne ich stroj mozog")
     nove = None
 try:
+    from . import meno
+except Exception:
+    _LOGGER.exception("Zmenu mena asistentky sa nepodarilo načítať, meno ostáva, aké je v profile")
+    meno = None
+try:
     from . import dnes
 except Exception:
     _LOGGER.exception("Súhrn dňa sa nepodarilo načítať, rozhovor o dnešku nič nevie")
@@ -84,6 +89,11 @@ try:
 except Exception:
     _LOGGER.exception("Denník domu sa nepodarilo načítať, dom nepovie, čo urobil sám")
     dennik = None
+try:
+    from . import neskor
+except Exception:
+    _LOGGER.exception("Povely na neskôr sa nepodarilo načítať, AI ich odložiť nevie")
+    neskor = None
 
 
 class Domov:
@@ -92,7 +102,7 @@ class Domov:
         self._urcene = urcene                               # čo o zariadeniach povedal vlastník v profile
         self._povolene = povolene                           # skripty zapnutých modulov pre AI s odtlačkom obsahu
         self.strazca = self.vybavenie = self.pravda = self.clenovia = self.aplikacia = self.sluzby = self.nove = None
-        self.dnes = self.hlas = None
+        self.dnes = self.hlas = self.meno = self.neskor = None
         self.nastavenie_plati, self.pocuvanie_plati = True, False
 
     # --- výsledok povelu ----------------------------------------------------------------------------------
@@ -285,6 +295,27 @@ class Domov:
             _LOGGER.exception("Ponuku nových zariadení sa nepodarilo spustiť")
             self.nove = None
 
+    async def spusti_meno(self) -> None:
+        """Bez tejto časti sa meno mení len v profile domácnosti."""
+        try:
+            self.meno = meno.Meno(self.hass, self)
+            await self.meno.spusti()
+            for prikaz in meno.PRIKAZY:
+                websocket_api.async_register_command(self.hass, prikaz)
+        except Exception:
+            _LOGGER.exception("Zmenu mena asistentky sa nepodarilo spustiť")
+            self.meno = None
+
+    async def spusti_neskor(self) -> None:
+        if neskor is None or self.vybavenie is None or self.strazca is None:
+            return
+        try:
+            self.neskor = neskor.Neskor(self.hass, self)
+            await self.neskor.spusti()
+        except Exception:
+            _LOGGER.exception("Povely na neskôr sa nepodarilo spustiť")
+            self.neskor = None
+
     # --- súhrn dňa pre rozhovor ------------------------------------------------------------------------------
 
     async def spusti_dnes(self) -> None:
@@ -433,6 +464,8 @@ async def async_setup(hass, config) -> bool:
     await domov.spusti_ziadosti(config.get(DOMAIN) or {})
     domov.spusti_sluzby()
     await domov.spusti_nove()
+    await domov.spusti_meno()
+    await domov.spusti_neskor()
     domov.spusti_aplikaciu()
     await domov.spusti_dnes()
     await domov.spusti_hlas()

@@ -1,6 +1,7 @@
 """Slovenské povely v Home Assistante podľa profilu; falošný Home Assistant má tvar odpovedí ako skutočný."""
 import asyncio
 import copy
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -86,6 +87,20 @@ def test_nastavi_raz_a_mena_od_cloveka_ostanu():
     assert ha.asistenti["preferred_pipeline"] == "p1"
     ha.zmeny.clear()
     assert beh(ha, True)[0] == 0 and beh(ha, False)[0] == 0 and ha.zmeny == []
+
+
+def test_nove_meno_dostane_ta_ista_asistentka(tmp_path, monkeypatch):
+    monkeypatch.setattr(h, "ASISTENTKA", tmp_path / "asistentka.json")
+    ha, iris = FalosnyHa(), dataclasses.replace(PROFIL, asistentka=dataclasses.replace(PROFIL.asistentka, meno="Iris"))
+    assert beh(ha, True)[0] == 0
+    pred = copy.deepcopy(ha.asistenti["pipelines"][1])
+    kod, z = beh(ha, False, iris)
+    assert kod == 1 and "má byť Iris" in z["asistent"]["co"] and ha.asistenti["pipelines"][1] == pred
+    assert beh(ha, True, iris)[0] == 0
+    assert ha.asistenti["pipelines"][1:] == [{**pred, "name": "Iris"}] and ha.asistenti["preferred_pipeline"] == "p1"
+    ha.zmeny.clear()
+    assert beh(ha, True, iris)[0] == 0 and ha.zmeny == []
+    assert beh(ha, True)[0] == 0 and ha.asistenti["pipelines"][1:] == [pred]          # aj späť na doterajšie
 
 
 def test_miestny_prepis_a_hlas_len_so_zapnutym_modulom():

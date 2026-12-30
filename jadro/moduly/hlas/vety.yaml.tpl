@@ -11,6 +11,27 @@ intents:
           - "[a] kto [vlastne] (si|ste) [ty|vy]"
           - "[a] s kým [to] (sa [to] rozprávam|hovorím) [to]"
           - "[a] (hovorím|rozprávam sa) [to] s (človekom|robotom|strojom|počítačom|umelou inteligenciou)"
+  # Na meno a na to, na čo jednotka naozaj počúva, odpovedá integrácia redimo_domov. V intent_script to nie je.
+  RedimoDomovHlasAkoSaVolas:
+    data:
+      - sentences:
+          - "[a] ako sa [vlastne] (voláš|voláte)"
+          - "aké (je (tvoje|vaše)|máš|máte) meno"
+          - "ako (ťa|vás) (mám|máme) (volať|oslovovať|osloviť)"
+          - "na (aké|ktoré) (slovo|meno|oslovenie) (počúvaš|počúvate|reaguješ|reagujete)"
+        slots: {meno: [[ profil.asistentka.meno | y ]], sama: [[ ("ano" if profil.asistentka.vybrala_sama else "nie") | y ]]}
+  # Nové meno potvrdí správca v telefóne. Aj toto vybavuje integrácia redimo_domov.
+  RedimoDomovHlasNoveMeno:
+    data:
+      - sentences:
+          - "(odteraz|od dnes) [už] sa [už] (voláš|voláte|budeš volať|budete volať) {redimo_domov_hlas_meno:meno}"
+          - "(budeš|budete) sa [odteraz|teraz] volať {redimo_domov_hlas_meno:meno}"
+          - "(volaj|volajte) sa [odteraz] {redimo_domov_hlas_meno:meno}"
+          - "(tvoje|vaše) nové meno (je|bude) {redimo_domov_hlas_meno:meno}"
+      - sentences:
+          - "(vyber|vyberte|vymysli|vymyslite) si [sama] [nejaké|iné|nové|svoje|vlastné] meno [sama]"
+          - "(vyber|vyberte|vymysli|vymyslite) si [sama] ako sa (budeš|budete|chceš|chcete) volať"
+          - "(zmeň|zmeňte) si (sama meno|meno sama)"
   RedimoDomovHlasSukromie:
     data:
       - sentences:
@@ -85,6 +106,21 @@ intents:
           - "čo ste [mi|nám] [to] [teraz|práve] (povedali|hovorili)"
           - "(nerozumel|nerozumela|neporozumel|neporozumela) som [ti|vám|tomu]"
           - "(nepočul|nepočula) som [ťa|vás|to]"
+  # Povely na neskôr ukladá integrácia redimo_domov, odpovedá aj bez účtu AI. V intent_script to nie je.
+  RedimoDomovHlasNeskorCo:
+    data:
+      - sentences:
+          - "čo [všetko] (máš|máte) [ešte] [teraz] (naplánované|v pláne) [na neskôr]"
+          - "čo [všetko] (máš|máte) [ešte] (urobiť|spraviť) neskôr"
+          - "čo [všetko] (urobíš|spravíš|urobíte|spravíte) neskôr"
+          - "(aké|ktoré) povely (máš|máte) [odložené] na neskôr"
+  RedimoDomovHlasNeskorZrus:
+    data:
+      - sentences:
+          - "(zruš|zrušte) [mi|nám] [to|všetko] čo (si mala|si mal|ste mali|máš|máte) (urobiť|spraviť) neskôr"
+          - "(zruš|zrušte) [mi|nám] [všetko] (naplánované|odložené) [na neskôr]"
+          - "(zruš|zrušte) [mi|nám] [ten|tie|všetky] (povel|povely) na neskôr"
+          - "neskôr [už] nič (nerob|nerobte|nespravíš)"
   # Slovo „nič“ pozná Home Assistant sám.
   RedimoDomovHlasKoniec:
     data:
@@ -185,6 +221,8 @@ intents:
         slots: {co: vypni_ohrev}
 lists:
   redimo_domov_ktore:
+    wildcard: true
+  redimo_domov_hlas_meno:
     wildcard: true
   redimo_domov_nove_ktore:
     values: ["zariadenie", "zariadenia", "svetlo", "svetlá", "lampa", "lampu", "lampy", "zásuvka", "zásuvku", "zásuvky",

@@ -2,7 +2,7 @@
 
 ## Čo to je
 Redimo Domov je domácnosť, ktorá rozumie slovenskej reči, stará sa o rutiny a sama sa kontroluje. Skladá sa z Home Assistanta,
-asistentky Kardey a agenta AI, ktorý jej na želanie navrhuje zmeny. Programy domácnosti bežia doma. Voľný rozhovor a prácu agenta
+hlasovej asistentky a agenta AI, ktorý jej na želanie navrhuje zmeny. Programy domácnosti bežia doma. Voľný rozhovor a prácu agenta
 spracúva poskytovateľ AI, ktorého si domácnosť vyberie. Portál a aplikáciu do telefónu ešte len pripravujeme, server aplikácie je
 už napísaný.
 

@@ -34,7 +34,7 @@ Proxmox VE je bezplatný systém, v ktorom pobežia tri oddelené stroje vašej 
 
 ## 3. Pripravte si účty
 Pozrite si tabuľku účtov v [POZIADAVKY.md](POZIADAVKY.md). Nemusíte mať všetky, doplniť ich môžete neskôr. Na voľný rozhovor s
-Kardeou treba kľúč API od poskytovateľa AI, samotné predplatné Claude alebo ChatGPT naň nestačí.
+asistentkou treba kľúč API od poskytovateľa AI, samotné predplatné Claude alebo ChatGPT naň nestačí.
 
 ## 4. Odovzdajte prácu agentovi
 1. Na svojom notebooku otvorte agenta a prihláste sa v ňom. Súbory mu dávať nemusíte, stiahne si ich sám z
@@ -83,6 +83,10 @@ Vyskúšali sme to v Home Assistante s vymyslenými zariadeniami. Napríklad:
 - „Koľko je hodín?“ „Kto má dnes meniny?“ „Aká je teplota v obývačke?“ „Je niekde otvorené okno?“ „Kto je doma?“
 - „Zhasni v kuchyni.“ „Rozsvieť v spálni na päťdesiat percent.“ „Vypni všetko.“ Vypne svetlá, televízor a hudbu, nič iné.
 - „Pripomeň mi zajtra o ôsmej zavolať mame.“ „Daj minútku na päť minút.“ „Zopakuj to.“
+
+**Meno asistentky** si zvolíte pri inštalácii alebo neskôr hlasom: „Odteraz sa voláš Iris.“ Môže si ho aj vybrať: „Vyber si meno
+sama.“ Zmenu potvrdí správca v telefóne a trvá niekoľko minút. Hlasovú jednotku však ďalej oslovujete jej budiacim slovom, na nové meno
+nepočúva. Na čo počúva, vám povie na „Ako sa voláš?“.
 
 Čo dom nemá čím zistiť, to povie, napríklad keď v izbe nie je teplomer. Predpoveď počasia je z internetu. Kto je doma a čo je
 v spoločnom kalendári, povie každému, kto sa opýta, aj návšteve. Ďalšie príklady vám dá na otázku „Čo vieš?“ Na voľný rozhovor treba účet AI.

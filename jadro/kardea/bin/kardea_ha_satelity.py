@@ -5,7 +5,7 @@
   kardea_ha_satelity.py nastav                      doplní, čo chýba; dá sa opakovať
   kardea_ha_satelity.py nastav --skuska <miestnost> to isté a na jednotkách v miestnosti prehrá skúšobný zvuk
 
-Každá jednotka dostane asistentku Kardea, keď má vybranú len predvolenú, a najvyššiu citlivosť, keď ju má ešte z
+Každá jednotka dostane asistentku domácnosti, keď má vybranú len predvolenú, a najvyššiu citlivosť, keď ju má ešte z
 výroby. Budiace slovo program nemení, ostáva to, ktoré má jednotka zapnuté, aj keď profil uvádza iné. Zapamätá si ho, aby
 doklad o odovzdaní povedal to pravé. Zvuk bez `--skuska` nikdy neprehrá, doma môže niekto spať.
 
@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kardea_domacnost
-from kardea_ha_povely import MENO
+from kardea_ha_povely import mena
 from kardea_ha_priprava import CLOVEK, ETC, ChybaHa, Ha, zistenie
 
 STAV = Path("/var/lib/kardea/satelity.json")     # ktorým voľbám citlivosti sme sa už venovali a na čo jednotky počúvajú
@@ -93,20 +93,21 @@ def izba(j: Jednotka, profil) -> dict:
     return j.zistenie("izba", True, f"Hlasová jednotka „{j.meno}“ je {m.kde}.{doplnit}")
 
 
-async def asistentka(ha, menit: bool, j: Jednotka, su: dict, konf: dict) -> dict:
+async def asistentka(ha, menit: bool, j: Jednotka, su: dict, konf: dict, meno: str) -> dict:
     entita = next((x["entity_id"] for x in j.vybery if x.get("translation_key") == "pipeline"),
                   konf.get("pipeline_entity_id"))
     if not entita:
         return j.zistenie("asistentka", True, f"„{j.meno}“ nemá vlastný výber asistentky, používa predvolenú.")
     s = su.get(entita) or {}
     je, moznosti = s.get("state"), (s.get("attributes") or {}).get("options") or []
-    if je == PREDVOLENA and menit and MENO in moznosti:
-        je = await vyber(ha, entita, MENO)
-    if je == MENO:
-        return j.zistenie("asistentka", True, f"„{j.meno}“ používa asistentku {MENO}.")
-    if je == PREDVOLENA:
-        return j.zistenie("asistentka", False, f"„{j.meno}“ ešte nemá vybranú asistentku {MENO}.",
-                          RADA if MENO in moznosti else "Najprv dokončite krok 08-hlas.")
+    nevybrane = {PREDVOLENA, *mena()} - {meno}           # po zmene mena môže byť vybrané ešte staré
+    if je in nevybrane and menit and meno in moznosti:
+        je = await vyber(ha, entita, meno)
+    if je == meno:
+        return j.zistenie("asistentka", True, f"„{j.meno}“ používa asistentku domácnosti, jej meno je {meno}.")
+    if je in nevybrane:
+        return j.zistenie("asistentka", False, f"„{j.meno}“ ešte nemá vybranú asistentku domácnosti, jej meno je {meno}.",
+                          RADA if meno in moznosti else "Najprv dokončite krok 08-hlas.")
     if je in NEZNAME:
         return j.zistenie("asistentka", False, f"„{j.meno}“ zatiaľ nehlási, ktorú asistentku používa.", RADA)
     return j.zistenie("asistentka", True, f"„{j.meno}“ má vybranú asistentku „{je}“, nechávam ju.")
@@ -171,7 +172,7 @@ async def jedna(ha, menit: bool, profil, j: Jednotka, su: dict, pamat: dict, sku
     z.append(j.zistenie("spojenie", True, f"Home Assistant má s „{j.meno}“ spojenie."))
     try:
         konf = await ha.zavolaj("assist_satellite/get_configuration", entity_id=j.entita)
-        z.append(await asistentka(ha, menit, j, su, konf))
+        z.append(await asistentka(ha, menit, j, su, konf, profil.asistentka.meno))
         z += await citlivost(ha, menit, j, su, pamat["citlivost"])
         z.append(budiace_slovo(j, konf, profil.asistentka.budiace_slovo, pamat["slova"]))
     except ChybaHa as e:

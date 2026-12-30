@@ -10,6 +10,7 @@ import pytest
 
 KOREN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KOREN / "jadro" / "kardea" / "bin"))
+import kardea_ha_povely  # noqa: E402
 import kardea_ha_satelity as s  # noqa: E402
 
 from testy import pomoc_moduly as p  # noqa: E402
@@ -119,6 +120,18 @@ def test_jednotka_ktora_nepocuva_dalej_nehlasi_poruchu(vie):
     ha.su[JEDNOTKA]["attributes"] = {} if vie is None else {"supported_features": vie}
     kod, z = beh(ha)
     assert kod == 0 and KLUC + "pocuvanie" not in z
+
+
+def test_po_zmene_mena_prejde_jednotka_na_nove(tmp_path, monkeypatch):
+    monkeypatch.setattr(kardea_ha_povely, "ASISTENTKA", tmp_path / "asistentka.json")
+    ha, vzor = FalosnyHa(), profil()
+    beh(ha)
+    ha.zmeny.clear()
+    iris = p.uprav(vzor, asistentka=dataclasses.replace(vzor.asistentka, meno="Iris"))
+    kod, z = beh(ha, pr=iris)                                          # Home Assistant nové meno ešte neponúka
+    assert kod == 1 and ha.zmeny == [] and "08-hlas" in z[KLUC + "asistentka"]["rada"]
+    ha.su[VYBER]["attributes"]["options"].append("Iris")
+    assert beh(ha, pr=iris)[0] == 0 and ha.zmeny == [(VYBER, "Iris")]
 
 
 def test_volbu_cloveka_necha_aj_ked_potom_citlivost_znizi():

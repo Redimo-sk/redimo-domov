@@ -6,7 +6,7 @@ počítač u vás doma:
 | Časť | Čo má robiť |
 |---|---|
 | **Server Home Assistant** | pozná a ovláda vaše zariadenia |
-| **Server mozog** | hlasová asistentka Kardea, pamäť, databáza, trezor na heslá, práva členov a napojenie na AI, ktorú si vyberiete |
+| **Server mozog** | hlasová asistentka, ktorej dáte meno, pamäť, databáza, trezor na heslá, práva členov a napojenie na AI, ktorú si vyberiete |
 | **Server agentov** | oddelené miesto pre agentov AI, ktorí domácnosť vylepšujú |
 | **Moduly** | svetlá, budík, kúrenie, odchod z domu, dohľad nad vodou a oknami a ďalšie; zapnete si, čo chcete |
 | **Pripojené služby** | ďalšie servery a služby vo vašej sieti, dom ich vidí a stráži, či bežia; aplikáciu BOOBOO TV pre televízor ešte pripravujeme |

@@ -977,7 +977,7 @@ class Skuska:
         self.stav["token_vlozeny"] = True
 
     def bez_uctu_ai(self) -> None:
-        self.v.neskusane("05-ucty", "Vloženie kľúča účtu AI a rozhovor s Kardeou.")
+        self.v.neskusane("05-ucty", "Vloženie kľúča účtu AI a rozhovor s asistentkou.")
 
     def bez_kanala(self) -> None:
         self.v.neskusane("11-kanal", "Registrácia domácnosti u Redima a výmena správ.")
@@ -1517,6 +1517,8 @@ def ma_odpoved(id_: str, profil: dict) -> bool:
         return any(o.get("rola") == "vlastnik" for o in d.get("osoby", []))
     if id_ == "nazov-domacnosti":
         return "nazov" in d and "id" in d
+    if id_ == "meno-asistentky":
+        return "asistent" in d
     if id_ == "citlive":
         return "citlive" in d
     if id_ == "budiace-slovo":

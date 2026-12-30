@@ -6,14 +6,18 @@ modulu. Heslá, kľúče a adresy doň nepatria. Text je raz ako Markdown (aj pr
 from __future__ import annotations
 
 import html as _html
+import importlib.util
 import re
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 DOKLAD_HTML = "/etc/redimo-domov/odovzdanie.html"      # vznikne odovzdaním; podľa neho sa pozná dom, ktorý už človek má
 ODOVZDANY = "Dom je odovzdaný: záverečná kontrola prešla a cudzí prístup k počítaču nenašla."
 # Rovnakú vetu má docs/NAVOD-CLOVEK.md. Kto bol správcom, vie zmeniť aj kontrolu, viac sa preto sľúbiť nedá.
 HRANICA = ("Kontrola nájde zabudnutý prístup, nie úmyselne skrytý; kto chce istotu, nainštaluje domácnosť s agentom, ktorému "
            "verí, a po odovzdaní zmení heslo správcu.")
+ASISTENTKA_V_SABLONE = "{{ASISTENTKA}}"
 MAX_VIET = 5
 MAX_POVELOV = 6
 S_PREPISOM = ("Mistral", "OpenAI", "Google")          # títo poskytovatelia prepisujú domácnosti aj reč na text
@@ -46,6 +50,17 @@ ODOBRATIE = (
     "Napíšte `cd /opt/redimo-domov` a potom `bin/domov over 13-odovzdanie`. Chvíľu to potrvá a posledný riadok má povedať, že "
     "dom je odovzdaný. Ak na to zabudnete, dom sa skontroluje sám v noci a napíše vám to do Home Assistanta.",
 )
+
+
+def meno_asistentky(profil: dict, miestnosti=(), roly=None) -> str:
+    """Pravidlo má program profilu, rovnaké platí pre všetko, čo dom povie."""
+    cesta = Path(__file__).resolve().parents[1] / "jadro" / "kardea" / "bin" / "kardea_domacnost.py"
+    spec = importlib.util.spec_from_file_location("rd_kardea_domacnost", cesta)
+    modul = sys.modules.get(spec.name)
+    if modul is None:
+        modul = sys.modules[spec.name] = importlib.util.module_from_spec(spec)      # dataclass hľadá svoj modul medzi načítanými
+        spec.loader.exec_module(modul)
+    return modul.meno_asistentky(profil, miestnosti, roly)
 
 
 @dataclass(frozen=True)
@@ -127,7 +142,7 @@ def _zapnute(f: Fakty) -> dict:
 # --- časti dokladu ------------------------------------------------------------------------
 
 def _uvod(f: Fakty) -> list:
-    meno = cisty(f.profil["asistentka"]["meno"])
+    meno = cisty(meno_asistentky(f.profil, f.miestnosti, f.roly))
     if f.ucty:
         rozhovor = (f"Voľný rozhovor ide cez internet na účet vašej domácnosti u poskytovateľa umelej inteligencie: "
                     f"{f.ucty[0]}.")
@@ -341,8 +356,8 @@ def html(bloky: list) -> str:
 
 
 def karticka(sablona: str, f: Fakty) -> str:
-    """Kartička pre hostí. V šablóne je predvolené meno, domácnosť môže mať iné."""
-    return sablona.replace("Kardea", _html.escape(cisty(f.profil["asistentka"]["meno"])))
+    """Kartička pre hostí s menom, ktoré si domácnosť zvolila."""
+    return sablona.replace(ASISTENTKA_V_SABLONE, _html.escape(cisty(meno_asistentky(f.profil, f.miestnosti, f.roly))))
 
 
 # --- skúška s človekom ----------------------------------------------------------------------

@@ -103,6 +103,7 @@ Platí to, len keď ste si účet AI pripojili. Povel, ktorému rozumie dom sám
 | stav zariadenia alebo zapamätaná veta, ktorú si AI vypýta nástrojom | keď sa na to pýtate |
 | súhrn dňa | len so súhlasom `rozhovor_dnes` a kým je zapnuté Rozhovor vie o dnešku |
 | text každej odpovede a každého hlásenia, aby ho povedal prirodzeným hlasom; dostane ho účet Google, a keď ho nemáte, účet Mistral | len so súhlasom `prirodzeny_hlas` a kým je vybraný iný hlas než miestny; nebezpečenstvo hlási miestny |
+| prosba o tri mená pre asistentku; pri inštalácii ide sama, na povel hlasom ako bežný rozhovor | keď si má asistentka meno vybrať sama |
 | slovo „Ahoj.“ | keď inštalácia skúša, či účet odpovedá, a raz za hodinu, ak ste v Samokontrole zapli skúšku rozhovoru |
 
 Google podľa svojho cenníka používa texty a nahrávky z bezplatnej úrovne na zlepšovanie svojich služieb, z platenej nie. Zapnite

@@ -269,7 +269,7 @@ def test_citlive_zariadenia_navrhne_vypnute_a_opyta_sa_raz(tmp_path):
                        ("camera", {"disabled_by": "user"}))
     n = navrh(udaje)
     assert citliva_otazka(n) == ["Našiel som zámok a garážovú bránu. Smie ich Kardea ovládať hlasom? Navrhujem nie."]
-    assert [o["id"] for o in n["otazky"]][:3] == ["vlastnik", "nazov-domacnosti", "citlive"]
+    assert [o["id"] for o in n["otazky"]][:4] == ["vlastnik", "nazov-domacnosti", "meno-asistentky", "citlive"]
     assert citliva_otazka(navrh(s_entitami(("lock", {}), ("siren", {}), ("valve", {})))) == [
         "Našiel som zámok, sirénu a uzáver vody alebo plynu. Smie ich Kardea ovládať hlasom? Navrhujem nie."]
     assert citliva_otazka(navrh(s_entitami(("alarm_control_panel", {})))) == [
@@ -555,7 +555,7 @@ def test_prazdny_dom_ma_len_co_zariadenia_nepotrebuje():
     assert {m for m, v in n["domacnost"]["moduly"].items() if v} == {"hlas", "siet", "dohlad", "rano_vecer", "odchod", "pamat",
                                                                      "samokontrola", "nakup", "casovac", "vzduch",
                                                                      "otazky"}
-    assert n["roly"] == {} and idcka(n) == {"nazov-domacnosti"}
+    assert n["roly"] == {} and idcka(n) == {"nazov-domacnosti", "meno-asistentky"}
 
 
 def prijmi(cesta, n, **moduly):

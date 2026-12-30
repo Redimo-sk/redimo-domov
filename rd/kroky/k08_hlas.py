@@ -1,4 +1,4 @@
-"""Krok 08-hlas: Home Assistant rozumie slovenským povelom a s účtom AI sa dá s Kardeou aj rozprávať.
+"""Krok 08-hlas: Home Assistant rozumie slovenským povelom a s účtom AI sa dá s asistentkou aj rozprávať.
 
 Najprv poistky: zámky, brány, alarm, kamery, uzávery a ohrev sa hlasu nikdy neponúkajú a do Home Assistanta sa nahrá
 strážca, ktorý to overuje pri každom povele. Čo vlastník v profile povolí, o to smie hlas požiadať a potvrdí to človek.
@@ -23,7 +23,7 @@ STRAZCA = "/opt/kardea/bin/kardea_strazca.py"
 INTEGRACIA = "/opt/kardea/homeassistant/custom_components/redimo_domov"
 PROGRAMY = ("kardea_ha_poistky.py", "kardea_ha_subory.py", "kardea_ha_povely.py", "kardea_ha_rozhovor.py",
             "kardea_ha_priprava.py", "kardea_brana_siet.py", "kardea_brana_config.py", "kardea_domacnost.py", "kardea_vetva.py",
-            "kardea_zariadenia.py", "kardea_strazca.py", "kardea_naklady.py", "kardea_ha_pokoj.py", "kardea_ha_upozornenie.py")
+            "kardea_zariadenia.py", "kardea_meno.py", "kardea_strazca.py", "kardea_naklady.py", "kardea_ha_pokoj.py", "kardea_ha_upozornenie.py")
 # Tie isté kópie pre Home Assistant aj pre programy domu, ktoré ich hľadajú vedľa seba: meno na stroji -> súbor vo vydaní.
 SPOLOCNE = {m: REPO / "jadro" / "homeassistant" / "custom_components" / "redimo_domov" / m
             for m in ("sviatky.py", "triedenie.py")}
@@ -52,7 +52,7 @@ class Hlas(Krok):
             return [Zistenie(False, "Stroj mozog nie je zapojený.", "Najprv dokončite krok 01-stroje.")]
         z = [z for program, co in ((POISTKY, "Poistky citlivých zariadení ešte nie sú nastavené."),
                                    (PROGRAM, "Slovenské povely ešte nie sú nastavené."),
-                                   (ROZHOVOR, "Rozhovor s Kardeou ešte nie je nastavený."))
+                                   (ROZHOVOR, "Rozhovor s asistentkou ešte nie je nastavený."))
              for z in rozbor_zisteni(s.spusti([program, "over"], cas=300, over=False, cita=True).text, co, RADA)]
         caka = self._cakaju(s, PONUKA)
         z.append(Zistenie(caka, "Nové zariadenia sa ponúkajú samy a čo hlas ovláda, sa kontroluje aspoň každých 5 minút." if caka
@@ -75,7 +75,7 @@ class Hlas(Krok):
         k.zapis("Nastavujem slovenské povely; prvé sťahovanie prepisu a hlasu trvá niekoľko minút.")
         self._nastav(s, PROGRAM, 5400)
         # Krok 05 bežal skôr, než mala domácnosť profil. Adresu Home Assistanta brána pustí až teraz.
-        k.zapis("Nastavujem rozhovor s Kardeou.")
+        k.zapis("Nastavujem rozhovor s asistentkou.")
         self._nastav(s, SIET, 120)
         self._nastav(s, ROZHOVOR, 900)
         verzie = s.spusti(["mariadb", "kardea", "-N", "-B", "-e", "SELECT verzia FROM rd_schema"], over=False, cita=True).text

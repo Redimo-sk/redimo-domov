@@ -10,6 +10,8 @@ let prud = null, pokus = 0, bezPrudu = 0, planovane = 0, naposledy = 0, ulozene 
 export const pocuvaj = f => { pocuvaci.add(f); return () => pocuvaci.delete(f); };
 export const oznam = () => pocuvaci.forEach(f => f());
 export const teraz = () => new Date(Date.now() + dom.posun);
+// Meno, ktoré si domácnosť zvolila. Je vždy v prvom páde, skloňovať ho nevieme.
+export const asistentka = () => dom.popis?.asistentka || "Asistentka";
 export const prvok = id => dom.popis?.prvky[id];
 export const stav = id => ({dostupny: false, zapnuty: false, hodnota: null, ...dom.stavy[id], ...caka.get(id)});
 

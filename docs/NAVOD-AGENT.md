@@ -112,10 +112,11 @@ Pýtaj sa po jednej a vlastnými slovami, za človeka nerozhoduj. Keď nevie, po
 |---|---|---|
 | po `01-stroje` | „Rezervujete strojom v routeri tieto adresy?“ | adresy a MAC vypíše kontrola kroku; pokračovať sa dá aj bez toho |
 | po `04-ha` | „Nainštalujete si do telefónu aplikáciu Home Assistant a prihlásite sa v nej?“ | bez nej správca nemá čím potvrdzovať zmeny a dom mu nemá kam písať |
-| pred `05-ucty` | „Chcete sa s Kardeou aj voľne rozprávať? Treba na to kľúč API od Googlu, Mistralu, OpenAI alebo Anthropicu, platí sa podľa spotreby. Pôjdu tam vety, ktorým dom sám nerozumie. Zvuk povelov len vtedy, keď to neskôr zvlášť povolíte.“ | áno: kľúč si vytvorí u poskytovateľa a v konzole zadá `domov-trezor vloz MISTRAL_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` alebo `ANTHROPIC_API_KEY`; nie: povely fungujú ďalej a kľúč sa dá pridať neskôr; čo všetko účet dostane, je v [UDAJE.md](UDAJE.md) |
+| pred `05-ucty` | „Chcete sa s asistentkou aj voľne rozprávať? Treba na to kľúč API od Googlu, Mistralu, OpenAI alebo Anthropicu, platí sa podľa spotreby. Pôjdu tam vety, ktorým dom sám nerozumie. Zvuk povelov len vtedy, keď to neskôr zvlášť povolíte.“ | áno: kľúč si vytvorí u poskytovateľa a v konzole zadá `domov-trezor vloz MISTRAL_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` alebo `ANTHROPIC_API_KEY`; nie: povely fungujú ďalej a kľúč sa dá pridať neskôr; čo všetko účet dostane, je v [UDAJE.md](UDAJE.md) |
 | pred `06-domacnost` | „Sú vaše zariadenia v Home Assistante a každé vo svojej izbe?“ | kým nie, počkaj; ísť sa dá aj bez nich a doplniť ich neskôr |
 | `06-domacnost` | „Kto u vás býva? Kto je správca domácnosti, kto dospelý a kto dieťa?“ | `osoby` v `domacnost.json`; správca má rolu `vlastnik` |
 | | „Ako sa má domácnosť volať?“ | `nazov` a `id` |
+| | „Ako sa má volať vaša asistentka? Meno napíšte, alebo napíšte: nech si vyberie sama.“ Povedz aj, že hlasová jednotka bude ďalej počúvať na svoje budiace slovo, nie na toto meno | `asistent.meno`; `vybrala_sama` nechaj `false`, dom ju zmení sám |
 | | „Má vám asistentka vykať, alebo tykať?“ | `asistentka.oslovovanie` |
 | | „Na aké slovo má počúvať hlasová jednotka?“ | návrh sa to spýta sám, keď jednotku nájde, a navrhne slovo, ktoré má zapnuté; `asistentka.budiace_slovo` |
 | | „Toto bude dom robiť sám od prvého dňa. Čo z toho nechcete?“ Vymenuj mu zapnuté moduly, na závlahu a kamery sa pýta návrh sám | `moduly`, zoznam je v tabuľke modulov |
@@ -165,6 +166,10 @@ Pýtaj sa po jednej a vlastnými slovami, za človeka nerozhoduj. Keď nevie, po
    ```
    Posledný príkaz povie, čo v návrhu ešte nesedí. Správca musí byť aspoň jeden a v poli `pritomnost` má mať svoju osobu z Home
    Assistanta (`person.…`), podľa nej dom nájde jeho účet a telefón.
+
+   Keď má `asistent.meno` hodnotu „nech si vyberie sama“, meno doplní až `bin/domov prijmi-profil`. Bez účtu AI ho vyberie sám.
+   S účtom AI najprv vypíše tri mená a skončí kódom 1. Prečítaj ich správcovi, to, ktoré potvrdí, zapíš do `asistent.meno`,
+   `vybrala_sama` daj `true` a príkaz zopakuj. Sám za neho nevyberaj.
 5. Človeku ukáž návrh vlastnými slovami. Keď súhlasí, spusti `bin/domov prijmi-profil`. Príkaz návrh overí, doterajší profil
    odloží a nový zapíše do `/etc/kardea/domacnost`. Neplatný neprijme a povie, čo opraviť.
 6. Pošli človeka do konzoly stroja `mozog`, nech zadá `domov-clenovia zaloz`. Zapíše ľudí z profilu a ukáže mu obnovovací kód
@@ -410,7 +415,7 @@ Ak sa niečo preruší, zopakuj ten istý príkaz. Počítač, na ktorom už dom
   počítača a adresy pridelí router.
 - Čísla vytvorených strojov sú v `/var/lib/redimo-domov/stroje.json`, výsledky kontrol vedľa v `instalacia.json`.
 - Profil domácnosti je na stroji `mozog` v `/etc/kardea/domacnost`, odložené predošlé profily v `/etc/kardea/domacnost-zalohy`.
-- Čo si Kardea pamätá, je v databáze a číta to len človek: `bin/domov pamat` v jeho termináli. Ty obsah pamäte nečítaj, odišiel by
+- Čo si asistentka pamätá, je v databáze a číta to len človek: `bin/domov pamat` v jeho termináli. Ty obsah pamäte nečítaj, odišiel by
   do tvojho účtu AI.
 - Údaje domácnosti si vyberá len človek: `bin/domov udaje vyber`. Ty ho nespúšťaj a výpis neotváraj ([UDAJE.md](UDAJE.md)).
 - Autora, licenciu a záruku vypíše `bin/domov licencia`.
@@ -432,6 +437,6 @@ Ak sa niečo preruší, zopakuj ten istý príkaz. Počítač, na ktorom už dom
 | stroj stojí, v Proxmoxe ostal zamknutý | `bin/domov zalohy zdvihni`; prerušila ho záloha, viac v [ZALOHY.md](ZALOHY.md) |
 | reštart Home Assistanta sa odložil, lebo beží alarm alebo rozhovor | počkaj, kým skončí, a zopakuj krok, zmenu dokončí |
 | kontrola kroku 05 pripomína, že účet AI pri skúške neodpovedal | krok je hotový a povely fungujú, len voľný rozhovor cez ten účet nejde. Dôvod a radu má to isté hlásenie: nový kľúč, kredit alebo limit vybaví človek u poskytovateľa. Potom spusti `bin/domov sprav 05-ucty`, účet sa vyskúša znova |
-| Kardea hovorí, že umelá inteligencia práve neodpovedá | spusti `bin/domov over 05-ucty`. Keď brána beží a účet pri skúške odpovedal, nastalo to až po nej, najčastejšie sa minul kredit alebo limit: nech ho človek pozrie na stránke poskytovateľa |
+| Asistentka hovorí, že umelá inteligencia práve neodpovedá | spusti `bin/domov over 05-ucty`. Keď brána beží a účet pri skúške odpovedal, nastalo to až po nej, najčastejšie sa minul kredit alebo limit: nech ho človek pozrie na stránke poskytovateľa |
 | kontrola pripomína hostiteľa Gitu domu | dom funguje aj bez neho; dôvod a čo s tým povie `bin/domov git stav` |
 | kontrola povie, že nejde internet | dom funguje aj bez neho; skontroluj router, počkaj, kým sa internet vráti, a kontrolu zopakuj |

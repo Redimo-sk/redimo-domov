@@ -36,7 +36,7 @@ Ostatné roly a voľby z predošlej verzie môžu v profile ostať, nič nepokaz
 Assistant.
 
 ## Súkromie
-- Hlasom sa kamera nedá vypnúť ani zapnúť a v izbe ju Kardea neukáže.
+- Hlasom sa kamera nedá vypnúť ani zapnúť a v izbe ju asistentka neukáže.
 - Snímače kamier a snímače osôb z rolí hlas ani AI nedostanú, ani keď ich ponúkne Home Assistant.
 - Obraz ani nič iné z kamier nedostane AI ani Redimo.
 - Kamera nemá snímať ulicu ani cudzí pozemok a ľudí na ňu treba upozorniť, napríklad tabuľkou pri vstupe.

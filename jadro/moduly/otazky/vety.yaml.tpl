@@ -371,12 +371,12 @@ intents:
       - sentences:
 [% if not modul("hlas") %]
           - "[a] kto [to] [vlastne] si [ty|vlastne]"
-[% endif %]
           - "[a] ako sa [vlastne] (voláš|voláte)"
           - "aké (je tvoje|máš) meno"
+          - "ako ťa (mám|máme) (volať|oslovovať|osloviť)"
+[% endif %]
           - "[a] čo [vlastne] si [ty] [zač]"
           - "(predstav|predstavte) sa [mi|nám]"
-          - "ako ťa (mám|máme) (volať|oslovovať|osloviť)"
           - "(kto|s kým) (to hovorí|hovorí)"
   RedimoDomovOtazkyCoVies:
     data:

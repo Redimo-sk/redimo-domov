@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -22,7 +23,10 @@ import kardea_domacnost
 from kardea_ha_priprava import ETC, ChybaHa, Ha, doplnok, integracia, zistenie
 
 ROZHOVOR = "conversation.home_assistant"        # povely spracuje priamo Home Assistant
-MENO = "Kardea"
+# Ako sa asistentka volá v Home Assistante a ako sa volala: {"id": asistentka, "mena": od posledného}. Podľa toho ju po zmene mena
+# nájde každý program a druhá nevznikne. Bez súboru má predvolené meno.
+ASISTENTKA = Path("/var/lib/kardea/asistentka.json")
+MENO = kardea_domacnost.PREDVOLENE_MENO
 PREDLOZKY = {"v", "vo", "na", "do", "k", "ku", "pri", "za", "pod", "nad", "u"}
 RADA = "Spustite krok 08-hlas znova."
 # Miestny prepis a hlas: doplnok, meno, voľby, ktoré potrebujeme, a entita, ktorú z neho urobí Home Assistant.
@@ -83,6 +87,37 @@ async def _stroj(ha, druh: str, entita: str):
     return None, None
 
 
+def _pamat() -> tuple[str | None, list]:
+    try:
+        dane = json.loads(ASISTENTKA.read_text(encoding="utf-8"))
+        return dane["id"], [m for m in dane["mena"] if isinstance(m, str)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, []
+
+
+def mena() -> list:
+    """Mená, pod ktorými môže asistentka v Home Assistante byť, od posledného."""
+    return list(dict.fromkeys([*_pamat()[1], MENO]))
+
+
+def zapamataj(id_: str | None, meno: str) -> None:
+    """Skôr než sa asistentka premenuje, aby ju po výpadku uprostred zmeny bolo podľa čoho nájsť."""
+    nove = {"id": id_, "mena": list(dict.fromkeys([meno, *mena()]))}
+    if (nove["id"], nove["mena"]) == _pamat() or meno == MENO and not ASISTENTKA.exists():
+        return
+    ASISTENTKA.parent.mkdir(parents=True, exist_ok=True)
+    docasny = ASISTENTKA.with_name(f"{ASISTENTKA.name}.docasny-{os.getpid()}")
+    docasny.write_text(json.dumps(nove, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(docasny, ASISTENTKA)
+
+
+def nasa(zoznam: list) -> dict | None:
+    """Naša asistentka medzi všetkými, ktoré Home Assistant má, aj keď medzitým dostala iné meno."""
+    slovenske, id_ = [p for p in zoznam if p["language"] == "sk"], _pamat()[0]
+    return next((p for p in slovenske if id_ and p["id"] == id_),
+                next((p for m in mena() for p in slovenske if p["name"] == m), None))
+
+
 async def uprav_asistentku(ha, je: dict, **zmena) -> None:
     udaje = {k: v for k, v in je.items() if k != "id" and (v is not None or k != "acknowledge_media_id")}
     await ha.zavolaj("assist_pipeline/pipeline/update", pipeline_id=je["id"], **{**udaje, **zmena})
@@ -91,7 +126,7 @@ async def uprav_asistentku(ha, je: dict, **zmena) -> None:
 async def hlas_odpovedi(ha, menit: bool, prirodzeny: bool) -> str | None:
     """Čím asistentka hovorí. Medzi hlasom domu a miestnym prepne podľa súhlasu, iný hlas si vybrala domácnosť a ten ostáva."""
     zoznam = (await ha.zavolaj("assist_pipeline/pipeline/list"))["pipelines"]
-    je = next((p for p in zoznam if p["name"] == MENO and p["language"] == "sk"), {})
+    je = nasa(zoznam) or {}
     ma = je.get("tts_engine")
     if ma not in (HLAS[3], HLAS_DOMU):
         return ma
@@ -104,19 +139,25 @@ async def hlas_odpovedi(ha, menit: bool, prirodzeny: bool) -> str | None:
     return ma
 
 
-async def asistent(ha, menit: bool, s_hlasom: bool) -> dict:
-    """Asistentka s menom Kardea je predvolená a so zapnutým modulom hlas má prepis aj hlas."""
+async def asistent(ha, menit: bool, s_hlasom: bool, meno: str = MENO) -> dict:
+    """Asistentka má meno z profilu, je predvolená a so zapnutým modulom hlas má prepis aj hlas."""
     async def nas():
         z = await ha.zavolaj("assist_pipeline/pipeline/list")
-        return next((p for p in z["pipelines"] if p["name"] == MENO and p["language"] == "sk"), None), z["preferred_pipeline"]
+        return nasa(z["pipelines"]), z["preferred_pipeline"]
     prepis, prepis_jazyk = await _stroj(ha, "stt", PREPIS[3])
     hlas, hlas_jazyk = await _stroj(ha, "tts", HLAS[3])
     chcem = {"stt_engine": prepis, "stt_language": prepis_jazyk, "tts_engine": hlas, "tts_language": hlas_jazyk}
     je, predvoleny = await nas()
     if je is None and menit:
-        await ha.zavolaj("assist_pipeline/pipeline/create", name=MENO, language="sk", conversation_engine=ROZHOVOR,
+        zapamataj(None, meno)
+        await ha.zavolaj("assist_pipeline/pipeline/create", name=meno, language="sk", conversation_engine=ROZHOVOR,
                          conversation_language="sk", tts_voice=None, wake_word_entity=None, wake_word_id=None, **chcem)
         je, predvoleny = await nas()
+    if je and menit:
+        zapamataj(je["id"], meno)
+        if je["name"] != meno:
+            await uprav_asistentku(ha, je, name=meno)
+            je, predvoleny = await nas()
     if je and je.get("tts_engine") == HLAS_DOMU and not (await _stroj(ha, "tts", HLAS_DOMU))[0]:
         je = {**je, "tts_engine": None, "tts_language": None}      # integrácia ho nemá a asistentka by vôbec neodpovedala
     # Vyplní sa len to, čo je prázdne; lepší hlas alebo prepis, ktorý si domácnosť vybrala, ostáva.
@@ -128,9 +169,10 @@ async def asistent(ha, menit: bool, s_hlasom: bool) -> dict:
     if je and predvoleny != je["id"] and menit:
         await ha.zavolaj("assist_pipeline/pipeline/set_preferred", pipeline_id=je["id"])
         je, predvoleny = await nas()
-    ok = bool(je) and predvoleny == je["id"] and not chyba and not (s_hlasom and [k for k in chcem if not je.get(k)])
-    return zistenie("asistent", ok, "Slovenská asistentka Kardea je predvolená." if ok
-                    else "Slovenská asistentka Kardea nie je celá nastavená alebo nie je predvolená.", RADA)
+    ok = (bool(je) and je["name"] == meno and predvoleny == je["id"] and not chyba
+          and not (s_hlasom and [k for k in chcem if not je.get(k)]))
+    return zistenie("asistent", ok, f"Slovenská asistentka je predvolená, jej meno je {meno}." if ok
+                    else f"Slovenská asistentka nie je celá nastavená alebo nie je predvolená. Jej meno má byť {meno}.", RADA)
 
 
 async def skuska(ha) -> dict:
@@ -146,7 +188,7 @@ async def priprav(menit: bool, profil, token: str, spojenie=Ha) -> tuple[int, li
         async with spojenie(profil.adresa("ha"), {"token": token}) as ha:
             z = [await izby(ha, menit, profil.miestnosti),
                  *(await miestny_hlas(ha, menit) if profil.modul("hlas") else []),
-                 await asistent(ha, menit, profil.modul("hlas")), await skuska(ha)]
+                 await asistent(ha, menit, profil.modul("hlas"), profil.asistentka.meno), await skuska(ha)]
     except ChybaHa as e:
         return 3, [zistenie("spojenie", False, f"Home Assistant príkaz neprijal: {e}.", "Spustite kontrolu kroku 04-ha.")]
     except Exception as e:                    # sieť alebo výpadok; do výpisu ide len druh chyby

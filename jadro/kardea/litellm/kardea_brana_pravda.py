@@ -1,8 +1,10 @@
-"""Pravda v bráne modelov: Kardea nepovie, že niečo urobila, keď sa to nestalo.
+"""Pravda v bráne modelov: asistentka nepovie, že niečo urobila, keď sa to nestalo.
 
 Pri poslednej odpovedi AI porovná jej slová s výsledkami nástrojov od poslednej vety človeka. Klamlivú odpoveď
 nahradí, neúplnú doplní, a keď AI tvrdí, že niečo urobila, a nepoužila nástroj, požiada ju raz znova.
 Odpoveď, ktorá nič netvrdí, nechá tak. Slová a vety sú v pravda_slova.json, zapína ju kardea_brana_config.py.
+Pred otázkou vezme AI z ponuky časovač povelov Home Assistanta: o jeho neúspechu by sa nikto nedozvedel, povel na neskôr preto
+odkladá nástroj integrácie redimo_domov.
 
 Vlastná chyba rozhovor nikdy nezastaví. Do záznamu ide len jej druh, nikdy text rozhovoru.
 """
@@ -36,6 +38,7 @@ POLIA = ("model", "tools", "tool_choice", "parallel_tool_calls", "temperature", 
          "max_completion_tokens", "reasoning_effort", "user")
 ZIADOST = "redimo_domov__"                      # nástroje, ktoré o výsledku hovoria samy a nič nesľubujú
 NESKOR = "schedule_command"                     # nástroj Home Assistanta, ktorý povel len odloží na určený čas
+ODLOZ = ZIADOST + "neskor"                      # to isté od integrácie; o neúspechu v čase povie človeku sama
 
 
 # --- slová ------------------------------------------------------------------------------------------------
@@ -173,6 +176,8 @@ def _vysledok(nastroj: str, argumenty: dict, obsah: str) -> dict:
     detail = _json(data.get("data"))
     if data.get("response_type") == "error":
         return {**v, "stav": "zle", "mena": vlastne, "druh": _druh_chyby(str(detail.get("code"))), "veta": rec or None}
+    if nastroj.endswith(ODLOZ):
+        return {**v, "stav": "neskor", "druh": "neskor", "veta": rec or None}
     if ZIADOST in nastroj:
         return {**v, "stav": "ziadost", "veta": rec or None}
     if not (data.get("success") is True or data.get("response_type") in ("action_done", "query_answer")
@@ -410,8 +415,39 @@ async def over(data: dict, odpoved) -> None:
         _LOGGER.warning("Pravdivosť odpovede sa nepodarilo overiť (%s)", type(e).__name__)
 
 
+# --- čo AI dostane na výber -------------------------------------------------------------------------------------
+
+def _odklada(nastroj) -> bool:
+    """Cudzí odklad povelu. Jeho výsledok Home Assistant zahodí a o neúspechu by sa nikto nedozvedel."""
+    if not isinstance(nastroj, dict):
+        return False
+    funkcia = nastroj.get("function")
+    meno = (funkcia if isinstance(funkcia, dict) else nastroj).get("name")
+    return str(meno or "").rpartition("__")[2] == NESKOR
+
+
+def bez_cudzieho_odkladu(data: dict) -> None:
+    """Povel na neskôr smie AI zadať len nástrojom integrácie (ODLOZ). Cudzí z ponuky zmizne, aby si nemala čo vybrať zle."""
+    nastroje = data.get("tools") if isinstance(data, dict) else None
+    if not isinstance(nastroje, list) or not any(_odklada(n) for n in nastroje):
+        return
+    data["tools"] = [n for n in nastroje if not _odklada(n)]
+    if not data["tools"]:
+        for pole in ("tools", "tool_choice", "parallel_tool_calls"):
+            data.pop(pole, None)
+    elif _odklada(data.get("tool_choice")):
+        data["tool_choice"] = "auto"
+
+
 class Pravda(CustomLogger):
     """Háčiky LiteLLM. Mená aj parametre určuje LiteLLM."""
+
+    async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
+        try:
+            bez_cudzieho_odkladu(data)
+        except Exception as e:                  # vlastná chyba rozhovor nezastaví
+            _LOGGER.warning("Ponuku nástrojov sa nepodarilo upraviť (%s)", type(e).__name__)
+        return data
 
     async def async_post_call_success_hook(self, data, user_api_key_dict, response):
         volby = getattr(response, "choices", None)

@@ -27,7 +27,7 @@ BRANA = "http://127.0.0.1:4000"
 KLUC_BRANY = "/etc/kardea/litellm_key"
 SKUSKY = "/var/lib/kardea/ucty_ai.json"        # ako dopadla skúška účtov; z kľúča je v ňom len čas, kedy ho človek vložil
 PAMAT = "kardea-embed"
-# Kontrola, že Kardea netvrdí, čo neurobila. LiteLLM ju hľadá v priečinku nastavenia, prenáša ju tam krok 05-ucty.
+# Kontrola, že asistentka netvrdí, čo neurobila. LiteLLM ju hľadá v priečinku nastavenia, prenáša ju tam krok 05-ucty.
 PRAVDA = "kardea_brana_pravda.kontrola"
 # Koľko čo stálo a mesačný strop. Je prvý, lebo po strope sa poskytovateľovi už nič nepošle.
 STROP = "kardea_brana_strop.strop"

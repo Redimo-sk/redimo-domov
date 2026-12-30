@@ -50,7 +50,7 @@ import kardea_doplnok
 import kardea_vetva
 from kardea_ha_poistky import BALIK_SKRIPTOV, podla_nazvu, zoznam_skriptov
 from kardea_ha_poistky import MODULY as STAV
-from kardea_ha_povely import HLAS, HLAS_DOMU, MENO, _stroj, hlas_odpovedi
+from kardea_ha_povely import HLAS, HLAS_DOMU, _stroj, hlas_odpovedi, nasa
 from kardea_ha_priprava import CLOVEK, ETC, ChybaHa, Ha, zistenie
 from kardea_ha_subory import MENO_ZVUKU, ODMIETOL, ZVUK_NAJVIAC, ZVUKY, Miesto, chyba_zvuku
 # Cestu k triedeniu a sviatkom pripravil kardea_ha_poistky vyššie.
@@ -834,7 +834,9 @@ def dopln_vety(modul: str, vety: dict) -> dict:
 
 # Na tieto vety odpovedá integrácia redimo_domov: žiadosť musí potvrdiť človek, nové zariadenie zaraďuje ona a len ona vie, čo
 # v miestnosti naposledy zaznelo. V intent_script byť nesmú.
-Z_INTEGRACIE = {ZAKLAD: {"RedimoDomovPoziadaj", "RedimoDomovZabezpec", "RedimoDomovNoveKde", "RedimoDomovHlasZnova"},
+Z_INTEGRACIE = {ZAKLAD: {"RedimoDomovPoziadaj", "RedimoDomovZabezpec", "RedimoDomovNoveKde", "RedimoDomovHlasZnova",
+                         "RedimoDomovHlasAkoSaVolas", "RedimoDomovHlasNoveMeno",
+                         "RedimoDomovHlasNeskorCo", "RedimoDomovHlasNeskorZrus"},
                 "zavlaha": {"RedimoDomovZavlahaPolej"}}
 
 
@@ -1134,10 +1136,10 @@ def _zaniknute(stav: dict, moduly: dict, vynechane: dict) -> dict:
 # --- práca s Home Assistantom ------------------------------------------------------------------
 
 async def hlas_asistentky(ha) -> Hlas:
-    """Hlas, ktorý má dnes asistentka Kardea, aj keď si ho vybrala domácnosť, a miestny náhradný."""
+    """Hlas, ktorý má dnes asistentka domácnosti, aj keď si ho vybrala domácnosť, a miestny náhradný."""
     miestny, jazyk = await _stroj(ha, "tts", HLAS[3])
     zoznam = (await ha.zavolaj("assist_pipeline/pipeline/list"))["pipelines"]
-    p = next((p for p in zoznam if p["name"] == MENO and p["language"] == "sk"), {})
+    p = nasa(zoznam) or {}
     entita = p.get("tts_engine") or ""
     if not entita.startswith("tts."):
         return Hlas(miestny=miestny, miestny_jazyk=jazyk)
@@ -1182,7 +1184,7 @@ async def prirodzeny_hlas(ha, menit: bool, profil) -> tuple[dict, list]:
                                                       "preto neponúka.")]
     ok = ma == chcem and hovori == HLAS_DOMU
     return {"ponuka": tuple(ucet["hlasy"]), "prizvuk": ucet["prizvuk"]} if ok else {}, [zistenie(
-        "prirodzeny-hlas", ok, f"Kardea vie hovoriť prirodzeným hlasom cez účet {ucet['ucet']}. Vypočujte si ho vetou „predstav "
+        "prirodzeny-hlas", ok, f"Asistentka vie hovoriť prirodzeným hlasom cez účet {ucet['ucet']}. Vypočujte si ho vetou „predstav "
         "hlasy“ a jeden si vyberte." if ok else "Prirodzený hlas ešte nie je pripravený, hovorí miestny.",
         "Spustite krok 08-hlas a potom krok 09-moduly.")]
 

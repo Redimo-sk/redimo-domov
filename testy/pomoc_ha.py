@@ -257,9 +257,13 @@ class Hass:
 
     async def _sluzba(self, domena, sluzba, data, blocking=False, context=None, return_response=False):
         if (domena, sluzba) == ("script", "redimo_domov_povedz"):
-            assert blocking and return_response and set(data) == {"text", "miestnost", "naliehave"}
+            polia = {"text", "miestnost", "naliehave"}
+            if "odložený povel" in data["text"].lower() or "odloženého povelu" in data["text"].lower():
+                polia.add("len_nahlas")
+                assert data["len_nahlas"] is True
+            assert blocking and return_response and set(data) == polia
             self.povedane.append((data["miestnost"], data["text"]))
-            return {"povedane": self.nahlas, "napisane": not self.nahlas}
+            return {"povedane": self.nahlas, "napisane": not self.nahlas and not data.get("len_nahlas", False)}
         self.volania.append((f"{domena}.{sluzba}", data["entity_id"], context and context.user_id))
         if (domena, sluzba) in self.pokazene:
             raise HomeAssistantError("neposlúcha")
@@ -505,6 +509,9 @@ def _moduly() -> dict:
 
         def async_delay_save(self, udaje, cas):
             self.hass.sklad[self.kluc] = udaje()
+
+        async def async_save(self, udaje):
+            self.hass.sklad[self.kluc] = udaje
 
     async def yaml_config(hass, domena):
         return {domena: hass.yaml[domena]} if domena in hass.yaml else None

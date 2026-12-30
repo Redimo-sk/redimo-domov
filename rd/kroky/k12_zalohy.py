@@ -455,7 +455,7 @@ class Zalohy(Krok):
                  if re.fullmatch(r"net\d+", p)}
         if karty:
             h.spusti(["pct", "set", str(id), *(c for p, net in karty.items() for c in (f"--{p}", siet_bez_spojenia(net)))])
-        # Druhá Kardea v sieti by ovládala dom. Bez dôkazu, že je odpojená, sa stroj nespustí.
+        # Druhá asistentka v sieti by ovládala dom. Bez dôkazu, že je odpojená, sa stroj nespustí.
         n = k01.rozbor_nastavenia(h.spusti(prikaz, cita=True).text)
         if not je_skusobny(n) or any("link_down=1" not in c.split(",") for p, c in n.items() if re.fullmatch(r"net\d+", p)):
             raise ChybaZalohy(f"Dočasný stroj {id} nemá značku skúšky alebo odpojenú sieť, preto sa nespustil.")

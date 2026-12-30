@@ -497,7 +497,7 @@ VETY = {
     "Poriadok": "je všetko v poriadku>DohladStav|je doma všetko v poriadku>DohladStav|skontroluj dom>DohladStav",
     "Cas": "koľko je hodín|koľko je teraz hodín|koľko máme hodín|aký je čas",
     "Datum": "aký je dnes deň|aký je deň|ktorý deň je dnes|koľkého je dnes|koľkého je|aký je dnes dátum|aký dátum máme|aký bude zajtra deň|koľkého bude zajtra",
-    "KtoSi": "ako sa voláš|aké je tvoje meno|kto to hovorí|predstav sa",
+    "KtoSi": "kto to hovorí|predstav sa",
     "CoVies": "čo vieš|čo všetko dokážeš|pomoc|ako ťa mám používať|čo ti môžem povedať|s čím mi vieš pomôcť",
     "Dakujem": "ďakujem|ďakujem pekne|ďakujem ti|ďakujeme|vďaka",
     "Pozdrav": "ahoj>|dobrý deň>|dobrý večer>|čau>|dobré ráno>RanoVecerRano",

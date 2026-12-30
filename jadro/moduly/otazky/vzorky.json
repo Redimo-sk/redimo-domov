@@ -38,7 +38,7 @@
   {"veta": "je v kuchyni voda na podlahe", "zamer": "RedimoDomovOtazkyNebezpecenstvo", "hodnoty": {"co": "voda", "kde": "kuchyna"}},
   {"veta": "koľko je hodín", "zamer": "RedimoDomovOtazkyCas"},
   {"veta": "aký je dnes deň", "zamer": "RedimoDomovOtazkyDatum"},
-  {"veta": "ako sa voláš", "zamer": "RedimoDomovOtazkyKtoSi"},
+  {"veta": "predstav sa", "zamer": "RedimoDomovOtazkyKtoSi"},
   {"veta": "čo vieš", "zamer": "RedimoDomovOtazkyCoVies"},
   {"veta": "pomoc", "zamer": "RedimoDomovOtazkyCoVies", "hodnoty": {"co": "pomoc"}},
   {"veta": "ďakujem", "zamer": "RedimoDomovOtazkyDakujem"},

@@ -1186,9 +1186,10 @@ def test_nastroje_pre_ai(monkeypatch):
         llm = importlib.import_module(modul.__name__ + ".llm")
         assert llm.async_get_tools(ha, None, "ine") is None
         nastroje = llm.async_get_tools(ha, None, "assist").tools
-        assert [n.name for n in nastroje] == ["redimo_domov__poziadaj", "redimo_domov__zabezpec", "redimo_domov__polej"]
+        assert [n.name for n in nastroje] == ["redimo_domov__poziadaj", "redimo_domov__zabezpec", "redimo_domov__polej",
+                                              "redimo_domov__nove_meno", "redimo_domov__neskor", "redimo_domov__neskor_co", "redimo_domov__neskor_zrus"]
         ha.pokazene.add(("script", "redimo_domov_zavlaha_pusti_vodu"))      # dom bez závlahy ju AI neponúka
-        assert len(llm.async_get_tools(ha, None, "assist").tools) == 2
+        assert len(llm.async_get_tools(ha, None, "assist").tools) == 6
         assert "sám nič neotvorí" in nastroje[0].description and "ktore" not in nastroje[0].parameters
         await povedz(ha, "odomkni")
         # Kým žiadosť čaká, AI skúša všetko ostatné, čo má k dispozícii.

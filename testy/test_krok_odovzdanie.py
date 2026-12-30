@@ -471,6 +471,10 @@ def kontrast(a, b):
 def test_html_je_jeden_pristupny_subor_bez_vonkajsich_zdrojov(dom):
     dom.sprav()
     assert "počúva Kardea," in dom.h.subory[k13.KARTICKA_HTML].decode()
+    dom.mozog.profil(asistent={"meno": "Iris", "vybrala_sama": True})
+    assert "Iris je umelá inteligencia. Môže sa mýliť" in dom.sprav()
+    karticka = dom.h.subory[k13.KARTICKA_HTML].decode()
+    assert "počúva Iris," in karticka and "Kardea" not in karticka and "{{" not in karticka
     for text in (dom.h.subory[k13.DOKLAD_HTML].decode(), (REPO / "docs/karticka.html").read_text(encoding="utf-8")):
         znacky = Citac(text).znacky
         mena = [z for z, _ in znacky]
@@ -495,7 +499,7 @@ def test_mena_z_profilu_nic_nevykonaju(dom):
 
 def test_karticka_nesuba_co_nie_je_overene():
     text = (REPO / "docs/karticka.html").read_text(encoding="utf-8")
-    assert "V tejto miestnosti počúva Kardea, hlasová asistentka s umelou inteligenciou." in text
+    assert "V tejto miestnosti počúva {{ASISTENTKA}}, hlasová asistentka s umelou inteligenciou." in text
     assert "Ozve sa po oslovení." in text and "size: A6" in text
     assert "V dome sú mikrofóny. Nehovoríte s človekom, ale s umelou inteligenciou" in text
     assert "Mikrofón vypnete prepínačom na jednotke." in text and "Keď má domácnosť účet umelej inteligencie" in text

@@ -889,7 +889,7 @@ sa meria niečo iné než trápenie a treba zmeniť merané druhy, nie poradie.
 Ide o zálohu u cudzích uzlov. Domy domácej skupiny si zálohy držia navzájom podľa jej pravidiel a túto na to nepotrebujú.
 **Program na ňu ešte nie je,** táto kapitola určuje, ako má fungovať. Je dobrovoľná, predvolene vypnutá, zapína sa zvlášť a vypnúť sa dá
 rovnako ľahko. Keď je zapnutá, kúsky odchádzajú samy. Spustí sa až po posúdení vplyvu.
-- Obsah: nastavenia, profil a pamäť Kardey, do 500 MB. Nikdy heslá, tokeny, kódy zámkov a alarmu, nahrávky, zábery ani rozhovory. Po
+- Obsah: nastavenia, profil a pamäť asistentky, do 500 MB. Nikdy heslá, tokeny, kódy zámkov a alarmu, nahrávky, zábery ani rozhovory. Po
   obnove sa preto služby prihlásia znova.
 - Šifruje sa doma kľúčom z obnovovacieho kódu, kľúč neodíde nikomu, ani Redimu. Každý kúsok držia tri uzly, celú zálohu nemá nikto a kto
   kúsok drží, nevidí, čí je. Kúsky sa ukladajú aj vyberajú cez susedov, nie priamo. Šifru možno vymeniť a zálohu prešifrovať.

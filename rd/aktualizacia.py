@@ -35,7 +35,7 @@ from rd import suhlasy, vydanie, zaloha
 from rd.kontext import ChybaNastavenia
 from rd.kroky.k02_mozog import CAKANIE_BALIKOV, rozrobene_baliky, volne_bajty
 from rd.kroky.k03_trezor import nahrad_subor
-from rd.kroky.k06_domacnost import nacitaj_profil
+from rd.kroky.k06_domacnost import MENO_BIN, nacitaj_profil
 from rd.kroky.k11_kanal import PROGRAM as KANAL
 from rd.stroj import ChybaPrikazu
 from rd.vydanie import ChybaPodpisu, ChybaVydania, StaryZoznam, cas_z_textu
@@ -98,7 +98,7 @@ VETY = {
     "ine": "Aktualizácia sa zatiaľ nedá nainštalovať; všetko funguje ďalej na doterajšej verzii, povedzte to "
            "prosím agentovi.",
 }
-PREKAZKY = {"alarm": "alarm je spustený alebo sa práve zapína", "rozhovor": "niekto sa práve rozpráva s Kardeou",
+PREKAZKY = {"alarm": "alarm je spustený alebo sa práve zapína", "rozhovor": "niekto sa práve rozpráva s asistentkou",
             "casovac": "beží časovač", "nezname": "Home Assistant neodpovedá, preto sa nedá overiť, či je doma pokoj"}
 
 
@@ -709,6 +709,9 @@ class Aktualizacia:
         try:
             if jednotky is not None:
                 self._vrat_jednotky(jednotky)
+            # Až po snímke v _priprav. Aj prerušený prevod oboch profilov vráti _navrat z tej istej snímky.
+            if r.get("len_programy") and not _novsia(verzia, "2026.12.7") and "mozog" in self.k.stroje:
+                self.k.stroje["mozog"].spusti(["python3", "-I", MENO_BIN, "vrat-meno"])
             ostalo = self._sprav_kroky(verzia, plan)
             zle = self._zle_kroky(verzia, [k["id"] for k in plan if k["musi"]])
             if zle:
@@ -1257,7 +1260,7 @@ class Aktualizacia:
             stavy = K.stav(self.k, self.extra)
             kroky = self._hotove_kroky(stavy)
             plan = self._plan(spat, kroky, stavy)
-            return self._vymen(self._priprav(spat, kroky), plan, p["jednotky"] if p.get("verzia") == teraz else None)
+            return self._vymen(self._priprav(spat, kroky, len_programy=True), plan, p["jednotky"] if p.get("verzia") == teraz else None)
 
     def prehlad(self) -> Vysledok:
         """Stav a čo príde. Na strojoch nič nemení."""

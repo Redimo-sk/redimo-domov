@@ -285,7 +285,7 @@ class Dom:
             self._izba(p, kto, None, "Ostatné", "", podla_izby.get(None, ()))
         self._akcie(p, kto)
         p.popis.update({
-            "domacnost": {"nazov": self.profil.nazov, "hlavna": True},
+            "domacnost": {"nazov": self.profil.nazov, "hlavna": True}, "asistentka": self.profil.asistentka.meno,
             "kamery": bool(self._vidno_kamery(kto)), "rozhovor": kto.plny, "budik": bool(self._budiky(kto))})
         if kto.smie("ovladat"):                             # čo má svietiť stále, zhasne len človek, ktorý povie tú miestnosť
             stale = self.profil.roly_zoznam("svetla.nezhasinat")

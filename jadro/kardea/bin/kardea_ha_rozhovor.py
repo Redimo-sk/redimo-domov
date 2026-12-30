@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rozhovor s Kardeou a prepis reči v Home Assistante cez bránu modelov domácnosti.
+"""Rozhovor s asistentkou a prepis reči v Home Assistante cez bránu modelov domácnosti.
 
   kardea_ha_rozhovor.py over    nič nenastaví; formulár integrácie si len prečíta a hneď zavrie
   kardea_ha_rozhovor.py nastav  doplní, čo chýba; dá sa opakovať
@@ -26,12 +26,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kardea_brana_config
 import kardea_domacnost
 import kardea_vetva
-from kardea_ha_povely import MENO, PREPIS, RADA, ROZHOVOR, _stroj, uprav_asistentku
+from kardea_ha_povely import PREPIS, RADA, ROZHOVOR, _stroj, mena, nasa, uprav_asistentku
 from kardea_ha_priprava import CLOVEK, ETC, ChybaHa, Ha, zistenie
 
 DOMENA, PORT = "litellm", 4000
 MODEL, MODEL_PREPIS = "kardea-auto", "kardea-stt"
-NAZVY = {"conversation": MENO, "stt": MODEL_PREPIS}        # druh podpoložky a jej názov v Home Assistante
 # Súbor je tu, kým asistentka počúva miestnym prepisom, lebo účet AI práve nejde. Prepína ju strážca hlasu.
 NAHRADA = Path("/var/lib/kardea/prepis_miestny")
 SABLONA = Path(__file__).resolve().parents[1] / "data" / "zadanie_rozhovor.txt.tpl"
@@ -79,8 +78,11 @@ def _odtlacok(text: str) -> str:
 
 def zadanie(profil, sablona: str) -> str:
     """Prvý riadok je poznámka s odtlačkom zvyšku: podľa nej sa pozná zadanie, ktoré človek nemenil."""
+    meno = profil.asistentka.meno
+    if kardea_domacnost.chyba_mena_v_dome(profil, meno):
+        meno = kardea_domacnost.PREDVOLENE_MENO
     text = string.Template(sablona).substitute(
-        meno=_cisty(profil.asistentka.meno), domacnost=_cisty(profil.nazov),
+        meno=meno, domacnost=_cisty(profil.nazov),
         oslovovanie=OSLOVOVANIE[profil.asistentka.oslovovanie],
         ludia=", ".join(_cisty(o.oslovenie) for o in profil.osoby)).strip()
     return "{# redimo-domov " + _odtlacok(text) + " #}\n" + text
@@ -232,56 +234,57 @@ async def _cakaj_na_entitu(ha, polozka: str) -> str | None:
     return None
 
 
-async def _premenuj(ha, zaznam: str, polozka: str) -> None:
-    """Formulár pomenuje rozhovor podľa modelu, človek má vidieť Kardeu."""
-    await ha.zavolaj("config_entries/subentries/update", entry_id=zaznam, subentry_id=polozka, title=MENO)
+async def _premenuj(ha, zaznam: str, polozka: str, meno: str) -> None:
+    """Formulár pomenuje rozhovor podľa modelu, človek má vidieť meno asistentky."""
+    await ha.zavolaj("config_entries/subentries/update", entry_id=zaznam, subentry_id=polozka, title=meno)
 
 
 async def _nas_rozhovor(ha, zaznam: str) -> tuple[dict | None, dict]:
     """Naša podpoložka rozhovoru a jej voľby. S názvom modelu je naša, len keď má naše zadanie:
     taká ostane po prerušenom nastavení."""
-    for polozka in sorted(await _polozky(ha, zaznam, "conversation"), key=lambda p: p["title"] != MENO):
-        if polozka["title"] in (MENO, MODEL):
-            volby = await _hodnoty(ha, zaznam, "conversation", polozka["subentry_id"])
-            if polozka["title"] == MENO or nemenene(volby.get("prompt")):
-                return polozka, volby
+    nase = [*mena(), MODEL]
+    polozky = [p for p in await _polozky(ha, zaznam, "conversation") if p["title"] in nase]
+    for polozka in sorted(polozky, key=lambda p: nase.index(p["title"])):
+        volby = await _hodnoty(ha, zaznam, "conversation", polozka["subentry_id"])
+        if polozka["title"] != MODEL or nemenene(volby.get("prompt")):
+            return polozka, volby
     return None, {}
 
 
-async def _uprav_zadanie(ha, zaznam: str, polozka: str, volby: dict, text: str) -> None:
+async def _uprav_zadanie(ha, zaznam: str, polozka: str, volby: dict, text: str, meno: str) -> None:
     """Zmení len zadanie. Formulár vždy ponúka ovládanie, aj keď ho človek vypol, skutočnosť ukáže entita."""
     entita = await _cakaj_na_entitu(ha, polozka)
     stav = next((s for s in await ha.zavolaj("get_states") if s["entity_id"] == entita), None)
     if stav is None:
-        raise ChybaHa("rozhovor s Kardeou sa ešte nenačítal")
+        raise ChybaHa("rozhovor s asistentkou sa ešte nenačítal")
     ovlada = stav["attributes"].get("supported_features", 0) & OVLADANIE
     formular = await _otvor_formular(ha, zaznam, "conversation", polozka)
     await _odosli(ha, formular, {**volby, "prompt": text, "llm_hass_api": volby.get("llm_hass_api", []) if ovlada else []},
                   "reconfigure_successful")
-    await _premenuj(ha, zaznam, polozka)
+    await _premenuj(ha, zaznam, polozka, meno)
 
 
-async def rozhovor(ha, menit: bool, zaznam: str, text: str) -> tuple[str | None, dict]:
+async def rozhovor(ha, menit: bool, zaznam: str, text: str, meno: str) -> tuple[str | None, dict]:
     polozka, volby = await _nas_rozhovor(ha, zaznam)
     if polozka is None and menit:
         formular = await _otvor_formular(ha, zaznam, "conversation")
         await _odosli(ha, formular, {"model": MODEL, "prompt": text, "llm_hass_api": ["assist"]}, "create_entry")
         polozka, volby = await _nas_rozhovor(ha, zaznam)
     if polozka is None:
-        return None, zistenie("rozhovor", False, "Rozhovor s Kardeou ešte nie je pridaný.", RADA)
+        return None, zistenie("rozhovor", False, "Rozhovor s asistentkou ešte nie je pridaný.", RADA)
     dnes = volby.get("prompt")
     vlastne = not nemenene(dnes)
-    hotovo = polozka["title"] == MENO and (vlastne or dnes == text)
+    hotovo = polozka["title"] == meno and (vlastne or dnes == text)
     if not hotovo and menit:
         if not vlastne and dnes != text:
-            await _uprav_zadanie(ha, zaznam, polozka["subentry_id"], volby, text)
+            await _uprav_zadanie(ha, zaznam, polozka["subentry_id"], volby, text, meno)
         else:
-            await _premenuj(ha, zaznam, polozka["subentry_id"])
+            await _premenuj(ha, zaznam, polozka["subentry_id"], meno)
         hotovo = True
     entita = await _cakaj_na_entitu(ha, polozka["subentry_id"]) if menit else (await _entity(ha)).get(polozka["subentry_id"])
     if not hotovo or not entita:
-        return entita, zistenie("rozhovor", False, "Rozhovor s Kardeou nie je celý nastavený.", RADA)
-    return entita, zistenie("rozhovor", True, "Rozhovor s Kardeou je pridaný"
+        return entita, zistenie("rozhovor", False, "Rozhovor s asistentkou nie je celý nastavený.", RADA)
+    return entita, zistenie("rozhovor", True, "Rozhovor s asistentkou je pridaný"
                             + (", jeho zadanie si upravila domácnosť." if vlastne else "."))
 
 
@@ -326,8 +329,7 @@ async def prepis(ha, menit: bool, zaznam: str) -> tuple[str | None, dict]:
 # --- asistentka ------------------------------------------------------------------------------------
 
 async def _asistentka(ha) -> dict | None:
-    zoznam = (await ha.zavolaj("assist_pipeline/pipeline/list"))["pipelines"]
-    return next((p for p in zoznam if p["name"] == MENO and p["language"] == "sk"), None)
+    return nasa((await ha.zavolaj("assist_pipeline/pipeline/list"))["pipelines"])
 
 
 async def _nase_entity(ha, adresa: str) -> set:
@@ -339,8 +341,8 @@ async def _nase_entity(ha, adresa: str) -> set:
     for zaznam in await _zaznamy(ha):
         if zaznam["title"].lower() != adresa.lower() and zaznam["state"] == "loaded":
             continue
-        for druh, nazov in NAZVY.items():
-            nase |= {entity.get(p["subentry_id"]) for p in await _polozky(ha, zaznam["entry_id"], druh) if p["title"] == nazov}
+        for druh, nazvy in (("conversation", mena()), ("stt", [MODEL_PREPIS])):
+            nase |= {entity.get(p["subentry_id"]) for p in await _polozky(ha, zaznam["entry_id"], druh) if p["title"] in nazvy}
     return nase - {None}
 
 
@@ -360,15 +362,15 @@ async def _nastav_asistentku(ha, menit: bool, je: dict, chcem: dict) -> dict:
         await uprav_asistentku(ha, je, **zmena)
         je = await _asistentka(ha) or {}
         zmena = {k: v for k, v in chcem.items() if je.get(k) != v}
-    return zistenie("asistentka", not zmena, "Asistentka Kardea má správny rozhovor aj prepis." if not zmena
-                    else "Asistentka Kardea ešte nemá nastavený správny rozhovor alebo prepis.", RADA)
+    return zistenie("asistentka", not zmena, "Asistentka má správny rozhovor aj prepis." if not zmena
+                    else "Asistentka ešte nemá nastavený správny rozhovor alebo prepis.", RADA)
 
 
-async def nastavenie(ha, menit: bool, adresa: str, kluc: str, text: str, modely: set) -> list:
+async def nastavenie(ha, menit: bool, adresa: str, kluc: str, text: str, modely: set, meno: str) -> list:
     """`modely` sú tie, ktoré smie domácnosť použiť; bez účtu AI je množina prázdna."""
     je = await _asistentka(ha)
     if je is None:
-        return [zistenie("asistentka", False, "V Home Assistante chýba slovenská asistentka Kardea.", RADA)]
+        return [zistenie("asistentka", False, "V Home Assistante chýba slovenská asistentka.", RADA)]
     nase = await _nase_entity(ha, adresa)
     nas_rozhovor, nas_prepis = je["conversation_engine"] in nase, je["stt_engine"] in nase
     vlastny_rozhovor = not nas_rozhovor and je["conversation_engine"] != ROZHOVOR
@@ -388,7 +390,7 @@ async def nastavenie(ha, menit: bool, adresa: str, kluc: str, text: str, modely:
         if zaznam is None:
             return z                                  # asistentka ostáva, ako je, povely fungujú ďalej
     if chce_rozhovor:
-        entita, stav = await rozhovor(ha, menit, zaznam, text)
+        entita, stav = await rozhovor(ha, menit, zaznam, text, meno)
         z.append(stav)
         if entita:
             chcem.update(conversation_engine=entita, prefer_local_intents=True)
@@ -422,7 +424,7 @@ async def priprav(menit: bool, profil, token: str, kluc: str, modely: set, text:
         modely = modely - {MODEL_PREPIS}
     try:
         async with spojenie(profil.adresa("ha"), tajomstva) as ha:
-            z = await nastavenie(ha, menit, profil.adresa("mozog"), kluc, text, modely)
+            z = await nastavenie(ha, menit, profil.adresa("mozog"), kluc, text, modely, profil.asistentka.meno)
         if doma and not any(x["id"] == "prepis" for x in z):
             z.append(zistenie("prepis", True, "Reč prepisuje dom sám, zvuk povelov ostáva doma. Účet AI rozumie spoľahlivejšie, "
                               "povolíte ho príkazom bin/domov suhlas prepis_uctom ano."))
@@ -457,7 +459,7 @@ def _podklady() -> tuple:
     except kardea_vetva.ChybaVetvy as e:
         return None, zistenie("zadanie", False, str(e), "Vráťte sa na hlavnú verziu: bin/domov vetva hlavna.")
     except (OSError, ValueError, KeyError) as e:
-        return None, zistenie("zadanie", False, f"Zadanie pre Kardeu sa nedá prečítať ({type(e).__name__}).", RADA)
+        return None, zistenie("zadanie", False, f"Zadanie pre asistentku sa nedá prečítať ({type(e).__name__}).", RADA)
     return (profil, token, kluc, modely, text), None
 
 

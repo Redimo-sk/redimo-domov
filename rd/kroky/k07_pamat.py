@@ -1,10 +1,10 @@
-"""Krok 07-pamat: Kardea si zapamätá, o čo ju človek požiada, a pripomenie, na čo ju požiada.
+"""Krok 07-pamat: asistentka si zapamätá, o čo ju človek požiada, a pripomenie, na čo ju požiada.
 
 Na stroji mozog nasadí službu pamäte (kardea_pamat.py) s vlastným používateľom, ktorý v databáze vidí len pamäť. Token,
 ktorým sa jej hlási Home Assistant, vytvorí trezor a krok ho nevidí. V Home Assistante založí zoznam pripomienok. Vety
 a pripomínanie doň prinesie modul pamat v kroku 09-moduly.
 
-Nepotrebuje internet ani účet AI. Vypnutý modul službu zastaví, čo si Kardea pamätá, ostane v databáze.
+Nepotrebuje internet ani účet AI. Vypnutý modul službu zastaví, čo si asistentka pamätá, ostane v databáze.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ DOVODY = {
     "prazdne": "Nové znenie chýba, nič sa nezmenilo.", "dlhe": "Veta môže mať najviac 500 znakov, nič sa nezmenilo.",
     **dict.fromkeys(("heslo", "karta", "rodne"),
                     "Heslá, kódy, čísla kariet a rodné čísla sa do pamäte neukladajú, nič sa nezmenilo.")}
-VYPNUTA = "Pamäť je vypnutá. Čo si Kardea zapamätala predtým, ostalo v databáze."
+VYPNUTA = "Pamäť je vypnutá. Čo si asistentka zapamätala predtým, ostalo v databáze."
 RADA = "Spustite krok 07-pamat."
 
 
@@ -156,7 +156,7 @@ class Pamat(Krok):
     # --- príkaz bin/domov pamat -------------------------------------------------
 
     def program(self, k, *argumenty, vstup: str | None = None) -> tuple[int, dict]:
-        """Vypíše, opraví alebo zmaže, čo si Kardea pamätá. Vráti (kód, odpoveď programu)."""
+        """Vypíše, opraví alebo zmaže, čo si asistentka pamätá. Vráti (kód, odpoveď programu)."""
         s = k.stroje.get("mozog")
         if s is None or s.spusti(["test", "-f", PROGRAM], over=False, cita=True).kod != 0:
             return 1, {"dovod": "krok"}
@@ -172,7 +172,7 @@ class Pamat(Krok):
             return DOVODY.get(v["dovod"], DOVODY["databaza"])
         if "najdene" in v:
             vety = [f"{x['id']:>5}  {x['text']}  ({x['kedy']})" for x in v["najdene"]]
-            return "\n".join(vety) or "Kardea si zatiaľ nepamätá nič."
+            return "\n".join(vety) or "Asistentka si zatiaľ nepamätá nič."
         if "zmazane" in v:
             return f"Zmazané: {v['zmazane']}."
         return f"Zapísané: {v['text']}."

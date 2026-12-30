@@ -47,7 +47,7 @@ PONUKA = Path("/var/lib/kardea/ponuka.json")
 CAKAJU = Path("/var/lib/kardea/zariadenia-cakaju")   # nové zariadenia pre moduly, stráži ho redimo-domov-zariadenia.path
 MODULY = Path("/var/lib/kardea/moduly.json")         # zapisuje ho kardea_moduly.py
 SUBORY_INTEGRACIE = ("__init__.py", "aplikacia.py", "binary_sensor.py", "clenovia.py", "config_flow.py", "dennik.py", "dnes.py",
-                     "llm.py", "manifest.json", "nove.py", "pocuvanie.py", "pravda.py", "repairs.py", "sensor.py",
+                     "llm.py", "manifest.json", "meno.py", "neskor.py", "nove.py", "pocuvanie.py", "pravda.py", "repairs.py", "sensor.py",
                      "services.yaml", "sluzba_popis.py", "sluzby.py", "straz.py", "sviatky.py", "triedenie.py",
                      "translations/en.json", "translations/sk.json", "tts.py", "vetva.py", "vybavenie.py", "ziadosti.py")
 KAM = "custom_components/redimo_domov"
@@ -315,7 +315,7 @@ async def _od_integracie(ha) -> set:
         jej = await ha.zavolaj("redimo_domov/nove")
     except ChybaHa:
         return set()
-    if jej["zaradit"]:                                     # spustí redimo-domov-zariadenia.path
+    if jej["zaradit"] or jej.get("meno"):                  # spustí redimo-domov-zariadenia.path
         with contextlib.suppress(OSError):
             CAKAJU.write_text(f"{len(jej['zaradit'])}\n", encoding="ascii")
     return set(jej["vybavene"])
@@ -383,13 +383,14 @@ def nastavenie_strazcu(profil) -> str:
     """Balík s nastavením integrácie. JSON je platný YAML, preto sa v ňom žiadne meno nedá pochopiť inak."""
     hovori = profil.modul("hlas")
 
-    def ludia(osoby) -> list:
-        return [{"id": o.id, "meno": o.meno, "entita": o.pritomnost or "", "vlastnik": o.rola == "vlastnik"} for o in osoby]
+    def osoba(o) -> dict:
+        return {"id": o.id, "meno": o.meno, "entita": o.pritomnost or "", "vlastnik": o.rola == "vlastnik"}
+
     udaje = {
         "povolene": sorted(_povolene(profil)),
         "brany_s_ochranou": sorted(profil.brany_s_ochranou),
-        "osoby": ludia(profil.potvrdzovatelia()),
-        "ludia": ludia(profil.osoby),
+        "osoby": [osoba(o) for o in profil.potvrdzovatelia()],
+        "ludia": [{**osoba(o), "host": o.rola == "host"} for o in profil.osoby],
         "tlacidla": list(profil.roly_zoznam("potvrdenie.tlacidlo")),
         "zariadenia": profil.urcene_zariadenia(),
         "zavlaha": list(profil.roly_zoznam("zavlaha.okruhy")),

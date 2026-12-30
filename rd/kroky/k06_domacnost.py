@@ -27,10 +27,12 @@ from rd.stroj import ChybaPrikazu, Nasucho
 REPO = Path(__file__).resolve().parents[2]
 DOMACNOST_V_REPO = REPO / "jadro" / "kardea" / "bin" / "kardea_domacnost.py"
 NAVRH_V_REPO = REPO / "jadro" / "kardea" / "bin" / "kardea_navrh_profilu.py"
+MENO_V_REPO = REPO / "jadro" / "kardea" / "bin" / "kardea_meno.py"
 TVARY_V_REPO = REPO / "jadro" / "kardea" / "data" / "miestnosti_tvary.json"
 
 KARDEA_BIN = "/opt/kardea/bin/kardea_domacnost.py"
 NAVRH_BIN = "/opt/kardea/bin/kardea_navrh_profilu.py"
+MENO_BIN = "/opt/kardea/bin/kardea_meno.py"
 TVARY_NA_STROJI = "/opt/kardea/data/miestnosti_tvary.json"
 MODULY = "/opt/kardea/moduly"
 
@@ -45,9 +47,12 @@ IP_PRICA = ["ip", "-4", "-o", "addr", "show", "scope", "global"]
 STROJE = {"ha": "Home Assistant", "mozog": "stroj mozog"}      # koho adresu z profilu domácnosť používa
 UPRAVA = [{"id": "uprava", "otazka": "Čo chcete v profile domácnosti zmeniť?", "navrh": "", "kam": ""}]
 
+NA_MENO_NEPOCUVA = ("Hlasová jednotka na meno zatiaľ nepočúva, model má len pre svoje budiace slovo. Ktoré to je, povie "
+                    "bin/domov over 09-moduly alebo asistentka na otázku „ako sa voláš?“.")
+
 CLOVEK_TEXT = (
     "Skontrolujte s agentom návrh v /etc/kardea/domacnost-navrh: kto je správca, "
-    "ako sa volajú miestnosti a ktorý reproduktor kde hovorí. "
+    "ako sa volá asistentka, ako sa volajú miestnosti a ktorý reproduktor kde hovorí. "
     "Keď súhlasíte, povedzte to agentovi, ten spustí bin/domov prijmi-profil. "
     f"{C.ZALOZTE}"
 )
@@ -295,6 +300,7 @@ class Domacnost(Krok):
         s.spusti(["install", "-d", "-m", "755", "/opt/kardea/bin", "/opt/kardea/data"])
         nahrad_subor(s, DOMACNOST_V_REPO, KARDEA_BIN, 0o755)
         nahrad_subor(s, NAVRH_V_REPO, NAVRH_BIN, 0o755)
+        nahrad_subor(s, MENO_V_REPO, MENO_BIN, 0o755)
         nahrad_subor(s, TVARY_V_REPO, TVARY_NA_STROJI, 0o644)
 
     def _pripravit_navrh(self, k, s, adresy: dict) -> None:
@@ -325,6 +331,22 @@ class Domacnost(Krok):
 
     # --- potvrdenie návrhu človekom ------------------------------------------
 
+    def _vyber_meno(self, k, s) -> bool:
+        """„Nech si vyberie sama“: bez účtu AI si asistentka meno vyberie, s ním navrhne tri. Vráti False, kým má vybrať správca."""
+        out = s.spusti(["python3", "-I", MENO_BIN, "vyber", NAVRH], cas=120, over=False)
+        try:
+            vybrane = json.loads(out.text)
+            meno, navrhy = str(vybrane["meno"]), [str(m) for m in vybrane["navrhy"]]
+        except (ValueError, KeyError, TypeError):      # čo je v návrhu zle, povie jeho kontrola
+            return True
+        if meno:
+            k.zapis(f"Asistentka si vybrala meno {meno}. {NA_MENO_NEPOCUVA}")
+        if navrhy:
+            k.zapis(f"Asistentka navrhuje tieto mená: {', '.join(navrhy)}. Jedno potvrdí správca domácnosti. Zapíšte ho do "
+                    f"{NAVRH}/domacnost.json, pole asistent.meno, vybrala_sama má byť true, a zopakujte bin/domov prijmi-profil. "
+                    f"{NA_MENO_NEPOCUVA}")
+        return not navrhy
+
     def prijmi(self, k) -> int:
         """Overí návrh na stroji a až potom ho prevezme do hotového profilu. Vráti 0/1."""
         s = k.stroje["mozog"]
@@ -332,6 +354,8 @@ class Domacnost(Krok):
             s.citaj(f"{NAVRH}/otazky.json")
         except (OSError, ChybaPrikazu):
             k.zapis(f"Návrh profilu v {NAVRH} neexistuje; najprv spustite krok 06-domacnost.")
+            return 1
+        if not self._vyber_meno(k, s):
             return 1
         out = s.spusti(["python3", "-I", KARDEA_BIN, "over", NAVRH], over=False)
         if out.kod != 0:

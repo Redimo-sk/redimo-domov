@@ -15,7 +15,7 @@ from rd.kroky.k04_ha import rozbor_zisteni
 from rd.stroj import ChybaPrikazu
 
 PROGRAMY = ("kardea_brana_config.py", "kardea_brana_siet.py", "kardea_domacnost.py")
-DOPLNKY = ("kardea_brana_pravda.py", "pravda_slova.json",          # Kardea netvrdí, čo neurobila
+DOPLNKY = ("kardea_brana_pravda.py", "pravda_slova.json",          # asistentka netvrdí, čo neurobila
            "kardea_brana_strop.py",                                # koľko AI stojí a mesačný strop
            "kardea_brana_google.py")                               # prepis reči cez účet Google
 BRANA = "/opt/kardea/bin/kardea_brana_config.py"
@@ -26,7 +26,7 @@ JEDNOTKY = ("redimo-domov-brana.service", JEDNOTKA)
 PORT = 4000
 ZDRAVIE = f"http://127.0.0.1:{PORT}/health/liveliness"
 CLOVEK_TEXT = (
-    "Ak chcete rozhovor s Kardeou, otvorte v Proxmoxe stroj redimo-domov-mozog, záložku Console, a zadajte "
+    "Ak chcete rozhovor s asistentkou, otvorte v Proxmoxe stroj redimo-domov-mozog, záložku Console, a zadajte "
     "domov-trezor vloz MISTRAL_API_KEY (alebo GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY). Potom spustite tento krok "
     "znova."
 )

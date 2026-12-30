@@ -196,7 +196,7 @@ class Vetvy:
     def opis(self, v) -> str:
         """Čo človek uvidí pred zapnutím. Slová zakladateľov sú označené ako cudzí text."""
         co = [f"moduly {', '.join(v.moduly)}"] if v.moduly else []
-        co += ["to, ako sa s vami Kardea rozpráva"] if vydanie_meni_rozhovor(v) else []
+        co += ["to, ako sa s vami asistentka rozpráva"] if vydanie_meni_rozhovor(v) else []
         kto = [f"Vydávajú ju: {', '.join(v.vetva.spravcovia)}. Toto vydanie podpísalo {len(v.podpisali)} z nich, treba "
                f"{v.vetva.podpisov}."] if v.vetva.id != DOM else ["Je z priečinka v tomto počítači a podpíše ju len váš súhlas."]
         slova = [*(f"  {r}" for r in v.vetva.rozdiel.splitlines()), *(f"  - {z}" for z in v.zmeny)]

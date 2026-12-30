@@ -347,7 +347,7 @@ class Svet:
         self.zmen("pridaj", profil="hugo", meno="Hugo", ucet=None, uloha="host", miestnosti=["obyvacka"],
                   **{**clen, "do": cas(dni=1)})
         p = vzor()
-        profil = uprav(p, moduly=MappingProxyType({**p.moduly, "kamery": True}),
+        profil = uprav(p, asistentka=uprav(p.asistentka, meno="Iris"), moduly=MappingProxyType({**p.moduly, "kamery": True}),
                        citlive=MappingProxyType({**p.citlive, "zamky": True}),
                        roly=MappingProxyType({**p.roly, "kamery.zoznam": (KAMERA,), "svetla.obyvacka": SVETLO,
                                               "pocasie.domov": POCASIE, "kalendar.rodina": KALENDAR}))
@@ -585,6 +585,7 @@ def test_kazdy_vidi_len_svoje(svet):
     jana, ema, hugo, tablet = (svet.telefon(k) for k in ("Jana", "Ema", "Hugo", None))
     d = jana.dom()
     assert [i["nazov"] for i in d["izby"]] == ["Obývačka", "Kuchyňa", "Spálňa", "Detská izba", "Kúpeľňa", "Ostatné"]
+    assert d["asistentka"] == "Iris"
     assert {"Obývačka Strop", "Záhrada", "Vchodové dvere", "Film", "Odchádzame",
             "Tichý režim"} <= nazvy(d)
     assert "Čerpadlo" not in nazvy(d)                                       # hlas ho neovláda, preto ani aplikácia
@@ -1302,6 +1303,7 @@ def test_sluzba_sa_spusti_ako_zo_systemd_a_povie_ze_databaza_mlci(tmp_path, monk
         start=lambda: None, obsadene=False))
     koniec = threading.Event()
     monkeypatch.setattr(app.os, "_exit", lambda kod: (koniec.set(), sys.exit(kod)))
+    monkeypatch.setenv("INVOCATION_ID", "a" * 32)
     vlakno = threading.Thread(target=app.sluzba, daemon=True)
     vlakno.start()
     try:
@@ -1310,6 +1312,8 @@ def test_sluzba_sa_spusti_ako_zo_systemd_a_povie_ze_databaza_mlci(tmp_path, monk
         t = Telefon(svet)
         verzia = next((RA / "jadro/aplikacia/s").iterdir()).name        # obrazovky z tohto vydania
         assert f"/s/{verzia}/" in t.get("/app/").telo.decode() and t.get(f"/app/s/{verzia}/app.js").kod == 200
+        import kardea_domacnost
+        assert (tmp_path / kardea_domacnost.doklad_mena("a" * 32, bezi[0].jadro.dom.profil.asistentka.meno)).is_file()
         assert t.get("/app/dom.json").kod == 503
         assert t.volaj("GET", "/app/", Host="domov-abcd.local").kod == 503      # či je to naše meno, sa bez databázy nevie
         assert ohlasene[0]() == ("domov.local",)

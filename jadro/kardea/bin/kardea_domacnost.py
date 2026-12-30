@@ -17,9 +17,10 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import sys
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 
@@ -43,6 +44,27 @@ TEPLOTA_MRAZU = 7                  # pod touto nameranou teplotou dom zapne kúr
 TEPLOTA_ROZSAH = (5, 30)
 # Najvyššia teplota, akú dovolí izbový termostat alebo klimatizácia. Kotol, bojler a sauna majú viac, chladnička menej.
 IZBOVY_STROP = (25, 35)
+
+# --- meno asistentky ---
+PREDVOLENE_MENO = "Kardea"
+# Z týchto mien si asistentka vyberie sama, keď domácnosť nemá účet AI alebo neodpovedá.
+MENA_NA_VYBER = ("Aurora", "Iris", "Zora", "Nela", "Lýra", "Vesna", "Stela", "Dorka", "Tália", "Mila", "Selena", "Alma", "Runa",
+                 "Živa", "Flóra", "Amélia", "Noema", "Hestia", "Livia", "Pandora", "Rozália", "Dalia", "Kasia", "Ariela")
+MENO_OD, MENO_DO, MENO_SLOV = 2, 20, 2
+NAVRHOV_AI = 3                      # toľko mien sa od AI pýta; menej znamená, že odpovedala niečím iným, napríklad ospravedlnením
+# Na tieto slová hlasová jednotka alebo dom už počúva, meno by si s nimi plietli. Bez diakritiky.
+SLOVA_JEDNOTIEK = frozenset("hej hey okay ok ahoj nabu jarvis mycroft alexa siri google rhasspy computer pocitac cortana bixby".split())
+SLOVA_POVELOV = frozenset((
+    "ano nie stop ticho dost staci koniec nic dakujem prosim pomoc dobre zrus vypni zapni zhasni rozsviet zasviet otvor zatvor "
+    "zamkni odomkni pusti stis zosilni pridaj uber nastav povedz zopakuj zobud svetlo svetla lampa lampy hudba radio televizor "
+    "telka budik minutka minutky casovac alarm kurenie teplo termostat zavlaha kamera kamery dvere brana garaz okno okna roleta "
+    "rolety zaluzie vysavac zasuvka vypinac ventilator dom domov byt izba miestnost vsetko vsade noc rano vecer dnes zajtra "
+    "ako inak hocijako asistentka asistent agent robot redimo spravca pamat pripomienka pripomienky nakup kalendar pocasie").split())
+# Názvy modulov, ako ich pozná človek; s id modulov tvoria slová, ktoré už niečo znamenajú. Zhodu s modul.json stráži test.
+NAZVY_MODULOV = (
+    "Agent domácnosti", "Budík", "Minútky", "Dohľad", "Hlásenia", "Hudba", "Kamery", "Kúrenie", "Nákupný zoznam",
+    "Odchod a príchod", "Otázky", "Pamäť a pripomienky", "Ráno a večer", "Samokontrola", "Spotrebiče a vysávač", "Svetlá",
+    "Televízor", "Vzduch a vlhkosť", "Závlaha")
 
 RE_ID_DOMACNOSTI = re.compile(r"^[a-z0-9][a-z0-9-]{2,31}$")
 RE_ID = re.compile(r"^[a-z0-9_]{2,24}$")
@@ -76,6 +98,7 @@ class Asistentka:
     meno: str
     budiace_slovo: str
     oslovovanie: str
+    vybrala_sama: bool = False         # meno si asistentka vybrala sama, nie domácnosť
 
 
 @dataclass(frozen=True)
@@ -433,12 +456,126 @@ def _nacitaj_udaje_modulov(priecinok: Path, h: _Hlasenia) -> MappingProxyType:
     return MappingProxyType(udaje)
 
 
+# --- meno asistentky -------------------------------------------------------------------------
+
+def _slova(*texty) -> set:
+    """Slová textov bez diakritiky; jednopísmenové sú len predložky a spojky."""
+    return {s for t in texty for s in re.findall(r"[a-z0-9]{2,}", bez_diakritiky(t or ""))}
+
+
+def chyba_tvaru_mena(meno) -> str:
+    """Prečo sa text nedá použiť ako meno asistentky, vetou pre človeka. Prázdne, keď sa dá."""
+    if not isinstance(meno, str) or not meno.strip():
+        return "Meno asistentky je prázdne."
+    slova = unicodedata.normalize("NFC", meno).split(" ")
+    if not all(slova) or not all(z.isalpha() and unicodedata.name(z, "").startswith("LATIN ") for s in slova for z in s):
+        return "Meno smie mať len písmená, medzi dvoma slovami jednu medzeru. Číslice, pomlčky ani značky v ňom byť nemôžu."
+    if len(slova) > MENO_SLOV:
+        return "Meno smie mať najviac dve slová."
+    if not MENO_OD <= sum(map(len, slova)) <= MENO_DO:
+        return f"Meno má mať {MENO_OD} až {MENO_DO} písmen."
+    return ""
+
+
+def chyba_mena(meno, budiace_slovo: str = "", ludia=(), izby=(), zariadenia=(), doplnky=()) -> str:
+    """Prečo sa asistentka takto volať nemôže. Prázdne, keď môže. `ludia` sú mená a oslovenia, `izby` názvy miestností aj s tým,
+    ako sa o nich hovorí, `zariadenia` ich mená alebo časť entity za bodkou, `doplnky` id vlastných modulov."""
+    if chyba := chyba_tvaru_mena(meno):
+        return chyba
+    slova = _slova(meno)
+    cele = " ".join(re.findall(r"[a-z0-9]+", bez_diakritiky(meno)))
+    for clovek in ludia:
+        if any(re.fullmatch(tvary_mena(s), m) for s in _slova(clovek) - TITULY for m in slova):
+            return f"Takto alebo podobne znie meno „{clovek}“ a dom by nevedel, o kom je reč."
+    if any(slova & _slova(izba) for izba in izby):
+        return "Tak sa volá miestnosť alebo iné miesto a povely preň by sa plietli s menom asistentky."
+    if any(cele == " ".join(re.findall(r"[a-z0-9]+", bez_diakritiky(z))) for z in zariadenia):
+        return "Tak sa volá zariadenie v dome a povely preň by sa plietli s menom asistentky."
+    if slova & _slova(*ZNAME_MODULY, *NAZVY_MODULOV, *doplnky):
+        return "Tak sa volá časť domu, ktorá už niečo robí."
+    if slova & SLOVA_POVELOV:
+        return "Toto slovo dom používa v poveloch."
+    # „hej <meno>“ je vlastné oslovenie, to meno nezakazuje. Iné slovo, na ktoré jednotka počúva, by ju zobúdzalo omylom.
+    oslovenie = _slova(budiace_slovo)
+    if slova & SLOVA_JEDNOTIEK | slova & oslovenie and not (slova <= oslovenie and oslovenie - slova <= {"hej", "hey", "okay", "ok"}
+                                                            and not slova & {"hej", "hey", "okay", "ok", "ahoj"}):
+        return "Na toto slovo počúva hlasová jednotka a meno by sa s ním plietlo."
+    return ""
+
+
+def mena_z_odpovede(text) -> list:
+    """Mená z odpovede AI. Je to cudzí text: čo nemá tvar mena, to sa nepoužije, a keď ich nie je dosť, nepoužije sa nič."""
+    kusy = re.split(r"[,;\n]", str(text)[:500].rpartition(":")[2])
+    mena = [" ".join(re.sub(r"^[\W\d_]+|[\W\d_]+$", "", k).split()) for k in kusy]
+    mena = list(dict.fromkeys(m[:1].upper() + m[1:] for m in mena if not chyba_tvaru_mena(m)))
+    return mena if len(mena) >= NAVRHOV_AI else []
+
+
+def mena_na_vyber(profil, odpoved: str = "") -> list:
+    """Z čoho si asistentka vyberá: najprv návrhy AI, potom zabudované mená v náhodnom poradí. Každé prejde rovnakou kontrolou
+    ako meno od človeka, dnešné medzi nimi nie je."""
+    zoznam, von = list(MENA_NA_VYBER), {bez_diakritiky(profil.asistentka.meno): None}
+    secrets.SystemRandom().shuffle(zoznam)
+    for meno in (*mena_z_odpovede(odpoved), *zoznam):
+        if not chyba_mena_v_dome(profil, meno):
+            von.setdefault(bez_diakritiky(meno), meno)
+    return [m for m in von.values() if m]
+
+
+def doklad_mena(beh: str, meno: str) -> str:
+    """Názov súkromnej značky pre jediný štart aplikácie a meno z jej pamäte. V názve nie je samotné meno."""
+    return "meno-" + hashlib.sha256(f"{beh}:{meno}".encode("utf-8")).hexdigest()
+
+
+def meno_asistentky(domacnost, miestnosti=(), roly=None) -> str:
+    """Aj pri čítaní samotných podkladov pre návrh a kartičku smie ísť na výstup len platné meno."""
+    if not isinstance(domacnost, dict):
+        return PREDVOLENE_MENO
+    hlas = domacnost.get("asistentka")
+    udaje = domacnost.get("asistent", hlas)
+    meno = udaje.get("meno") if isinstance(udaje, dict) else None
+    if not isinstance(hlas, dict) or chyba_tvaru_mena(meno):
+        return PREDVOLENE_MENO
+    try:
+        ludia = [o.get(k) for o in domacnost.get("osoby", []) for k in ("meno", "oslovenie")]
+        izby = [m.get(k) for m in miestnosti for k in ("nazov", "kde", "kam", "id")]
+        izby.extend(m.get("nazov") for m in domacnost.get("miesta", []))
+        entity = set(domacnost.get("citlive", {}).get("zariadenia", {}))
+        entity.update(m[k] for m in miestnosti for k in ("satelit", "reproduktor") if m.get(k))
+        for hodnota in (roly or {}).values():
+            entity.update([hodnota] if isinstance(hodnota, str) else hodnota)
+        chyba = chyba_mena(meno, hlas.get("budiace_slovo", ""), ludia, izby, [e.partition(".")[2] for e in entity],
+                            [m.removeprefix("doplnok_") for m in domacnost.get("moduly", {}) if m not in ZNAME_MODULY])
+    except (AttributeError, TypeError):
+        return PREDVOLENE_MENO                        # neúplný návrh ešte čaká na kontrolu celého profilu
+    return PREDVOLENE_MENO if chyba else meno
+
+
+def _over_asistenta(dane, h: _Hlasenia) -> None:
+    subor, pole = "domacnost.json", "asistent"
+    _skontroluj_pola(dane, {"meno", "vybrala_sama"}, h, subor, pole)
+    if "vybrala_sama" in dane and not isinstance(dane["vybrala_sama"], bool):
+        h.chyba(subor, "asistent.vybrala_sama", f"má byť true alebo false, je {dane['vybrala_sama']!r}",
+                "Použite true, keď si meno vybrala asistentka sama, inak false.")
+
+
+def chyba_mena_v_dome(profil: Domacnost, meno) -> str:
+    """Zvolené meno proti všetkému, čo v tomto dome už meno má. Prázdne, keď sa asistentka tak volať môže."""
+    entity = {e for kluc in profil.roly for e in profil.roly_zoznam(kluc)}
+    entity |= {*profil.zariadenia, *(e for m in profil.miestnosti for e in (m.satelit, m.reproduktor) if e)}
+    return chyba_mena(
+        meno, profil.asistentka.budiace_slovo, [t for o in profil.osoby for t in (o.meno, o.oslovenie)],
+        [*(t for m in profil.miestnosti for t in (m.nazov, m.kde, m.kam, m.id)), *(m.nazov for m in profil.miesta)],
+        [e.partition(".")[2] for e in sorted(entity)],
+        [m.removeprefix("doplnok_") for m in profil.moduly if m not in ZNAME_MODULY])
+
+
 def _over_domacnost(dane, h: _Hlasenia) -> tuple | None:
     if not _je_objekt(dane, h, "domacnost.json", "domacnost.json"):
         return None
     povinne = {"verzia", "id", "nazov", "jazyk", "casove_pasmo", "asistentka",
                "osoby", "moduly"}
-    _skontroluj_pola(dane, povinne, h, "domacnost.json", "domacnost.json", ("citlive", "miesta", "suhlasy"))
+    _skontroluj_pola(dane, povinne, h, "domacnost.json", "domacnost.json", ("asistent", "citlive", "miesta", "suhlasy"))
     citlive, teplota, brany, potvrdzuju, zariadenia, mraz = _over_citlive(dane.get("citlive", {}), h)
     miesta = _over_miesta(dane.get("miesta", []), h)
 
@@ -464,12 +601,13 @@ def _over_domacnost(dane, h: _Hlasenia) -> tuple | None:
                 f"'{pasmo}' nezodpovedá vzoru {RE_CASOVE_PASMO.pattern}",
                 "Použite napríklad 'Europe/Bratislava'.")
 
+    if "asistent" in dane and _je_objekt(dane["asistent"], h, "domacnost.json", "asistent"):
+        _over_asistenta(dane["asistent"], h)
     asist = dane.get("asistentka")
     asistentka = None
     if _je_objekt(asist, h, "domacnost.json", "asistentka"):
-        _skontroluj_pola(asist, {"meno", "budiace_slovo", "oslovovanie"},
-                         h, "domacnost.json", "asistentka")
-        meno = _retazec(asist.get("meno"), h, "domacnost.json", "asistentka.meno")
+        _skontroluj_pola(asist, {"budiace_slovo", "oslovovanie"},
+                         h, "domacnost.json", "asistentka", ("meno",))
         slovo = _retazec(asist.get("budiace_slovo"), h, "domacnost.json",
                          "asistentka.budiace_slovo")
         oslov = asist.get("oslovovanie")
@@ -477,8 +615,10 @@ def _over_domacnost(dane, h: _Hlasenia) -> tuple | None:
             h.chyba("domacnost.json", "asistentka.oslovovanie",
                     f"má byť jedno z {ZNAME_OSLOVENIA}, je {oslov!r}",
                     "Použite \"vykanie\" alebo \"tykanie\".")
-        if meno and slovo and oslov in ZNAME_OSLOVENIA:
-            asistentka = Asistentka(meno, slovo, oslov)
+        if slovo and oslov in ZNAME_OSLOVENIA:
+            zvolene = dane.get("asistent")
+            asistentka = Asistentka(meno_asistentky(dane), slovo, oslov,
+                                    isinstance(zvolene, dict) and zvolene.get("vybrala_sama") is True)
 
     osoby_dane = dane.get("osoby")
     osoby: list[Osoba] = []
@@ -715,9 +855,17 @@ def nacitaj(cesta=None) -> Domacnost:
         raise ChybaProfilu("\n".join(h.zoznam))
     (dom_id, nazov, jazyk, pasmo, asistentka, osoby, moduly, citlive, teplota, miesta, brany, potvrdzuju,
      zariadenia, mraz, suhlasy) = cast_domacnost
-    return Domacnost(str(priecinok), dom_id, nazov, jazyk, pasmo, asistentka,
-                     osoby, moduly, cast_stroje, cast_miestnosti, cast_roly, citlive, teplota, miesta,
-                     brany, potvrdzuju, udaje, zariadenia, mraz, suhlasy)
+    profil = Domacnost(str(priecinok), dom_id, nazov, jazyk, pasmo, asistentka,
+                       osoby, moduly, cast_stroje, cast_miestnosti, cast_roly, citlive, teplota, miesta,
+                       brany, potvrdzuju, udaje, zariadenia, mraz, suhlasy)
+    # Novú voľbu kontrolujeme v pôvodnom znení. Pri neplatnom starom mene dom ostáva v prevádzke bez prepisu profilu.
+    volba = domacnost.get("asistent", domacnost["asistentka"]).get("meno")
+    if chyba := chyba_mena_v_dome(profil, volba):
+        if "asistent" in domacnost:
+            h.chyba("domacnost.json", "asistent.meno", chyba, "Zvoľte iné meno.")
+            raise ChybaProfilu("\n".join(h.zoznam))
+        return replace(profil, asistentka=replace(asistentka, meno=PREDVOLENE_MENO))
+    return profil
 
 
 # --- modul z vydania a jeho úprava v domácnosti ---------------------------------

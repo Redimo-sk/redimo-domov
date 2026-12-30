@@ -111,7 +111,7 @@ dá zmeniť v nastavení domácnosti.
 {"format": 1, "poradie": 12, "vydane": "2027-02-05T18:00:00Z", "plati_do": "2027-03-07T18:00:00Z",
  "prilohy": "https://github.com/Redimo-sk/redimo-domov/releases/download/",
  "vydania": [{"verzia": "2027.2.0", "zavaznost": "bezna", "najstarsia": "2027.1.0", "kanal": "stabilne", "podiel": 10,
-   "zmeny": ["Kardea rozumie ďalším vetám o kúrení."], "cesta": "2027.2.0/", "velkost": 1834000,
+   "zmeny": ["Asistentka rozumie ďalším vetám o kúrení."], "cesta": "2027.2.0/", "velkost": 1834000,
    "odtlacok_supisu": "<SHA-256 súboru SUPIS.json>", "zapis": "<číslo zápisu v hlavnej vetve>", "kluce": ["<SHA-256 kľúča>"]}]}
 ```
 - Podpis je rovnaký ako pri súpise: Ed25519 nad presnými bajtmi súboru.
@@ -142,7 +142,7 @@ verzia je v súbore prvá, staršie v ňom ostávajú:
 ```
 ## 2027.3.0
 Súhlas: pocasie: Smie si dom raz za hodinu pýtať počasie z internetu?; kamery: Chcete zapnúť kamery?
-- Kardea vie povedať, či si vziať dáždnik.
+- Asistentka vie povedať, či si vziať dáždnik.
 ```
 - `pocasie` je vypínač v kóde: šablóna modulu sa pýta `suhlas("pocasie")`, program `profil.suhlas("pocasie")`. `kamery` je nový
   modul s tým menom. Keď k otázke nie je ani jedno, vydanie sa nezostaví.
