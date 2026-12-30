@@ -26,7 +26,9 @@ ROZHOVOR = "conversation.home_assistant"        # povely spracuje priamo Home As
 # Ako sa asistentka volá v Home Assistante a ako sa volala: {"id": asistentka, "mena": od posledného}. Podľa toho ju po zmene mena
 # nájde každý program a druhá nevznikne. Bez súboru má predvolené meno.
 ASISTENTKA = Path("/var/lib/kardea/asistentka.json")
-MENO = kardea_domacnost.PREDVOLENE_MENO
+# Pri návrate programov môže krok 06 obnoviť starší profil skôr, než krok 08 obnoví tento modul.
+# Strážca musí aj vtedy vedieť prečítať stav. Bez predvoleného mena nesmieme založiť druhú asistentku.
+MENO = getattr(kardea_domacnost, "PREDVOLENE_MENO", None)
 PREDLOZKY = {"v", "vo", "na", "do", "k", "ku", "pri", "za", "pod", "nad", "u"}
 RADA = "Spustite krok 08-hlas znova."
 # Miestny prepis a hlas: doplnok, meno, voľby, ktoré potrebujeme, a entita, ktorú z neho urobí Home Assistant.
@@ -97,7 +99,8 @@ def _pamat() -> tuple[str | None, list]:
 
 def mena() -> list:
     """Mená, pod ktorými môže asistentka v Home Assistante byť, od posledného."""
-    return list(dict.fromkeys([*_pamat()[1], MENO]))
+    ulozene = _pamat()[1]
+    return list(dict.fromkeys([*ulozene, MENO] if MENO else ulozene))
 
 
 def zapamataj(id_: str | None, meno: str) -> None:
@@ -141,6 +144,9 @@ async def hlas_odpovedi(ha, menit: bool, prirodzeny: bool) -> str | None:
 
 async def asistent(ha, menit: bool, s_hlasom: bool, meno: str = MENO) -> dict:
     """Asistentka má meno z profilu, je predvolená a so zapnutým modulom hlas má prepis aj hlas."""
+    if not MENO:
+        raise ChybaHa("Prebieha výmena programu asistentky. Po dokončení skontrolujte krok 08-hlas.")
+
     async def nas():
         z = await ha.zavolaj("assist_pipeline/pipeline/list")
         return nasa(z["pipelines"]), z["preferred_pipeline"]

@@ -490,3 +490,24 @@ input.b-cas{min-height:4.2rem;padding:.3rem .9rem;border-radius:.9rem;border:.1r
 [data-forma=telefon] .poplach p{font-size:1.9rem}
 [data-forma=telefon] .poplach .ik{width:5rem;height:5rem}
 @media (prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
+
+/* Merače v osobnom paneli */
+.merace{overflow-wrap:anywhere;line-height:1.45}
+.merace section,.merace fieldset{margin:1rem 0;padding:1rem;min-width:0;border:1px solid var(--ciara);border-radius:1rem;background:var(--karta)}
+.merace h3,.merace p{margin:0 0 .6rem}
+.merace article,.merace .zaznam{padding:.75rem 0;border-top:1px solid var(--ciara)}
+.merace label,.merace small,.merace article strong{display:block}
+.merace small,.merace legend{color:var(--tlmeny)}
+.merace article>strong{font-size:1.5rem;font-variant-numeric:tabular-nums}
+.merace input,.merace select,.merace button,.merace summary{font:inherit;min-height:44px;padding:.65rem .85rem}
+.merace button,.merace input,.merace select{border:1px solid var(--ciara);border-radius:.7rem;background:var(--plocha);color:var(--text);margin:.4rem 0 .85rem}
+.merace input,.merace select{display:block;width:100%;min-width:0;box-sizing:border-box;font-size:max(16px,1rem)}
+.merace button,.merace summary{cursor:pointer;color:var(--hrana)}
+.merace summary{padding-left:0}
+.merace button{margin-right:.5rem}
+.merace .uloz{background:var(--svit);color:var(--noc);font-weight:bold}
+.merace :focus-visible{outline:2px solid var(--hrana);outline-offset:2px}
+.merace :disabled{opacity:.65}
+.merace [role=alert]{color:var(--pozor)}
+.merace [role=status]{color:var(--svit)}
+.merace p:empty{display:none}

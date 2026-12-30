@@ -389,6 +389,29 @@ def test_po_troch_pokusoch_neprepise_novsiu_volbu(cesta, monkeypatch):
     assert not cesta.with_name("domacnost-zalohy").exists()
 
 
+def test_strazca_pocas_navratu_profilu_pred_hlasom(tmp_path, monkeypatch, capsys):
+    import importlib.util
+    import runpy
+    import sys
+
+    # Rozhranie čítača .7 s ešte nevymeneným hlasom .8. Bez stroja, siete a účtov.
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.delattr(kd, "PREDVOLENE_MENO")
+    monkeypatch.setattr(kd, "nacitaj", lambda: (_ for _ in ()).throw(OSError()))
+    popis = importlib.util.spec_from_file_location("kardea_ha_povely", kp.__file__)
+    povely = importlib.util.module_from_spec(popis)
+    monkeypatch.setitem(sys.modules, "kardea_ha_povely", povely)
+    popis.loader.exec_module(povely)
+    monkeypatch.setattr(povely, "ASISTENTKA", tmp_path / "asistentka.json")
+    assert povely.mena() == [] and povely.nasa([]) is None
+    with pytest.raises(povely.ChybaHa):
+        asyncio.run(povely.asistent(None, True, True))
+    strazca = runpy.run_path(str(KOREN / "jadro/kardea/bin/kardea_strazca.py"))
+    assert strazca["main"](["stav"]) == 3
+    assert json.loads(capsys.readouterr().out)[0]["ok"] is False
+    assert not povely.ASISTENTKA.exists()
+
+
 def test_asistentka_sa_premenuje_a_druha_nevznikne(tmp_path, monkeypatch):
     monkeypatch.setattr(kp, "ASISTENTKA", tmp_path / "asistentka.json")
     cudzia, nasa = ({"id": i, "name": n, "language": "sk"} for i, n in (("p0", "Iná"), ("p1", kd.PREDVOLENE_MENO)))

@@ -1,7 +1,7 @@
 'use strict';
 const VYPNUTA = false;
-const PAMAT = 'app-f1d071fe6c4c';
-const SUBORY = ['/app/', '/app/static/instrument-sans-latin.woff2', '/app/static/vlakna.svg', '/app/s/f1d071fe6c4c/app.css', '/app/s/f1d071fe6c4c/app.js', '/app/s/f1d071fe6c4c/budik.js', '/app/s/f1d071fe6c4c/instaluj.css', '/app/s/f1d071fe6c4c/instaluj.js', '/app/s/f1d071fe6c4c/kamery.js', '/app/s/f1d071fe6c4c/kluc.js', '/app/s/f1d071fe6c4c/panely.js', '/app/s/f1d071fe6c4c/rozhovor.js', '/app/s/f1d071fe6c4c/spojenie.js', '/app/s/f1d071fe6c4c/stena.js', '/app/s/f1d071fe6c4c/tablet.js', '/app/s/f1d071fe6c4c/telefon.js', '/app/s/f1d071fe6c4c/vlakno.js', '/app/s/f1d071fe6c4c/zaklad.js', '/app/s/f1d071fe6c4c/zariadenie.js'];
+const PAMAT = 'app-482b56634bc8';
+const SUBORY = ['/app/', '/app/static/instrument-sans-latin.woff2', '/app/static/vlakna.svg', '/app/s/482b56634bc8/app.css', '/app/s/482b56634bc8/app.js', '/app/s/482b56634bc8/budik.js', '/app/s/482b56634bc8/instaluj.css', '/app/s/482b56634bc8/instaluj.js', '/app/s/482b56634bc8/kamery.js', '/app/s/482b56634bc8/kluc.js', '/app/s/482b56634bc8/merace.js', '/app/s/482b56634bc8/panely.js', '/app/s/482b56634bc8/rozhovor.js', '/app/s/482b56634bc8/spojenie.js', '/app/s/482b56634bc8/stena.js', '/app/s/482b56634bc8/tablet.js', '/app/s/482b56634bc8/telefon.js', '/app/s/482b56634bc8/vlakno.js', '/app/s/482b56634bc8/zaklad.js', '/app/s/482b56634bc8/zariadenie.js'];
 self.addEventListener('install', (u) => u.waitUntil(caches.open(PAMAT).then((p) => p.addAll(SUBORY)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (u) => u.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x.startsWith('app-') && x !== PAMAT)
   .map((x) => caches.delete(x)))).then(() => self.clients.claim())));

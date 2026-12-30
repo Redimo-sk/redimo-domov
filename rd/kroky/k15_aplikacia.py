@@ -22,11 +22,12 @@ ZAKLAD = "/opt/redimo-app"
 INTEGRACIA = "jadro/homeassistant/custom_components/redimo_domov"
 # Strom na stroji je rovnaký ako v repozitári, programy sa podľa neho nájdu navzájom.
 PROGRAMY = (*(f"jadro/kardea/bin/kardea_{m}.py" for m in (
-    "app", "app_cert", "app_dom", "app_ha", "app_mdns", "domacnost", "kanal", "kanal_protokol")),
+    "app", "merace", "app_cert", "app_dom", "app_ha", "app_mdns", "domacnost", "kanal", "kanal_protokol")),
     *(f"jadro/siet/{m}.py" for m in ("clenstvo", "preukaz", "zapis")), "nastroje/kontrola_udajov.py",
     f"{INTEGRACIA}/ziadosti.py", f"{INTEGRACIA}/triedenie.py", "jadro/moduly/rano_vecer/meniny.tpl")
 PROGRAM = f"{ZAKLAD}/jadro/kardea/bin/kardea_app.py"
 APLIKACIA, POPIS = "jadro/aplikacia", "README.md"
+MERACE = REPO / "schema" / "010_merace.sql"
 SCHEMA, SCHEMA_VERZIA = REPO / "schema" / "007_aplikacia.sql", 7
 POUZIVATEL, POUZIVATEL_CERT = "redimo-app", "redimo-app-cert"
 TREZOR = {"KARDEA_APP_AUTORITA": "app_autorita", "KARDEA_APP_KLUC": "app_kluc"}         # položka trezora → súbor v pamäti stroja
@@ -57,6 +58,8 @@ def prikazy_databazy() -> list:
             f"GRANT SELECT ON kardea.aplikacia_listiny TO {certifikat};",
             f"GRANT SELECT, INSERT, UPDATE ON kardea.aplikacia_zariadenia TO {kto};",
             f"GRANT SELECT, UPDATE ON kardea.aplikacia_pozvanky TO {kto};",
+            *(f"GRANT SELECT, INSERT ON kardea.aplikacia_{t} TO {kto};"
+              for t in ("merace", "ciselniky", "odpocty")),
             *(f"GRANT SELECT ON kardea.{pohlad} TO {kto};" for pohlad in ("aplikacia_listiny", "aplikacia_ludia"))]
 
 
@@ -197,6 +200,8 @@ class Aplikacia(Krok):
         verzie = s.spusti(["mariadb", "kardea", "-N", "-B", "-e", "SELECT verzia FROM rd_schema"], over=False, cita=True).text
         if SCHEMA_VERZIA not in schema_verzie(verzie):
             s.spusti(["mariadb", "kardea"], vstup=SCHEMA.read_text(encoding="utf-8"), cas=300)
+        if 10 not in schema_verzie(verzie):
+            s.spusti(["mariadb", "kardea"], vstup=MERACE.read_text(encoding="utf-8"), cas=300)
         s.spusti(["mariadb"], vstup="\n".join(prikazy_databazy()) + "\n", cas=60)
 
     def _tajomstva(self, s) -> bool:

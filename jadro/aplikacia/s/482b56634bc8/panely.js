@@ -1,3 +1,4 @@
+import {merace} from "./merace.js";
 // Panely ovládania: svetlá, teplo, hudba, televízor, rutiny, izba, plán dňa a domácnosť. Rovnaké pre stenu aj telefón.
 import {h, ikona, vymenIkonu, text, znak, aria, skry, zoznam, stupne, cislo, pocet, hodiny, datum, denSlovom, merane, velke} from "./zaklad.js";
 import {dom, stav, prvok, povel, pocuvaj, posliFormular, vybav, teraz, zabudni, odhlas} from "./spojenie.js";
@@ -399,6 +400,7 @@ export const OBSAH = {
     };
     return {nadpis: "Čo chce pozornosť", obrazok: "pozor", deti: [sleduj(ziadne, () => skry(ziadne, dom.stena.pozor?.length)), cast("Dnes", u => !u.pocka), cast("Na neskôr", u => u.pocka)]};
   },
+  merace,
   nakup() {
     const pole = h("input.n-pole", {type: "text", maxlength: 80, placeholder: "Čo treba kúpiť", "aria-label": "Čo treba kúpiť", autocomplete: "off", enterkeyhint: "done"});
     const el = h("ul.n-zoznam"), prazdny = h("p.poznamka", {}, "Zoznam je prázdny."), kupene = new Map();  // čo človek práve odškrtol, dá sa ešte vrátiť
@@ -498,6 +500,7 @@ export function pripojPanely(koren) {
   let popis = dom.popis;
   pocuvaj(() => {
     // Zmenili sa práva alebo zariadenia: otvorený panel sa postaví znova.
+    if (otvoreny?.[0] === "merace" && !dom.ide) { zavri(); return; }
     if (dom.popis !== popis) { popis = dom.popis; if (otvoreny) { const o = otvoreny; try { otvor(...o); } catch { zavri(); } } return; }
     obnovVsetko();
   });

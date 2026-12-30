@@ -68,6 +68,8 @@ export function znacky() {
   else if (daSaOdomknut()) von.push({ikona: "zamok", co: "pin", text: "Odomknúť", popis: "Odomknúť viac PIN-om"});
   if (budik) von.push({ikona: "budik", co: dom.popis.budik ? "budik" : "den", text: budik.kedy ? "Budík " + (datum(budik.kedy) === datum(teraz()) ? "" : "zajtra ") + hodiny(budik.kedy) : "Budík vypnutý", popis: budik.veta});
   if (alarm) von.push({ikona: "stit", co: "otvorene", druh: alarm === "poplach" ? "zle" : null, text: {zapnuty: "Alarm zapnutý", vypnuty: "Alarm vypnutý", poplach: "Alarm hlási poplach"}[alarm]});
+  if (dom.ide && !dom.popis.spolocny?.tablet && ["vlastnik", "dospely"].includes(dom.popis.relacia.uloha))
+    von.push({ikona: "kvapka", co: "merace", text: "Merače", popis: "Merače a odpočty"});
   const kupit = dom.stena.nakup?.length;
   if (dom.stena.nakup) von.push({ikona: "kosik", co: "nakup", text: kupit ? "Nákup " + kupit : "Nákup", popis: kupit ? "Nákupný zoznam, položiek " + kupit : "Nákupný zoznam je prázdny"});
   const n = otvorene.length;

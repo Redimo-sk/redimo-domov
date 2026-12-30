@@ -50,6 +50,35 @@ paths:
       summary: Povel pre jeden prvok
       description: Polia `prvok`, `akcia` (zapni, vypni, jas, odtien, teplota, hlasitost, vyber, spusti, klaves, aplikacia, pust, dalsia, tichsie, hlasnejsie, zastav, poloha), `hodnota`, prípadne `potvrdenie` a pri rutine `znova=1`, keď sa aplikácia na opakovanie už opýtala.
       responses: {"200": {description: "{ok, sprava, stavy, potvrdenie}. Keď príde `potvrdenie`, treba sa človeka opýtať a povel zopakovať aj s ním."}}
+  /app/merace:
+    get:
+      summary: Miestne merače a história číselníkov pre vlastníka a dospelého
+      description: |
+        Osobná relácia. Bez zariadenia zdieľaného s inými členmi.
+        Výsledok obsahuje ok, pasmo, druhy, vlastnik, verzia a riadky vrátane nahradených odpočtov.
+        Riadok má merac, druh, cislo, jednotka, zaciatok, predchodca, koniec, ciselnik, kod,
+        smer, miesta, nasobitel, odpocet, merane, hodnota, zapisane, opravuje, nahradeny, moj a opravitelny.
+        Čas je v UTC. Autor ostáva v dome. Verzia platí pre túto reláciu a stav evidencie.
+      responses:
+        "200": {description: Miestny prehľad bez vyrovnávacej pamäte}
+        "401": {$ref: "#/components/responses/Vysledok"}
+        "403": {$ref: "#/components/responses/Vysledok"}
+    post:
+      summary: Jeden miestny zápis so zachovaním histórie
+      description: |
+        Formulár má csrf a zápis v poli zapis ako JSON. Spoločné polia zápisu sú verzia a akcia.
+        pridaj – druh, cislo, cas, zaciatky (len vlastník).
+        vymen – merac, cislo, konce (ID číselníka na konečný stav), cas, zaciatky (len vlastník).
+        zaciatky je zoznam s položkami kod, smer, miesta, nasobitel, stav.
+        odpocet – ciselnik, hodnota, cas. oprav – odpocet, hodnota (cudzí len vlastník).
+        Hodnota je text. Čas bez posunu je miestny v pásme domu, prázdny znamená teraz.
+        Pri neistom doručení znova načítajte prehľad, zápis neopakujte automaticky.
+      responses:
+        "200": {description: "{ok, zmena}"}
+        "401": {$ref: "#/components/responses/Vysledok"}
+        "403": {$ref: "#/components/responses/Vysledok"}
+        "400": {description: "Opakované pole formulára."}
+        "409": {description: "Neplatný vstup alebo konflikt záznamov. Iba pri opravitelne=true smie formulár zostať otvorený."}
   /app/nakup:
     post: {summary: "Nepovinné. Nákupný zoznam: akcia=pridaj s text (viac vecí oddelí čiarka), akcia=kupene alebo spat s id", responses: {"200": {$ref: "#/components/responses/Vysledok"}}}
   /app/rozhovor:

@@ -86,6 +86,13 @@ TABULKY = {
                          "SELECT listina FROM skupina_listiny WHERE retaz=%(dom)s ORDER BY poradie"),
     "skupina_suhlasy": T("Súhlasy „pozná ma aj iný dom“", "clenovia", "id", _PODPISY,
                          "SELECT listina FROM skupina_suhlasy"),
+    "aplikacia_merace": T("Merače", "moduly", dotaz="SELECT id,druh,cislo,jednotka,zaciatok,predchodca "
+                           "FROM aplikacia_merace WHERE dom=%(dom)s ORDER BY zaciatok,id"),
+    "aplikacia_ciselniky": T("Číselníky", "moduly", dotaz="SELECT id,merac,kod,smer,miesta,nasobitel "
+                              "FROM aplikacia_ciselniky WHERE dom=%(dom)s ORDER BY merac,kod"),
+    "aplikacia_odpocty": T("Odpočty a ich opravy", "moduly", "id",
+                            dotaz="SELECT id,ciselnik,merane,hodnota,zapisane,opravuje "
+                            "FROM aplikacia_odpocty WHERE dom=%(dom)s"),
     "aplikacia_zariadenia": T("Telefóny a tablety v aplikácii", "clenovia", "id", ("kluc",)),
     "portal_ucty": T("Účty portálu", "clenovia", "text", ("sol", "odtlacok", "totp", "krok", "pozvanka")),
     "portal_zariadenia": T("Zariadenia prihlásené v portáli", "clenovia", bez=("id", "dovera", "relacia")),
@@ -258,10 +265,11 @@ def spoj_ludi(osoby: list, ucty: list) -> list:
     for o in osoby:
         jeho = [u for u in ucty if u["profil"] == o["id"]]
         ludia.append({"id": o["id"], "meno": o["meno"], "mena": {o["meno"], o.get("oslovenie"), *(u["meno"] for u in jeho)},
+                      "clenovia": {u["osoba"] for u in jeho},
                       "cisla": {o["id"], o.get("pritomnost"), *(h for u in jeho for h in (u["osoba"], u["ucet"]))}})
     zname = {o["id"] for o in osoby}
     return ludia + [{"id": u["profil"] or u["osoba"], "meno": u["meno"], "mena": {u["meno"]},
-                     "cisla": {u["osoba"], u["profil"], u["ucet"]}} for u in ucty if u["profil"] not in zname]
+                     "clenovia": {u["osoba"]}, "cisla": {u["osoba"], u["profil"], u["ucet"]}} for u in ucty if u["profil"] not in zname]
 
 
 def _vzor(ludia: list) -> re.Pattern:
@@ -275,6 +283,7 @@ class Clovek:
     """Jeden člen domácnosti. Čo hovorí aj o niekom inom, do jeho výpisu nejde."""
 
     def __init__(self, ja: dict, ostatni: list):
+        self.clenovia = ja["clenovia"] - {None, ""}  # iba čísla členov, nie mená profilov či účty
         self.id, self.cisla = ja["id"], ja["cisla"] - {None, ""}
         self.cudzie = {o for c in ostatni for o in c["cisla"]} - {None, ""} - self.cisla
         self._ja, self._ini = _vzor([ja]), _vzor(ostatni)
@@ -365,6 +374,17 @@ class Vypis:
         def tabulka(meno, t):
             dotaz = t.dotaz or f"SELECT * FROM {meno}"
             hodnoty = ja if "%(" in dotaz else None
+            if meno == "aplikacia_odpocty":
+                if self.clovek:
+                    # Autor je číslo člena. Vybrať jeho riadky ešte pred limitom a použiť bežný filter osoby.
+                    osoby = {f"autor{i}": cislo for i, cislo in enumerate(sorted(self.clovek.clenovia))}
+                    if not osoby:
+                        return
+                    hodnoty = {**ja, **osoby}
+                    vyber = ",".join(f"%({k})s" for k in osoby)
+                    dotaz = ("SELECT id,ciselnik,merane,hodnota,zapisane,opravuje,autor AS osoba "
+                             f"FROM aplikacia_odpocty WHERE dom=%(dom)s AND autor IN ({vyber})")
+                dotaz += " ORDER BY poradie"
             zdroj = sql(f"SELECT COUNT(*) AS n FROM ({dotaz}) x", hodnoty)[0]["n"]
             riadky = [cisto(r, t.bez) for r in sql(f"{dotaz} LIMIT {NAJVIAC_RIADKOV}", hodnoty)]
             self.riadky(t.cast, meno, t.nazov, riadky, t.osoba, lambda r: self._osobny(meno, r), zdroj)

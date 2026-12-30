@@ -54,7 +54,7 @@ class Mozog(Stroj):
             else:
                 self.bezi.add(j)
             if j == SLUZBA:
-                assert "/var/lib/redimo-app-cert/server.pem" in self.subory and 7 in self.schemy and self.balik
+                assert "/var/lib/redimo-app-cert/server.pem" in self.subory and {7, 10} <= self.schemy and self.balik
                 assert self.pouzivatelia == {k15.POUZIVATEL, k15.POUZIVATEL_CERT}
                 self.subory[k15.STAV_PRIECINOK] = b""
                 self.tep()
@@ -79,7 +79,8 @@ class Mozog(Stroj):
             self.balik = self.balik or "install" in p
         elif p[0] == "mariadb" and vstup:
             self.vstupy.append(vstup)
-            self.schemy |= {7} if "CREATE TABLE" in vstup else set()
+            if "CREATE TABLE" in vstup:
+                self.schemy.add(10 if "aplikacia_merace" in vstup else 7)
         elif p[0] == "mariadb":
             text = "\n".join(map(str, sorted(self.schemy)))
         elif p[:2] == [k15.SPUSTAC, "napln"]:
@@ -252,7 +253,11 @@ def test_databaza_len_pre_aplikaciu_a_bez_uctov_a_klucov():
     assert not any("DELETE" in p for p in prava) and [p for p in prava if "aplikacia_l" in p and "INSERT" in p] == []
     schema = k15.SCHEMA.read_text(encoding="utf-8")
     vznikne = re.findall(r"CREATE (?:TABLE|VIEW) IF NOT EXISTS `(\w+)`", schema)
-    assert set(re.findall(r"kardea\.(\w+)", " ".join(prava))) == set(vznikne)
+    merace = re.findall(r"CREATE TABLE IF NOT EXISTS `(\w+)`", k15.MERACE.read_text(encoding="utf-8"))
+    assert set(merace) == {"aplikacia_merace", "aplikacia_ciselniky", "aplikacia_odpocty"}
+    for m in merace:
+        assert [p for p in prava if f"kardea.{m} " in p] == [f"GRANT SELECT, INSERT ON kardea.{m} TO 'redimo-app'@'localhost';"]
+    assert set(re.findall(r"kardea\.(\w+)", " ".join(prava))) == set(vznikne + merace)
     pohlad = schema[schema.index("CREATE VIEW IF NOT EXISTS `aplikacia_ludia`"):]
     assert "ucet" not in pohlad and "telefony" not in pohlad
 
@@ -293,7 +298,7 @@ def mariadb():
 
 def test_schema_a_prava_v_databaze(mariadb):
     for _ in range(2):                                  # dá sa spustiť znova
-        r = mariadb(k15.SCHEMA.read_text(encoding="utf-8"))
+        r = mariadb(k15.SCHEMA.read_text(encoding="utf-8") + "\n" + k15.MERACE.read_text(encoding="utf-8"))
         assert r.returncode == 0, r.stderr
     listina = "INSERT INTO skupina_listiny VALUES ('{0}', {1}, REPEAT('{2}', 64), '{{\"n\": {1}}}');"
     r = mariadb("".join(listina.format(dom, n, z) for dom, n, z in (("d_nas", 2, "b"), ("d_nas", 1, "a"), ("d_cudzi", 1, "c")))
@@ -310,6 +315,11 @@ def test_schema_a_prava_v_databaze(mariadb):
     assert ako_sluzba("SELECT id FROM aplikacia_listiny ORDER BY poradie").stdout.split() == ["a" * 64, "b" * 64]
     assert ako_sluzba("SELECT osoba, profil, meno FROM aplikacia_ludia").stdout == "o_1\tjana\tJana\n"
     assert len(mariadb("SELECT listina FROM aplikacia_listiny", "skuska-cert").stdout.splitlines()) == 2
+    for tabulka in ("aplikacia_merace", "aplikacia_ciselniky", "aplikacia_odpocty"):
+        assert ako_sluzba(f"SELECT id FROM {tabulka}").returncode == 0
+        assert "denied" in ako_sluzba(f"UPDATE {tabulka} SET id=id WHERE 0").stderr
+        assert "denied" in ako_sluzba(f"DELETE FROM {tabulka} WHERE 0").stderr
+        assert "denied" in mariadb(f"SELECT id FROM {tabulka}", "skuska-cert").stderr
     assert "denied" in mariadb("SELECT id FROM aplikacia_zariadenia", "skuska-cert").stderr
     zapis = ("INSERT INTO aplikacia_zariadenia (id, osoba, nazov, kluc, pridane, naposledy) "
              "VALUES ('{}', NULL, 'Tablet', 'k', '', '')")

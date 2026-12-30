@@ -2,12 +2,26 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.9
+Súhlas: žiadny
+
+Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V akom stave sú časti.
+
+- V aplikácii domu pribudla stránka Merače. Prvý merač pridá správca, odpočty potom zapisuje každý dospelý člen vo svojom
+  telefóne. Aplikácia si drží celú históriu.
+- Omyl opravíte bez straty pôvodného údaja, svoj odpočet sami, cudzí správca. Pri výmene merača sa naraz uloží konečný stav
+  starého aj začiatok nového.
+- Deti, hostia ani spoločný tablet merače nevidia. Odpočty ostávajú v dome a sú v jeho zálohe. Nikam sa neposielajú.
+- Vo výpise údajov domácnosti sú aj merače a odpočty, vo výpise jedného človeka len tie, ktoré zapísal.
+- Známe obmedzenie: starší chýbajúci odpočet sa dodatočne doplniť nedá a pretočenie číselníka dom nerozpozná.
+- Pri návrate na staršiu verziu sa stav domu dá prečítať aj počas výmeny programov.
+
 ## 2026.12.8
 Súhlas: žiadny
 
 Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V akom stave sú časti.
 
-- Asistentku, ktorá sa na začiatku volá Kardea, môžete premenovať, napríklad „Odteraz sa voláš Iris“, alebo si meno vyberie
+- Asistentku môžete premenovať, napríklad „Odteraz sa voláš Iris“, alebo si meno vyberie
   sama. Zmenu potvrdí správca v telefóne. Hlasová jednotka ďalej počúva len na svoje budiace slovo, na nové meno nie.
 - S účtom AI môžete povel odložiť najviac o 24 hodín, napríklad „o dvadsať minút zhasni v kuchyni“. Keď sa nepodarí alebo sa
   jeho výsledok nepotvrdí, dom to povie v izbe alebo pošle do telefónu. Keď sa podarí, neozve sa.
@@ -15,7 +29,7 @@ Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V
 - Po reštarte dom odložené povely nevykoná, len povie, ktoré neurobil.
 - Známe obmedzenie: pri hudbe a niektorých iných poveloch dom nevie overiť výsledok. Aj keď sa odložený povel vykoná,
   povie, že výsledok nepotvrdil.
-- Ak skôr nastavené meno asistentky nespĺňa pravidlá pre mená, dom bude používať meno Kardea. Uložené nastavenie neprepíše.
+- Ak skôr nastavené meno asistentky nespĺňa pravidlá pre mená, dom bude používať predvolené meno. Uložené nastavenie neprepíše.
 - Keď po premenovaní vrátite staršiu verziu a necháte si dnešné údaje, nové meno ostane.
 
 ## 2026.12.7

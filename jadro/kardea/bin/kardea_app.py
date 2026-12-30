@@ -39,6 +39,7 @@ STROM = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(STROM / "jadro" / "kardea" / "bin"), str(STROM / "jadro")]
 import kardea_app_cert as cert
 import kardea_app_dom as kd
+import kardea_merace as mer
 from kardea_app_ha import MLCI, BezSpojenia, Spojenie, webova_zasuvka
 from siet import clenstvo as cl
 
@@ -780,6 +781,56 @@ class Jadro:
                 ok, vety = False, [*vety, str(e)]       # čo sa stihlo zmeniť, o tom človek vie tiež
         return 200, {"ok": ok, "sprava": " ".join(dict.fromkeys(filter(None, vety))), **self.dom.budik(kto)}
 
+    def merace(self, r: Relacia, zapis: dict | None) -> dict:
+        """Neopakovať zápis po neistej odpovedi. Spojenie patrí iba tejto požiadavke."""
+        if not r.osoba:
+            raise mer.Zakazane("Použite prihlásený osobný telefón.")
+        db = databaza()
+        db.zamok = "kardea-merace"
+        try:
+            with self._zamok, db.transakcia():
+                def over():
+                    if self.relacie.get(r.token) is not r or not self._zije(r):
+                        raise Odmietnute("Prihláste sa znova.")
+                    ma = db.riadky("SELECT osoba FROM aplikacia_zariadenia WHERE id=%s "
+                                   "AND odhlasene IS NULL LOCK IN SHARE MODE", r.zariadenie)
+                    listiny = db.riadky("SELECT id FROM aplikacia_listiny ORDER BY poradie LOCK IN SHARE MODE")
+                    if (not ma or ma[0]["osoba"] != r.osoba or not self._domacnost
+                            or [x["id"] for x in listiny] != self._listiny):
+                        raise mer.Zakazane("Členstvo sa zmenilo. Obnovte prehľad.")
+                    kto = self.kto(r.osoba)
+                    if kto is None or kto.uloha not in ("vlastnik", "dospely"):
+                        raise mer.Zakazane("K meračom nemáte prístup.")
+                    return kto.uloha
+
+                uloha = over()
+                dom = self._domacnost.cislo
+                sklad = mer.Evidencia(db, dom, r.osoba, uloha, self.dom.profil.casove_pasmo, self._hodiny())
+                # Nikdy nepreberať potvrdenie z formulára po zmene relácie, osoby, domu alebo práv.
+                verzia = sklad.verzia()
+                kontext = json.dumps([dom, r.osoba, uloha, sklad.pasmo.key, verzia]).encode()
+                znacka = hmac.new(r.csrf.encode(), kontext, hashlib.sha256).hexdigest()
+                if zapis is None:
+                    odpoved = {**sklad.prehlad(), "verzia": znacka}
+                else:
+                    if not isinstance(zapis, dict) or zapis.get("verzia") != znacka:
+                        raise mer.Zastarana("Medzitým sa zmenil prehľad. Skontrolujte hodnoty znova.")
+                    try:
+                        zmena = sklad.zapis({**zapis, "verzia": verzia})
+                    except Exception as chyba:
+                        if chyba.args[:1] != (1062,):
+                            raise
+                        from pymysql.err import IntegrityError
+                        if not isinstance(chyba, IntegrityError):
+                            raise
+                        raise mer.Zastarana("Taký záznam už existuje. Obnovte prehľad meračov.") from None
+                    odpoved = {"ok": True, "zmena": zmena}
+                if over() != uloha:
+                    raise mer.Zakazane("Oprávnenie sa zmenilo.")
+                return odpoved
+        finally:
+            db.conn.close()
+
     def nakup(self, kto: kd.Kto, udaje: dict) -> dict:
         try:
             ok, sprava = self._do_domu(kto, *self.dom.povel_nakupu(kto, udaje))
@@ -902,7 +953,10 @@ class Rozhranie(BaseHTTPRequestHandler):
 
     def _vybav(self) -> None:
         cesta, _, _ = self.path.partition("?")
-        udaje = self._telo() if self.command == "POST" else {}
+        try:
+            udaje = self._telo() if self.command == "POST" else {}
+        except mer.Chyba as e:
+            return self._json(400, {"ok": False, "sprava": str(e)})
         if udaje is None:
             self.close_connection = True                # telo ostalo neprečítané, spojenie sa ďalej použiť nedá
             return self._json(413, {"ok": False, "sprava": "Požiadavka je príliš dlhá."})
@@ -951,7 +1005,10 @@ class Rozhranie(BaseHTTPRequestHandler):
             return None
         text = self.rfile.read(dlzka).decode("utf-8", "replace")
         try:
-            return dict(parse_qsl(text, keep_blank_values=True, max_num_fields=40))
+            polia = parse_qsl(text, keep_blank_values=True, max_num_fields=40)
+            if self.path.partition("?")[0] == "/app/merace" and len(polia) != len(dict(polia)):
+                raise mer.Chyba("Vo formulári merača sa opakuje pole. Obnovte prehľad.")
+            return dict(polia)
         except ValueError:
             return None
 
@@ -1063,6 +1120,24 @@ class Rozhranie(BaseHTTPRequestHandler):
         self.server.jadro.odhlas_sa(r)
         self._json(200, {"ok": True}, Set_Cookie=f"{SUSIENKA}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict")
 
+    def merace(self, r, kto, udaje) -> None:
+        try:
+            if not r.osoba or kto.uloha not in ("vlastnik", "dospely"):
+                raise mer.Zakazane("K meračom nemáte prístup.")
+            zapis = None
+            if self.command == "POST":
+                if set(udaje) != {"csrf", "zapis"}:
+                    raise mer.Chyba("Skontrolujte polia formulára.")
+                zapis = mer.nacitaj(udaje["zapis"])
+                if not isinstance(zapis, dict):
+                    raise mer.Chyba("Neplatný zápis.")
+            vysledok = self.server.jadro.merace(r, zapis)
+        except mer.Zakazane as e:
+            return self._json(403, {"ok": False, "sprava": str(e)})
+        except mer.Chyba as e:
+            return self._json(409, {"ok": False, "sprava": str(e), "opravitelne": not isinstance(e, mer.Zastarana)})
+        self._json(200, vysledok)
+
     def dom(self, r, kto, _udaje) -> None:
         self._json(200, self.server.jadro.dom_json(r, kto))
 
@@ -1119,6 +1194,7 @@ TRASY = {("GET", "/app/"): ("stranka", True), ("GET", "/app/instalacia"): ("inst
          ("GET", "/tablet"): ("tablet", True), ("GET", "/app/obal"): ("obal", True),
          ("GET", "/app/redimo-domov.apk"): ("balik", True), ("GET", "/app/dom.json"): ("dom", False),
          ("GET", "/app/prud"): ("prud", False), ("POST", "/dom/povel"): ("povel", False),
+         ("GET", "/app/merace"): ("merace", False), ("POST", "/app/merace"): ("merace", False),
          ("POST", "/app/nakup"): ("nakup", False), ("GET", "/app/rozhovor"): ("rozhovor", False),
          ("POST", "/app/rozhovor"): ("otazka", False), ("GET", "/app/budik"): ("budik", False),
          ("POST", "/app/budik"): ("budik", False), ("GET", "/app/kamery"): ("kamery", False),

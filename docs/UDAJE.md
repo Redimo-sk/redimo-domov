@@ -22,6 +22,11 @@ V Proxmoxe vyberte svoj počítač, potom Shell, a napíšte `cd /opt/redimo-dom
 **Smie to len človek** vo svojom termináli ako správca počítača. Agent, hlas ani časovač nie: výpis by odišiel tomu, komu nepatrí,
 napríklad do účtu AI. Program nič neposiela a v databáze, v Home Assistante ani v nastavení nič nezmení.
 
+**Odpočty po zrušení členstva.** Zrušením členstva sa končí prístup. Číslo autora zostane pri odpočte aj po zrušení členstva
+a výmene merača. Zmazanie výpisu ani odchod domu zo siete nevymaže miestnu evidenciu. Po úplnom odstránení databázy
+domu v nej nezostanú ani odpočty, ani čísla autorov. Staršie zálohy a uložené výpisy treba riešiť osobitne.
+Program odpočtov zatiaľ nevie samostatne vymazať prepojenie autora s jeho zápismi.
+
 **Osobné veci členov** vidí v dome len ten, komu patria, správca nie ([CLENOVIA.md](CLENOVIA.md)). Spoločný výpis ich preto len
 spočíta a každý ich dostane vo svojom. Čo hovorí aj o niekom inom, vo výpise jedného človeka nie je, tiež sa len spočíta. Meno sa
 spozná aj v iných pádoch, radšej sa vynechá veta navyše.
@@ -60,6 +65,8 @@ Tabuľky databázy `kardea` sú na stroji `mozog`. „Pripravené“ znamená, �
 | Ľudia, zariadenia, rutiny a nastavenia v databáze, pripravené | `osoby`, `miestnosti`, `zariadenia`, `rutiny`, `budiky`, `ulohy`, `portal_podorys`, `domov_verzie`, `owner_shared_profiles`, `kardea_direktiva`, `ocakavane_nedostupne`, `hlasove_body` | domácnosti | samy sa nemažú | áno, bez prihlásenia k jednotkám |
 | Odhad nákladov na AI: deň, druh práce (rozhovor, prepis reči), počet a suma v dolároch; bez textu rozhovorov a bez toho, kto sa pýtal | `naklady_ai`, posledné dva mesiace aj `/var/lib/kardea-brana/naklady.json` | domácnosti | samy sa nemažú | áno |
 | Denníky domu, pripravené | `stav_historia`, `dostupnost_denna`, `dozor_epizody`, `udrzba_log`, `autonomia_dennik`, `autonomia_suhrn`, `bezpecny_web_log`, `dlp_audit_log`, `llm_model_log`, `spotreba_sluzieb`, `portal_zmeny`, `poznatky_pouzitie`, `ziva_skuska_log`, `iso_kpi_snapshots`, `iso_nezhody`, `ucenie_denna_uspesnost`, `ucenie_hodnotenie`, `ucenie_hodnotenie_llm`, `ucenie_naprava`, `kardea_zamery`, `kardea_novinky` | domácnosti | samy sa nemažú | áno |
+| Merače a číselníky | `aplikacia_merace`, `aplikacia_ciselniky` | domácnosti | aj po výmene, bez automatického mazania | v spoločnom výpise aktuálneho domu |
+| Odpočty a história opráv | `aplikacia_odpocty` | stavy sú spoločné, číslo autora je osobné | aj po oprave, bez automatického mazania | domácnosť dostane stavy bez autora, človek svoje zápisy s číslom autora v poli `osoba` |
 | Telefóny a tablety v aplikácii | `aplikacia_zariadenia` | člena, spoločný tablet domácnosti | natrvalo aj po odhlásení, aby sa ich kľúč nedal použiť znova | áno, bez kľúča |
 | Pozvánky do aplikácie, len ich odtlačky | `aplikacia_pozvanky` | domácnosti | platia 15 minút, staršie než deň zmaže ďalšia pozvánka | nie |
 | Účty portálu, pripravené | `portal_ucty`, `portal_zariadenia` | člena | kým účet nezrušíte | áno, bez všetkého, čím sa prihlasuje |

@@ -381,6 +381,27 @@ def test_zariadenie_v_aplikacii_ma_vo_vypise_len_jeho_majitel(dom):
     assert "Janin telefón, Jana," in a["clenovia.txt"] and "- Stena, spoločný tablet, pridané" in a["clenovia.txt"]
 
 
+def test_merace_len_pre_tento_dom_a_osobny_vypis_podla_autora(dom):
+    for d, m, c in ((DOM, "M1", "C1"), (CUDZI_DOM, "M2", "C2")):
+        dom.db.vloz("aplikacia_merace", dom=d, id=m, cislo=m)
+        dom.db.vloz("aplikacia_ciselniky", dom=d, id=c, merac=m)
+    for i, (d, autor) in enumerate(((DOM, EMA), (DOM, JANA), (CUDZI_DOM, EMA), (DOM, OTA))):
+        dom.db.vloz("aplikacia_odpocty", dom=d, poradie=i, id=f"O{i}", autor=autor,
+                    ciselnik="C1" if d == DOM else "C2", hodnota=f"{i}.000")
+    _, _, a = dom.vyrob()
+    spolu = json.loads(a["moduly.json"])
+    assert [r["id"] for r in spolu["aplikacia_merace"]] == ["M1"]
+    assert [r["id"] for r in spolu["aplikacia_ciselniky"]] == ["C1"]
+    stavy = spolu["aplikacia_odpocty"]
+    assert [r["id"] for r in stavy] == ["O0", "O1", "O3"]
+    assert all("autor" not in r and "osoba" not in r for r in stavy)
+    for kto, cislo, zaznam in (("ema", EMA, "O0"), (OTA, OTA, "O3")):
+        _, _, a = dom.vyrob(kto)
+        moje = json.loads(a["moduly.json"])
+        assert [(r["id"], r["osoba"]) for r in moje["aplikacia_odpocty"]] == [(zaznam, cislo)]
+        assert "aplikacia_merace" not in moje and "aplikacia_ciselniky" not in moje
+
+
 def test_meno_sa_spozna_aj_v_inych_padoch():
     vzor = KU._vzor([{"mena": {"Pavol Nový", "Jiří"}, "cisla": {PETER}}])
     for text in ("Pavlovi treba liek", "Nového auto", "bez Jiřího", "notify.mobile_app_pavol", f"kto: {PETER}"):
