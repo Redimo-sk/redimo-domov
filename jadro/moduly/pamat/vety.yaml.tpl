@@ -120,6 +120,13 @@ intents:
       - sentences:
           - "čo [všetko] si [všetko] pamätáš"
           - "čo [všetko] (máš|je) v pamäti"
+  # „Čo vieš o mne“ a „čo si pamätáš o mne“ prídu do RedimoDomovPamatHladaj a ten ich pošle sem.
+  RedimoDomovPamatOMne:
+    data:
+      - sentences:
+          - "čo [všetko] si o mne [všetko] pamätáš"
+          - "čo [všetko] o mne (vieš|máš v pamäti|si pamätáš)"
+          - "čo [všetko] o mne [ten] dom vie"
   RedimoDomovPamatZabudni:
     data:
       - sentences:

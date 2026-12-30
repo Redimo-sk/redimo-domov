@@ -32,6 +32,14 @@ class Sqlite:
         stlpce = [re.sub(r"UNIQUE KEY `\w+`", "UNIQUE", r).replace("int(11) NOT NULL AUTO_INCREMENT", "integer")
                   .replace("current_timestamp() ON UPDATE current_timestamp()", "CURRENT_TIMESTAMP") for r in stlpce]
         self.c.execute(f"CREATE TABLE znalosti ({', '.join(stlpce)})")
+        for meno, typ in re.findall(r"ADD COLUMN IF NOT EXISTS `(\w+)` ([^,;]+)",
+                                    (KOREN / "schema" / "013_pamat_osoba.sql").read_text(encoding="utf-8")):
+            self.c.execute(f"ALTER TABLE znalosti ADD COLUMN {meno} {typ}")
+
+        self.c.execute("CREATE TABLE znalosti_clenov (id INTEGER PRIMARY KEY AUTOINCREMENT, kluc TEXT UNIQUE, "
+                       "hodnota TEXT, zdroj TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, osoba TEXT NOT NULL, "
+                       "vektor TEXT, vektor_kedy DATETIME)")
+        self.c.execute("INSERT INTO sqlite_sequence(name,seq) VALUES('znalosti_clenov',2147483647)")
 
     @contextlib.contextmanager
     def cursor(self):

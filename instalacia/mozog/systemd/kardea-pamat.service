@@ -1,6 +1,7 @@
 # Redimo Domov: pamäť domácnosti pre Home Assistant. Zo siete sa k nej dostane len on, stráži to
 # redimo-domov-brana.service; bez nej táto služba nenabehne.
-# Vlastný používateľ bez práv: v databáze vidí len pamäť, z trezora dostane len svoj token v prostredí procesu.
+# Vlastný používateľ bez práv: v databáze vidí len pamäť, z trezora dostane v prostredí procesu len svoj token a kľúče
+# k Qdrantu a bráne modelov na hľadanie podľa významu. Bez nich hľadá len podľa slov.
 [Unit]
 Description=Pamäť domácnosti
 Wants=trezor-kardea.service
@@ -9,8 +10,11 @@ After=mariadb.service trezor-kardea.service redimo-domov-brana.service
 StartLimitIntervalSec=0
 
 [Service]
+StateDirectory=kardea-pamat
+StateDirectoryMode=0700
 User=kardea-pamat
 Group=kardea-pamat
+EnvironmentFile=-/etc/kardea/pamat_kluce
 EnvironmentFile=/etc/kardea/pamat_token
 ExecStart=/usr/bin/python3 -I /opt/kardea/bin/kardea_pamat.py sluzba
 Restart=always

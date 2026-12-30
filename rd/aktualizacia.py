@@ -1260,6 +1260,8 @@ class Aktualizacia:
             stavy = K.stav(self.k, self.extra)
             kroky = self._hotove_kroky(stavy)
             plan = self._plan(spat, kroky, stavy)
+            self.k.zapis("Pri návrate samotných programov zostanú osobné vety uložené oddelene. "
+                         "Verzia bez osobnej pamäte ich neprečíta. Nové vety v nej budú spoločné.")
             return self._vymen(self._priprav(spat, kroky, len_programy=True), plan, p["jednotky"] if p.get("verzia") == teraz else None)
 
     def prehlad(self) -> Vysledok:

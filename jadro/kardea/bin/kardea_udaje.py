@@ -63,7 +63,8 @@ _PODPISY = ("podpis", "kluc", "kod", "obnova", "sol", "ponuka", "suhlas")       
 _HLAVICKA = ("v", "uzol", "kid", "sig", "predosly", "uzavierka", "telo_sha256", "telo_bajtov")
 
 TABULKY = {
-    "znalosti": T("Zapamätané vety", "pamat", "text", ("kluc",)),
+    "znalosti_clenov": T("Osobné vety", "pamat", "znalosti", ("kluc", "vektor", "vektor_kedy")),
+    "znalosti": T("Zapamätané vety", "pamat", "znalosti", ("kluc", "vektor", "vektor_kedy")),
     "poznatky": T("Čo dom vie o ľuďoch", "pamat", "oboje"),
     "pamat_vektory": T("Podklady na hľadanie v pamäti", "pamat", "text", ("vektor",)),
     "pamat_vektory_mistral": T("Ďalšie podklady na hľadanie", "pamat", "text", ("vektor", "odtlacok")),
@@ -111,6 +112,7 @@ TABULKY = {
     "siet_navrhy": T("Čo do siete čaká na vaše rozhodnutie alebo na odoslanie", "siet",
                      dotaz="SELECT n.cislo, n.druh, n.stav, n.kedy, n.prekazka, o.telo FROM siet_navrhy n "
                            "JOIN siet_navrhy_obsah o ON o.cislo=n.cislo ORDER BY n.cislo"),
+    "siet_skusenosti": T("Ako vám poslúžili veci od iných domov siete", "siet"),
     "kanal_vlakna": T("Rozhovory s podporou", "podpora"),
     "kanal_odchadzajuce": T("Správy pre Redimo", "podpora",
                             bez=("obalka", "telo_sha256", "schvalene_sha256", "vlakno_vymenene", "caka_od")),
@@ -300,6 +302,12 @@ class Clovek:
         """Riadok do jeho výpisu; None, keď s ním nesúvisí, False, keď hovorí aj o niekom inom."""
         def hovori_o(vzor):
             return vzor.search(_bez_diakritiky("\n".join(_texty(list(r.values())))))
+        if podla == "znalosti":
+            if r.get("osoba") is not None:
+                if r["osoba"] not in self.clenovia:
+                    return None
+                return self._zakry(r) if not hovori_o(self._ini) else False
+            podla = "text"
         if not (hovori_o(self._ja) if podla == "text" else not self.cisla.isdisjoint(_komu_patri(r))):
             return None
         r = self._zakry(r)
@@ -362,7 +370,8 @@ class Vypis:
             self.mimo["starsich_nastaveni"] = sum(1 for _ in _cesta(f"{PROFIL}-zalohy").glob("*"))
 
     def _osobny(self, tabulka: str, r: dict) -> bool:
-        return (tabulka == "skupina_suhlasy" or tabulka == "skupina_vlastne" and r["polozka"] in OSOBNE
+        return (tabulka == "znalosti_clenov" or tabulka == "znalosti" and r.get("osoba") is not None
+                or tabulka == "skupina_suhlasy" or tabulka == "skupina_vlastne" and r["polozka"] in OSOBNE
                 or tabulka == "poznatky" and (self.osoby is None or r["osoba"] in self.osoby))
 
     def z_databazy(self, db) -> None:
@@ -374,6 +383,18 @@ class Vypis:
         def tabulka(meno, t):
             dotaz = t.dotaz or f"SELECT * FROM {meno}"
             hodnoty = ja if "%(" in dotaz else None
+            if meno == "znalosti_clenov":
+                if self.clovek is None:
+                    # Do spoločného výpisu nečítame ani text, ani identifikátory členov.
+                    pocet = sql("SELECT COUNT(*) AS n FROM znalosti_clenov")[0]["n"]
+                    self.pridaj(t.cast, meno, t.nazov, [], pocet, ["osobne"])
+                    return
+                hodnoty = {f"clen{i}": cislo for i, cislo in enumerate(sorted(self.clovek.clenovia))}
+                if not hodnoty:
+                    return
+                vyber = ",".join(f"%({k})s" for k in hodnoty)
+                dotaz = ("SELECT id,hodnota,kategoria,zdroj,dolezitost,platne_od,platne_do,updated_at,osoba "
+                         f"FROM znalosti_clenov WHERE osoba IN ({vyber}) ORDER BY id")
             if meno == "aplikacia_odpocty":
                 if self.clovek:
                     # Autor je číslo člena. Vybrať jeho riadky ešte pred limitom a použiť bežný filter osoby.

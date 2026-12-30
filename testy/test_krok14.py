@@ -349,7 +349,7 @@ def test_po_suhlase_siet_bezi_a_druhy_raz_sa_nic_nemeni(k):
     assert s.pouzivatelia == SIETE
     assert stav(k) == [(True, "Som uzol-bcdfghjklm. Poznám 12 uzlov.")]
     assert json.loads(s.subory[k14.VYDANIE])["verzia"] == "2027.1.3"
-    assert json.loads(s.subory[k14.SUHLAS]) == {"verzia": 2, "kedy": "2027-01-12T12:00:00Z"}
+    assert json.loads(s.subory[k14.SUHLAS]) == {"verzia": 2, "hodnotenia": True, "kedy": "2027-01-12T12:00:00Z"}
     for p in k14.PROGRAMY:
         assert s.subory[f"{k14.ZAKLAD}/{p}"] == (REPO / p).read_bytes()
     s.zapisy.clear()
@@ -470,7 +470,7 @@ def v_skupine(k):
 
 def test_dom_ktory_je_sam_ma_len_programy_a_tabulky(k):
     s = zapoj(k)
-    assert s.schemy == {1, 3, 4, 6, 9} and f"{k14.ZAKLAD}/jadro/siet/sluzba_skupiny.py" in s.subory
+    assert s.schemy == {1, 3, 4, 6, 9, 14} and f"{k14.ZAKLAD}/jadro/siet/sluzba_skupiny.py" in s.subory
     assert s.pouzivatelia == SIETE and set(s.prava) == {k14.POUZIVATEL, k14.POUZIVATEL_RADY}
     assert s.trezor == {k14.TREZOR_KLUC: True, k14.TREZOR_PODPIS: True, "KARDEA_SKUPINA_SPOJENIE": True}
     assert S.JEDNOTKA not in s.subory and S.SLUZBA not in s.bezi | s.zapnute
@@ -747,6 +747,58 @@ def test_prikaz_siet(k, domov, capsys):
     assert json.loads(s.subory[k14.NASTAVENIE]) == {"priame_spojenie": False, "dobrovolnicke_rele": True}
     assert s.zmeny()[-2:] == [[k14.OCHRANA, "nastav"], ["systemctl", "restart", k14.SLUZBA]]
     assert domov(["siet", "priame"]) == 2 and domov(["siet", "stav", "zapnut"]) == 2
+
+
+def test_kto_suhlasil_pred_hodnoteniami_tomu_siet_ide_dalej_a_hodnotenia_ostanu_doma(k, domov, monkeypatch, capsys):
+    s = zapoj(k)
+    assert "ako sa vášmu domu osvedčil iný dom" in k14.CO_ODCHADZA
+    s.zapis(k14.SUHLAS, json.dumps({"verzia": k14.OBRAZOVKA_VERZIA}))
+    k14.KROK.sprav(k)
+    assert set(k14.BEZIA) <= s.bezi and stav(k)[0][0] and suhlasy.cakaju(k) == {}
+    k.hlasenia.clear()
+    assert domov(["siet", "stav"]) == 0 and k.hlasenia[-1] == k14.BEZ_HODNOTENI
+    # Agent ani skript ich nezapne: bez terminálu človeka, bez nového znenia a bez jeho áno sa nič nezapíše.
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    assert domov(["siet", "suhlasim"]) == 3 and k.hlasenia[-1] == k14.HODNOTENIA_CLOVEK
+    assert "hodnotenia" not in json.loads(s.subory[k14.SUHLAS])
+    with pytest.raises(ChybaPrikazu):
+        suhlasy.odpovedz(k, "siet", True, {})
+    assert "hodnotenia" not in json.loads(s.subory[k14.SUHLAS])
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    odpovede = ["nie", "áno"]
+    monkeypatch.setattr("builtins.input", lambda text: "Napíšte áno" in text and odpovede.pop(0))
+    assert domov(["siet", "suhlasim"]) == 3 and "hodnotenia" not in json.loads(s.subory[k14.SUHLAS])
+    assert k14.CO_ODCHADZA in capsys.readouterr().out
+    assert domov(["siet", "suhlasim"]) == 0 and json.loads(s.subory[k14.SUHLAS])["hodnotenia"] is True
+    k.hlasenia.clear()
+    assert domov(["siet", "stav"]) == 0 and k14.BEZ_HODNOTENI not in k.hlasenia
+
+
+def test_skusenost_ide_peru_s_presnym_id_a_stavom(k, domov, monkeypatch):
+    s, videl = zapoj(k), []
+    povodne, id_ = s.spusti, h32("zapis").hex()
+
+    def spusti(prikaz, **kw):
+        if prikaz[:3] != k14.SPUSTAC_PERA:
+            return povodne(prikaz, **kw)
+        videl.append(prikaz[3:])
+        return Vystup(0, "Zapísané.", "")
+    monkeypatch.setattr(s, "spusti", spusti)
+    assert domov(["siet", "skusenost", id_, "vratene"]) == 0 and videl == [["skusenost", id_, "vratene"]]
+    for zle in (["skusenost"], ["skusenost", id_], ["skusenost", id_, "super"], ["precitaj", "sprava", "vratene"]):
+        assert domov(["siet", *zle]) == 2
+    assert len(videl) == 1
+
+
+def test_hodnotenia_pripravuje_casovac_bez_internetu_a_len_po_suhlase():
+    jednotky = REPO / "instalacia" / "mozog" / "systemd"
+    riadky = (jednotky / k14.CASOVAC_DOVERY.replace(".timer", ".service")).read_text(encoding="utf-8").splitlines()
+    for r in (f"ExecStart={' '.join(k14.SPUSTAC_PERA)} zverejni", f"ConditionPathExists={k14.SUHLAS}", "IPAddressDeny=any",
+              "RestrictAddressFamilies=AF_UNIX", "MemoryMax=256M", "NoNewPrivileges=yes", "TimeoutStartSec=10min"):
+        assert r in riadky, r
+    assert "OnUnitActiveSec=24h" in (jednotky / k14.CASOVAC_DOVERY).read_text(encoding="utf-8")
+    assert k14.CASOVAC_DOVERY in k14.BEZIA and not [r for r in riadky if r.startswith("User=")]     # schvaľuje správca stroja
 
 
 def test_zapisy_do_siete_schvaluje_len_clovek_v_terminali(k, domov, capsys, monkeypatch, tmp_path):
@@ -1341,3 +1393,17 @@ def test_odmietnuta_vyzva_sa_nevypise_do_zaznamu(domov, monkeypatch, capsys):
     assert domov(["siet", "preukaz", vyzva]) == 3
     vystup = capsys.readouterr()
     assert "len človek" in vystup.err and vyzva not in vystup.err + vystup.out
+
+
+@pytest.mark.parametrize("stary", [{"verzia": 1}, {}, {"verzia": 1, "hodnotenia": False}, {"verzia": 1, "hodnotenia": 1}])
+def test_stary_suhlas_neprida_hodnotenia_bez_cloveka(k, domov, monkeypatch, stary):
+    s = zapoj(k)
+    povodne = json.dumps(stary)
+    s.zapis(k14.SUHLAS, povodne)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    assert domov(["siet", "suhlasim"]) == 3 and k.hlasenia[-1] == k14.HODNOTENIA_CLOVEK
+    assert s.subory[k14.SUHLAS] == povodne.encode('utf-8')
+    assert k14.KROK.suhlas(k, lambda text: False) == 3
+    assert s.subory[k14.SUHLAS] == povodne.encode('utf-8')
+    assert k14.KROK.suhlas(k, lambda text: text == k14.CO_ODCHADZA) == 0
+    assert json.loads(s.subory[k14.SUHLAS])["hodnotenia"] is True

@@ -295,16 +295,19 @@ def test_program_na_stroji_mozog_ma_pri_sebe_vsetko_co_potrebuje(tmp_path):
 
 
 def test_kazda_tabulka_je_v_supise_aj_v_dokumente():
-    # Tabuľky vznikajú len v schema/ a v trezore. Podpisovač má vlastný súbor, do databázy domácnosti nepíše.
+    # Schému domácnosti odlíšime od miestnych pomocných databáz.
     v_kode = {c: c.read_text(encoding="utf-8") for c in (REPO / "jadro").rglob("*.py")}
     assert {c.name for c, t in v_kode.items() if "CREATE TABLE" in t} == {
-        "kardea_trezor_domov.py", "podpisovac.py", "uzavierka.py"}
+        "kardea_trezor_domov.py", "podpisovac.py", "uzavierka.py", "kardea_pamat.py"}
+    pamat = v_kode[REPO / "jadro" / "kardea" / "bin" / "kardea_pamat.py"]
+    assert pamat.count("CREATE TABLE") == 1 and "sqlite3.connect(POCITADLO," in pamat
+    assert "CREATE TABLE IF NOT EXISTS pokusy (den TEXT PRIMARY KEY, n INTEGER NOT NULL)" in pamat
     trezor = re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", v_kode[Path(KU.trezor.__file__)])
     vsetky = {*tabulky_schemy(), *trezor}
     assert vsetky == {*KU.TABULKY, *KU.MIMO} and not KU.TABULKY.keys() & KU.MIMO.keys()
     assert {t.cast for t in KU.TABULKY.values()} <= U.CASTI.keys()
     dokument = (REPO / "docs" / "UDAJE.md").read_text(encoding="utf-8")
-    assert [t for t in sorted(vsetky) if f"`{t}`" not in dokument] == []
+    assert [t for t in sorted(vsetky | {"pokusy"}) if f"`{t}`" not in dokument] == []
     from siet import clenstvo
     assert KU.OSOBNE == clenstvo.OSOBNE and KU.ZNACKA == U.ZNACKA
 
@@ -352,6 +355,20 @@ def test_cely_vypis_ma_vsetko_len_cita_a_nic_neprezradi(dom, domov, capsys):
     if os.name == "posix":
         assert [c.stat().st_mode & 0o777 for c in (cesta, dom.kde, Path(U.ZAZNAM))] == [0o600, 0o700, 0o600]
     assert [c.name for c in dom.kde.iterdir()] == [cesta.name]
+
+
+def test_osobne_vety_vo_vypise_podla_clena(dom):
+    for i, (kto, veta) in enumerate(((PETER, "Cudzia veta pre meno Ema."), (EMA, "Moja tichá veta."))):
+        dom.db.vloz("znalosti_clenov", id=2147483648 + i, osoba=kto, hodnota=veta,
+                    kluc="súkromná téma", vektor="model", updated_at="2027-01-12 10:00:00")
+    kod, _, spolu = dom.vyrob()
+    assert kod == 0 and "Osobné vety: 0 z 2." in spolu["PRECITAJTE.html"]
+    assert all("Cudzia veta" not in t and "Moja tichá veta" not in t for t in spolu.values())
+    kod, _, ja = dom.vyrob("ema")
+    assert kod == 0 and all("Cudzia veta" not in t for t in ja.values())
+    vety = json.loads(ja["pamat.json"])["znalosti_clenov"]
+    assert [r["hodnota"] for r in vety] == ["Moja tichá veta."]
+    assert not set(vety[0]).intersection({"kluc", "vektor", "vektor_kedy"})
 
 
 def test_vypis_osoby_nema_udaje_inych(dom):
@@ -425,7 +442,11 @@ def test_kazda_tabulka_s_riadkom_je_vo_vypise(dom):
     for meno, t in obycajne.items():
         dom.db.vloz(meno, **{next(s for s in dom.db.tabulky[meno] if s not in t.bez): f"zrno {meno}."})
     kod, v, a = dom.vyrob()
-    assert kod == 0 and [m for m, t in obycajne.items() if f"zrno {m}." not in a[f"{t.cast}.json"]] == []
+    assert kod == 0
+    assert {m for m, t in obycajne.items() if f"zrno {m}." not in a[f"{t.cast}.json"]} == {"znalosti_clenov"}
+    assert "Osobné vety: 0 z 1." in a["PRECITAJTE.html"]
+    assert json.loads(a["pamat.json"])["znalosti_clenov"] == []
+    assert all("zrno znalosti_clenov." not in subor for subor in a.values())
     assert "program nevie" not in a["PRECITAJTE.html"]
 
 

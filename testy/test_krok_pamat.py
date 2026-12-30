@@ -27,7 +27,7 @@ ZLE = json.dumps([{"id": "x", "ok": False, "co": "Niečo chýba.", "rada": "Dopl
 class Mozog(Stroj):
     def __init__(self):
         self.meno, self.subory, self.volania, self.vstupy, self.vystup = "mozog", {}, [], [], '{"ok": true, "zmazane": 1}'
-        self.bezi = self.zapnuta = self.pouzivatel = self.prava = self.token = self.ochrana = False
+        self.bezi = self.zapnuta = self.pouzivatel = self.prava = self.token = self.ochrana = self.schema = False
         self.token_od, self.start = 1766500000.2, 1766500100.0      # kedy trezor zapísal token a kedy služba naštartovala
         self.zdravie, self.pripomienky, self.bez_ha, self.bez_nft = "200", False, False, False
         self.modul(True)
@@ -44,7 +44,8 @@ class Mozog(Stroj):
         if p[1] == "enable":
             self.zapnuta = True
         elif p[1] == "restart":
-            assert self.ochrana and self.prava and self.token, "služba sa pustila skôr, než má token, práva a ochranu"
+            assert self.ochrana and self.prava and self.token and self.schema, \
+                "služba sa pustila skôr, než má token, práva, stĺpce a ochranu"
             self.bezi, self.start = True, self.token_od + 100
         elif p[1] == "stop":
             self.bezi = False
@@ -64,10 +65,14 @@ class Mozog(Stroj):
         elif p[0] == "useradd":
             self.pouzivatel = True
         elif p[0] == "mariadb" and vstup:
-            assert vstup == k07.PRAVA
-            self.prava = True
+            assert vstup in (k07.PRAVA, k07.SCHEMA.read_text(encoding="utf-8"))
+            self.prava, self.schema = self.prava or vstup == k07.PRAVA, self.schema or vstup != k07.PRAVA
+        elif p == k07.VERZIE:
+            text = "1\n13\n" if self.schema else "1\n"
         elif p[0] == "mariadb":
-            text = k07.POUZIVATEL if self.prava else ""
+            assert p[-1] == k07.OTAZKA_PRAV
+            text = "".join(f"localhost\tkardea\t{t}\tSelect,Insert,Update,Delete\n"
+                           for t in ("znalosti", "znalosti_clenov")) if self.prava else ""
         elif p[:2] == [k07.SPUSTAC, "generuj"]:
             self.token = True
         elif p[0] == k07.SIET:
@@ -191,8 +196,45 @@ def test_jednotka_ma_vlastneho_pouzivatela_strop_a_token_z_trezora():
     assert mapa["pamat_token"] == {"sablona": "pamat_token.tpl", "volitelny": True}  # token vznikne až v tomto kroku
     sablona = (k03.SABLONY_V_REPO / f"{k07.SABLONA}.tpl").read_text(encoding="utf-8")
     assert sablona == f"KARDEA_PAMAT_TOKEN=@vault:{k07.TREZOR_KLUC}\n"
-    assert k07.PRAVA.count("GRANT") == 1
-    assert k07.PRAVA.endswith("GRANT SELECT, INSERT, UPDATE, DELETE ON kardea.znalosti TO 'kardea-pamat'@'localhost';\n")
+    assert k07.PRAVA.count("GRANT") == 2
+    for nazov in ("znalosti", "znalosti_clenov"):
+        assert f"GRANT SELECT, INSERT, UPDATE, DELETE ON kardea.{nazov} TO 'kardea-pamat'@'localhost';\n" in k07.PRAVA
+    assert k07.OTAZKA_PRAV == ("SELECT Host,Db,Table_name,Table_priv FROM tables_priv "
+                               "WHERE User='kardea-pamat'")
+    # Kľúče na hľadanie podľa významu sú nepovinné a súbor nekončí na .env, inak by ho krok 05-ucty bral za účet AI.
+    text = (REPO / "instalacia" / "mozog" / "systemd" / k07.SLUZBA).read_text(encoding="utf-8")
+    assert "EnvironmentFile=-/etc/kardea/pamat_kluce\n" in text
+    assert mapa["pamat_kluce"] == {"sablona": "pamat_kluce.tpl", "volitelny": True}
+    assert (k03.SABLONY_V_REPO / "pamat_kluce.tpl").read_text(encoding="utf-8") == (
+        "KARDEA_QDRANT_KLUC=@vault:KARDEA_QDRANT_KLUC\nKARDEA_BRANA_KLUC=@vault:KARDEA_LITELLM_KEY\n")
+
+
+def test_prava_musia_platit_pre_obe_tabulky_v_tom_istom_dome():
+    spolocne = "localhost\tkardea\tznalosti\tSelect,Insert,Update,Delete"
+    osobne = "localhost\tkardea\tznalosti_clenov\tDelete,Update,Insert,Select"
+
+    def over(*riadky):
+        vystup = SimpleNamespace(kod=0, text="\n".join(riadky))
+        return k07.KROK._databaza_je(SimpleNamespace(spusti=lambda *args, **kwargs: vystup))
+
+    assert over(spolocne, osobne)
+    assert not over(spolocne, spolocne)
+    assert not over(osobne)
+    assert not over(spolocne, osobne.replace("localhost", "iny"))
+    assert not over(spolocne, osobne.replace("kardea", "ina"))
+    assert not over(spolocne, osobne.replace("Delete,", ""))
+
+
+def test_dom_s_pamatou_dostane_len_nove_stlpce(k):
+    s = k.stroje["mozog"]
+    s.pouzivatel = s.prava = True
+    k07.KROK.sprav(k)
+    vstupy = [v for v in s.volania if v[:2] == ["mariadb", "kardea"] and v != k07.VERZIE]
+    assert vstupy == [["mariadb", "kardea"]] and s.schema and "ADD COLUMN IF NOT EXISTS `osoba`" in k07.SCHEMA.read_text(
+        encoding="utf-8")
+    s.volania.clear()
+    k07.KROK.sprav(k)
+    assert not [v for v in s.volania if v == ["mariadb", "kardea"]]                 # druhý raz ju už nenahrá
 
 
 # --- bin/domov pamat ---------------------------------------------------------------------------------

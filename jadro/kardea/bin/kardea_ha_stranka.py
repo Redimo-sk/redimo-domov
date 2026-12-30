@@ -108,6 +108,14 @@ KONTROLA = r"""
 {%- for n in k.get('nalezy') or [] -%}{{- '\n- ' ~ (n.co ~ ' ' ~ n.rada) | trim -}}{%- endfor -%}
 """
 
+# Komu dom v sieti domácností verí najviac a prečo. Rozhoduje sa podľa toho sám, spoločné číslo siete je len informácia.
+DOVERA = r"""
+{%- set siet = state_attr('sensor.redimo_domov_samokontrola', 'siet') or {} -%}
+{{- '**Komu dom v sieti domácností verí najviac:** ' ~ ('' if siet.get('dovera') else 'zatiaľ nikomu, s nikým nemá dosť skúseností.'
+    if siet.get('zapnuta') else 'dom v sieti nie je.') -}}
+{%- for d in siet.get('dovera') or [] -%}{{- '\n- ' ~ d.uzol ~ '. ' ~ d.veta -}}{%- endfor -%}
+"""
+
 # Jedna veta o dome. Druhy snímačov sa hľadajú až v Home Assistante, nový snímač sa tak ráta hneď.
 VETA = r"""
 {%- set nevsimat = NEVSIMAT -%}
@@ -370,7 +378,7 @@ def stranka(profil, moduly: dict, plan, entity: dict, doklad: str, s_temou: bool
     nastavenia = [oddiel(nazov(m), [karta_modulu(opis(m) + nema(m, profil, entity)),
                                    *(dlazdica(e) for e, _ in m.nastavenia if e in entity)]) for m in ukazat]
     for o in (o for o, m in zip(nastavenia, ukazat) if m.id == "samokontrola"):
-        o["cards"] += [text_karta(t.strip()) for t in (KONTROLA, DENNIK, NAKLADY)]
+        o["cards"] += [text_karta(t.strip()) for t in (KONTROLA, DENNIK, DOVERA, NAKLADY)]
     povely = [karta_modulu(f"**{nazov(m)}**\n\n" + "\n".join(f"- „{v}“" for v in vs))
               for m in ukazat if (vs := vety(m, profil, plan, moduly))]
     o_dome = o_zalohach(doklad) + (f"\n\nRedimo Domov, verzia {verzia()}." if verzia() else "")

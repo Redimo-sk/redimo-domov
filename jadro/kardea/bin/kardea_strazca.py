@@ -27,12 +27,14 @@ import contextlib
 import http.client
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -48,6 +50,7 @@ from kardea_ha_upozornenie import do_telefonu
 MODUL = "samokontrola"
 STAV = Path("/var/lib/kardea/strazca.json")
 KONTROLA = Path("/var/lib/kardea/kontrola.json")
+SIET = Path("/var/lib/redimo-siet/stav.json")       # píše ho služba siete, ktorá hovorí s cudzími domami
 VERZIA = Path("/opt/kardea/VERZIA")                # zapisuje ju krok 09-moduly
 UDRZBA = Path("/run/redimo-domov-udrzba")         # dokedy sa na dome pracuje; píše ho rd/kroky/__init__.py
 ZALOHA_OD = ETC / "zaloha_od"                      # kedy sa začína nočná záloha strojov; píše ho krok 12-zalohy
@@ -270,6 +273,19 @@ def nocna_kontrola() -> dict:
     try:
         return json.loads(KONTROLA.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return {}
+
+
+def siet_domov(teraz: float) -> dict:
+    """Komu dom v sieti verí najviac a prečo. Na stránku pustí len kód domu a vetu bez znakov, ktoré by Home Assistant vyhodnotil.
+    Keď služba siete deň mlčí, dom v sieti nie je. Prázdny výsledok znamená, že v nej nikdy nebol."""
+    try:
+        x = json.loads(SIET.read_text(encoding="utf-8"))
+        zapnuta = bool(x["kto_som"]) and teraz - datetime.fromisoformat(x["cas"]).timestamp() < DEN
+        return {"zapnuta": zapnuta, "dovera": [
+            {"uzol": d["uzol"], "veta": re.sub(r"[^\w .,:−-]", "", d["veta"])[:400]}
+            for d in (x["dovera"][:3] if zapnuta else ()) if re.fullmatch(r"uzol-[a-z]{10}", d["uzol"])]}
+    except (OSError, ValueError, KeyError, TypeError):
         return {}
 
 
@@ -639,7 +655,8 @@ class Strazca:
                 "miestne": (self.stav["nahrada"] or {}).get("preco", ""),
                 "aktualizacia": {"cas": od, "verzia": verzia} if teraz - od < DEN else {}}
         obsah = {"hlas": hlas, **({"naklady": {**self.prehlad, "strop": self.strop}} if self.prehlad else {}),
-                 **({"kontrola": nocna} if (nocna := nocna_kontrola()) else {})}
+                 **({"kontrola": nocna} if (nocna := nocna_kontrola()) else {}),
+                 **({"siet": siet} if (siet := siet_domov(teraz)) else {})}
         kedy, naposledy = self.stav["poslane"]
         if obsah != naposledy or teraz - kedy >= HODINA:
             await ha.zavolaj("fire_event", event_type=ZAPIS, event_data={**obsah, "hlas": {**hlas, "cas": int(teraz)}})

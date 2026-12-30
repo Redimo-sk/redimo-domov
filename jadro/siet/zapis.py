@@ -186,6 +186,8 @@ TELA = {
         "ciele": _zoznam(1, MAX_CIELOV, _objekt(**_TRAPENIE, podiel=_cislo(1, 10000), pasmo=PASMO, splnene=_cislo(0, 9999),
                                                 dolezity=_logicke))},
     "praca": {**_TRAPENIE, "stav": _jedno("beriem", "pustam", "hotovo"), "odtlacok": _null(ID)},
+    # Ako sa domu osvedčil iný dom (dovera.py). Bez textu; null predošlé hodnotenie odvolá.
+    "dovera": {"uzol": UZOL, "uroven": _null(_jedno("skodi", "sklamal", "pomohol", "osvedceny"))},
     "preukaz": {"preukaz": _objekt(**TVAR_PREUKAZU)},
     "zrusenie": {
         "pokyn": _objekt(**TVAR_ZRUSENIA),
@@ -309,14 +311,15 @@ TVAR_HLAVICKY = {
 
 def hlavicka(druh: str, telo: dict, *, uzol, kid, cislo, predosly, uzavierka, cas) -> dict:
     """Hlavička bez podpisu. Podpisuje ju len podpisovač."""
-    return {"v": VERZIA, "uzol": uzol, "kid": kid, "cislo": cislo, "predosly": predosly,
+    return {"v": 2 if druh == "dovera" else VERZIA, "uzol": uzol, "kid": kid, "cislo": cislo, "predosly": predosly,
             "uzavierka": list(uzavierka), "cas": cas, "druh": druh,
             "telo_sha256": proto.odtlacok(telo), "telo_bajtov": len(proto.canonical(telo))}
 
 
 def znama(h: dict) -> bool:
     """Novšiu verziu uzol uloží a pošle ďalej, ale nevyhodnotí."""
-    return h["v"] <= VERZIA
+    # Verzia 2 je rozšírením iba pre tento druh. Ostatné v2 sa ďalej prenášajú ako neznáme.
+    return h["v"] <= VERZIA or (h["v"] == 2 and h.get("druh") == "dovera")
 
 
 def skontroluj_hlavicku(h) -> None:
@@ -326,6 +329,8 @@ def skontroluj_hlavicku(h) -> None:
     novsia = TVAR_HLAVICKY["v"](h.get("v")) and not znama(h)
     proto._skontroluj(TVAR_HLAVICKY, {k: v for k, v in h.items() if k in TVAR_HLAVICKY} if novsia
                       else h, "hlavicka")
+    if h["druh"] == "dovera" and h["v"] == 1:
+        raise proto.ChybaPola("v")
     if not novsia and h["druh"] not in TELA:
         raise proto.ChybaPola("druh")
     if (h["predosly"] is None) != (h["cislo"] == 1):

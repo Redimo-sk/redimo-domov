@@ -750,7 +750,7 @@ def test_kazda_sluzba_integracie_ma_popis_v_oboch_jazykoch():
     popis = yaml.safe_load((INTEGRACIA / "services.yaml").read_text(encoding="utf-8"))
     kod = "".join(c.read_text(encoding="utf-8") for c in INTEGRACIA.glob("*.py"))
     vlastne = kod.count("services.async_register(") - kod.count('services.async_register("script", ')     # skripty pripojených služieb
-    assert vlastne == len(popis) == 2 and set(popis) == {"vetva", "dennik_smie"}
+    assert vlastne == len(popis) == 3 and set(popis) == {"vetva", "dennik_smie", "pamat"}
     polia = set(popis["vetva"]["fields"])
     assert polia == {"modul", "sluzba", "ciel", "udaje"}
     for jazyk in ("sk", "en"):

@@ -45,7 +45,7 @@ class Dom(p.Dom):
 
     def _akcia(self, k, premenne):
         sluzba = self.sablona(k["action"], premenne)
-        nase = {"rest_command.redimo_domov_pamat": self._pamat, "conversation.process": self._rozhovor,
+        nase = {"redimo_domov.pamat": self._pamat, "conversation.process": self._rozhovor,
                 "todo.get_items": self._todo_citaj, "todo.add_item": self._todo_pridaj,
                 "todo.update_item": self._todo_zmen, "todo.remove_item": self._todo_odober,
                 "todo.remove_completed_items": lambda d: self.ulohy.__setitem__(slice(None), [
@@ -58,7 +58,7 @@ class Dom(p.Dom):
             return
         odpoved = nase[sluzba](self.sablona(k.get("data", {}), premenne))
         self.stavy[ZOZNAM]["stav"] = str(sum(u["status"] == "needs_action" for u in self.ulohy))
-        if odpoved is None and sluzba.startswith("rest_command"):
+        if odpoved is None and sluzba == "redimo_domov.pamat":
             assert k.get("continue_on_error")
         elif "response_variable" in k:
             premenne[k["response_variable"]] = odpoved
@@ -76,7 +76,11 @@ class Dom(p.Dom):
     def _pamat(self, d):
         if self.mrtva:
             return None
-        obsah = kp.POVELY[d["povel"]](self.pamat, json.loads(json.dumps(d["udaje"])))
+        telo = json.loads(json.dumps(d["udaje"]))
+        telo.pop("ucet", None)
+        if ucet := getattr(self.env.globals.get("context"), "user_id", None):
+            telo["ucet"] = ucet
+        obsah = kp.POVELY[d["povel"]](self.pamat, telo)
         return {"content": obsah, "status": 200, "headers": {}}
 
     def _todo_citaj(self, d):

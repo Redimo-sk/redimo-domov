@@ -440,8 +440,8 @@ def test_po_odchode_neostane_nikde_nic():
     assert najdene(svet.s, stopy) == list(range(len(stopy)))
     pred = {m for m, r in tabulky(svet.s).items() if kod("x") in str(r)}
     # Stopa bola naozaj v každej tabuľke. Váhy, katalóg a schránka rady majú vlastné skúšky (test_siet_useky.py,
-    # test_siet_katalog.py, test_siet_rada_domu.py).
-    assert pred >= (set(sk.TABULKY_UZLA) - {"siet_vahy", "siet_katalog", "siet_rada"}) | {"siet_listy"}
+    # test_siet_katalog.py, test_siet_rada_domu.py), vlastná skúsenosť tiež (test_siet_dovera.py).
+    assert pred >= (set(sk.TABULKY_UZLA) - {"siet_vahy", "siet_katalog", "siet_rada", "siet_skusenosti"}) | {"siet_listy"}
     for zly in (odchod("x", "x-podpisovy"), odchod("x", "x-sietovy"), odchod("x", "b-obnovovaci"),
                 odchod("x", "x-podpisovy", podpisal="centrala")):
         assert svet.s.prijmi_odchod(zly).dovod == "podpis"

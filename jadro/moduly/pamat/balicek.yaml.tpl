@@ -314,7 +314,12 @@ rest_command:
     content_type: "application/json"
     headers:
       Authorization: [[ ("Bearer " ~ token_pamate) | y ]]
-    payload: "{{ udaje | to_json }}"
+[% if suhlas("pamat_vyznam") %]
+    # Domácnosť dovolila hľadanie podľa významu: služba smie vety a otázky posielať na výpočet do účtu AI.
+    payload: "{{ dict(udaje, vyznam=true) | to_json }}"
+[% else %]
+    payload: "{{ dict(udaje, vyznam=false) | to_json }}"
+[% endif %]
 
 input_datetime:
   redimo_domov_pamat_vecer:
@@ -399,12 +404,14 @@ script:
         selector:
           text:
     sequence:
-      - action: rest_command.redimo_domov_pamat
+      # Z telefónu je veta člena, ktorý ju povedal; uvidí ju v nastaveniach, Čo o mne dom vie. Z hlasovej jednotky je spoločná.
+      - action: redimo_domov.pamat
         continue_on_error: true
         data:
           povel: uloz
           udaje:
             text: "{{ text | default('', true) | string }}"
+            ucet: "{{ context.user_id | default('', true) if context is defined else '' }}"
         response_variable: odpoved
       - variables:
           d: "[[ od_pamate() | trim ]]"
@@ -445,7 +452,7 @@ script:
         selector:
           text:
     sequence:
-      - action: rest_command.redimo_domov_pamat
+      - action: redimo_domov.pamat
         continue_on_error: true
         data:
           povel: hladaj
@@ -476,7 +483,7 @@ script:
     max: 5
     trace: {stored_traces: 0}
     sequence:
-      - action: rest_command.redimo_domov_pamat
+      - action: redimo_domov.pamat
         continue_on_error: true
         data:
           povel: zoznam
@@ -492,6 +499,55 @@ script:
               {%- elif not d.pocet -%}Zatiaľ si nepamätám nič. [[ povedzte ]] napríklad: zapamätaj si, že náhradné kľúče sú u susedov.
               {%- else -%}Pamätám si {{ pocet_slovom(d.pocet, 'vec', 'veci', 'vecí', 'z') if d.pocet > 1 else 'jednu vec' }}
               {{- ': ' if d.pocet <= 5 else '. Posledné sú: ' }}{{ d.najdene | map(attribute='text') | join('; ') }}.
+              {%- endif -%}
+      - stop: "Hotovo."
+        response_variable: vysledok
+
+  # Len vety, ktoré člen povedal zo svojho telefónu, nikdy vety iného. Hlasová jednotka nevie, kto hovorí, a v izbe by to
+  # počul každý, preto len povie, kde to nájde.
+  redimo_domov_pamat_o_mne:
+    alias: "Čo si o mne pamätám"
+    description: >-
+      Vymenuje, čo si dom zapamätal od človeka, ktorý sa pýta zo svojho telefónu. Použi ho, len keď sa človek pýta, čo o ňom
+      dom vie alebo čo si o ňom pamätá. Vráti vetu, tú povedz.
+    icon: mdi:account-question-outline
+    mode: queued
+    max: 5
+    trace: {stored_traces: 0}
+    variables:
+      ucet: "{{ context.user_id | default('', true) if context is defined else '' }}"
+    sequence:
+      - if: "{{ ucet == '' }}"
+        then:
+          - variables:
+              vysledok:
+                ok: true
+                veta: >-
+                  To [[ vam ]] ukážem v telefóne, tu by to počul každý. V aplikácii Home Assistant [[ ("otvorte" if vykanie else
+                  "otvor") | safe ]] Nastavenia, Zariadenia a služby, Redimo Domov, Nastaviť a Čo o mne dom vie. Alebo sa ma na to
+                  [[ ("opýtajte" if vykanie else "opýtaj") | safe ]] zo svojho telefónu.
+          - stop: "Hlasová jednotka."
+            response_variable: vysledok
+      - action: redimo_domov.pamat
+        continue_on_error: true
+        data:
+          povel: moje
+          udaje:
+            ucet: "{{ ucet }}"
+        response_variable: odpoved
+      - variables:
+          d: "[[ od_pamate() | trim ]]"
+      - variables:
+          vysledok:
+            ok: "{{ d.ok }}"
+            veta: >-
+              {%- from 'redimo_domov.jinja' import pocet_slovom -%}
+              {%- if not d.ok -%}Pamäť sa mi teraz neozýva. [[ skuste ]]
+              {%- elif not d.pocet -%}Od [[ ("vás" if vykanie else "teba") | safe ]] si zatiaľ nepamätám nič.
+              {%- else -%}Od [[ ("vás" if vykanie else "teba") | safe ]] si pamätám {{ pocet_slovom(d.pocet, 'vec', 'veci', 'vecí', 'z')
+                  if d.pocet > 1 else 'jednu vec' }}
+              {{- ': ' if d.pocet <= 5 else '. Posledné sú: ' }}{{ d.najdene[:5] | map(attribute='text') | join('; ') }}.
+              {{- ' Opraviť alebo zmazať ich [[ ("môžete" if vykanie else "môžeš") | safe ]] v nastaveniach, Redimo Domov, Čo o mne dom vie.' }}
               {%- endif -%}
       - stop: "Hotovo."
         response_variable: vysledok
@@ -514,11 +570,12 @@ script:
         selector:
           text:
     sequence:
-      - action: rest_command.redimo_domov_pamat
+      - action: redimo_domov.pamat
         continue_on_error: true
         data:
           povel: hladaj
           udaje:
+            na_zmazanie: true
             co: "{{ co | default('', true) | string }}"
         response_variable: odpoved
       - variables:
@@ -527,7 +584,7 @@ script:
       - event: redimo_domov_pamat
         event_data:
           druh: pamat
-          id: "{{ d.najdene | map(attribute='id') | list if pyta_sa else [] }}"
+          id: "{{ (d.potvrdenie | default([]) if context.user_id | default('', true) else d.najdene | map(attribute='id') | list) if pyta_sa else [] }}"
           kedy: "{{ now().timestamp() }}"
           rozhovor: "{{ context.id }}"
       - variables:
@@ -588,7 +645,7 @@ script:
                      else 'Zoznam pripomienok sa mi neozýva, niektoré mohli ostať.' }}
           - stop: "Hotovo."
             response_variable: vysledok
-      - action: rest_command.redimo_domov_pamat
+      - action: redimo_domov.pamat
         continue_on_error: true
         data:
           povel: zmaz
@@ -1433,6 +1490,24 @@ automation:
         event_data:
           spolocne: true
 
+  # Zmazaná veta zmizne aj z podkladov na hľadanie podľa významu, aj keď ich služba pri mazaní nezastihla. So súhlasom
+  # pamat_vyznam služba ešte spočíta pár nových viet, najviac dvesto za deň. Nič nehovorí ani nepíše.
+  - id: redimo_domov_pamat_podklady
+    alias: "Pamäť: podklady na hľadanie"
+    description: "Každú štvrťhodinu uprace podklady na hľadanie podľa významu a so súhlasom doplní chýbajúce."
+    mode: single
+    max_exceeded: silent
+    trace: {stored_traces: 0}
+    triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+    actions:
+      - action: redimo_domov.pamat
+        continue_on_error: true
+        data:
+          povel: dopln
+          udaje: {}
+
 [# Veta, ktorej miestny povel nerozumel, pre rozhovor, ak ho domácnosť má. Inak by sa k nemu nedostala, miestne vety majú
    prednosť. Bez rozhovoru alebo pri jeho výpadku platí odpoveď modulu v premennej vysledok. Na otázku rozhovoru sa odtiaľto
    nadviazať nedá, preto sa s `bez_otazky` nepoužije ani tá. #]
@@ -1467,6 +1542,7 @@ intent_script:
 [% for zamer, skript, data, chyba in [
     ("Uloz", "uloz", {"text": "{{ co }}"}, "Nič som si nezapamätala."),
     ("Zoznam", "zoznam", {}, "Pamäť sa mi teraz neozýva."),
+    ("OMne", "o_mne", {}, "Pamäť sa mi teraz neozýva."),
     ("Zabudni", "zabudni", {"co": "{{ co }}"}, "Nič som nezmazala."),
     ("Ano", "potvrd", {}, "Nič som nezmazala."),
     ("Vopred", "vopred", {"co": "{{ co }}", "vopred": "{{ vopred }}"}, "Zoznam pripomienok sa mi neozýva."),
@@ -1602,6 +1678,13 @@ intent_script:
       - if: "{{ co | regex_match('(moje|naše|nase) (slov[áa]|rozhovory|nahr[áa]vky)[?. ]*$', true) }}"
         then:
           - action: script.redimo_domov_sukromie
+            response_variable: vysledok
+          - stop: "Hotovo."
+            response_variable: vysledok
+      # „Čo vieš o mne?“ sa pýta na vlastné vety, nie na vetu so slovom „mne“.
+      - if: "{{ co | regex_match('(mne|mňa|mna)[?. ]*$', true) }}"
+        then:
+          - action: script.redimo_domov_pamat_o_mne
             response_variable: vysledok
           - stop: "Hotovo."
             response_variable: vysledok

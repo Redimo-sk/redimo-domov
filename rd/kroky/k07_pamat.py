@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 
 from rd.kroky import Krok, Zistenie, pozri_zaznam
-from rd.kroky.k02_mozog import LOOPBACK, REPO, rozbor_ss_ltnh
+from rd.kroky.k02_mozog import LOOPBACK, REPO, rozbor_ss_ltnh, schema_verzie
 from rd.kroky.k03_trezor import SPUSTAC, nahrad_subor, nasad_mapu
 from rd.kroky.k04_ha import nastav, rozbor_zisteni
 from rd.kroky.k05_ucty import SIET, novsie_tajomstvo
@@ -27,9 +27,13 @@ SLUZBA = "kardea-pamat.service"
 JEDNOTKY = ("redimo-domov-brana.service", SLUZBA)      # ochrana portu je prvá, služba ju vyžaduje
 PORT = 4010
 ZDRAVIE = f"http://127.0.0.1:{PORT}/zdravie"
-OTAZKA_PRAV = f"SELECT User FROM tables_priv WHERE User='{POUZIVATEL}'"      # právo má len na jednu tabuľku
+OTAZKA_PRAV = f"SELECT Host,Db,Table_name,Table_priv FROM tables_priv WHERE User='{POUZIVATEL}'"
 PRAVA = (f"CREATE USER IF NOT EXISTS '{POUZIVATEL}'@'localhost' IDENTIFIED VIA unix_socket;\n"
-         f"GRANT SELECT, INSERT, UPDATE, DELETE ON kardea.znalosti TO '{POUZIVATEL}'@'localhost';\n")
+         f"GRANT SELECT, INSERT, UPDATE, DELETE ON kardea.znalosti TO '{POUZIVATEL}'@'localhost';\n"
+         f"GRANT SELECT, INSERT, UPDATE, DELETE ON kardea.znalosti_clenov TO '{POUZIVATEL}'@'localhost';\n")
+
+SCHEMA, SCHEMA_VERZIA = REPO / "schema" / "013_pamat_osoba.sql", 13
+VERZIE = ["mariadb", "kardea", "-N", "-B", "-e", "SELECT verzia FROM rd_schema"]
 # Prečo sa oprava alebo zmazanie nedá, slovami pre človeka.
 DOVODY = {
     "krok": "Pamäť ešte nie je nasadená. Spustite bin/domov sprav 07-pamat.",
@@ -60,7 +64,17 @@ class Pamat(Krok):
 
     def _databaza_je(self, s) -> bool:
         out = s.spusti(["mariadb", "mysql", "-N", "-B", "-e", OTAZKA_PRAV], over=False, cita=True)
-        return POUZIVATEL in out.text.split()
+        if out.kod:
+            return False
+        # Iba jednoduchý SELECT povolený v len_cita. Nepripočítať grant z iného hostiteľa alebo databázy.
+        chyba = {"znalosti", "znalosti_clenov"}
+        for riadok in out.text.splitlines():
+            polia = riadok.split("\t")
+            if len(polia) != 4 or polia[:2] != ["localhost", "kardea"]:
+                continue
+            if {"Select", "Insert", "Update", "Delete"} <= set(polia[3].split(",")):
+                chyba.discard(polia[2])
+        return not chyba
 
     # --- kontrola (len číta) -------------------------------------------------
 
@@ -106,6 +120,8 @@ class Pamat(Krok):
         # Pripomienky a pamäť na sebe nezávisia. Porucha jednej nesmie zdržať druhú, povie sa až na konci.
         k.zapis("Zakladám v Home Assistante zoznam pripomienok.")
         chyby = self._nastav(s, PRIPOMIENKY, 2100, "Zoznam pripomienok sa nepodarilo založiť.")
+        if SCHEMA_VERZIA not in schema_verzie(s.spusti(VERZIE, over=False, cita=True).text):
+            s.spusti(["mariadb", "kardea"], vstup=SCHEMA.read_text(encoding="utf-8"), cas=300)
         if not self._databaza_je(s):
             s.spusti(["mariadb"], vstup=PRAVA, cas=60)
         # Token vytvorí trezor sám a existujúci nemení.
@@ -174,7 +190,8 @@ class Pamat(Krok):
             vety = [f"{x['id']:>5}  {x['text']}  ({x['kedy']})" for x in v["najdene"]]
             return "\n".join(vety) or "Asistentka si zatiaľ nepamätá nič."
         if "zmazane" in v:
-            return f"Zmazané: {v['zmazane']}."
+            neskor = " Qdrant neodpovedal, z hľadania podľa významu to zmizne do štvrť hodiny." if v.get("vektory_neskor") else ""
+            return f"Zmazané: {v['zmazane']}.{neskor}"
         return f"Zapísané: {v['text']}."
 
 

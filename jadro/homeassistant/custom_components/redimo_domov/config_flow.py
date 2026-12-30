@@ -2,6 +2,8 @@
 
 Formulár zmenu len navrhne. Platí, až keď ju správca, ktorý ho vyplnil, potvrdí vo svojom telefóne. Kto je správcom len v
 Home Assistante, nie v domácnosti, ten tu nič nespustí a nikoho nevyruší.
+
+Čo o mne dom vie: člen tu vidí, opraví a zmaže vety, ktoré dom pozná od neho. Týka sa to len jeho, preto bez potvrdenia v telefóne.
 """
 from __future__ import annotations
 
@@ -24,6 +26,18 @@ NEZALOZENA = ("Domácnosť ešte nie je založená. V Proxmoxe otvorte stroj red
 NEBEZI = "Časť Redimo Domov, ktorá spravuje členov, sa nespustila. Povedzte agentovi, nech spustí krok 08-hlas."
 UZ_NIE_JE = "Tento človek už členom nie je."
 NIE_SPRAVCA = "Členov a domácu skupinu mení len správca domácnosti. Váš účet medzi správcami nie je."
+
+
+NIE_CLEN = "Váš účet nepatrí žiadnemu členovi domácnosti. Požiadajte správcu, nech vás pridá."
+# Čo o mne dom vie: služba pamäte cez rest_command z modulu pamat (jadro/moduly/pamat).
+PAMAT = "redimo_domov_pamat"
+NA_STRANKE = 40                                 # viet vo formulári, ostatné sa len spočítajú
+BEZ_PAMATE = "Pamäť nie je zapnutá alebo sa teraz neozýva. Skúste to o chvíľu."
+DOVODY_PAMATE = {
+    "neznama": "Ten zápis už nie je alebo ho meniť nesmiete, nič sa nezmenilo.",
+    "prazdne": "Nové znenie chýba, nič sa nezmenilo.", "dlhe": "Veta môže mať najviac 500 znakov, nič sa nezmenilo.",
+    **dict.fromkeys(("heslo", "karta", "rodne"),
+                    "Heslá, kódy, čísla kariet a rodné čísla sa do pamäte neukladajú, nič sa nezmenilo.")}
 
 
 def _vyber(moznosti: dict, viac: bool = False):
@@ -65,6 +79,7 @@ class Tok(ConfigFlow, domain=DOMAIN):
 
 class Nastavenia(OptionsFlow):
     _osoba = _zmena = _kod = _cakam = None
+    _pamat_osoba = _pamat_veta = None
 
     # --- kto formulár vypĺňa ----------------------------------------------------------------------------------
 
@@ -127,9 +142,11 @@ class Nastavenia(OptionsFlow):
         if c is not None and c.plati() and (ja := self._ja()) and ja["ponuka"] and c.je_platny(ja) and not ja["zakladatel"]:
             return await (self.async_step_kod() if ja["spravca"] else self._prijmi(ja))
         if veta := self._prekazka():
+            if self._prekazka_clena() is None:
+                return self.async_show_menu(step_id="init", menu_options=["pamat"])
             return self._koniec(veta)
         return self.async_show_menu(step_id="init", menu_options=[
-            "clenovia", "telefon", "skupina", *(["kod"] if self._ja()["zakladatel"] else [])])
+            "clenovia", "telefon", "skupina", "pamat", *(["kod"] if self._ja()["zakladatel"] else [])])
 
     async def _prijmi(self, ja: dict):
         """Nový správca ešte správou nie je, preto potvrdzuje len jej prijatie."""
@@ -325,6 +342,133 @@ class Nastavenia(OptionsFlow):
         return await self.async_step_potvrdenie()
 
     # --- obnovovací kód --------------------------------------------------------------------------------------------------
+
+    def _prekazka_clena(self):
+        c = self._clenovia
+        if not c or not c.plati():
+            return NEZALOZENA
+        ja = self._ja()
+        return None if ja and c.je_platny(ja) else NIE_CLEN
+
+    # --- čo o mne dom vie ------------------------------------------------------------------------------------------------
+
+    def _pamat_kto(self, ja: dict) -> dict | None:
+        """Koho vety sú vo formulári: iba vlastné. Platnosť sa overí pri každom kroku."""
+        if self._pamat_osoba in (None, ja["osoba"]):
+            return ja
+        # Vo vydaní 128 nie je doklad vzťahu opatrovníka. Cudzí účet sa nikdy neotvorí.
+        return None
+
+    def _spolocne(self, ja: dict, kto: dict) -> bool:
+        """Spoločné vety domácnosti vidí a mení pri svojich vetách len ten, kto smie ovládať celý dom, nie dieťa ani hosť."""
+        return kto is ja and ja["uloha"] not in ("dieta", "host") and self._clenovia.smie(ja, "ovladat")
+
+    async def _pamat(self, povel: str, **udaje) -> dict:
+        """Odpoveď služby pamäte. Odmietnutie je veta pre človeka."""
+        ja = self._ja()
+        if not ja or not self._clenovia.je_platny(ja) or udaje.get("ucet") != ja["ucet"]:
+            raise zi.Odmietnutie(UZ_NIE_JE)
+        try:
+            d = await self.hass.data[DOMAIN].pamat(povel, udaje, ja["ucet"])
+            ok = d["ok"]
+        except Exception:                           # text chyby môže niesť obsah pamäte
+            raise zi.Odmietnutie(BEZ_PAMATE) from None
+        if not ok:
+            raise zi.Odmietnutie(DOVODY_PAMATE.get(d.get("dovod"), BEZ_PAMATE))
+        return d
+
+    async def async_step_pamat(self, udaje=None):
+        """Vety, ktoré člen povedal zo svojho telefónu, a pre toho, kto smie ovládať dom, aj spoločné. Vety iného člena nikdy.
+        Dieťa svoje len vidí, cudzia osoba ich meniť nemôže."""
+        if veta := self._prekazka_clena():
+            return self._koniec(veta)
+        ja = self._ja()
+        if (kto := self._pamat_kto(ja)) is None:
+            return self._koniec(UZ_NIE_JE)
+        if not kto["ucet"]:
+            return self._koniec("Bez účtu v Home Assistante dom nevie, čo je čie, preto tu nič nie je.")
+        vlastne, spolocne = kto is ja, self._spolocne(ja, kto)
+        try:
+            d = await self._pamat("moje", ucet=kto["ucet"], spolocne=spolocne)
+        except zi.Odmietnutie as e:
+            return self._koniec(str(e))
+        vety = d["najdene"][:NA_STRANKE]
+        meni = not vlastne or ja["uloha"] != "dieta"
+        volby = {}
+        for v in vety if meni else ():
+            kratko = v["text"] if len(v["text"]) <= 60 else v["text"][:59] + "…"
+            if vlastne:
+                volby[f"oprav:{v['id']}"] = f"Opraviť: {kratko}"
+            volby[f"zmaz:{v['id']}"] = f"Zmazať: {kratko}"
+        if meni and any(v["moje"] for v in d["najdene"]):
+            volby["vsetko"] = "Zmazať všetko, čo si dom pamätá od vás" if vlastne else f"Zmazať všetko od: {kto['meno']}"
+        if udaje is not None and udaje.get("volba") in volby:
+            co, _, cislo = udaje["volba"].partition(":")
+            if co == "vsetko":
+                return await self.async_step_pamat_vsetko()
+            veta = next(v for v in vety if str(v["id"]) == cislo)
+            if co == "oprav":
+                self._pamat_veta = veta
+                return await self.async_step_pamat_oprav()
+            return await self._pamat_zmaz(kto, spolocne, [veta["id"]])
+        zoznam = self._pamat_zoznam(d, vety, vlastne, kto)
+        if not volby:
+            dodatok = "\n\nZ tohto účtu sa nedajú meniť." if d["pocet"] and not meni else ""
+            return self._koniec(zoznam + dodatok)
+        return self._formular("pamat", {probatio.Required("volba"): _vyber(volby)}, zoznam=zoznam)
+
+    @staticmethod
+    def _pamat_zoznam(d: dict, vety: list, vlastne: bool, kto: dict) -> str:
+        if not d["pocet"]:
+            return "Dom si od vás zatiaľ nič nepamätá." if vlastne else f"Od: {kto['meno']} si dom zatiaľ nič nepamätá."
+        riadky = [("" if v["moje"] else "(spoločné) ") + f"{v['text']} ({v['kedy']})" for v in vety]
+        navyse = f"\n\nA ešte {d['pocet'] - len(vety)} starších." if d["pocet"] > len(vety) else ""
+        uvod = "Čo si dom pamätá od vás" if vlastne else f"Čo si dom pamätá od: {kto['meno']}"
+        return f"{uvod}, od najnovšieho:\n\n" + "\n".join(f"- {r}" for r in riadky) + navyse
+
+    async def _pamat_zmaz(self, kto: dict, spolocne: bool, cisla):
+        try:
+            d = await self._pamat("zmaz", ucet=kto["ucet"], spolocne=spolocne, id=cisla)
+        except zi.Odmietnutie as e:
+            return self._koniec(str(e))
+        if not d["zmazane"]:
+            return self._koniec("Nič sa nezmazalo, ten zápis už nie je.")
+        n = d["zmazane"]
+        veta = f"Zmazané: {n} {'veta' if n == 1 else 'vety' if n < 5 else 'viet'}."
+        if d.get("vektory_neskor"):
+            veta += " Odstránenie podkladu na hľadanie ešte nebolo potvrdené."
+        return self._koniec(veta)
+
+    async def async_step_pamat_oprav(self, udaje=None):
+        if veta := self._prekazka_clena():
+            return self._koniec(veta)
+        ja, v = self._ja(), self._pamat_veta
+        if v is None or ja["uloha"] == "dieta" or self._pamat_kto(ja) is not ja:
+            return self._koniec(UZ_NIE_JE)
+        polia = {probatio.Required("text", description={"suggested_value": v["text"]}): str}
+        if udaje is None:
+            return self._formular("pamat_oprav", polia, predtym=v["text"])
+        try:
+            d = await self._pamat("oprav", ucet=ja["ucet"], spolocne=self._spolocne(ja, ja), id=v["id"], text=udaje["text"])
+        except zi.Odmietnutie as e:
+            return self._formular("pamat_oprav", polia, str(e), predtym=v["text"])
+        if d["stav"] == "zname":
+            return self._koniec(f"Túto vetu už dom pozná: {d['text']}. Nič sa nezmenilo.")
+        return self._koniec(f"Opravené: {d['text']}.")
+
+    async def async_step_pamat_vsetko(self, udaje=None):
+        if veta := self._prekazka_clena():
+            return self._koniec(veta)
+        ja = self._ja()
+        kto = self._pamat_kto(ja)
+        if kto is None or not kto["ucet"] or (kto is ja and ja["uloha"] == "dieta"):
+            return self._koniec(UZ_NIE_JE)
+        polia = {probatio.Required("naozaj", default=False): bool}
+        if udaje is None:
+            return self._formular("pamat_vsetko", polia, kto="vás" if kto is ja else kto["meno"])
+        if not udaje["naozaj"]:
+            return self._koniec("Nič sa nezmazalo.")
+        return await self._pamat_zmaz(kto, False, "vsetko")
 
     async def async_step_kod(self, udaje=None):
         """Kód sa ukáže skôr, než začne platiť: kým ho človek neodpíše a nepotvrdí v telefóne, platí starý papierový."""

@@ -50,7 +50,7 @@ TICHO_PRE_NOVY_UZOL_DNI = 30
 
 # Všetko, čo sa pri odchode zmaže podľa stĺpca `uzol`.
 TABULKY_UZLA = ("siet_zapisy", "siet_tela", "siet_odkazy", "siet_preukazy", "siet_zrusenia",
-                "siet_tepy", "siet_potvrdenky", "siet_vahy", "siet_katalog", "siet_rada")
+                "siet_tepy", "siet_potvrdenky", "siet_vahy", "siet_katalog", "siet_rada", "siet_skusenosti")
 
 VSETKO = ((0, 0),)          # úsek, ktorý drží každý, kým je jediný
 # Podľa ktorých polí tela sa zápis týka iného uzla. Taký zápis ide aj do jeho úseku.
@@ -243,11 +243,15 @@ class Sklad:
         zmazať domácnosť: jej uzávierka bez pokynu len zabráni, aby odídený uzol pridal niečo nové. Údaje zmaže
         až pokyn, keď príde."""
         # Značka autora, alebo id položky, ktorú centrála zmazala: v katalógu zmizne každému hneď touto uzávierkou.
+        autori = [x["uzol"] for x in self.db.riadky("SELECT DISTINCT uzol FROM siet_katalog WHERE znacka=%s", znacka)]
         self._zmaz_polozky([r["id"] for r in self.db.riadky(
             "SELECT id FROM siet_katalog WHERE znacka=%s OR id=%s", znacka, znacka)])
         r = self.db.jeden("SELECT uzol FROM siet_preukazy WHERE znacka=%s", znacka)
         if r and r["uzol"] in self.centraly():
             return
+        if telo["vydal"] != "rada":                 # skúsenosti domácnosti sa zo siete obnoviť nedajú
+            for uzol in autori:
+                self.db.zmen("DELETE FROM siet_skusenosti WHERE uzol=%s", uzol)
         if r and telo["vydal"] != "rada":
             self._zmaz_uzol(r["uzol"])
         self._zapis_znacku(znacka, telo["cislo"], None)

@@ -451,6 +451,129 @@ async def async_unload_entry(hass, entry) -> bool:
     return getattr(domov, "sluzby", None) is None or await domov.sluzby.zrus_platformy(entry)
 
 
+def _priprav_pamat(domov, config):
+    """Iba existujúce nastavenie spojenia z balíka. Žiadny údaj o účte od volajúceho."""
+    import ipaddress
+    import re
+    from homeassistant.core import SupportsResponse
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    def povodny(policko):
+        # Overená konfigurácia rest_command používa Template. Nevykresľovať ju ani neporovnávať repr.
+        text = getattr(policko, "template", policko)
+        return text if isinstance(text, str) else ""
+
+    zdroj = (config.get("rest_command") or {}).get("redimo_domov_pamat") or {}
+    url = povodny(zdroj.get("url"))
+    cesta = re.fullmatch(r"http://([0-9.]+):4010/\{\{ povel \}\}", url)
+    hlavicka = povodny((zdroj.get("headers") or {}).get("Authorization"))
+    payload = povodny(zdroj.get("payload"))
+    suhlas = payload == "{{ dict(udaje, vyznam=true) | to_json }}"
+    chyba = {"ok": False, "dovod": "pristup"}
+
+    def clen(ucet):
+        cl = domov.clenovia
+        if not ucet or not cl or not cl.plati():
+            return None
+        platni = [c for c in cl.clenovia() if c["ucet"] == ucet and cl.je_platny(c)]
+        return dict(platni[0]) if len(platni) == 1 else None
+
+    async def vykonaj(povel, udaje, ucet):
+        if not cesta or not hlavicka or not isinstance(povel, str) or povel not in {"uloz", "zmaz", "oprav", "moje", "hladaj", "suvisi", "zoznam", "dopln"}:
+            return chyba
+        cl = domov.clenovia
+        c = clen(ucet)
+        if ucet and not c:
+            # Bez väzby len spoločné čítanie. Známy neplatný člen nesmie prejsť na hlasový režim.
+            if povel not in ("hladaj", "suvisi", "zoznam") or (cl and cl.podla_uctu(ucet)):
+                return chyba
+        if not c and povel in ("oprav", "moje"):
+            return chyba
+        if c and c["uloha"] == "dieta" and povel in ("oprav", "zmaz"):
+            return chyba
+        spolocne = c and c["uloha"] not in ("dieta", "host") and cl.smie(c, "ovladat")
+        povolene = False
+        if suhlas and povel in ("hladaj", "suvisi", "dopln"):
+            try:
+                teraz = await async_integration_yaml_config(domov.hass, "rest_command") or {}
+                nove = teraz["rest_command"]["redimo_domov_pamat"]
+                povolene = (povodny(nove["payload"]) == payload and povodny(nove["url"]) == url
+                            and povodny(nove["headers"]["Authorization"]) == hlavicka)
+            except Exception:
+                povolene = False
+        if c and clen(ucet) != c:
+            return chyba
+        headers = {"Authorization": hlavicka, "X-Domov-Vyznam": "1" if povolene else "0"}
+        if c:
+            headers["X-Domov-Clen"] = c["osoba"]
+            if spolocne and (povel != "moje" or udaje.get("spolocne") is True):
+                headers["X-Domov-Spolocne"] = "1"
+        telo = {k: v for k, v in udaje.items() if k in {"id", "co", "text"}}
+        try:
+            ip = ipaddress.IPv4Address(cesta[1])
+            if not ip.is_private or ip.is_loopback or ip.is_link_local:
+                return chyba
+            session = async_get_clientsession(domov.hass)
+            ciel = "clen-v1/" + povel if c else povel
+            async with session.post(f"http://{ip}:4010/{ciel}", json=telo, headers=headers,
+                                    timeout=8, allow_redirects=False) as odpoved:
+                if odpoved.status == 200:
+                    vysledok = await odpoved.json()
+                    if c and clen(ucet) != c:
+                        return chyba
+                    return vysledok
+        except Exception:
+            pass  # bez textu žiadosti alebo hlavičiek
+        return chyba
+
+    async def sluzba(volanie):
+        povel = volanie.data.get("povel")
+        udaje = volanie.data.get("udaje") or {}
+        if povel == "dopln" and volanie.context.user_id or not isinstance(udaje, dict):
+            return {"content": chyba}
+        # Do spoločného senzora smeruje iba náhodný odkaz. Skutočné čísla
+        # prihláseného člena ostanú tu do ďalšej vety, najviac dve minúty.
+        kto, veta = volanie.context.user_id, volanie.context.id
+        c = clen(kto)
+        if kto and not c and (povel not in ("hladaj", "suvisi", "zoznam") or udaje.get("na_zmazanie")):
+            return {"content": chyba}
+        kluc = (domov.clenovia.snimka["dom"], c["osoba"], kto) if c else None
+        teraz = domov.hass.loop.time()
+        for k, zaznam in list(caka.items()):
+            if zaznam[0] <= teraz:
+                del caka[k]
+        cisla = udaje.get("id")
+        if povel == "zmaz":
+            if not isinstance(cisla, list) or not cisla:
+                return {"content": chyba}
+            if c:
+                z = caka.get(kluc)
+                if not z or not veta or z[1] == veta or cisla != [z[2]]:
+                    return {"content": chyba}
+                del caka[kluc]
+                udaje = {"id": z[3]}
+            elif any(type(i) is not int for i in cisla):
+                return {"content": chyba}
+        priprav = c and povel == "hladaj" and udaje.get("na_zmazanie") is True
+        if priprav:
+            caka.pop(kluc, None)
+        d = await vykonaj(povel, udaje, kto)
+        if priprav and d.get("ok"):
+            if not veta or not d.get("presne") or not 1 <= d["pocet"] <= 3:
+                return {"content": d}
+            import secrets
+            odkaz = "p-" + secrets.token_hex(16)
+            caka[kluc] = (domov.hass.loop.time() + 120, veta, odkaz, [v["id"] for v in d["najdene"]])
+            d["potvrdenie"] = [odkaz]
+        if povel == "zmaz" and d.get("zmazane") != len(udaje["id"]):
+            return {"content": chyba}
+        return {"content": d}
+
+    caka = {}
+    domov.pamat = vykonaj
+    domov.hass.services.async_register(DOMAIN, "pamat", sluzba, supports_response=SupportsResponse.OPTIONAL)
+
+
 async def async_setup(hass, config) -> bool:
     domov = hass.data[DOMAIN] = Domov(hass, dict(config.get("intent_script") or {}), urcene_zariadenia(config.get(DOMAIN)),
                                       povolene_skripty(config.get(DOMAIN)))
@@ -462,6 +585,7 @@ async def async_setup(hass, config) -> bool:
     websocket_api.async_register_command(hass, _ws_stav)
     websocket_api.async_register_command(hass, _ws_skripty)
     await domov.spusti_ziadosti(config.get(DOMAIN) or {})
+    _priprav_pamat(domov, config)
     domov.spusti_sluzby()
     await domov.spusti_nove()
     await domov.spusti_meno()

@@ -368,6 +368,9 @@ def test_kto_nie_je_spravca_domacnosti_formularom_nikoho_nevyrusi(monkeypatch):
             f = Formular(ha, domov, EMA)
             f.tok._osoba = mozog.clen("peter")
             v = await f.krok(krok)
+            if krok == "init":
+                assert v["type"] == "menu" and v["menu_options"] == ["pamat"]
+                continue
             assert v["type"] == "abort" and "len správca domácnosti" in v["description_placeholders"]["veta"], krok
         assert ziadosti_v_telefone(ha) == []
         await domov.clenovia.uplatni()
@@ -396,7 +399,7 @@ def test_novy_spravca_prijme_spravu_na_svojom_telefone_a_dostane_zakladatelstvo(
         await potvrd(ha, "telefon-peter", PETER)
         assert mozog.stav.spravcovia() == {jana, peter}
         f = Formular(ha, domov, PETER)                                          # kód mení len zakladateľ, iný si ho neodpisuje
-        assert (await f.krok("init"))["menu_options"] == ["clenovia", "telefon", "skupina"]
+        assert (await f.krok("init"))["menu_options"] == ["clenovia", "telefon", "skupina", "pamat"]
         assert "len zakladateľ" in (await f.krok("kod"))["description_placeholders"]["veta"]
         await zmen(ha, domov, "odovzdat", osoba=peter)
         f = Formular(ha, domov, PETER)

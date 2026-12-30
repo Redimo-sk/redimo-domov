@@ -9,7 +9,7 @@ INSERT IGNORE INTO `rd_schema` (`verzia`,`popis`) VALUES (9,'siet - co odide: na
 CREATE TABLE IF NOT EXISTS `siet_navrhy` (
   `cislo` int(11) NOT NULL,
   `druh` varchar(20) NOT NULL,
-  `stav` enum('caka','schvaleny','odoslany','zahodeny') NOT NULL DEFAULT 'caka',
+  `stav` enum('caka','schvaleny','odoslany','zahodeny','dovera2') NOT NULL DEFAULT 'caka',
   `kedy` char(20) NOT NULL,
   `zapis` char(64) DEFAULT NULL,
   `prekazka` varchar(400) NOT NULL DEFAULT '',

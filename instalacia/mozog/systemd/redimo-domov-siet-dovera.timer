@@ -1,0 +1,11 @@
+# Redimo Domov: raz za deň a chvíľu po štarte. Riešenie sa osvedčí až po 14 dňoch, o tom sa inak nikto nedozvie.
+[Unit]
+Description=Hodnotenia iných domov pre sieť Redimo Domov raz za deň
+
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=24h
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

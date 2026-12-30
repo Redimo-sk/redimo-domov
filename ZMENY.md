@@ -2,6 +2,21 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.10
+Súhlas: pamat_vyznam: Smie sa pamäť domu hľadať aj podľa významu, keď text zapamätaných viet a otázok aj s menami v nich odíde vášmu poskytovateľovi AI a ten si ho môže ponechať podľa svojich podmienok?
+
+Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V akom stave sú časti.
+
+- Čo asistentke poviete na zapamätanie zo svojho telefónu, uvidíte v pamäti domu len vy. Správca to môže ešte asi desať dní
+  nájsť v histórii Home Assistanta. Čo poviete v izbe, ostáva spoločné, rovnako ako vety spred tejto verzie.
+- Pamäť vie hľadať aj podľa významu, nielen podľa slov. Zapne sa, len keď to dovolíte. Potom odíde k vášmu poskytovateľovi AI
+  text viet vrátane osobných.
+- Ak je váš dom v sieti domácností, zapamätá si, ako sa mu osvedčili riešenia iných domov. Ostatným to pošle, až keď si
+  správca prečíta nové znenie súhlasu a potvrdí ho.
+- Po odchode člena z domácnosti jeho osobné vety nikto neuvidí. V dome ostanú, kým ich správca počítača nezmaže.
+- Ak vrátite staršiu verziu, osobné vety ostanú uložené, ale neuvidíte ich. Nové vety z telefónu budú v staršej verzii
+  spoločné.
+
 ## 2026.12.9
 Súhlas: žiadny
 

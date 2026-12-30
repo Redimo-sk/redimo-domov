@@ -222,7 +222,7 @@ aplikácii Home Assistant.
 | `rano_vecer` | ranný prehľad a dobrá noc | nič, počasie a kalendár sa hodia | vyskúšaný |
 | `odchod` | pri odchode zhasne a pripomenie otvorené | nič, samočinne potrebuje telefóny ľudí | vyskúšaný |
 | `dohlad` | voda, dym, mraznička, okná, batérie | snímače | vyskúšaný |
-| `pamat` | zapamätá si a pripomenie | nič | vyskúšaný |
+| `pamat` | zapamätá si a pripomenie, člen v nastaveniach vidí a maže, čo si pamätá od neho; so súhlasom `pamat_vyznam` hľadá aj podľa významu | nič, na hľadanie podľa významu účet AI s modelom na pamäť | vyskúšaný; Čo o mne dom vie a hľadanie podľa významu ešte nie |
 | `samokontrola` | skúša, či hlas funguje, opraví ho, povie, čo je v neporiadku a čo dom urobil sám, a stráži náklady na AI | nič | ešte nie |
 | `nakup` | nákupný zoznam hlasom, na stránke Domov a v aplikácii | nič | vyskúšaný |
 | `casovac` | minútky, ktoré sa ozvú tam, kde vznikli, a prežijú reštart | nič | vyskúšaný |

@@ -7,6 +7,8 @@
   {"veta": "kam som dala lyže", "zamer": "RedimoDomovPamatHladaj"},
   {"veta": "čo vieš o kotle", "zamer": "RedimoDomovPamatHladaj", "hodnoty": {"co": "kotle"}},
   {"veta": "čo si pamätáš", "zamer": "RedimoDomovPamatZoznam"},
+  {"veta": "čo si o mne pamätáš", "zamer": "RedimoDomovPamatOMne"},
+  {"veta": "čo o mne vieš", "zamer": "RedimoDomovPamatOMne"},
   {"veta": "zabudni na kľúče", "zamer": "RedimoDomovPamatZabudni"},
   {"veta": "áno", "zamer": "RedimoDomovPamatAno"},
   {"veta": "nie nechaj to tak", "zamer": "RedimoDomovPamatNie"},

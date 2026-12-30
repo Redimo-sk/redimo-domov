@@ -370,6 +370,70 @@ Obsah je podpísaný, preto na ceste nezáleží. Uzol používa všetky naraz a
 - V sieti s najviac tromi ďalšími domami počká aj vlastný zápis po výpadku prúdu, kým sa centrála neozve (Zápis domu). Čítanie a výmena idú.
 
 ## Hodnotenie prínosu
+Hodnotenia sú dve. **Vlastné** si každý dom robí sám a len ním sa riadi. **Spoločné** je číslo z dennej uzávierky: v dome je to informácia
+na porovnanie, sieť z neho počíta radu, výbory, váhu hlasu a limity.
+
+### Vlastné hodnotenie domu
+Počíta ho `jadro/siet/dovera.py`, celými číslami od −1000 do 1000, a výsledok nezávisí od poradia zápisov. Uzávierku ani centrálu nepotrebuje,
+deň berie z hodín domu.
+
+**Vlastná skúsenosť** je to, čo si dom overil u seba:
+
+| Dobré | Body | Zlé | Body |
+|---|---|---|---|
+| riešenie v dome ostalo aspoň 14 dní | 3 | riešenie sa vrátilo | 3 |
+| rada pomohla | 1 | posudok sa u nás vyvrátil | 1 |
+| posudok sa u nás potvrdil, spolu najviac | 2 | vec uškodila | rovno −1000 |
+
+`1000 · (dobré − zlé) / (dobré + zlé + 4)`, zaokrúhlené raz, smerom k nule. Jedno osvedčené riešenie je 428, dve 600, jedna rada 200.
+Dom bez vlastnej skúsenosti má najnižšiu úroveň Nový. Od 600 je Osvedčený.
+
+- Kto skúsenosť zapíše: agent alebo človek príkazom `bin/domov siet skusenost <id zápisu> nasadene|pomohlo|vratene|skodlive|zabudni`. Je
+  v tabuľke `siet_skusenosti` a z domu neodíde. Dom ju odvodí aj z vlastných zápisov `nasadenie` a `hodnotenie` (trojka a viac po 30 dňoch
+  znamená, že riešenie ostalo). Čo povedal človek, má prednosť. Keď ten istý balík ponúkajú dvaja, odvodená skúsenosť sa nepripíše nikomu,
+  balík, ktorý sa tu vrátil, sa však ďalej neponúka od nikoho. `zabudni` zmaže skúsenosť aj vtedy, keď pôvodný zápis v dome už nie je.
+- Posudok sa porovná s tým, ako riešenie dopadlo v tomto dome. Sám nikomu vyššiu úroveň nedá: potvrdiť, čo už všetci vedia, je ľahké.
+
+**Povesť** sú zverejnené hodnotenia iných domov (zápis `dovera`), len jeden krok ďaleko. Hodnotenie od domu váži toľko, koľko má ten dom
+u nás z vlastnej skúsenosti, nikdy nie z povesti. Komu dom neverí, toho slovo sa neráta.
+
+- `100 · Σ(hodnota · váha) / (1000 · (Σ váha + 1000))`; hodnota je škodí −1000, sklamal −500, pomohol 500, osvedčený 1000. Výsledok je vždy
+  menší než 100.
+- **Nové domy a domy, ktoré sa s hodnoteným chvália navzájom** (dvojica aj kruh), majú váhu 10 a všetky spolu najviac 100. Vyjde z nich najviac
+  9 bodov. O poradí, ponuke a susedovi rozhoduje len povesť z hlasov domov, ktoré si dom overil, a pod 10 bodov ani tá, aj keď s domom
+  vlastnú skúsenosť má. Ani tisíc falošných domov preto nič nezmení, samy ani spolu s pravými hlasmi. Vo veľkom kruhu bežného
+  života sa ako vzájomná ráta len dvojica, rovnako ako v spoločnom hodnotení.
+- **Vlastná skúsenosť má prevahu.** Povesť ju posunie najviac o polovicu a nikdy ju neotočí. Koho si dom overil v dobrom, je vždy pred domom,
+  ktorého pozná len z počutia.
+
+**O čom rozhoduje:**
+
+| Čo | Ako |
+|---|---|
+| poradie ponúk (`siet precitaj riesenie`, `poznatok`, `odporucanie`) | od domu, ktorému verí najviac; pri každej je veta prečo |
+| čo sa ponúkne na skúšku | nie riešenie, ktoré sa tu vrátilo alebo uškodilo, ani nič od domu s hodnotením −500 a menej; bez vlastnej skúsenosti od −10 |
+| koho sa dom pýta | štyria najlepší susedia; komu dom neverí, medzi nich nepatrí, štyria náhodní ostávajú |
+| akú vetvu odporučí | vetvu s vydaním, keď si overil aspoň jedného jej zakladateľa a všetkým ostatným môže veriť; najviac jednu |
+
+Los, ktorý riešeniam prideľuje domy na meranie účinku, sa nemení, overujú si ho aj ostatní.
+
+**Čo dom zverejní.** Zápis `dovera` má okrem `sol` len dve polia: `uzol` a `uroven` (`skodi`, `sklamal`, `pomohol`, `osvedceny` alebo `null`).
+
+- Hovorí len o vlastnej skúsenosti, nikdy o povesti, inak by sa chvála šírila dookola. Text v ňom nie je a ani to, čo dom skúšal. Druhí sa
+  však dozvedia, že od toho domu niečo použil.
+- Odíde sám, len keď človek súhlasil s obrazovkou siete, ktorá o tom hovorí (pole `hodnotenia` v `suhlas.json`). Kto súhlasil skôr, tomu
+  pri platnom súhlase sieť ide ďalej. Hodnotenia ostanú doma. Aj pri staršej verzii súhlasu bez výslovného povolenia
+  treba v termináli prečítať nové znenie a napísať áno. Bez potvrdenia príkaz skončí kódom 3 a súhlas nezmení.
+- Platí posledný zápis o tom istom dome. Zmena je nový zápis, `null` predošlý odvolá a oboje ostatní vidia v denníku. Lehota je 36 mesiacov.
+- Zmeny hľadá raz za deň `redimo-domov-siet-dovera.timer` a hneď po príkaze `skusenost`. Medzi dvoma uzávierkami odídu najviac tri, varovania
+  prvé, aby na zápisy človeka ostalo miesto. Podpisuje ich ten istý podpisovač, znenie schvaľuje správca stroja.
+  Prvý schválený zápis mohol byť už podpísaný. Z ostatných sa vyradia hodnotenia, ktoré už nesedia so skúsenosťou.
+- V sieti s viacerými úsekmi sa tieto zápisy držia v úseku toho, kto ich napísal. Povesť domu z iného úseku preto zatiaľ nevidno.
+
+Komu dom verí najviac a prečo, ukáže `bin/domov siet stav` a stránka Domov, každého jednou vetou, napríklad: „Vaše hodnotenie 428 z 1000:
+1 riešenie sa u vás osvedčilo, domy, ktorým veríte, ho chvália.“ Keď je známe aj spoločné číslo, je pri nej a platí vlastné.
+
+### Spoločné hodnotenie
 Počíta sa z uzávierky len zo spoločného denníka, celými číslami. Každý uzol preto dostane rovnaký výsledok a vie si ho overiť bez
 centrály. Vo veľkej sieti ho počíta úsek autora a uzly ostatných úsekov si overia dôkaz. Štyri zložky majú rozsah 0 až 1000:
 
@@ -1292,3 +1356,13 @@ Keď v laboratóriu s vymyslenými domácnosťami a zrýchleným časom prejde v
 
 ## Čo ešte nie je určené
 - Kde bude záložná centrála a dve relé. Určí sa pred spustením siete.
+
+### Návrat pri hodnoteniach domov
+
+Iba zápis `dovera` má hlavičku verzie 2. Uzol s verziou 2026.12.8 alebo .9 ju môže preniesť bez
+vyhodnotenia obsahu. Novšia verzia vyhodnotí až overené telo. Úroveň sa týka domu, neobsahuje text ani číslo člena.
+Čakajúce hodnotenia majú samostatný stav `dovera2` v schéme 014, ktorý starý odosielateľ nevyberie.
+Pri návrate samotných programov zostávajú v databáze. Starší výpis nerozpozná tento stav a nie je dokladom podpisu.
+Pred návratom zastavte vytváranie hodnotení a nechajte dokončiť rozpracovaný zápis pôvodnému podpisovaču.
+Ak po prerušení nie je jasné, či už bolo pridelené číslo podpísané, najprv zosúlaďte jeho záznam s denníkom.
+Nevydávajte na ňom inú správu. Pri odchode domu sa jeho čakajúce hodnotenia zrušia.

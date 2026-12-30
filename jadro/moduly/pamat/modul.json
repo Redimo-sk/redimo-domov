@@ -1,7 +1,7 @@
 {
   "id": "pamat",
   "nazov": "Pamäť a pripomienky",
-  "popis": "Zapamätá si, o čo ju požiadate, a pripomenie, na čo nechcete zabudnúť, aj každý týždeň alebo rok. Pripomienky sú spoločné pre celú domácnosť. Sezónne práce si vyberte tu.",
+  "popis": "Zapamätá si, o čo ju požiadate, a pripomenie, na čo nechcete zabudnúť, aj každý týždeň alebo rok. Pripomienky sú spoločné pre celú domácnosť. Čo si pamätá od vás, uvidíte, opravíte a zmažete v nastaveniach Redimo Domov. Sezónne práce si vyberte tu.",
   "zavisi": ["hlas"],
   "roly": [],
   "nastavenia": [
@@ -19,6 +19,7 @@
   "pre_ai": [
     "script.redimo_domov_pamat_uloz",
     "script.redimo_domov_pamat_hladaj",
+    "script.redimo_domov_pamat_o_mne",
     "script.redimo_domov_pamat_zabudni",
     "script.redimo_domov_pamat_potvrd",
     "script.redimo_domov_pamat_pripomen",

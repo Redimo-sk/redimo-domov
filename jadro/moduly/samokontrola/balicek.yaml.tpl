@@ -4,6 +4,7 @@
                miestne (prečo reč prepisuje dom sám: strop, brana, internet), aktualizacia (cas a nová verzia za posledný deň)
      naklady   odhad nákladov na AI v dolároch: den, dnes, mesiac, druhy, bez_ceny, modely, strop
      kontrola  nočná kontrola domu (rd/kontrola.py): cas, nalezy [co, rada]
+     siet      sieť domácností (stav služby siete): zapnuta, dovera [uzol, veta], komu dom verí najviac a prečo
      dom       čo dom urobil sám (dennik.py v integrácii): od, riadky [den, kluc a meno automatizácie, co, cas, behov, n, kde]
    Senzor si ich pamätá aj po reštarte. #]
 [# Slová k denníku: čo sa stalo → sloveso, vec, dve veci, päť vecí a rod. Čo sa neráta, má len prvé dve. #]
@@ -154,7 +155,7 @@ template:
         icon: mdi:stethoscope
         state: "{{ now().isoformat() }}"
         attributes:
-[% for cast in ["hlas", "naklady", "kontrola", "dom"] %]
+[% for cast in ["hlas", "naklady", "kontrola", "siet", "dom"] %]
           [[ cast ]]: "{{ trigger.event.data.get('[[ cast ]]') or this.attributes.get('[[ cast ]]') or {} }}"
 [% endfor %]
 

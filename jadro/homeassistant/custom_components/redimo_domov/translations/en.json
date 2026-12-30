@@ -23,6 +23,7 @@
           "clenovia": "Členovia",
           "telefon": "Môj telefón na potvrdzovanie",
           "skupina": "Domáca skupina",
+          "pamat": "Čo o mne dom vie",
           "kod": "Nový obnovovací kód domácnosti"
         }
       },
@@ -78,6 +79,27 @@
         "description": "Vyberte zariadenia, na ktorých budete potvrdzovať zmeny. Spoločný tablet medzi ne nepatrí: potvrdil by na ňom ktokoľvek, kto ho má v ruke. Ďalší telefón potvrdíte na tom doterajšom.",
         "data": {
           "telefony": "Zariadenia"
+        }
+      },
+      "pamat": {
+        "title": "Čo o mne dom vie",
+        "description": "{zoznam}\n\nVidíte len to, čo ste domu povedali zo svojho telefónu, a ak smiete ovládať celý dom, aj spoločné vety domácnosti. Vety iných členov tu nie sú. Zmazaná veta zmizne aj z hľadania podľa významu po uprataní podkladov.",
+        "data": {
+          "volba": "Čo urobiť"
+        }
+      },
+      "pamat_oprav": {
+        "title": "Opraviť zapamätanú vetu",
+        "description": "Doteraz: {predtym}",
+        "data": {
+          "text": "Nové znenie"
+        }
+      },
+      "pamat_vsetko": {
+        "title": "Zmazať všetko",
+        "description": "Dom zabudne všetko, čo si pamätá od: {kto}. Spoločné vety domácnosti ostanú. Späť sa to vrátiť nedá.",
+        "data": {
+          "naozaj": "Áno, zmazať"
         }
       },
       "skupina": {
@@ -194,6 +216,7 @@
     }
   },
   "services": {
+    "pamat": {"name": "Pamäť", "description": "Zápisy oprávneného člena a spoločné vety."},
     "vetva": {
       "name": "Povel z vetvy",
       "description": "Vnútorná služba. Automatizácia z vetvy cez ňu požiada o povel a strážca citlivých zariadení rozhodne, či sa vykoná. Ručne ju nepoužívajte.",

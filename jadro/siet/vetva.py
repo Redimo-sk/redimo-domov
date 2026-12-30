@@ -24,7 +24,7 @@ import sys
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 if __package__ in (None, ""):               # spustené ako súbor, balík je o priečinok vyššie
@@ -238,9 +238,25 @@ def _pre_cloveka(sklad, uzol: str) -> str:
     return f"{p['prezyvka']} ({uzol})" if p and p["prezyvka"] else uzol
 
 
-def prehlad(sklad) -> dict:
+def _podla_domu(vetvy: list, stiahnute, dovera) -> list:
+    """Vetvy od tej, ktorej zakladateľom dom verí najviac. Odporučí najviac jednu: s vydaním, s aspoň jedným zakladateľom, ktorého si
+    overil sám, a bez takého, ktorému neverí."""
+    for v in vetvy:
+        h = [dovera.daj(u) for u in v.pop("zakladatelia")]
+        v["dovera"], v["odporuca"] = sum(x.poradie[1] for x in h) // len(h), False
+        v["neverim"], v["overeni"] = not all(x.ponuknut for x in h), sum(x.poradie[0] > 0 for x in h)
+    vetvy.sort(key=lambda v: (v["neverim"], -v["dovera"]))
+    dobra = next((v for v in vetvy if v["vydania"] and not v["pokracuje"] and v["overeni"] and not v["neverim"]
+                  and v["id"] not in stiahnute), None)
+    if dobra and dobra["dovera"] > 0:
+        dobra["odporuca"] = True
+    return vetvy
+
+
+def prehlad(sklad, dovera=None) -> dict:
     """{vetvy, stiahnute}: platné vetvy s ich vydaniami a všetko, čo centrála stiahla. Kto má takú vetvu zapnutú, dozvie sa to
-    aj vtedy, keď už jej zakladajúci zápis v sieti nie je. `pokracuje` je id vetvy po zmene zakladateľov."""
+    aj vtedy, keď už jej zakladajúci zápis v sieti nie je. `pokracuje` je id vetvy po zmene zakladateľov. S `dovera` ich zoradí
+    vlastné hodnotenie domu a najviac jednu odporučí."""
     u, platne, von = _Uzol(sklad), [], []
     for id in u.zalozenia:
         try:
@@ -251,8 +267,9 @@ def prehlad(sklad) -> dict:
         dalsie = sorted((n.od, n.id) for n in platne if nastupca(v, n, u.zalozenia[n.id], u.ma_hlas))
         von.append({"id": v.id, "nazov": v.nazov, "vydavaju": [_pre_cloveka(sklad, x) for x in v.spravcovia],
                     "podpisov": v.podpisov, "rozdiel": v.rozdiel, "pokracuje": dalsie[-1][1] if dalsie else None,
-                    "vydania": [{"verzia": x.verzia, "odtlacok": x.odtlacok, "zmeny": list(x.zmeny)} for x in u.vydania(v)]})
-    return {"vetvy": von, "stiahnute": u.stiahnute}
+                    "vydania": [{"verzia": x.verzia, "odtlacok": x.odtlacok, "zmeny": list(x.zmeny)} for x in u.vydania(v)],
+                    **({"zakladatelia": v.spravcovia} if dovera else {})})
+    return {"vetvy": _podla_domu(von, u.stiahnute, dovera) if dovera else von, "stiahnute": u.stiahnute}
 
 
 def doklad(sklad, id: str) -> dict:
@@ -346,6 +363,16 @@ def over_doklad(d, hlavny: str, stav, teraz: datetime, sedi=zapis.podpis_sedi) -
 # --- program na stroji mozog --------------------------------------------------------------------------------------------
 
 
+def _dovera(sklad):
+    """Vlastné hodnotenie domu, alebo None. Kým krok 14-siet nedoplní jeho tabuľku, zoznam vetiev ide bez neho."""
+    try:
+        from siet import dovera as do
+        from siet import schranka as sch
+        return do.Dovera(sklad, sch.Schranka(sklad).daj("ja"), datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    except Exception:
+        return None
+
+
 def main(argv: list) -> int:
     if not (argv == ["zoznam"] or len(argv) == 2 and argv[0] == "doklad" and zapis.ID(argv[1])):
         print("Použitie: vetva.py zoznam | doklad <id vetvy>", file=sys.stderr)
@@ -355,7 +382,7 @@ def main(argv: list) -> int:
         from siet import sluzba_siet as sl
         vydanie = sl.over_vydanie(sl._json_subor(sl.VYDANIE))
         sklad = sk.Sklad(sl.databaza(), vydanie["hlavny"])
-        von = prehlad(sklad) if argv[0] == "zoznam" else doklad(sklad, argv[1])
+        von = prehlad(sklad, _dovera(sklad)) if argv[0] == "zoznam" else doklad(sklad, argv[1])
     except ChybaSiete as e:
         print(str(e), file=sys.stderr)
         return 1

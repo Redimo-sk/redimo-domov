@@ -211,3 +211,14 @@ CREATE TABLE IF NOT EXISTS `siet_rada` (
   PRIMARY KEY (`druh`,`kluc`),
   KEY `ix_uzol` (`uzol`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Tabulka `siet_skusenosti`: ako v dome dopadlo, co prislo od ineho uzla; `vec` je id jeho zapisu, `uzol` autor. Nikam neodchadza,
+-- zapisuje ju len spravca domu a rata sa z nej vlastne hodnotenie (dovera.py).
+CREATE TABLE IF NOT EXISTS `siet_skusenosti` (
+  `vec` char(64) NOT NULL,
+  `uzol` varchar(20) NOT NULL,
+  `stav` enum('nasadene','pomohlo','vratene','skodlive') NOT NULL,
+  `den` char(10) NOT NULL,
+  PRIMARY KEY (`vec`),
+  KEY `ix_uzol` (`uzol`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

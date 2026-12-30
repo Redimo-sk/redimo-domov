@@ -540,7 +540,9 @@ def _docasny_priecinok(s: Stroj) -> str:
 
 
 def _tabulky_siete() -> list:
-    return re.findall(r"CREATE TABLE IF NOT EXISTS `(siet_\w+)`", (REPO / "schema" / "003_siet.sql").read_text(encoding="utf-8"))
+    """Čo sa zo siete stiahne znova. Vlastná skúsenosť s inými domami v nej nie je, preto ostáva v zálohe."""
+    vsetky = re.findall(r"CREATE TABLE IF NOT EXISTS `(siet_\w+)`", (REPO / "schema" / "003_siet.sql").read_text(encoding="utf-8"))
+    return [t for t in vsetky if t != "siet_skusenosti"]
 
 
 def _priprav_tabulky(s: Stroj) -> None:

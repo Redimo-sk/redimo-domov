@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 import urllib.error
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -77,6 +77,7 @@ class Dom:
         monkeypatch.setattr(s, "ZALOHA_OD", tmp_path / "zaloha_od")
         monkeypatch.setattr(s, "NAHRADA", tmp_path / "prepis_miestny")
         monkeypatch.setattr(s, "KONTROLA", tmp_path / "kontrola.json")
+        monkeypatch.setattr(s, "SIET", tmp_path / "siet.json")
         monkeypatch.setattr(s, "VERZIA", tmp_path / "VERZIA")
         monkeypatch.setattr(s.naklady, "NAPOCITANE", tmp_path / "naklady.json")
         monkeypatch.setattr(s.naklady, "STROP", tmp_path / "strop_ai.json")
@@ -153,7 +154,8 @@ class Dom:
         if typ == "config/entity_registry/get":
             return {"platform": "litellm" if "kardea" in polia["entity_id"] else "cloud"}
         if typ == "fire_event":
-            self.naklady_doma, self.kontrola_doma = (polia["event_data"].get(k) for k in ("naklady", "kontrola"))
+            self.naklady_doma, self.kontrola_doma, self.siet_doma = (
+                polia["event_data"].get(k) for k in ("naklady", "kontrola", "siet"))
             return self.udalosti.append(polia["event_data"]["hlas"])
         assert typ == "call_service", typ
         if polia["domain"] == "script":
@@ -733,6 +735,29 @@ def test_vysledok_nocnej_kontroly_odnesie_do_domu(dom, monkeypatch, capsys):
     s.KONTROLA.write_text("{", encoding="utf-8")
     dom.beh()
     assert dom.kontrola_doma is None
+
+
+def test_komu_dom_v_sieti_veri_odnesie_do_domu_bez_znakov_sablony(dom):
+    dom.beh()
+    assert dom.siet_doma is None                                                   # dom, ktorý v sieti nikdy nebol
+    kod, veta = "uzol-" + "b" * 10, "Vaše hodnotenie −428 z 1000: 1 riešenie sa vrátilo."
+    cas = datetime.fromtimestamp(dom.t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    polozky = [{"uzol": kod, "veta": veta}, {"uzol": kod, "veta": "{{ states('x') }}![a](b)<i>"}, {"uzol": "Zlý kód", "veta": "x"}]
+
+    def napis(**zmeny):
+        s.SIET.write_text(json.dumps({"cas": cas, "kto_som": kod, "dovera": polozky, **zmeny}), encoding="utf-8")
+        dom.beh()
+    napis()
+    prvy, druhy = dom.siet_doma["dovera"]
+    assert dom.siet_doma["zapnuta"] and prvy == {"uzol": kod, "veta": veta} and not set("{}[]<>()!'") & set(druhy["veta"])
+    napis(kto_som=None)
+    assert dom.siet_doma == {"zapnuta": False, "dovera": []}
+    napis(cas="2020-01-01T00:00:00Z")
+    dom.beh(12)
+    assert dom.siet_doma == {"zapnuta": False, "dovera": []}                       # sieť je vypnutá, starý stav už neplatí
+    s.SIET.write_text("{", encoding="utf-8")
+    dom.beh()
+    assert dom.siet_doma is None
 
 
 def test_o_aktualizacii_dom_vie_cely_den(dom):

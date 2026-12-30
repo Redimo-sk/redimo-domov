@@ -628,14 +628,23 @@ def test_naklady_su_v_nastaveniach_samokontroly(tmp_path):
     ha = falosny()
     beh(ha, tmp_path)
     karty = oddiely(ha, "nastavenia")["Samokontrola"]
-    assert [e.partition("samokontrola_")[2] for e, _ in entity(karty[1:-3])] == ["hlas", "ai", "strop_ai"]
-    assert [k["content"] for k in karty[-3:]] == [s.KONTROLA.strip(), s.DENNIK.strip(), s.NAKLADY.strip()]
+    assert [e.partition("samokontrola_")[2] for e, _ in entity(karty[1:-4])] == ["hlas", "ai", "strop_ai"]
+    assert [k["content"] for k in karty[-4:]] == [t.strip() for t in (s.KONTROLA, s.DENNIK, s.DOVERA, s.NAKLADY)]
 
 
 def samokontrola(text, **atributy):
     dom = Dom(stavy={"light.a": {"stav": "off", "atributy": {"friendly_name": "Lampa"}}, "light.b": "off",
                      "sensor.redimo_domov_samokontrola": {"stav": "x", "atributy": atributy}})
     return dom.sablona(text.strip(), {})
+
+
+def test_karta_komu_dom_v_sieti_veri():
+    zaciatok = "**Komu dom v sieti domácností verí najviac:** "
+    assert samokontrola(s.DOVERA) == zaciatok + "dom v sieti nie je."
+    assert samokontrola(s.DOVERA, siet={"zapnuta": False, "dovera": []}) == zaciatok + "dom v sieti nie je."
+    assert samokontrola(s.DOVERA, siet={"zapnuta": True, "dovera": []}).startswith(zaciatok + "zatiaľ nikomu")
+    kod, veta = "uzol-" + "b" * 10, "Vaše hodnotenie 428 z 1000: 1 riešenie sa u vás osvedčilo."
+    assert samokontrola(s.DOVERA, siet={"zapnuta": True, "dovera": [{"uzol": kod, "veta": veta}]}) == f"{zaciatok}\n- {kod}. {veta}"
 
 
 def test_karta_dennika_a_nocnej_kontroly():

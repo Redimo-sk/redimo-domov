@@ -85,6 +85,7 @@ def telo(druh, **zmeny):
         "ciele": {"meralo": 40, "ciele": [{"druh": "nerozumie", "modul": "hlas", "podiel": 3000, "pasmo": 2, "splnene": 1500,
                                            "dolezity": True}]},
         "praca": {"druh": "nerozumie", "modul": "hlas", "stav": "beriem", "odtlacok": None},
+        "dovera": {"uzol": kod("b"), "uroven": "pomohol"},
         "preukaz": {"preukaz": vydany("a")},
         "zrusenie": {"dovod": "ukradnuty_kluc", "pokyn": pr.zrusenie(
             par("a-obnovovaci"), uzol=kod("a"), seria=1, od_uzavierky=5)},
@@ -302,3 +303,13 @@ def test_podpis_jednej_spravy_neplati_pre_iny_druh():
 
 if __name__ == "__main__":
     CESTA_VZORIEK.write_text(json.dumps(vzorky(), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+def test_dovera_iba_v_dvojke():
+    z = zapis_uzla("a", "dovera", telo("dovera"))
+    zapis.skontroluj_hlavicku(z)
+    assert z["v"] == 2 and zapis.znama(z)
+    assert zapis_uzla("a", "poznatok", telo("poznatok"))["v"] == 1
+    assert not zapis.znama({**z, "v": 3})
+    assert not zapis.znama({**z, "druh": "poznatok"})
+    with pytest.raises(proto.ChybaPola):
+        zapis.skontroluj_hlavicku({**z, "v": 1})

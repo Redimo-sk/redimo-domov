@@ -181,6 +181,8 @@ class Vetvy:
             posledne = f"verzia {v['vydania'][0]['verzia']}" if v["vydania"] else "zatiaľ bez platného vydania"
             vety.append(f"{_kratke(v['id'])}  {v['nazov']}, {posledne}. {OZNACENIE_VETVY}"
                         + (f" Má nových zakladateľov a pokračuje ako {_kratke(v['pokracuje'])}." if v["pokracuje"] else "")
+                        + (" Váš dom ju odporúča: zakladateľ, ktorého pozná, sa mu osvedčil." if v.get("odporuca") is True else
+                           " Váš dom ju neodporúča: niektorému zakladateľovi neverí." if v.get("neverim") is True else "")
                         + f"\n    Zakladatelia o nej píšu: „{textwrap.shorten(v['rozdiel'], 160, placeholder='…')}“")
         if not vetvy:
             vety.append("V sieti teraz nie je žiadna vetva, ktorá by sa dala zapnúť.")

@@ -41,9 +41,24 @@ piateho mája.“ „Narodeniny pripomeň týždeň vopred.“ „Kedy je vývoz
 | Domáce termíny pripomenúť večer vopred o | 18:00 |
 | Sezónne práce, každá zvlášť | vypnuté |
 
+## Čo o mne dom vie
+- Veta, ktorú poviete alebo napíšete zo svojho telefónu prepojeného s platným členstvom, je vaša. Vety z hlasovej jednotky a vety spred zavedenia osobnej pamäte sú spoločné.
+- V aplikácii Home Assistant otvorte Nastavenia, Zariadenia a služby, Redimo Domov, Nastaviť a **Čo o mne dom vie**. Uvidíte svoje
+  vety, každú opravíte alebo zmažete, aj všetky naraz. Kto smie ovládať celý dom, vidí a mení tam aj spoločné vety. Vety iného
+  člena tam nevidí nikto.
+- Dieťa svoje vety len vidí. Samotná rola dospelého ani správcu nedáva prístup k vetám dieťaťa. Prístup opatrovníka tu zatiaľ nie je dostupný.
+- „Čo si o mne pamätáš?“ v telefóne ich vymenuje. Hlasová jednotka nevie, kto hovorí, preto len povie, kde ich nájdete.
+
+## Hľadanie podľa významu
+- Keď dovolíte `pamat_vyznam` a váš účet AI má model na pamäť, nájde „kde je rezervný kľúč“ aj vetu „náhradné kľúče sú u
+  susedov“. Pamäť sa spočíta postupne, najviac 200 viet denne, preto to pri veľkej pamäti chvíľu trvá.
+- Bez súhlasu, bez účtu a bez internetu hľadá podľa slov ako doteraz. Výpadok odpoveď nezdrží o viac než sekundu.
+- Čo pri tom odíde k poskytovateľovi AI, je v [docs/UDAJE.md](../../../docs/UDAJE.md). Vypnete to `bin/domov suhlas pamat_vyznam nie`.
+
 ## Kto to vidí
-- Pamäť je len vo vašej databáze doma a zálohuje sa s ňou. Neposiela sa ani Redimu.
-- **Do účtu AI ide zapamätaná veta, len keď sa na to v rozhovore práve pýtate.** Keď ste povolili súhrn dňa pre rozhovor
+- Pamäť je len vo vašej databáze doma a zálohuje sa s ňou. Neposiela sa ani Redimu. So súhlasom `pamat_vyznam` odíde text viet a
+  otázok na výpočet k poskytovateľovi vášho účtu AI.
+- **Pri povolenom hľadaní podľa významu môže každých 15 minút odísť k poskytovateľovi aj text viet na pozadí, bez otázky.** Keď ste povolili súhrn dňa pre rozhovor
   a pýtate sa zo svojho telefónu, dostane AI najviac päť viet, ktoré majú s otázkou spoločné slovo. Jednoduché otázky zodpovie dom
   sám, bez AI. Čo zapamätané nemá, s tým sa obráti na rozhovor, ak ho máte zapnutý.
 - Opýtať sa môže každý, kto je v dome, aj návšteva.
@@ -51,7 +66,16 @@ piateho mája.“ „Narodeniny pripomeň týždeň vopred.“ „Kedy je vývoz
   každému, kto je doma. Zo svojho telefónu ich vypočuje a zmení len člen, ktorému správca dovolil ovládať celý dom, hosť ani
   dieťa nie. Čo má ostať len vaše, si zapíšte do vlastného telefónu.
 - Home Assistant si povely drží vo svojej histórii, zvyčajne desať dní, a v nich aj vaše vety.
-- Keď máte domácu skupinu, vidia pamäť aj vaše ostatné domy. Vypne to `bin/domov skupina vypni pamat`.
+- Keď máte domácu skupinu, vidia spoločné vety aj vaše ostatné domy. Vypne to `bin/domov skupina vypni pamat`.
+
+## Pri odchode a návrate
+
+Prihlásený účet bez väzby na člena môže čítať spoločné vety. Na ukladanie z telefónu ho najprv prepojte s členom.
+Dočasne neplatný alebo zrušený člen túto náhradnú cestu nemá. Svoje vety môžete vymazať ešte pred odchodom.
+Zrušením členstva sa k nim stratí prístup, zostanú však v oddelenej tabuľke až do výmazu.
+Správca počítača ich vie zmazať podľa čísla. Do skupiny domov sa neposielajú.
+Ak vrátite len programy, staršia verzia osobné vety neuvidí. Nové vety v nej sú spoločné.
+Pred ďalším ukladaním osobných viet obnovte verziu s podporou osobnej pamäte aj v Home Assistante.
 
 ## Všetko vypísať, opraviť a zmazať
 Na počítači s Proxmoxom v priečinku `/opt/redimo-domov`: `bin/domov pamat` všetko vypíše s číslami, `bin/domov pamat oprav 12`

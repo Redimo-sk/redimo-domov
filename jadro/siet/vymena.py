@@ -34,6 +34,7 @@ from datetime import timedelta
 
 from . import hodnotenie as ho
 from . import preukaz as pr
+from . import dovera as do
 from . import schranka as sch
 from . import useky as us
 from . import uzavierka as uz
@@ -1309,11 +1310,16 @@ class Vymena:
             self._prijmi(self.sklad.pridaj_preukaz(x))
         return o is not None
 
+    def dovera(self) -> do.Dovera:
+        """Ako tento dom hodnotí ostatných práve dnes."""
+        return do.Dovera(self.sklad, self.uzol, self.teraz().strftime("%Y-%m-%d"))
+
     def koho_volat(self, nahoda) -> list:
-        """Sieťové kľúče susedov: osem z môjho úseku, traja z iných a po jednom z úsekov, ktorým treba niečo doručiť."""
+        """Sieťové kľúče susedov: osem z môjho úseku, traja z iných a po jednom z úsekov, ktorým treba niečo doručiť. Kto je
+        v úseku najlepší, určí vlastné hodnotenie domu, nie spoločné číslo."""
         kluce = {u: k for k, u in self._podla_kluca().items() if u != self.uzol and not self.susedia.mlci(k)}
-        hodnotenia = self.sklad.hodnotenia()
-        moji = {u: hodnotenia.get(u, 0) for u in kluce if self.sklad.drzim(u)}
+        v_poradi = self.dovera().susedia([u for u in kluce if self.sklad.drzim(u)])
+        moji = {u: -i for i, u in enumerate(v_poradi)}
         vybrani = us.susedia(self.uzol, moji, set(kluce) - set(moji), nahoda)
         for kde in self.sklad.kam_dorucit():
             znami = sorted(u for u in kluce if self.sklad.v_useku(u, (kde,)))

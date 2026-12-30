@@ -73,6 +73,7 @@ Použitie:
   domov siet odide                čo do siete čaká na človeka, čo je na ceste a čo je už u ostatných
   domov siet ukaz|posli|zahod <číslo>    presné znenie; poslať ho smie len človek vo svojom termináli
   domov siet precitaj [druh]      otázky, odpovede a riešenia zo siete ako JSON, napríklad druh sprava alebo riesenie
+  domov siet skusenost <id> nasadene|pomohlo|vratene|skodlive|zabudni    ako u vás dopadla vec z iného domu; podľa toho mu dom verí
   domov skupina stav [dom]        domy skupiny, alebo posledný známy stav iného domu a jeho vek
   domov skupina zaloz | odid      založí domácu skupinu alebo z nej tento dom odíde, potvrdí to správca v telefóne
   domov skupina odober <dom>      vyradí zo skupiny iný, napríklad ukradnutý dom, potvrdí to správca v telefóne
@@ -1119,13 +1120,28 @@ def prikaz_balik(args) -> int:
     return kod
 
 
+SKUSENOSTI = ("nasadene", "pomohlo", "vratene", "skodlive", "zabudni")
+
+
 def _zle_pouzitie_siete(args, volby) -> bool:
     """Hodnotu má voľba (zapnut, vypnut), výzva k preukazu a číslo zápisu; balík a druh sú nepovinné."""
     if args.co in volby:
-        return args.hodnota not in ("zapnut", "vypnut")
+        return args.stav is not None or args.hodnota not in ("zapnut", "vypnut")
+    if args.co == "skusenost":
+        return not args.hodnota or args.stav not in SKUSENOSTI
+    if args.stav is not None:
+        return True
     if args.co in ("ukaz", "posli", "zahod"):
         return not (args.hodnota or "").isdigit()
     return args.co not in ("napis", "precitaj") and (args.co == "preukaz") != (args.hodnota is not None)
+
+
+def _potvrdi_hodnotenia(znenie: str) -> bool:
+    """Zdieľanie hodnotení, s ktorým starší súhlas nepočítal, potvrdí len človek vo svojom termináli, keď vidí celé nové znenie."""
+    if not (sys.stdin.isatty() and (VYSTUP or sys.stdout).isatty()):
+        return False
+    print(znenie)
+    return input("\nSúhlasíte, aby dom sám posielal, ako sa mu osvedčili iné domy? Napíšte áno: ").strip() == "áno"
 
 
 def prikaz_siet(args) -> int:
@@ -1134,7 +1150,7 @@ def prikaz_siet(args) -> int:
     from rd.kroky.k14_siet import VOLBY
     if _zle_pouzitie_siete(args, VOLBY):
         print("Použitie: bin/domov siet stav | uzol | suhlasim | rada|priame|dobrovolnicke zapnut|vypnut | preukaz <výzva> | pripoj | "
-              "napis [balík] | odide | ukaz|posli|zahod <číslo> | precitaj [druh]. Celú sieť vypne bin/domov modul vypni siet.",
+              "napis [balík] | odide | ukaz|posli|zahod <číslo> | precitaj [druh] | skusenost <id> <stav>. Celú sieť vypne bin/domov modul vypni siet.",
               file=sys.stderr)
         return 2
     if args.co in ("preukaz", "posli") and not (sys.stdin.isatty() and (VYSTUP or sys.stdout).isatty()):
@@ -1145,7 +1161,7 @@ def prikaz_siet(args) -> int:
     if args.json:
         kontext.zapis = hlasenia.append
     if args.co == "suhlasim":
-        kod = krok.suhlas(kontext)
+        kod = krok.suhlas(kontext, _potvrdi_hodnotenia)
     elif args.co == "uzol":
         kod, text = krok.samostatny_uzol(kontext)
     elif args.co == "stav":
@@ -1178,7 +1194,8 @@ def prikaz_siet(args) -> int:
         with K.jeden_krok():
             kod, text = krok.pero(kontext, "ziadost", args.hodnota)
     else:
-        kod, text = krok.pero(kontext, args.co, *([args.hodnota] if args.hodnota else []))
+        kod, text = krok.pero(kontext, args.co, *([args.hodnota] if args.hodnota else []),
+                              *([args.stav] if args.stav else []))
     if args.json:
         vypis_json({"id": "14-siet", "siet": kod, "hlasenia": hlasenia + text.splitlines()})
     elif text:
@@ -1451,8 +1468,9 @@ def main(argv=None) -> int:
     pod.choices["balik"].add_argument("--podakovat", choices=("ano", "nie"),
                                       help="uviesť domácnosť pri poďakovaní, bez voľby nie")
     pod.choices["siet"].add_argument("co", choices=("stav", "uzol", "suhlasim", "rada", "priame", "dobrovolnicke", "preukaz", "pripoj", "napis",
-                                                    "odide", "ukaz", "posli", "zahod", "precitaj"))
-    pod.choices["siet"].add_argument("hodnota", nargs="?", help="zapnut alebo vypnut, výzva z portálu, číslo zápisu, balík, druh")
+                                                    "odide", "ukaz", "posli", "zahod", "precitaj", "skusenost"))
+    pod.choices["siet"].add_argument("hodnota", nargs="?", help="zapnut alebo vypnut, výzva z portálu, číslo zápisu, balík, druh alebo id zápisu")
+    pod.choices["siet"].add_argument("stav", nargs="?", help=f"pri skusenost: {', '.join(SKUSENOSTI)}")
     pod.choices["skupina"].add_argument("co", choices=("stav", "zaloz", "pridaj", "odid", "odober", "vypni", "zapni", "zaloha",
                                                        "vydaj-zalohu", "obnov", "ulohy", "vezmi", "napis", "hotovo"))
     pod.choices["skupina"].add_argument("hodnota", nargs="?", help="dom, položka alebo číslo úlohy")

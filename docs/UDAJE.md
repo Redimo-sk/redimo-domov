@@ -41,7 +41,8 @@ Tabuľky databázy `kardea` sú na stroji `mozog`. „Pripravené“ znamená, �
 |---|---|---|---|---|
 | Ľudia, miestnosti, roly zariadení, moduly, súhlasy a nastavenie domácnosti | `/etc/kardea/domacnost/` | domácnosti | kým to nezmeníte | áno |
 | Staršie, rozrobené a skúšané nastavenie domácnosti | `/etc/kardea/domacnost-zalohy/`, `/etc/kardea/domacnost-navrh/`, `/etc/kardea/domacnost-skuska/` | domácnosti | staršie sa samo nemaže, ostatné sa prepisuje | len počet starších |
-| Zapamätané vety | `znalosti` | domácnosti | kým vetu nezmažete, najviac 5 000 viet | áno |
+| Zapamätané vety; pri osobnej vete aj číslo člena z podpísaného členstva a údaj o výpočte významu | `znalosti` (spoločné), `znalosti_clenov` (osobné) | domácnosti, veta z telefónu člena | kým vetu nezmažete, najviac 5 000 viet; člen ich vidí a maže v nastaveniach Redimo Domov, Čo o mne dom vie | áno |
+| Podklady na hľadanie v pamäti podľa významu: rad čísel a číslo vety, bez textu | Qdrant na stroji `mozog`, `/var/lib/qdrant/`, zbierky `znalosti_…` | domácnosti | kým vetu nezmažete | nie, sú to len čísla |
 | Čo dom vie o človeku, pripravené | `poznatky` | človeka, o ktorom sú | kým platí | len v jeho výpise |
 | Podklady na hľadanie, mapy pamäte a popisy fotografií, pripravené | `pamat_vektory`, `pamat_vektory_mistral`, `pamatove_mapy`, `vizualne_spomienky`; `/var/lib/qdrant/` | domácnosti | samo sa nemaže | áno, bez číselných podkladov |
 | Pripomienky, nákup a želania pre agenta | zoznamy úloh v Home Assistante | domácnosti | splnené pripomienky a kúpené veci zmiznú v noci | áno |
@@ -54,6 +55,7 @@ Tabuľky databázy `kardea` sú na stroji `mozog`. „Pripravené“ znamená, �
 | Údaje iných domov skupiny a ich zašifrované zálohy | `skupina_domy`, `skupina_cudzie`, `skupina_dorucene`, `skupina_zalohy`, `skupina_kusky` | iných domov | najviac 30 dní po tom, čo dom odíde; spoločné riešenia ostávajú | len počet domov |
 | Vlastné príspevky do siete domácností | `siet_zapisy`, `siet_tela` | domácnosti | správa, nasadenie, trápenie a práca na cieli 12 mesiacov, hodnotenie, posudok a hlas 36, ostatné bez lehoty; po 24 mesiacoch nečinnosti všetko | áno, len vlastné |
 | Texty do siete, ktoré čakajú na vaše schválenie alebo na odoslanie | `siet_navrhy`, `siet_navrhy_obsah` | domácnosti | znenie zmizne, keď ho aj s prípadným balíkom prevezme iný dom alebo ho zahodíte, číslo a druh ostanú | áno |
+| Ako vám poslúžili riešenia a rady od iných domov siete | `siet_skusenosti` | domácnosti | samo sa nemaže, po odchode iného domu zo siete zmizne; `bin/domov siet skusenost <id> zabudni` ho zmaže hneď | áno |
 | Čo počítač v mene domácnosti podpísal do siete | `/var/lib/redimo-siet-pero/` na stroji `mozog` | domácnosti | natrvalo, aby pod jedno číslo nepodpísal dve znenia | nie, sú to odtlačky príspevkov |
 | Spoločný záznam siete | `siet_uzavierky`, `siet_poverenia`, `siet_preukazy`, `siet_zrusenia`, `siet_odkazy`, `siet_baliky`, `siet_listy`, `siet_znacky`, `siet_tepy`, `siet_potvrdenky`, `siet_suhrny`, `siet_zoznamy`, `siet_vahy`, `siet_katalogy`, `siet_katalog` | siete | podľa [SIET.md](SIET.md) | len počet uzlov |
 | Schránka rady siete, len v dome, ktorému centrála uznala spôsobilosť do rady | `siet_rada` | siete a domácnosti | podpisy k uzávierke, kým nevyjde, tepy 8 dní, ktorý uzol má ktorý kľúč 30 dní, po dlhom státí siete ešte 10 dní po konci kľúča v rade | nie |
@@ -112,9 +114,21 @@ Platí to, len keď ste si účet AI pripojili. Povel, ktorému rozumie dom sám
 | text každej odpovede a každého hlásenia, aby ho povedal prirodzeným hlasom; dostane ho účet Google, a keď ho nemáte, účet Mistral | len so súhlasom `prirodzeny_hlas` a kým je vybraný iný hlas než miestny; nebezpečenstvo hlási miestny |
 | prosba o tri mená pre asistentku; pri inštalácii ide sama, na povel hlasom ako bežný rozhovor | keď si má asistentka meno vybrať sama |
 | slovo „Ahoj.“ | keď inštalácia skúša, či účet odpovedá, a raz za hodinu, ak ste v Samokontrole zapli skúšku rozhovoru |
+| text každej zapamätanej vety a každá otázka na pamäť, na výpočet podkladu na hľadanie podľa významu; dostane ich účet, ktorý má model na pamäť | len so súhlasom `pamat_vyznam`; vety po jednej dávke, najviac 200 denne, a každú znova len po jej oprave |
 
 Google podľa svojho cenníka používa texty a nahrávky z bezplatnej úrovne na zlepšovanie svojich služieb, z platenej nie. Zapnite
 si preto platenú. Pri hlase a prepise mu dom dáva pokyn, aby si ich neukladal.
+
+**Hľadanie v pamäti podľa významu.** Účet AI z vety vyráta rad čísel a vráti ho. Tie čísla sú v Qdrante na stroji `mozog` spolu
+s číslom vety, text vety v ňom nie je. Poskytovateľ pri tom vidí celý text vety vrátane mien, ktoré obsahuje, a môže si ho
+ponechať podľa svojich podmienok. Vypnete to príkazom `bin/domov suhlas pamat_vyznam nie`; prejaví sa po kroku `09-moduly`, ktorý
+príkaz spustí sám. Potom už nič neodíde, pamäť hľadá len podľa slov a spočítané podklady ostanú doma. Bez súhlasu, bez účtu
+s modelom na pamäť a bez internetu hľadá pamäť podľa slov. Na výpočet nikdy neodíde, čo pamäť odmietla uložiť, teda heslá, kódy,
+čísla kariet ani rodné čísla.
+
+**Zmazaná veta** zmizne z databázy hneď a z Qdrantu tiež; keď Qdrant práve neodpovedá, zmaže ju najneskôr o štvrť hodiny upratanie,
+aj bez súhlasu. Zálohy databázy pre domácu skupinu ju potom už neobsahujú. V nočných zálohách celých strojov v Proxmoxe ostáva
+staršia kópia, kým sa podľa ich lehoty nezmaže, a zmazané miesto na disku stroja sa prepíše až časom.
 
 **V súhrne dňa je** deň a sviatok, počasie, názvy a časy udalostí zo spoločného kalendára na dnes a zajtra a otvorené dvere a
 okná. Keď sa člen domácnosti pýta zo svojho telefónu, aj kto je doma, nikdy však kde je, a najviac päť zapamätaných viet, ktoré
@@ -151,3 +165,13 @@ ostatné domácnosti, údaje pre skupinu jej domy a rozhovory poskytovateľ AI, 
 - Pracovná kópia je len v pamäti programov, na disk ide až hotový súbor. Text chyby sa nikam nevypisuje, len jej druh.
 - Zašifrovaný výpis: AES-256-GCM, kľúč PBKDF2-HMAC-SHA256 z hesla bez pomlčiek, 600 000 kôl, soľ 16 bajtov, `iv` 12 bajtov,
   overovací kód na konci údajov. `sol`, `iv` a údaje sú v stránke v base64, otvoriť sa teda dajú aj bez nej.
+
+Číslo člena pri vete je osobné. Zánik členstva ukončí prístup. Prevod účtu na iného člena
+mu neposkytne predošlé vety. Osobné vety ostávajú do výmazu v oddelenej tabuľke. Pred odchodom ich
+môže zmazať člen, po odchode môže správca počítača odstrániť jednotlivé vety podľa čísla.
+Skupina číta len spoločnú tabuľku. Návrat samotných programov osobné vety nesprístupní. Spoločný výpis uvádza iba počet osobných viet bez ich obsahu a bez rozpisu podľa členov.
+Vo vlastnom výpise dostanete svoje vety podľa čísla člena, aj keď v texte nie je vaše meno.
+Ak sa veta týka aj iného človeka, výpis ju môže vynechať na ochranu jeho súkromia. Pri výpočte významu sa so súhlasom
+každú štvrťhodinu posielajú poskytovateľovi aj uložené vety. Počet pokusov podľa dňa zostáva bez textu
+a účtu v tabuľke `pokusy` v lokálnom súbore `denne.sqlite3` mimo výpisu aj po zmene alebo vymazaní vety. Obnovenie staršej kópie
+počítadla nesmie obnoviť platený limit. Pred opätovným zapnutím treba zachovať vyšší počet za aktuálny deň.

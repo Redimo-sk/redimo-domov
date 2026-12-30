@@ -28,6 +28,7 @@ from pathlib import Path
 
 if __package__ in (None, ""):               # spustené ako súbor, balík je o priečinok vyššie
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from siet import dovera as do
 from siet import most
 from siet import pero as pe
 from siet import podpisovac as po
@@ -166,6 +167,8 @@ def vety(s: dict) -> list:
     r = s.get("rada")
     if r:
         v.append(RADA[r["rola"]] + (f" Práve čaká: {r['caka']}" if r["caka"] and r["rola"] in ("clen", "vybor") else ""))
+    if s.get("dovera"):
+        v.append("Komu váš dom verí najviac: " + " ".join(f"{x['uzol']}. {x['veta']}" for x in s["dovera"]))
     if s["umlcanych"]:
         v.append(f"Dočasne neodpovedám {_pocet(s['umlcanych'], 'susedovi', 'susedom', 'susedom')}, poslali nezmysel.")
     return v + ([s["prekazka"]] if s["prekazka"] else [])
@@ -300,18 +303,21 @@ class Sluzba:
     # --- s kým sa rozprávam ---
 
     def susedia(self) -> list:
-        """Centrála, štyria najlepší a štyria náhodní. Tabuľku hodnotenia služba ešte nemá, preto je zatiaľ najlepší ten,
-        kto má hlas a je v sieti najdlhšie. Keď má sieť viac úsekov, vyberá výmena a centrála je len pre toho, kto nemá nikoho:
-        milión domov by nezvládla."""
+        """Centrála, štyria, ktorým dom najviac verí, a štyria náhodní. O kom dom nič nevie, toho predíde ten, kto má hlas a je
+        v sieti najdlhšie. Komu dom neverí, medzi najlepších sa nedostane. Keď má sieť viac úsekov, vyberá výmena a centrála je len
+        pre toho, kto nemá nikoho: milión domov by nezvládla."""
         centrala = self.kluc_centraly()
         if self.sklad.deleny() and (vybrani := self.vymena.koho_volat(self.nahoda)):
             return vybrani
         ostatni = [p for u, p in self.sklad.uzly().items()
                    if u != self.vymena.uzol and p["sietovy"] != centrala and not self.vymena.susedia.mlci(p["sietovy"])]
-        ostatni.sort(key=lambda p: (not p["hlas"], self.sklad._preukazy(p["uzol"])[0]["od_uzavierky"], p["uzol"]))
-        zvysok = ostatni[NAJLEPSICH:]
+        dovera = self.vymena.dovera()
+        poradie = {u: i for i, u in enumerate(dovera.susedia([p["uzol"] for p in ostatni]))}
+        ostatni.sort(key=lambda p: (*(-x for x in dovera.poradie(p["uzol"])), not p["hlas"], poradie[p["uzol"]]))
+        najlepsi = [p for p in ostatni if dovera.daj(p["uzol"]).ponuknut][:NAJLEPSICH]
+        zvysok = [p for p in ostatni if p not in najlepsi]
         nahodni = self.nahoda.sample(zvysok, min(NAHODNYCH, len(zvysok)))
-        vybrani = ostatni[:NAJLEPSICH] + nahodni
+        vybrani = najlepsi + nahodni
         kandidati = [p for p in ostatni if p["rada"] and p not in vybrani] if self.vymena.rada else []
         vybrani += self.nahoda.sample(kandidati, min(KANDIDATOV, len(kandidati)))
         return [centrala] + [p["sietovy"] for p in vybrani]
@@ -518,7 +524,8 @@ class Sluzba:
              "caka": self.vymena.caka() if self.vymena.uzol else {"pocet": 0, "od": None},
              "navrhy": self.pero.cakaju() if self.podpisovac else None,         # centrála zápisy takto nepíše
              "ina_uzavierka": self.vymena.ina_uzavierka, "umlcanych": self.vymena.susedia.umlcanych(),
-             "prenos": self.strop.stav(), "prekazka": self.prekazka, "rada": self._stav_rady(), "odisiel": self.odisiel()}
+             "prenos": self.strop.stav(), "prekazka": self.prekazka, "rada": self._stav_rady(), "odisiel": self.odisiel(),
+             "dovera": do.prehlad(self.vymena.dovera())}
         return {**s, "vety": vety(s)}
 
     def _stav_rady(self):
