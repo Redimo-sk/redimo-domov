@@ -220,6 +220,8 @@ ZMENY = {
                      lambda c, _, t: c.rozhodni(t["prispevok"], t["vysledok"], t["dovod"]))],
     "preukazy": [({"ziadost": lambda x: isinstance(x, dict), "vyzva": zapis.SOL, "hlas": proto._logicke},
                   lambda c, _, t: c.vydaj_preukaz(t["ziadost"], t["vyzva"], t["hlas"])),
+                 ({"ziadost": lambda x: isinstance(x, dict), "vyzva": zapis.SOL, **_SCHVALUJE},       # vrátenie vylúčeného domu
+                  lambda c, _, t: c.vydaj_preukaz(t["ziadost"], t["vyzva"], False, schvalil=True)),
                  ({"uzol": zapis.UZOL, "hlas": proto._logicke}, lambda c, _, t: c.obnov(t["uzol"], t["hlas"])),
                  ({"uzol": zapis.UZOL, "hlas": proto._logicke, **_SCHVALUJE},
                   lambda c, _, t: c.obnov(t["uzol"], t["hlas"], schvalil=True))],

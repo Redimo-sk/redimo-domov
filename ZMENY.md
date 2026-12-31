@@ -2,6 +2,17 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.12
+Súhlas: žiadny
+
+Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V akom stave sú časti.
+
+- Bezpečnejšie spojenie domov jednej rodiny: povel z iného domu v mene človeka dom prijme, len keď ten človek v oboch domoch
+  svojím telefónom potvrdil, že sú jeho. Posielanie takých povelov ešte pripravujeme.
+- Bezpečnejšia sieť domácností: dom vylúčený za zneužitie sa vráti len so súhlasom správcu siete. Pri strate alebo ukradnutí
+  kľúča sa nič nemení.
+- V bežnej prevádzke domu sa nič nemení.
+
 ## 2026.12.11
 Súhlas: kanal: Chcete pripojiť domácnosť k podpore Redimo, prijímať odpovede a odosielať jednotlivo schválené správy?
 

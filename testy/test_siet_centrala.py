@@ -345,6 +345,168 @@ def test_preukaz_od_ziadosti_po_zrusenie(siet):
     assert siet.odmietne("preukazy", {"uzol": uzol, "hlas": True}) == "zruseny"
 
 
+@pytest.mark.parametrize("preco", ["zneuzitie", "ukradnuty_kluc", "strateny_kluc", "ziadost"])
+def test_dom_vylucany_za_zneuzitie_novy_preukaz_nedostane(siet, preco):
+    d = siet.domy["a"]
+    siet.zmen(f"preukazy/{d.uzol}/zrusenie", {"dovod": preco, **MAJITEL})
+    t = {"ziadost": d.ziadost(uzol=d.uzol), "vyzva": sol("výzva a"), "hlas": False}
+    if preco != "zneuzitie":                                            # ako doteraz
+        assert siet.zmen("preukazy", t)["preukaz"]["seria"] == 2
+        return
+    pred = vsetko(siet.sklad.db)
+    stav, von = siet.volaj("POST", "preukazy", t, kluc="vylucany-dom-a-01")
+    assert (stav, von) == (422, {"kod": "zruseny", "veta": ce.VYLUCENY})
+    assert siet.volaj("POST", "preukazy", t, kluc="vylucany-dom-a-01") == (stav, von) and vsetko(siet.sklad.db) == pred
+    # Ani so žiadosťou bez kódu uzla: starý preukaz sa nevráti a s jeho kľúčom nový nevznikne.
+    assert siet.odmietne("preukazy", {**t, "ziadost": d.ziadost(), "hlas": True}) == "zruseny"
+    nove = {**d.kluce, "podpisovy": par("a-podpisovy-po"), "sietovy": par("a-sietovy-po")}
+    assert siet.odmietne("preukazy", {**t, "ziadost": d.ziadost(nove)}) == "zruseny"
+    # Vylúčený majiteľ si dôvod nezmení ďalším zrušením.
+    siet.zmen(f"preukazy/{d.uzol}/zrusenie", {"dovod": "ukradnuty_kluc", **MAJITEL})
+    assert siet.odmietne("preukazy", t) == "zruseny"
+    siet.denne()
+    assert siet.odmietne("preukazy", t) == "zruseny" and not siet.daj(f"uzly/{d.uzol}")["plati"]
+
+
+def test_zruseny_preukaz_bez_dovodu_rozhodne_clovek(siet):
+    d = siet.domy["b"]
+    z = siet.zmen(f"preukazy/{d.uzol}/zrusenie", {"dovod": "ukradnuty_kluc", **MAJITEL})["zapis"]
+    siet.sklad.db.zmen("DELETE FROM siet_tela WHERE id=%s", z)
+    t = {"ziadost": d.ziadost(uzol=d.uzol), "vyzva": sol("výzva b"), "hlas": False}
+    assert siet.odmietne("preukazy", t) == "zruseny"
+    siet.sklad.db.zmen("DELETE FROM siet_zapisy WHERE id=%s", z)
+    assert siet.odmietne("preukazy", t) == "zruseny"
+
+
+def test_vylucany_dom_vrati_len_schvalovatel_a_bez_hlasu(siet):
+    d = siet.domy["c"]
+    siet.zmen(f"preukazy/{d.uzol}/zrusenie", {"dovod": "zneuzitie", **MAJITEL})
+    siet.denne()
+    t = {"ziadost": d.ziadost(uzol=d.uzol), "vyzva": sol("výzva c")}
+    for rola in (CLOVEK, MAJITEL):
+        assert siet.odmietne("preukazy", {**t, **rola}) == "tvar"
+    assert siet.odmietne("preukazy", {**t, "hlas": True}) == "zruseny"
+    kluc = "vratenie-domu-c-01"
+    von = siet.zmen("preukazy", {**t, **SCHVALUJE}, kluc=kluc)
+    assert (von["preukaz"]["seria"], von["preukaz"]["hlas"], von["podpise_uzol"]) == (3, False, False)   # vylúčenie zrušilo aj 2
+    assert siet.zmen("preukazy", {**t, **SCHVALUJE}, kluc=kluc) == von and len(siet.sklad._preukazy(d.uzol)) == 3
+    siet.denne()
+    assert siet.daj(f"uzly/{d.uzol}")["plati"] and not siet.daj(f"uzly/{d.uzol}")["hlas"]
+    # Hlas sa žiada osobitne.
+    assert siet.odmietne("preukazy", {"uzol": d.uzol, "hlas": True}) == "podmienky"
+    assert siet.zmen("preukazy", {"uzol": d.uzol, "hlas": True, **SCHVALUJE})["preukaz"]["hlas"]
+
+
+def test_vylucenie_plati_aj_ked_majitel_zrusil_preukaz_skor(siet):
+    d, n = siet.domy["a"], siet.sklad.posledna()["cislo"]
+    d.napis("zrusenie", dovod="strateny_kluc", pokyn=pr.zrusenie(d.kluce["obnovovaci"], uzol=d.uzol, seria=1, od_uzavierky=n + 1))
+    d.hovor(siet)
+    assert [json.loads(r["pokyn"])["podpisal"] for r in siet.sklad._zrusenia(d.uzol)] == ["obnovovaci"]
+    siet.zmen(f"preukazy/{d.uzol}/zrusenie", {"dovod": "zneuzitie", **MAJITEL})
+    t = {"ziadost": d.ziadost(uzol=d.uzol), "vyzva": sol("výzva a"), "hlas": False}
+    assert siet.odmietne("preukazy", t) == "zruseny"
+    # Ani keď sklad podrží len pokyn majiteľa: rozhoduje zápis centrály v denníku.
+    assert siet.sklad.pridaj_zrusenie(pr.zrusenie(d.kluce["obnovovaci"], uzol=d.uzol, seria=2, od_uzavierky=1)).stav == "prijaty"
+    assert {json.loads(r["pokyn"])["podpisal"] for r in siet.sklad._zrusenia(d.uzol)} == {"obnovovaci"}
+    assert siet.odmietne("preukazy", t) == "zruseny"
+    siet.denne()
+    assert siet.odmietne("preukazy", t) == "zruseny"
+
+
+def test_vylucenie_plati_aj_po_prevzati_vedenia(siet, tmp_path):
+    siet.denne()
+    p = siet.c.vydaj_preukaz(Dom(siet, "zalozna").ziadost(), sol("výzva zalozna"), False)["preukaz"]
+    zalozna = Centrum(tmp_path / "zalozna", "zalozna", "pracovny2", p, siet.hodiny)
+    zalozna.hovor(siet)
+    siet.denne()
+    d = siet.domy["a"]
+    siet.zmen(f"preukazy/{d.uzol}/zrusenie", {"dovod": "zneuzitie", **MAJITEL})
+    for _ in range(2):
+        zalozna.hovor(siet)
+    assert [t["dovod"] for _, t in ve._zapisy(zalozna.sklad, "zrusenie")] == ["zneuzitie"]
+    # Vedenie prevezme od uzávierky, od ktorej zrušenie platí: pokyn podpísal kľúč, ktorý vtedy už neplatí.
+    n = zalozna.sklad.posledna()["cislo"] + 1
+    zalozna.c.prevezmi(pr.poverenie(par("hlavny"), uzol=p["uzol"], pracovny=par("pracovny2").jwk["x"], seria=2, od_uzavierky=n))
+    siet.cas += timedelta(days=1)
+    zalozna.kolo()
+    for _ in range(2):
+        for x in siet.domy.values():
+            x.hovor(zalozna)
+        zalozna.kolo()
+    assert zalozna.sklad.posledna()["cislo"] == n and zalozna.sklad.centrala() == zalozna.uzol
+    t = {"ziadost": d.ziadost(uzol=d.uzol), "vyzva": sol("výzva a"), "hlas": False}
+    assert zalozna.odmietne("preukazy", t) == "zruseny"
+
+
+def test_vylucenie_zrusi_aj_rozpracovanu_vymenu_klucov(siet):
+    siet.denne()                                                        # domy poznajú preukazy všetkých
+    d, a = siet.domy["b"], siet.domy["a"]
+    nove = {**d.kluce, "podpisovy": par("b-podpisovy-nove")}
+    t = {"ziadost": d.ziadost(nove, uzol=d.uzol), "vyzva": sol("výzva b"), "hlas": True}
+    von = siet.zmen("preukazy", t)
+    assert von["podpise_uzol"] and von["preukaz"]["seria"] == 2
+    siet.zmen(f"preukazy/{d.uzol}/zrusenie", {"dovod": "zneuzitie", **MAJITEL})
+    # Uzol preukaz podpíše až po vylúčení a pošle ho do siete. Nadväzuje na zrušenú sériu, aj tak neplatí nikde.
+    p = pr.podpis(von["preukaz"], d.kluce["podpisovy"])
+    for s in (siet.sklad, a.sklad):
+        assert s.pridaj_preukaz(p).stav == "prijaty"
+    siet.denne()
+    assert siet.sklad.preukaz(d.uzol) is None and a.sklad.preukaz(d.uzol) is None
+    assert siet.odmietne("preukazy", {**t, "ziadost": d.ziadost(nove, uzol=d.uzol)}) == "zruseny"
+
+
+def test_opakovana_poziadavka_po_vyluceni_vrati_preukaz_ktory_neplati(siet):
+    siet.denne()
+    d, a = siet.domy["c"], siet.domy["a"]
+    t = {"ziadost": d.ziadost({**d.kluce, "sietovy": par("c-sietovy-nove")}, uzol=d.uzol), "vyzva": sol("výzva c"), "hlas": True}
+    kluc = "vymena-klucov-c-01"
+    von = siet.zmen("preukazy", t, kluc=kluc)
+    siet.zmen(f"preukazy/{d.uzol}/zrusenie", {"dovod": "zneuzitie", **MAJITEL})
+    assert siet.zmen("preukazy", t, kluc=kluc) == von and von["podpise_uzol"]
+    assert a.sklad.pridaj_preukaz(pr.podpis(von["preukaz"], d.kluce["podpisovy"])).stav == "prijaty"
+    siet.denne()
+    assert a.sklad.preukaz(d.uzol) is None
+
+
+def test_cudzie_kluce_s_kodom_vylucaneho_domu_nic_neprezradia(siet):
+    a, b, c = (siet.domy[m] for m in "abc")
+    siet.zmen(f"preukazy/{a.uzol}/zrusenie", {"dovod": "zneuzitie", **MAJITEL})
+    for kluce in (b.kluce, tri("cudzi")):
+        vylucany, iny = (siet.volaj("POST", "preukazy", {"ziadost": b.ziadost(kluce, uzol=u), "vyzva": sol("výzva b"),
+                                                         "hlas": False}) for u in (a.uzol, c.uzol))
+        assert vylucany == iny and vylucany[1]["kod"] == "kluce"
+
+
+def test_vylucenie_neprezradi_jediny_zhodny_kluc_a_navrat_chce_kod_uzla(siet):
+    d = siet.domy["d"]
+    siet.zmen(f"preukazy/{d.uzol}/zrusenie", {"dovod": "zneuzitie", **MAJITEL})
+    t = {"vyzva": sol("výzva d"), "hlas": False}
+    cudzie = {**{k: par(f"cudzi-{k}") for k in ("sietovy", "obnovovaci")}, "podpisovy": d.kluce["podpisovy"]}
+    assert siet.odmietne("preukazy", {**t, "ziadost": d.ziadost(cudzie)}) == "kluce"        # má len jeden z kľúčov
+    assert siet.odmietne("preukazy", {**t, "ziadost": d.ziadost()}) == "zruseny"            # má aj obnovovací
+    assert siet.odmietne("preukazy", {"ziadost": d.ziadost(), "vyzva": t["vyzva"], **SCHVALUJE}) == "tvar"
+
+
+def test_navrat_ide_nad_vylucenie_aj_ked_jeho_pokyn_v_sklade_chyba(siet):
+    d = siet.domy["d"]
+    siet.zmen(f"preukazy/{d.uzol}/zrusenie", {"dovod": "zneuzitie", **MAJITEL})
+    siet.sklad.db.zmen("DELETE FROM siet_zrusenia WHERE uzol=%s", d.uzol)
+    von = siet.zmen("preukazy", {"ziadost": d.ziadost(uzol=d.uzol), "vyzva": sol("výzva d"), **SCHVALUJE})["preukaz"]
+    assert von["seria"] == 3 and not siet.c._vylucene(d.uzol)
+
+
+def test_vrateny_dom_ma_preukaz_nad_vylucenim_a_vylucit_sa_da_znova(siet):
+    d = siet.domy["d"]
+    t = {"ziadost": d.ziadost(uzol=d.uzol), "vyzva": sol("výzva d"), "hlas": False}
+    for kolo in range(2):
+        siet.zmen(f"preukazy/{d.uzol}/zrusenie", {"dovod": "zneuzitie", **MAJITEL})
+        assert siet.odmietne("preukazy", t) == "zruseny"
+        von = siet.zmen("preukazy", {"ziadost": t["ziadost"], "vyzva": t["vyzva"], **SCHVALUJE})["preukaz"]
+        assert von["seria"] == 3 + 2 * kolo and not von["hlas"] and not siet.c._vylucene(d.uzol)
+        siet.denne()
+        assert siet.sklad.preukaz(d.uzol) == von and siet.daj(f"uzly/{d.uzol}")["plati"]
+
+
 def test_odchod_nenecha_po_uzle_nic(siet):
     d, a = siet.domy.pop("d"), siet.domy["a"]
     z = id(d.napis("poznatok"))

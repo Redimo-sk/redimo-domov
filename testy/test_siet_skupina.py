@@ -424,6 +424,7 @@ def odober(rozhoduje, dom, kto="Adam"):
 
 def test_ukradnuty_dom_sa_odoberie_a_nic_uz_nedostane_ani_neprikaze(trojica):
     s, breza, buk, dub = trojica
+    suhlas("Adam", breza, dub)                                              # breza aj dub sú Adamove, povely by inak neprešli
     stary = breza.j.kluc_skupiny()
     dub.j.vloz_zalohu(b"zasifrovana zaloha duba")
     s.minuty(3)
@@ -742,8 +743,100 @@ def povel(s, od, do, kto, sluzba="light.turn_on", ciel="light.kuchyna", odkial="
     return id, od.j.povel(id)
 
 
-def test_povel_vykona_cielovy_dom_podla_svojich_prav(trojica):
+def suhlas(kto, *uzly, stav="plati"):
+    """Človek vo svojom telefóne v každom z domov potvrdí (alebo odvolá), že aj ostatné sú jeho. Do iných domov to odíde pri výmene."""
+    for u in uzly:
+        for druhy in uzly:
+            if druhy is not u:
+                u.zmen("moj_dom", kto, osoba=cislo("o_", kto), do=druhy.dom.cislo, stav=stav)
+
+
+@pytest.fixture
+def domy_ludi(trojica):
+    """Adam, Cyril aj Ema potvrdili v breze aj buku, že druhý dom je tiež ich."""
+    s = trojica[0]
+    for kto in ("Adam", "Cyril", "Ema"):
+        suhlas(kto, *trojica[1:3])
+    s.minuty(2)
+    return trojica
+
+
+def test_povel_za_cloveka_len_so_suhlasom_z_oboch_domov(trojica):
     s, breza, buk, dub = trojica
+    cyril = cislo("o_", "Cyril")
+    _, r = povel(s, breza, buk, "Cyril")
+    assert (r["stav"], r["odpoved"], buk.vykonane) == ("odmietnuty", sk.BEZ_MOJ_DOM, [])
+    assert povel(s, breza, buk, None, "modul.oprav", None, "agent")[1]["stav"] == "vykonany"      # agent súhlas nepotrebuje
+    breza.zmen("moj_dom", "Cyril", osoba=cyril, do=buk.dom.cislo, stav="plati")
+    s.minuty(2)
+    assert povel(s, breza, buk, "Cyril")[1]["odpoved"] == sk.BEZ_MOJ_DOM                         # súhlas jedného domu nestačí
+    buk.zmen("moj_dom", "Cyril", osoba=cyril, do=breza.dom.cislo, stav="plati")
+    s.minuty(2)
+    id, r = povel(s, breza, buk, "Cyril")
+    assert r["stav"] == "vykonany" and id in buk.vykonane
+    assert povel(s, buk, breza, "Cyril")[1]["stav"] == "vykonany"                                # súhlas platí oboma smermi
+
+    # Odvolanie v ktoromkoľvek z domov platí hneď.
+    breza.zmen("moj_dom", "Cyril", osoba=cyril, do=buk.dom.cislo, stav="zrusene")
+    s.minuty(2)
+    pred = len(buk.vykonane)
+    for od, do in ((breza, buk), (buk, breza)):
+        assert povel(s, od, do, "Cyril")[1]["odpoved"] == sk.BEZ_MOJ_DOM
+    assert len(buk.vykonane) == pred
+
+
+def test_falosny_clen_odosielatela_za_cloveka_neprikaze(domy_ludi):
+    """Správca duba si Cyrila zapíše za člena, kľúč mu vydá a drží ho sám. Cyril v buku býva a právo na svetlo tam má."""
+    s, breza, buk, dub = domy_ludi
+    cyril, pred = cislo("o_", "Cyril"), len(dub.j.domacnost().listiny)
+    dub.dom.d = dub.j.domacnost()
+    dub.dom.pridaj("Adam", "Cyril", "dospely", dub.j.cas)
+    dub.j.prijmi_listiny(dub.dom.d.listiny[pred:])
+    s.minuty(2)
+    _, r = povel(s, dub, buk, "Cyril")
+    assert (r["stav"], r["odpoved"], buk.vykonane) == ("odmietnuty", sk.BEZ_MOJ_DOM, [])
+    # Ani súhlas, ktorý správca duba podpíše kľúčom, ktorý drží sám, nestačí: chýba súhlas Cyrila z buku.
+    dub.zmen("moj_dom", "Cyril", osoba=cyril, do=buk.dom.cislo, stav="plati")
+    s.minuty(2)
+    assert buk.j.skupina()._suhlasi(cyril, dub.dom.cislo, buk.dom.cislo)
+    _, r = povel(s, dub, buk, "Cyril")
+    assert (r["stav"], r["odpoved"], buk.vykonane) == ("odmietnuty", sk.BEZ_MOJ_DOM, [])
+    assert povel(s, breza, buk, "Cyril")[1]["stav"] == "vykonany"                                # pravý Cyril z brezy áno
+
+
+def test_po_konci_clenstva_neplati_ani_starsi_suhlas(domy_ludi):
+    s, breza, buk, dub = domy_ludi
+    assert povel(s, breza, buk, "Cyril")[1]["stav"] == "vykonany"
+    buk.dom.d = buk.j.domacnost()
+    buk.j.prijmi_listiny([buk.dom.clen("Adam", "Cyril", "dospely", buk.j.cas, stav="zrusene")])
+    s.minuty(2)
+    pred = len(buk.vykonane)
+    assert povel(s, breza, buk, "Cyril")[1]["stav"] == "odmietnuty"
+    # Keď sa Cyril vráti, súhlas spred odchodu už neplatí. Treba nový.
+    buk.dom.d, od = buk.j.domacnost(), len(buk.j.domacnost().listiny)
+    buk.dom.pridaj("Adam", "Cyril", "dospely", buk.j.cas)
+    buk.j.prijmi_listiny(buk.dom.d.listiny[od:])
+    s.minuty(2)
+    assert povel(s, breza, buk, "Cyril")[1]["odpoved"] == sk.BEZ_MOJ_DOM and len(buk.vykonane) == pred
+
+
+def test_povel_cakajuci_na_telefon_sa_po_odvolani_suhlasu_nevykona(domy_ludi):
+    s, breza, buk, dub = domy_ludi
+    cyril = cislo("o_", "Cyril")
+    id, r = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
+    druhy, _ = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
+    assert r["stav"] == "telefon" and buk.j.povel(druhy, "dnu")["stav"] == "telefon"
+    potvrd_doma(breza, id)
+    buk.zmen("moj_dom", "Cyril", osoba=cyril, do=breza.dom.cislo, stav="zrusene")
+    s.kolo()
+    buk.d.povely()
+    assert buk.j.povel(id, "dnu")["stav"] == "odmietnuty" and buk.j.povel(id, "dnu")["odpoved"] == sk.BEZ_MOJ_DOM
+    odmietne("pravo", buk.d.potvrd_povel, druhy, podpis_povelu(buk.dom, "Cyril", buk.j.vyzva_povelu(druhy)["vyzva"]))
+    assert buk.vykonane == []
+
+
+def test_povel_vykona_cielovy_dom_podla_svojich_prav(domy_ludi):
+    s, breza, buk, dub = domy_ludi
     id, r = povel(s, breza, buk, "Cyril", brightness=120)
     assert (r["stav"], r["odpoved"], buk.vykonane) == ("vykonany", "Hotovo.", [id])
     s.minuty(2)
@@ -765,8 +858,8 @@ def test_povel_vykona_cielovy_dom_podla_svojich_prav(trojica):
     odmietne("dom", breza.j.posli_povel, Dom("cudzi", "Hana").cislo, None, "hlas", "light.turn_on", "light.x")
 
 
-def test_stary_povel_sa_nevykona(trojica):
-    s, breza, buk, dub = trojica
+def test_stary_povel_sa_nevykona(domy_ludi):
+    s, breza, buk, dub = domy_ludi
     s.bez_spojenia.add("buk")
     id = breza.j.posli_povel(buk.dom.cislo, cislo("o_", "Cyril"), "telefon", "light.turn_on", "light.kuchyna")
     s.minuty(4)
@@ -775,8 +868,8 @@ def test_stary_povel_sa_nevykona(trojica):
     assert buk.vykonane == [] and breza.j.povel(id)["stav"] == "vyprsal"
 
 
-def test_citlivy_povel_caka_na_telefon(trojica):
-    s, breza, buk, dub = trojica
+def test_citlivy_povel_caka_na_telefon(domy_ludi):
+    s, breza, buk, dub = domy_ludi
     id, r = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
     assert r["stav"] == "telefon" and buk.vykonane == []
 
@@ -803,8 +896,8 @@ def test_citlivy_povel_caka_na_telefon(trojica):
 
 
 @pytest.mark.parametrize("minut, stav", [(1, "telefon"), (3, "caka")])
-def test_ziadost_o_potvrdenie_ktora_prisla_neskoro_povel_neozivi(trojica, minut, stav):
-    s, breza, buk, dub = trojica
+def test_ziadost_o_potvrdenie_ktora_prisla_neskoro_povel_neozivi(domy_ludi, minut, stav):
+    s, breza, buk, dub = domy_ludi
     id = breza.j.posli_povel(buk.dom.cislo, cislo("o_", "Cyril"), "telefon", "lock.unlock", "lock.vchod")
     s.teraz += timedelta(minutes=minut)                                      # dom medzitým stál, upratať povely nestihol
     breza.j.prijmi_spravu(buk.dom.cislo, proto.canonical({"t": "povel_vysledok", "id": id, "stav": "telefon", "odpoved": "Potvrďte."}))
@@ -822,8 +915,8 @@ def potvrd_doma(u, id, kto="Cyril"):
     u.j.odosli_potvrdenie(id, cislo("o_", kto), podpis_povelu(u.dom, kto, u.j.vyzva_povelu(id, "von")["vyzva"]))
 
 
-def test_citlivy_povel_potvrdi_clovek_v_dome_kde_je_prihlaseny(trojica):
-    s, breza, buk, dub = trojica
+def test_citlivy_povel_potvrdi_clovek_v_dome_kde_je_prihlaseny(domy_ludi):
+    s, breza, buk, dub = domy_ludi
     buk.udaje["zariadenia"] = {"lock.vchod": {"nazov": "Vchod", "druh": "lock", "rola": None, "dostupne": True}}
     s.minuty(16)
     id, r = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
@@ -851,8 +944,8 @@ def test_citlivy_povel_potvrdi_clovek_v_dome_kde_je_prihlaseny(trojica):
     assert buk.vykonane == [id] and breza.j.povel(dalsi)["stav"] == "vyprsal"
 
 
-def test_potvrdenie_neplati_pre_iny_dom_zariadenie_ani_cloveka(trojica):
-    s, breza, buk, dub = trojica
+def test_potvrdenie_neplati_pre_iny_dom_zariadenie_ani_cloveka(domy_ludi):
+    s, breza, buk, dub = domy_ludi
     id, r = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
     p, tu, ja = json.loads(r["povel"]), breza.dom.cislo, buk.dom.cislo
     dobra = breza.j.vyzva_povelu(id, "von")["vyzva"]
@@ -872,8 +965,8 @@ def test_potvrdenie_neplati_pre_iny_dom_zariadenie_ani_cloveka(trojica):
     assert buk.vykonane == [id]
 
 
-def test_potvrdenie_nestaci_bez_prava_ani_suhlasu_cieloveho_domu(trojica):
-    s, breza, buk, dub = trojica
+def test_potvrdenie_nestaci_bez_prava_ani_suhlasu_cieloveho_domu(domy_ludi):
+    s, breza, buk, dub = domy_ludi
     id, r = povel(s, breza, buk, "Ema", "lock.unlock", "lock.vchod")
     assert r["stav"] == "odmietnuty" and breza.j.povely_na_potvrdenie() == []
     odmietne("povel", breza.j.odosli_potvrdenie, id, cislo("o_", "Ema"), podpis_povelu(breza.dom, "Cyril", "A" * 43))
@@ -900,8 +993,8 @@ def test_potvrdenie_nestaci_bez_prava_ani_suhlasu_cieloveho_domu(trojica):
     assert sk.Domaca(buk.j, zdroje={}, napis=None, povedz=None, vykonaj=None).citlive_z_domu is False      # predvolene vypnuté
 
 
-def test_potvrdenie_bez_spojenia_alebo_po_dvoch_minutach_neurobi_nic(trojica):
-    s, breza, buk, dub = trojica
+def test_potvrdenie_bez_spojenia_alebo_po_dvoch_minutach_neurobi_nic(domy_ludi):
+    s, breza, buk, dub = domy_ludi
     id, _ = povel(s, breza, buk, "Cyril", "lock.unlock", "lock.vchod")
     potvrd_doma(breza, id)
     s.bez_spojenia.add("buk")
@@ -921,8 +1014,8 @@ def test_potvrdenie_bez_spojenia_alebo_po_dvoch_minutach_neurobi_nic(trojica):
     assert buk.vykonane == []
 
 
-def test_na_povel_sa_necaka_cela_minuta(trojica, tmp_path, monkeypatch):
-    s, breza, buk, dub = trojica
+def test_na_povel_sa_necaka_cela_minuta(domy_ludi, tmp_path, monkeypatch):
+    s, breza, buk, dub = domy_ludi
     (tmp_path / "domacnost.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(ss, "MINUTA", 0.01)
     x = ss.Sluzba(buk.j, buk.j, "t", profil=tmp_path, domaca=lambda j, token: buk.d)

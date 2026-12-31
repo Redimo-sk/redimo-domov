@@ -21,7 +21,7 @@ import test_siet_sklad as tss
 from test_kanal import DOM, PAR_DOMOV, PAR_NAHRADNY, PAR_REDIMO, VZORKY, Redimo
 from test_krok14 import SIETE, Mozog, domov, k, stav  # noqa: F401
 from test_siet_clenstvo import cislo, odmietne
-from test_siet_skupina import POKOJ, SCHEMA, TREZOR, Siet, odober
+from test_siet_skupina import POKOJ, SCHEMA, TREZOR, Siet, odober, suhlas
 from test_siet_zapis import RA, h32
 
 import kardea_domacnost
@@ -246,13 +246,13 @@ def cela_databaza():
     for meno, obsah in re.findall(TABULKA, CELA_SCHEMA, re.S):
         stlpce = []
         for r in (r.strip().rstrip(",") for r in obsah.strip().splitlines()):
-            if re.match(r"(?:VECTOR |FULLTEXT )?KEY|CONSTRAINT", r):
+            if re.match(r"(?:VECTOR |FULLTEXT )?(?:KEY|INDEX)|CONSTRAINT", r):
                 continue
             r = re.sub(r"CHARACTER SET \w+|COLLATE \w+|COMMENT '[^']*'| unsigned|ON UPDATE current_timestamp\(\)", "", r)
             r = re.sub(r"GENERATED ALWAYS AS .* STORED", "DEFAULT NULL", r)
             r = re.sub(r"UNIQUE KEY `\w+`", "UNIQUE", r)
             r = re.sub(r"(`\w+`) enum\((.*?)\)", r"\1 text CHECK (\1 IN (\2))", r)
-            r = re.sub(r"(?:big)?int\(\d+\) NOT NULL AUTO_INCREMENT", "integer", r)
+            r = re.sub(r"(?:big)?int(?:\(\d+\))? NOT NULL AUTO_INCREMENT", "integer", r)
             stlpce.append(re.sub(r"current_timestamp\(\)|utc_timestamp\(6\)", "CURRENT_TIMESTAMP", r))
         yield f"CREATE TABLE `{meno}` ({', '.join(stlpce)})"
 
@@ -279,6 +279,7 @@ class Podpora:
                            teraz=lambda: s.teraz, ponuky=tmp_path / "ponuky")
 
     def navrh(self, schval=True):
+        self.s.teraz += timedelta(seconds=1)                                    # poradie správ z tej istej sekundy by bolo náhodné
         id = self.k.navrhni("navrh.novy", {"subject": "Skúška", "params": VZORKY["navrh.novy", "params"]})
         if schval:
             self.k.schval(id, self.stav(id)["telo_sha256"], "clovek")
@@ -347,6 +348,7 @@ def trojdom(dom, monkeypatch):
 def test_dom_s_podporou_a_vsetkym_zapnutym_sa_obnovi_cely_a_nic_neodide_dvakrat(k, dom, trojdom, tmp_path):
     s, breza, buk, dub = trojdom
     adam, cyril, ja = cislo("o_", "Adam"), cislo("o_", "Cyril"), breza.dom.cislo
+    suhlas("Cyril", breza, buk)                                             # bez neho by povel z buku do brezy neprešiel
     stary = StrojDomu(breza, TREZOR, tmp_path)
     assert dom(stary, "siet", "suhlasim")[0] == 0
 

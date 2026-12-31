@@ -313,6 +313,7 @@ HOTOVE = ("vykonany", "odmietnuty", "neuspel", "vyprsal")
 _POTVRDENIE = {k: cl._TVAR_PODPISU[k] for k in ("kluc", "klient", "overovac", "sig")}
 CITLIVE_VYPNUTE = ("Citlivé zariadenia tohto domu sa z iného domu neovládajú. Jeho správca to vie povoliť príkazom "
                    "bin/domov suhlas citlive_z_domu ano.")
+BEZ_MOJ_DOM = "Potvrďte vo svojom telefóne, že aj druhý dom je váš."
 SLOVAMI = {"unlock": "odomknúť", "lock": "zamknúť", "open": "otvoriť", "open_cover": "otvoriť", "close_cover": "zatvoriť",
            "open_valve": "otvoriť", "close_valve": "zatvoriť", "turn_on": "zapnúť", "turn_off": "vypnúť",
            "alarm_disarm": "vypnúť alarm"}
@@ -2070,8 +2071,16 @@ class Domaca:
         if p["ciel"] is None or p["ciel"].partition(".")[0] != oblast or oblast not in PRAVO_OBLASTI:
             return "Toto sa z iného domu ovládať nedá."
         pravo = PRAVO_OBLASTI[oblast]
-        ok = self.j.domacnost().smie(p["osoba"], pravo, self.miestnost(p["ciel"]), self.j.cas)
-        return None if ok else "Na toto v tomto dome nemáte právo."
+        if not self.j.domacnost().smie(p["osoba"], pravo, self.miestnost(p["ciel"]), self.j.cas):
+            return "Na toto v tomto dome nemáte právo."
+        return None if self._jeho_dom(dom, p["osoba"]) else BEZ_MOJ_DOM
+
+    def _jeho_dom(self, dom, osoba) -> bool:
+        """Človek v oboch domoch vlastným kľúčom potvrdil, že aj druhý je jeho (`moj_dom`). Súhlas z domu odosielateľa by vedel
+        podpísať aj jeho správca kľúčom, ktorý človeku sám vydal. Súhlas z tohto domu nie."""
+        s, ja = self.j.skupina(), self.j.ja
+        return (all(osoba in s.domy[d].stav.clenovia for d in (dom, ja))
+                and s._suhlasi(osoba, dom, ja) and s._suhlasi(osoba, ja, dom))
 
     def _smie_potvrdit(self, osoba, p) -> bool:
         return self.j.domacnost().smie(osoba, "citlive", self.miestnost(p["ciel"]), self.j.cas)

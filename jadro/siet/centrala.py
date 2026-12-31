@@ -53,6 +53,7 @@ ODPOVEDE_DNI = 30               # odpovede portálu; zálohy centrály nežijú 
 _ZAKLAD_BALIKA = re.compile(rb"# v2 git bundle\n-([0-9a-f]{40})")
 NEDOBEHOL = ("Centrála sa po spustení ešte nedohodla so sieťou, kde je. Kým jej to uzly nepotvrdia, nič nepodpíše. Skúste to "
              "o desať minút.")
+VYLUCENY = "Tento dom je zo siete vylúčený. Vrátiť ho môže len správca siete."
 
 
 def _chyba(dovod, text):
@@ -414,11 +415,14 @@ class Centrala:
         serie = self.sklad._preukazy(uzol)
         return json.loads(serie[-1]["preukaz"]) if serie else _chyba("nenajdene", "Taký uzol v sieti nie je.")
 
-    def _vydaj(self, z, stary, *, hlas, rada, od, plati_do=None, vloz=True) -> dict:
+    def _podpisany(self, z, stary, *, hlas, rada, od, plati_do=None) -> dict:
         p = pr.vydaj(z, uzol=stary["uzol"] if stary else pr.novy_kod_uzla(), seria=stary["seria"] + 1 if stary else 1,
                      od_uzavierky=max(od, stary["od_uzavierky"] if stary else 0), hlas=hlas, rada=rada,
                      plati_do=plati_do or pr.posun_mesiace(self.dnes, PLATNOST_MESIACOV))
-        p = self.podpisy.preukaz(preukaz=p)
+        return self.podpisy.preukaz(preukaz=p)
+
+    def _vydaj(self, z, stary, *, hlas, rada, od, plati_do=None, vloz=True) -> dict:
+        p = self._podpisany(z, stary, hlas=hlas, rada=rada, od=od, plati_do=plati_do)
         with self.db.transakcia():
             if vloz:
                 _prijmi(self.sklad.pridaj_preukaz(p), "Preukaz")
@@ -427,15 +431,20 @@ class Centrala:
     def _od(self, moje) -> int:
         return max(self.sklad.posledna()["cislo"], moje["od_uzavierky"])
 
-    def vydaj_preukaz(self, ziadost, vyzva: str, hlas: bool) -> dict:
+    def vydaj_preukaz(self, ziadost, vyzva: str, hlas: bool, schvalil: bool = False) -> dict:
         """Preukaz zo žiadosti podpísanej všetkými tromi kľúčmi. `vyzva` je náhodná hodnota, ktorú uzlu dal portál po prihlásení
         majiteľa. Nový podpisový alebo sieťový kľúč musí uzol potvrdiť aj sám starým alebo obnovovacím, centrála mu ho nevie
-        vnútiť: taký preukaz (`podpise_uzol`) ešte podpíše a do siete ho pošle on."""
+        vnútiť: taký preukaz (`podpise_uzol`) ešte podpíše a do siete ho pošle on. Dom vylúčený za zneužitie vráti len
+        schvaľovateľ (`schvalil`)."""
         moje = self.over_vedenie()
         pr.over_ziadost(ziadost, vyzva)
         kde = {r["uzol"] for k in pr.TRI_KLUCE for r in self.db.riadky(
             "SELECT uzol FROM siet_preukazy WHERE INSTR(preukaz, %s)>0", ziadost[k])}
         if ziadost["uzol"] is None:
+            if schvalil:
+                _chyba("tvar", "Pri vrátení domu musí žiadosť obsahovať jeho kód uzla.")
+            # Jediný zhodný kľúč ešte nedokazuje, čí je dom. O výluke sa dozvie len ten, kto má jeho obnovovací kľúč.
+            self._nie_vylucene([u for u in sorted(kde) if self._posledny_preukaz(u)["obnovovaci"] == ziadost["obnovovaci"]], False)
             if not kde:
                 return self._vydaj(ziadost, None, hlas=hlas, rada=False, od=self._od(moje))
             p = self._posledny_preukaz(min(kde))    # žiadosť už prešla, len sa stratila odpoveď
@@ -445,8 +454,10 @@ class Centrala:
         stary = self._posledny_preukaz(ziadost["uzol"])
         if kde - {ziadost["uzol"]} or ziadost["obnovovaci"] != stary["obnovovaci"]:
             _chyba("kluce", "Niektorý z kľúčov patrí inému uzlu alebo sa mení obnovovací kľúč. Taký preukaz by sieť neprijala.")
+        self._nie_vylucene([stary["uzol"]], schvalil)       # až teraz: s cudzími kľúčmi sa o stave domu nič nedozvie
         vymena = any(ziadost[k] != stary[k] for k in ("podpisovy", "sietovy"))
         self._smie_hlas(stary, hlas)
+        stary = self._nad_zrusenim(stary, moje)
         # Doterajším kľúčom uzol dopíše dnešok. Keď už neplatí, nový preukaz platí hneď.
         od = self._od(moje) + (vymena and self.sklad.preukaz(stary["uzol"]) is not None)
         rada = stary["rada"] and stary["plati_do"] > self.dnes          # nový kľúč spôsobilosť neberie ani nepredĺži
@@ -463,6 +474,39 @@ class Centrala:
 
     def _zruseny(self, p) -> bool:
         return any(z["seria"] >= p["seria"] for z in self.sklad._zrusenia(p["uzol"]))
+
+    def _vylucene(self, uzol) -> bool:
+        """Vylúčila sieť uzol za zneužitie? Rozhoduje denník: zápis `zrusenie` s dôvodom `zneuzitie`, ktorý napísala terajšia
+        alebo bývalá centrála a ktorého pokyn pokrýva poslednú sériu uzla. Pokyn v sklade rozhodnúť nemôže, tú istú sériu mohol
+        skôr zrušiť aj majiteľ, a nezáleží ani na tom, kto sieť vedie teraz. Ďalšie zrušenie s iným dôvodom zneužitie nezmaže,
+        inak by si ho vylúčený majiteľ zmenil sám. Keď centrála preukaz zrušila, ale jej zápis s dôvodom chýba, platí áno:
+        o návrate rozhodne človek. Zrušenie obnovovacím kľúčom bez zápisu centrály je rozhodnutie majiteľa, nie vylúčenie."""
+        seria, zapisane = self._posledny_preukaz(uzol)["seria"], self._zrusila_centrala(uzol)
+        if any(t["dovod"] == "zneuzitie" and t["pokyn"]["seria"] >= seria for t in zapisane):
+            return True
+        kluce, znamy = [v["pracovny"] for v in self.sklad._vedenia()], [t["pokyn"] for t in zapisane]
+        return any(z["podpisal"] == "centrala" and z not in znamy and any(pr.over_pokyn(z, k) for k in kluce)
+                   for z in (json.loads(r["pokyn"]) for r in self.sklad._zrusenia(uzol) if r["seria"] >= seria))
+
+    def _zrusila_centrala(self, uzol) -> list:
+        """Telá zápisov, ktorými preukaz uzla zrušila terajšia alebo bývalá centrála."""
+        centraly = self.sklad.centraly()
+        return [t for h, t in ve._zapisy(self.sklad, "zrusenie") if h["uzol"] in centraly and t["pokyn"]["uzol"] == uzol]
+
+    def _nie_vylucene(self, uzly, schvalil: bool) -> None:
+        if not schvalil and any(self._vylucene(u) for u in uzly):
+            _chyba("zruseny", VYLUCENY)
+
+    def _nad_zrusenim(self, stary, moje) -> dict:
+        """Vylúčenie zruší aj sériu nad poslednou (`zrus`), nový preukaz preto musí byť ešte vyššie. Tú sériu najprv zaplní kópia
+        doterajšieho preukazu, ktorú zrušenie tiež pokrýva. Opakovaná požiadavka ju už nájde v sklade a druhú nevydá."""
+        zrusene = [r["seria"] for r in self.sklad._zrusenia(stary["uzol"])]
+        zrusene += [t["pokyn"]["seria"] for t in self._zrusila_centrala(stary["uzol"])]      # pokyn mohol v sklade chýbať
+        if max(zrusene, default=0) <= stary["seria"]:
+            return stary
+        p = self._podpisany(stary, stary, hlas=stary["hlas"], rada=stary["rada"], od=self._od(moje), plati_do=stary["plati_do"])
+        _prijmi(self.sklad.pridaj_preukaz(p), "Preukaz")
+        return p
 
     def _smie_hlas(self, stary, hlas):
         """Dom, ktorý vstúpil bez hlasu, ho dostane až po prvom prijatom príspevku. Účet si založí ktokoľvek a koľkokrát chce,
@@ -504,10 +548,12 @@ class Centrala:
         return self._dalsia_seria(stary, hlas=stary["hlas"], rada=uznat)
 
     def zrus(self, uzol: str, dovod: str) -> dict:
-        """Od najbližšej uzávierky preukaz neplatí. Dôvod vidia ostatní len ako druh zo zoznamu."""
+        """Od najbližšej uzávierky preukaz neplatí. Dôvod vidia ostatní len ako druh zo zoznamu. Vylúčenie za zneužitie zruší aj
+        ďalšiu sériu: tú mohla centrála podpísať pri výmene kľúčov a čaká na podpis uzla (`podpise_uzol`). Sieť by ju prijala,
+        lebo nadväzuje na zrušenú a sama zrušená nie je, a vylúčený dom by sa ňou vrátil."""
         self.over_vedenie()
         stary, od = self._posledny_preukaz(uzol), self.sklad.posledna()["cislo"] + 1
-        pokyn = self.podpisy.zrusenie(uzol=uzol, seria=stary["seria"], od_uzavierky=od)
+        pokyn = self.podpisy.zrusenie(uzol=uzol, seria=stary["seria"] + (dovod == "zneuzitie"), od_uzavierky=od)
         return self._napis("zrusenie", {"pokyn": pokyn, "dovod": dovod}, od_uzavierky=od)
 
     def odchod(self, uzol: str) -> dict:

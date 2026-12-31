@@ -163,7 +163,7 @@ spoločný vývoj v `jadro/siet/spolupraca.py` (kapitola Spoločný vývoj).
     Čo jeden opraví a overí, ostatné si stiahnu, zálohujú, vyskúšajú a pri chybe vrátia. Samy to urobia, len keď oprava mení čas
     alebo jas svetla. Všetko ostatné, aj každú zmenu toho, čo dom povie, potvrdí správca, raz pre celú skupinu.
 11. **Povel do iného domu** vykoná vždy cieľový dom podľa členstva človeka. Agent iného domu smie predvolene len opravy a aktualizácie modulov,
-    nikdy citlivé povely.
+    nikdy citlivé povely. Za človeka platí povel, len kým ten človek v oboch domoch potvrdil, že aj druhý je jeho, ako pri osobných veciach.
 12. **Verejná sieť nevie, ktoré uzly tvoria skupinu.** Mená, členovia ani zloženie skupiny nejdú do denníka siete. Ktoré uzly patria
     jednému účtu, vie len Redimo ID. Centrále povie len to, či má uzol hlas, lebo z jedného účtu ho má jeden uzol.
 13. **Firma je samostatný uzol.** S domácou skupinou jej dočasného správcu nemá nič spoločné, ani keď ju spravuje ten istý človek.
@@ -182,6 +182,15 @@ Uzly sa poznajú aj bez centrály, lebo každý má preukaz, ktorý si druhý ov
   podľa sieťového kľúča.
 - **Obnovovací kľúč** vzniká z obnovovacieho kódu uzla a na počítači sa neukladá. Len on alebo centrála po overení účtu smie
   zrušiť ukradnutý kľúč a zmazať uzol. Vo všetkých preukazoch uzla je rovnaký.
+- **Zrušený preukaz** sa po ukradnutom či stratenom kľúči alebo na žiadosť majiteľa nahradí novým zo žiadosti podpísanej tromi kľúčmi.
+  Dom, ktorý centrála vylúčila za zneužitie alebo pri ktorom sa dôvod zrušenia nedá zistiť, vráti do siete len schvaľovateľ v Redime, a to bez hlasu.
+  O vylúčení rozhoduje zápis `zrusenie` s dôvodom `zneuzitie` v denníku terajšej alebo bývalej centrály, ktorého pokyn pokrýva
+  poslednú sériu domu. Na tom, či tú istú sériu skôr zrušil majiteľ, ani na tom, kto sieť vedie teraz, nezáleží. Žiadosť
+  s kódom uzla sa o vylúčení dozvie až po overení, že kľúče k uzlu patria; cudzie kľúče dostanú tú istú odpoveď ako pri
+  hocijakom dome.
+- **Vylúčenie za zneužitie** zruší aj sériu nad poslednou: centrála ju mohla vydať pri výmene kľúčov a čakať, kým ju podpíše uzol.
+  Vrátený dom preto dostane preukaz o dve série vyššie, sériu medzi nimi zaplní kópia doterajšieho preukazu, ktorú zrušenie tiež pokrýva. Nové
+  zrušenie za zneužitie ho vylúči znova.
 - **Sieťový kľúč** slúži na spojenie, `tep` a potvrdenky „mám“, preto ho dostane služba siete. **Podpisový kľúč** má len samostatný
   podpisovač: podpíše zápis, ktorý schválil človek v termináli (kapitola Zápis domu), a iný podpisovač uzávierku podľa pravidiel rady,
   na jedno číslo len raz. Kto by ovládol službu siete, tak v mene domácnosti nič nezverejní.
