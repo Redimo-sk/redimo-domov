@@ -361,7 +361,13 @@ class Domacnost(Krok):
         if out.kod != 0:
             k.zapis(f"Návrh v {NAVRH} nie je platný, do {PROFIL} sa nič nezapíše:\n{out.text.strip()}")
             return 1
+        # Starší návrh profilu nesmie obnoviť odvolaný súhlas ani ho udeliť prvýkrát.
+        pozastaveny = False
+        odpoved = None
         if s.spusti(["test", "-f", f"{PROFIL}/domacnost.json"], over=False, cita=True).kod == 0:
+            povodny = nacitaj_profil(s)
+            pozastaveny = suhlasy.pozastavuje_kanal(povodny)
+            odpoved = povodny["suhlasy"].get("kanal")
             cas = s.spusti(["date", "+%Y%m%d-%H%M%S"], cita=True).text.strip()
             if not cas:
                 raise ChybaPrikazu(
@@ -374,7 +380,21 @@ class Domacnost(Krok):
         s.spusti(["install", "-d", "-m", "750", "-o", "root", "-g", "kardea", PROFIL])
         for nazov in SUBORY_PROFILU:
             obsah = s.citaj(f"{NAVRH}/{nazov}")
+            if nazov == "domacnost.json":
+                navrh = json.loads(obsah)
+                volby = navrh.setdefault("suhlasy", {})
+                if type(odpoved) is bool:
+                    volby["kanal"] = odpoved and navrh["moduly"].get("kanal") is True
+                else:
+                    volby.pop("kanal", None)
+                if volby.get("kanal") is not True and "kanal" in navrh["moduly"]:
+                    navrh["moduly"]["kanal"] = False
+                if not volby:
+                    navrh.pop("suhlasy", None)
+                obsah = json.dumps(navrh, ensure_ascii=False, indent=2) + "\n"
             s.zapis(f"{PROFIL}/{nazov}", obsah, prava=0o640, vlastnik="root:kardea")
+            if nazov == "domacnost.json" and pozastaveny:
+                k.zapis(suhlasy.POZASTAVENY_KANAL)
         if s.spusti(["test", "-d", f"{NAVRH}/moduly"], over=False, cita=True).kod == 0:       # údaje modulov má len --uprav
             s.spusti(["rm", "-rf", f"{PROFIL}/moduly"])
             s.spusti(["cp", "-a", f"{NAVRH}/moduly", f"{PROFIL}/moduly"])
@@ -383,6 +403,9 @@ class Domacnost(Krok):
         # Prijatý návrh zaniká, inak by nabudúce prekryl neskoršie úpravy profilu.
         s.spusti(["rm", "-rf", NAVRH])
         k.zapis(f"Profil domácnosti prijatý z {NAVRH} do {PROFIL}.")
+        if type(odpoved) is not bool:
+            k.zapis(suhlasy.otazky()["kanal"] + " Bez odpovede zostane vypnutý. "
+                    "Odpoveď aj zmenu zapíšte príkazom bin/domov suhlas kanal ano alebo bin/domov suhlas kanal nie.")
         C.nasad(s)
         if not C.zalozena(s):
             k.zapis(C.ZALOZTE)

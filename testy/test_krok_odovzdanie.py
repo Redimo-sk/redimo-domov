@@ -435,8 +435,11 @@ def test_aktualizacie_v_doklade(dom, monkeypatch):
 def test_podpora_v_doklade(dom, monkeypatch):
     nema = "Spojenie s podporou Redima táto verzia ešte nemá."
     text = dom.sprav()                               # kľúče podpory sú skutočné, z vydania
-    assert "bin/domov modul zapni kanal" in text and nema not in text
-    dom.mozog.profil(moduly={**vzor("domacnost")["moduly"], "kanal": True})
+    assert "bin/domov suhlas kanal ano" in text and nema not in text
+    moduly = {**vzor("domacnost")["moduly"], "kanal": True}
+    dom.mozog.profil(moduly=moduly)
+    assert "suhlas kanal ano" in dom.sprav()
+    dom.mozog.profil(moduly=moduly, suhlasy={"kanal": True})
     assert "až keď ju schválite" in dom.sprav()
     monkeypatch.setattr(k13, "kluce_redima", dict)   # vydanie bez kľúčov nič nesľúbi, ani keď je kanál zapnutý
     text = dom.sprav()

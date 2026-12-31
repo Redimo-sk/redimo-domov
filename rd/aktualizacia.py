@@ -110,6 +110,114 @@ class ChybaAktualizacie(ChybaPrikazu):
         self.kde = kde
 
 
+def _pricina_aplikacie(out):
+    """Z jediného pokusu, nikdy z textu chyby, otázky, mena alebo obsahu odpovede."""
+    nezistena = {"stav": "nezistene"}
+
+    def jedine(pary):
+        if len(dict(pary)) != len(pary):
+            raise ValueError
+        return dict(pary)
+
+    if out.kod != 2 or not isinstance(out.text, str) or len(out.text) > 16384:
+        return nezistena
+    try:
+        data = json.loads(out.text, object_pairs_hook=jedine)
+        if (type(data) is not dict or set(data) != {"id", "ok", "priciny"}
+                or data["id"] != "15-aplikacia" or data["ok"] is not False):
+            return nezistena
+        priciny = data["priciny"]
+        if type(priciny) is not list or not 1 <= len(priciny) <= 32:
+            return nezistena
+        zoznam = []
+        for p in priciny:
+            if type(p) is not dict or set(p) != {"krok", "poradie", "zdroj"}:
+                return nezistena
+            krok, cislo, zdroj = p["krok"], p["poradie"], p["zdroj"]
+            if (krok not in ("08-hlas", "05-ucty", "06-domacnost", "04-ha", "03-trezor", "02-mozog", "01-stroje", "00-pripravenost")
+                    or type(cislo) is not int or not 0 <= cislo <= 999
+                    or not isinstance(zdroj, str) or zdroj not in K._ZDROJE):
+                return nezistena
+            zoznam.append({"krok": krok, "poradie": cislo, "zdroj": zdroj})
+        return {"stav": "jedna" if len(zoznam) == 1 else "viac", "priciny": zoznam}
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return nezistena
+
+
+def _iba_rec(pokusy) -> bool:
+    """Rovnaká jediná prekážka kroku 15 pri každom pokuse. Nie vek dohľadu ani textová otázka."""
+    if type(pokusy) is not list or len(pokusy) != POKUSY_KROKU:
+        return False
+    poradie = None
+    for p in pokusy:
+        if type(p) is not dict or set(p) != {"stav", "priciny"} or p["stav"] != "jedna":
+            return False
+        chyby = p["priciny"]
+        if type(chyby) is not list or len(chyby) != 1 or type(chyby[0]) is not dict:
+            return False
+        i = chyby[0].get("poradie")
+        if type(i) is not int or not 1 <= i <= 999 or (poradie is not None and i != poradie):
+            return False
+        if chyby[0] != {"krok": "08-hlas", "poradie": i, "zdroj": "ziva_rec"}:
+            return False
+        poradie = i
+    return True
+
+
+def _po_navrate(stroj, koniec, teraz) -> bool:
+    """Iba už hotový miestny výsledok strážcu. Nevyvolá meranie, rozhovor ani povel."""
+    def jedine(pary):
+        if len(dict(pary)) != len(pary):
+            raise ValueError
+        return dict(pary)
+
+    if stroj is None or type(koniec) not in (int, float) or not 0 < koniec < teraz:
+        return False
+    try:
+        udaje = stroj.citaj("/var/lib/kardea/strazca.json")
+        if not isinstance(udaje, (str, bytes)) or len(udaje) > 65536:
+            return False
+        stav = json.loads(udaje, object_pairs_hook=jedine)
+        cas, od = stav["cas"], stav["overene_od"]
+        if (stav["vysledok"] != "overene" or "rozpracovane" in stav
+                or type(cas) not in (int, float) or type(od) not in (int, float)
+                or not (koniec < cas <= teraz and teraz - cas <= 600 and 0 < od <= cas)):
+            return False
+        for sluzba in ("ha", "povely", "hlas", "prepis"):
+            bod = stav["sluzby"][sluzba]
+            if bod["merane"] is not True or type(bod["zle"]) is not int or bod["zle"] != 0:
+                return False
+        return True
+    except (OSError, ChybaPrikazu, TypeError, KeyError, ValueError, RecursionError):
+        return False
+
+
+def _smie_znova(s, v, povod, n, mozog, teraz) -> bool:
+    chyba = s.get("posledna_chyba_aplikacie")
+    pouzite = s.get("opakovane_aplikacie", {})
+    return (type(chyba) is dict and chyba.get("automaticke") is True
+            and chyba.get("kontroly_navratu") is True and chyba.get("len_rec") is True
+            and chyba.get("povod") == povod and chyba.get("ciel") == v.verzia
+            and chyba.get("kanal_vydania") == v.kanal
+            and chyba.get("kanal") == n["kanal"] and chyba.get("supis") == v.odtlacok_supisu
+            and isinstance(v.odtlacok_supisu, str) and bool(re.fullmatch("[0-9a-f]{64}", v.odtlacok_supisu))
+            and type(pouzite) is dict and v.verzia not in pouzite
+            and s.get("suhlas_aktualizacie") is True and n[druh(v)] is True
+            and not any(s.get(k) for k in ("vetva", "rozrobene", "prerusene", "nasucho"))
+            and type(s.get("zlyhane")) is list and s["zlyhane"].count(v.verzia) == 1
+            and _iba_rec(chyba.get("pokusy")) and _po_navrate(mozog, chyba.get("ukoncene"), teraz))
+
+
+def _vysvetli_pokusy(pokusy):
+    def veta(p):
+        if "priciny" not in p:
+            return "príčina nezistená"
+        prva = p["priciny"][0]
+        dalsie = " a ďalšie príčiny" if len(p["priciny"]) > 1 else ""
+        return f"{prva['krok']} – {K._ZDROJE[prva['zdroj']]}{dalsie}"
+    return " / ".join(f"{i}. {veta(p)}" for i, p in enumerate(pokusy, 1))
+
+
 class MaloMiesta(ChybaAktualizacie):
     pass
 
@@ -567,11 +675,12 @@ class Aktualizacia:
         else:                                   # pred prvou aktualizáciou bežal strom priamo v KOREN
             os.unlink(os.path.join(KOREN, "aktualna"))
 
-    def _plan(self, verzia: str, hotove: list, stavy: dict) -> list:
+    def _plan(self, verzia: str, hotove: list, stavy: dict, skusi=()) -> list:
         """Celé nasadenie nasucho zo stromu danej verzie. Čo a v akom poradí pôjde, povie ona sama: pozná nové kroky aj to, čo
-        na nich začalo stáť. Krok, ktorý nevie povedať, čo by zmenil, nasadenie zastaví skôr, než sa niečo zmení."""
+        na nich začalo stáť. Krok, ktorý nevie povedať, čo by zmenil, nasadenie zastaví skôr, než sa niečo zmení. Kroky zo
+        `skusi` sa len skúsia."""
         # Pri návrate iba programov môže plán pripravovať staršia verzia, ktorá doklad ešte vynechá.
-        pokazene = K.s_dokladom(self.k, hotove, self._pokazene(hotove), stavy)
+        pokazene = K.s_dokladom(self.k, hotove, sorted({*self._pokazene(hotove), *skusi}), stavy)
         out = self._domov(verzia, "plan", "--hotove", ",".join(hotove), "--zname", ",".join(stavy),
                           "--pokazene", ",".join(pokazene))
         try:
@@ -598,16 +707,29 @@ class Aktualizacia:
         """Spustí kroky v danom poradí. Vráti, čo sa nedokončilo a zdržať to nesmie: {"cakaju": nové kroky, ktoré čakajú na
         človeka, "pokazene": kroky, ktoré nefungovali ani predtým}."""
         ostalo = {"cakaju": [], "pokazene": []}
+        ine_zlyhanie = False
         for k in plan:
             self.k.zapis(f"Verzia {verzia}: krok {k['id']}.")
             smie_zlyhat = not k["musi"] and not k["novy"]
+            pokusy = []
             for pokus in range(1 if smie_zlyhat else POKUSY_KROKU):
                 if pokus:
                     self.cakaj(PAUZA)
                 out = self._domov(verzia, "sprav", k["id"])
+                if k["id"] == "15-aplikacia" and out.kod:
+                    pokusy.append(_pricina_aplikacie(out))
+                elif out.kod:
+                    ine_zlyhanie = True
                 if out.kod == 0 or out.kod == KROK_CAKA and not k["musi"]:
                     break
             if out.kod and not smie_zlyhat and (k["musi"] or out.kod != KROK_CAKA):
+                if pokusy:
+                    chyba = ChybaAktualizacie(
+                        f"Krok 15-aplikacia sa vo verzii {verzia} nedokončil. {_vysvetli_pokusy(pokusy)}",
+                        "krok.15-aplikacia")
+                    chyba.pokusy_aplikacie = pokusy
+                    chyba.len_rec = not ine_zlyhanie and _iba_rec(pokusy)
+                    raise chyba
                 raise ChybaAktualizacie(f"Krok {k['id']} sa vo verzii {verzia} nedokončil: {(out.chyba or out.text)[-500:]}",
                                         f"krok.{k['id']}")
             if out.kod and k["id"] == K.ODOVZDANIE and smie_zlyhat:
@@ -721,6 +843,8 @@ class Aktualizacia:
         except Exception as e:                  # aj nečakaná chyba sa musí skončiť návratom
             self.k.zapis(f"{e} Vraciam verziu {r['z_verzie']}.")
             with contextlib.suppress(ChybaPrikazu, OSError):
+                if isinstance(e, ChybaAktualizacie) and getattr(e, "pokusy_aplikacie", None):
+                    r = {**r, "pokusy_aplikacie": e.pokusy_aplikacie, "len_rec": getattr(e, "len_rec", False)}
                 zapis_stav(rozrobene={**r, "neuspech": getattr(e, "kde", "") or type(e).__name__.lower()})
             return self._navrat()
         return self._dokonci(r)
@@ -732,6 +856,7 @@ class Aktualizacia:
         self._zapni(verzia)
         zapis_stav(
             rozrobene=None, prerusene=None, nasucho=None, poruchy=None,
+            posledna_chyba_aplikacie=None,
             posledna={p: r[p] for p in ("verzia", "z_verzie", "kroky", "snimka", "cas", "jednotky")},
             snimky=[*s.get("snimky", []), {"meno": r["snimka"], "zmazat_po": self.cas() + DEN}],
             zlyhane=[z for z in s.get("zlyhane", []) if _novsia(z, verzia)] + ([r["z_verzie"]] if spat else []),
@@ -748,17 +873,29 @@ class Aktualizacia:
         return Vysledok(kod, text, {"verzia": verzia})
 
     def _povedz_podpore(self, verzia: str, z_verzie: str, vysledok: str, kod: str | None, od: float) -> None:
-        """Len pevné polia a len so zapnutým kanálom podpory. Či odídu bez pozretia, rozhodol majiteľ (docs/KANAL.md)."""
+        """Len pevné polia a len so zapnutým kanálom podpory. Odoslanie vyžaduje schválenie každého návrhu."""
         s = self.k.stroje.get("mozog")
         udaje = {"verzia": verzia, "z_verzie": z_verzie, "vysledok": vysledok, "kod": kod,
                  "trvanie_s": int(min(max(self.cas() - od, 0), DEN))}
         with contextlib.suppress(ChybaPrikazu, OSError):
-            if s is not None and nacitaj_profil(s)["moduly"].get("kanal") is True:
+            if s is None:
+                return
+            profil = nacitaj_profil(s)
+            if profil["moduly"].get("kanal") is True and profil["suhlasy"].get("kanal") is True:
                 s.spusti([KANAL, "vysledok"], vstup=json.dumps(udaje), cas=60, over=False)
+
+    def _kanal_pozastaveny(self) -> bool:
+        """Kanál, ktorý domácnosť používala, čaká na súhlas. Keď sa to nedá zistiť, nie je pozastavený."""
+        with contextlib.suppress(ChybaPrikazu, OSError):
+            mozog = self.k.stroje.get("mozog")
+            return bool(mozog) and suhlasy.pozastavuje_kanal(nacitaj_profil(mozog))
+        return False
 
     def _novinky(self, r: dict) -> str:
         vety, ostalo = [f"Domácnosť má novú verziu {r['verzia']}.", tri_vety(r["zmeny"])], r["ostalo"]
         otazka = self._otazka(r["verzia"])
+        if not otazka and self._kanal_pozastaveny():
+            vety.append(suhlasy.POZASTAVENY_KANAL)
         if otazka:                              # jedna naraz, ďalšiu ukáže príkaz po odpovedi na prvú
             vety.append(f"Jedna otázka: {otazka} Kým neodpoviete, ostáva to vypnuté. Odpoveď povedzte agentovi (bin/domov "
                         "suhlas).")
@@ -767,7 +904,7 @@ class Aktualizacia:
                         "agentovi.")
         if ostalo["cakaju"]:
             vety.append(f"Pribudlo: {', '.join(ostalo['cakaju'])}. Čaká to na vás, prejdite to s agentom (bin/domov dalsi).")
-        return " ".join(vety if otazka or any(ostalo.values()) else [*vety, "Nemusíte robiť nič."])
+        return " ".join(vety if otazka or suhlasy.POZASTAVENY_KANAL in vety or any(ostalo.values()) else [*vety, "Nemusíte robiť nič."])
 
     @staticmethod
     def _stav_odovzdania(kod: int) -> str:
@@ -825,9 +962,21 @@ class Aktualizacia:
                 zle.append(K.ODOVZDANIE)
         # Samo prerušenie ešte nehovorí nič o vydaní, dostane druhý pokus. Tretí už nie.
         vetva = r.get("vetva")                  # zlyhala vetva, o hlavnej verzii to nehovorí nič
-        znova = not vetva and not r.get("neuspech") and s.get("prerusene") != verzia
+        znova = not vetva and not r.get("opakovanie") and not r.get("neuspech") and s.get("prerusene") != verzia
         poruchy = {p: h for p, h in s.get("poruchy", {}).items() if p != "navrat"}
+        # Ďalší návrat nesmie znovu použiť príčinu staršieho neúspechu.
+        diagnostika = {"posledna_chyba_aplikacie": None}
+        if r.get("neuspech") == "krok.15-aplikacia" and r.get("pokusy_aplikacie"):
+            diagnostika["posledna_chyba_aplikacie"] = {
+                "povod": spat, "ciel": verzia, "supis": r.get("supis_aplikacie"),
+                "automaticke": r.get("automaticke") is True and not vetva and not r.get("rucne"),
+                "kanal": r.get("kanal_pokusu"), "kanal_vydania": r.get("kanal_vydania"),
+                "len_rec": (r.get("len_rec") is True and not r.get("opakovanie")
+                            and s.get("prerusene") != verzia and verzia not in s.get("zlyhane", [])),
+                "pokusy": r["pokusy_aplikacie"], "ukoncene": self.cas(),
+                "kontroly_navratu": not zle and odovzdanie == 0}
         zapis_stav(
+            **diagnostika,
             rozrobene=None, prerusene=verzia if znova else None, poruchy=poruchy,
             zlyhane=s.get("zlyhane", []) + ([] if vetva or znova or verzia in s.get("zlyhane", []) else [verzia]),
             snimky=[x for x in s.get("snimky", []) if x["meno"] != r["snimka"]]
@@ -847,7 +996,12 @@ class Aktualizacia:
             text = f"Návrat na verziu {verzia} sa nepodaril, preto ostáva verzia {spat}. Domácnosť je v stave z {kedy}."
         else:
             text = (f"Verzia {verzia} u vás neprešla kontrolou, preto ostáva verzia {spat}. Domácnosť je v stave z "
-                    f"{kedy}. Znova sa to skúsi až s ďalším vydaním.")
+                    f"{kedy}.")
+            chyba = diagnostika["posledna_chyba_aplikacie"]
+            if chyba and chyba["len_rec"] and chyba["automaticke"] and chyba["kontroly_navratu"]:
+                text += " Po úspešnej kontrole reči sa táto verzia môže skúsiť ešte raz."
+            else:
+                text += " Znova sa to skúsi až s ďalším vydaním."
         text += (" Niektoré časti ešte nefungujú ako predtým, povedzte prosím agentovi, nech ich pozrie." if zle
                  else "" if r.get("rucne") or odovzdanie else " Nemusíte robiť nič.")
         text += self._stav_odovzdania(odovzdanie)
@@ -866,6 +1020,17 @@ class Aktualizacia:
 
     def _nasad(self, v, n: dict, *, samo=False) -> Vysledok:
         """Stiahne a overí jedno vydanie, vyskúša ho nasucho, odfotí stroje, nasadí ho a skontroluje."""
+        # V zámku automatickej aktualizácie. Zápis na hostiteľovi prežije návrat snímok strojov.
+        stav = nacitaj_stav()
+        opakovanie = samo and v.verzia in stav.get("zlyhane", [])
+        if opakovanie:
+            if (nacitaj_nastavenie() != n or not _smie_znova(
+                    stav, v, self.verzia(), n, self.k.stroje.get("mozog"), self.cas())):
+                return Vysledok(1, "Pre ďalší pokus už neplatí potvrdenie o obnove reči.")
+            pouzite = {**stav.get("opakovane_aplikacie", {}), v.verzia: v.odtlacok_supisu}
+            zapis_stav(opakovane_aplikacie=pouzite)
+            if nacitaj_stav().get("opakovane_aplikacie") != pouzite:
+                return Vysledok(1, "Zápis o ďalšom pokuse sa nepotvrdil.")
         stavy = K.stav(self.k, self.extra)
         kroky = self._hotove_kroky(stavy)
         self._over_miesto(4 * v.velkost + vydanie.MAX_HLAVNA + REZERVA)
@@ -875,13 +1040,29 @@ class Aktualizacia:
         try:
             plan = self._plan(v.verzia, kroky, stavy)
         except NovaVerziaNejde as e:
+            if opakovanie:
+                return Vysledok(1, "Jediný ďalší pokus neprešiel prípravou. Verzia ostáva medzi zlyhanými.")
             return self._nejde(v.verzia, e)
         if samo:                                # snímka uprostred nočných opráv by zachytila rozrobené balíky
             for meno, krok in (("mozog", "02-mozog"), ("agenti", "10-agenti")):
                 stroj = self.k.stroje.get(meno)
                 if stroj is not None and krok in kroky and rozrobene_baliky(stroj) is None:
                     return Vysledok(0, f"Na stroji {meno} práve beží inštalácia balíkov. Aktualizáciu skúsim znova o hodinu.")
-        return self._vymen(self._priprav(v.verzia, kroky, zmeny=list(v.zmeny)), plan)
+        if opakovanie:
+            # Sťahovanie a príprava mohli prežiť platnosť pôvodného merania.
+            teraz = self.cas()
+            aktualny = nacitaj_stav()
+            if (aktualny.get("opakovane_aplikacie") != pouzite
+                    or aktualny.get("posledna_chyba_aplikacie") != stav["posledna_chyba_aplikacie"]
+                    or aktualny.get("suhlas_aktualizacie") is not True or nacitaj_nastavenie() != n
+                    or self.verzia() != stav["posledna_chyba_aplikacie"]["povod"]
+                    or not v_okne(self.miestny(teraz), n["okno"])
+                    or not _po_navrate(self.k.stroje.get("mozog"), stav["posledna_chyba_aplikacie"]["ukoncene"], teraz)):
+                return Vysledok(1, "Podmienky ďalšieho pokusu už neplatia. Verzia ostáva medzi zlyhanými.")
+        return self._vymen(self._priprav(v.verzia, kroky, zmeny=list(v.zmeny),
+                                         automaticke=samo, kanal_pokusu=n["kanal"], kanal_vydania=v.kanal,
+                                         opakovanie=opakovanie,
+                                         supis_aplikacie=v.odtlacok_supisu), plan)
 
     def _nejde(self, verzia: str, e: NovaVerziaNejde) -> Vysledok:
         """Skúška nasucho neprešla, na strojoch sa nič nezmenilo. Pokaziť ju mohol aj krátky výpadok domu, preto má tri pokusy."""
@@ -1110,7 +1291,14 @@ class Aktualizacia:
         vsetky = self._na_rade(zoznam, verzia, n)
         if na_vetve:                            # hlavná verzia by zmenila základ, nad ktorým vetva stojí
             return self.vetvy.strazca([v for v in vsetky if druh(v) == "bezpecnostne"])
-        mozne = samostatne(dosiahnutelne(vsetky, verzia), n, s.get("zlyhane", []))
+        dostupne = dosiahnutelne(vsetky, verzia)
+        zlyhane = s.get("zlyhane", [])
+        mozne = samostatne(dostupne, n, zlyhane)
+        # Zlyhanie zostáva zapísané a naďalej blokuje aj staršie funkčné vydania.
+        if not mozne:
+            mozne = [v for v in dostupne if v.verzia in zlyhane
+                     and samostatne([v], n, [z for z in zlyhane if z != v.verzia])
+                     and _smie_znova(s, v, verzia, n, self.k.stroje.get("mozog"), teraz)]
         # Každý druh má vlastný odklad. Pred jeho koncom dostane človek upozornenie znova, preto sa staré zabudne.
         neodlozene = [v for v in mozne if teraz >= odlozene_do(n, druh(v)) - PREDSTIH[druh(v)]]
         oznamene = {v.verzia: s["oznamene"][v.verzia] for v in neodlozene if v.verzia in s.get("oznamene", {})}
@@ -1259,7 +1447,10 @@ class Aktualizacia:
             zacni()
             stavy = K.stav(self.k, self.extra)
             kroky = self._hotove_kroky(stavy)
-            plan = self._plan(spat, kroky, stavy)
+            # Kanál bez súhlasu je tu hotový aj bez krokov, na ktorých v staršej verzii stojí. Tie ani chýbajúce spojenie nesmú
+            # návrat zrušiť, preto sa krok len skúsi.
+            skusi = [K.KANAL] if K.KANAL in kroky and not K.nacitaj_kroky(self.extra)[K.KANAL].potrebuje(self.k) else []
+            plan = self._plan(spat, [i for i in kroky if i not in skusi], stavy, skusi)
             self.k.zapis("Pri návrate samotných programov zostanú osobné vety uložené oddelene. "
                          "Verzia bez osobnej pamäte ich neprečíta. Nové vety v nej budú spoločné.")
             return self._vymen(self._priprav(spat, kroky, len_programy=True), plan, p["jednotky"] if p.get("verzia") == teraz else None)

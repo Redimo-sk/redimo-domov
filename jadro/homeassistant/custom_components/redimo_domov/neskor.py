@@ -1,11 +1,11 @@
-"""Povel na neskôr: „o dvadsať minút zhasni v kuchyni“. Keď sa v čase nepodarí, dom to povie tam, kde ho človek zadal.
+"""Povel na neskôr, napríklad „o dvadsať minút zhasni v kuchyni“.
 
-Časovač Home Assistanta povel spustí v novom rozhovore a jeho odpoveď zahodí, o neúspechu by sa nikto nedozvedel. Tento nástroj
-povel uloží, v čase ho pošle tomu istému agentovi z toho istého zariadenia, prečíta odpoveď a pri neúspechu to povie jednou vetou:
-nahlas v izbe, inak, aj v nočnom tichu, správou do telefónu toho, kto ho zadal. Hosť dostane odpoveď len v izbe. Úspech sa nehlási.
+Po uložení sa potvrdzuje len naplánovanie. Povel sa v určenom čase odovzdá tomu istému agentovi z toho istého zariadenia.
+Pri neúspechu alebo neistom výsledku sa dom pokúsi oznámiť výsledok v overenej miestnosti alebo cez oprávnený telefón.
+V tichu sa neozve nahlas. Doručenie nie je zaručené. Nevybavený oznam má lehotu 24 hodín. Úspech sa nehlási.
 
 Citlivé veci (zámok, brána, alarm, ventil, ohrev) sa neodkladajú, človek ich má urobiť sám a hneď. Po reštarte sa nič nevykoná
-dodatočne: dom len prizná, čo zabudol.
+dodatočne. Dom sa pokúsi oznámiť aj to, čo nevykonal alebo nevie potvrdiť.
 """
 from __future__ import annotations
 
@@ -65,7 +65,8 @@ NEVIEM = "neviem prečo"
 
 POPIS_NESKOR = (
     "Urobí povel v dome neskôr, o určený počet minút, najviac o 24 hodín. Použi ho na každý povel, ktorý má dom urobiť neskôr, "
-    "napríklad o dvadsať minút zhasni v kuchyni. Keď sa povel v tom čase nepodarí, dom to človeku povie sám. Zámky, brány, alarm, "
+    "napríklad o dvadsať minút zhasni v kuchyni. Doručenie upozornenia na chybu alebo neistý výsledok nesľubuj. "
+    "Zámky, brány, alarm, "
     "vodu ani ohrev neodloží. Teraz sa nič nezmení, netvrď, že je hotovo. Zopakuj odpoveď nástroja.")
 POPIS_POVELU = "Povel tak, ako ho má dom urobiť, bez času, napríklad: zhasni svetlo v kuchyni."
 POPIS_MINUT = "O koľko minút, napríklad 90 na hodinu a pol."
@@ -195,7 +196,7 @@ class Neskor:
                 raise zi.Odmietnutie(VELA)
             await self._uloz({**self._planovane, p["id"]: p})
         async_call_later(self.hass, minuty * 60, partial(self._nadisiel, p["id"]))
-        return f"Dobre, {_cas(p['kedy'])} urobím: {povel}. Keď sa to nepodarí, poviem to."
+        return f"Dobre, {_cas(p['kedy'])} urobím: {povel}. Ak sa to nepodarí alebo výsledok nebude istý, skúsim sa ozvať."
 
     # --- čo je naplánované -------------------------------------------------------------------------------------
 

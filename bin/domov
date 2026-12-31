@@ -54,7 +54,7 @@ Použitie:
   domov kanal-kod dom-…           zapíše kód domácnosti od Redima a spustí kanál
   domov kanal stav|navrhy         prehľad radu správ a čakajúce návrhy
   domov kanal ukaz|schval <id>    presné znenie návrhu; schváliť ho smie len človek vo svojom termináli
-  domov kanal samo zapnut|vypnut  či smie výsledok aktualizácie odísť podpore bez pozretia, predvolene nie
+  domov kanal samo vypnut         odstráni starú predvoľbu, každú správu schvaľujete osobitne
   domov podpora                   otázky a odpovede podpory od najnovšieho rozhovoru
   domov podpora opytaj            pripraví otázku a ponúkne ju na schválenie
   domov podpora dopln <číslo>     zachová číslo rozhovoru doma, po 30 dňoch bez správy dostane podpora novú otázku
@@ -302,6 +302,9 @@ def prikaz_sprav(args) -> int:
     try:
         zistenia = K.sprav(args.krok, kontext, extra_cesta(), nanecisto=args.nasucho)
     except K.NesplneneZavislosti as e:
+        if args.json:
+            vypis_json({"id": args.krok, "ok": False, "priciny": [
+                {"krok": krok, "poradie": i, "zdroj": zdroj} for krok, i, zdroj in getattr(e, "priciny", ())]})
         print(f"Krok sa nedá spustiť: {e}", file=sys.stderr)
         return 2
     if args.nasucho:
@@ -780,7 +783,7 @@ def prikaz_suhlas(args) -> int:
             except (ChybaPrikazu, K.NesplneneZavislosti) as e:
                 zle = [f"{e} Keď to opravíte, spustite bin/domov sprav {krok}."]
         hlasenia += [f"V dome sa to ešte neprejavilo: {veta}" for veta in zle]
-    caka = suhlasy.cakaju(kontext)
+    caka = suhlasy.cakaju(kontext, pre_oznam=args.vec is None)
     if caka:
         vec, otazka = next(iter(caka.items()))
         prikaz = A.ODPOVED if vec == "aktualizacie" else f"bin/domov suhlas {vec} ano, alebo nie"
@@ -876,7 +879,7 @@ def prikaz_kanal(args) -> int:
     spravne = (je_id_spravy(args.id) if args.co in ("ukaz", "schval") else args.id in ("zapnut", "vypnut") if args.co == "samo"
                else args.id is None)
     if not spravne:
-        print("Použitie: bin/domov kanal stav | navrhy | ukaz <id> | schval <id> | samo zapnut|vypnut. Id návrhu vypíše kanal "
+        print("Použitie: bin/domov kanal stav | navrhy | ukaz <id> | schval <id> | samo vypnut. Id návrhu vypíše kanal "
               "navrhy.", file=sys.stderr)
         return 2
     if (args.co == "schval" or args.id == "zapnut") and not (sys.stdin.isatty() and (VYSTUP or sys.stdout).isatty()):
@@ -1011,10 +1014,13 @@ def _telo_otazky(k, args, moduly):
 
 def _stav_kanala(k, krok, s) -> tuple:
     from rd.kroky.k06_domacnost import nacitaj_profil
-    moduly = nacitaj_profil(s)["moduly"]
+    profil = nacitaj_profil(s)
+    moduly = dict(profil["moduly"])
+    if profil["suhlasy"].get("kanal") is not True:
+        moduly["kanal"] = False
     rady = [f"{z.co} {z.rada}" for z in krok.over(k) if not z.ok]
     if moduly.get("kanal") is not True:
-        rady.append("Kanál je vypnutý. Ak ho chcete zapnúť, spustite bin/domov modul zapni kanal a bin/domov sprav 11-kanal.")
+        rady.append("Kanál je vypnutý. Ak ho chcete zapnúť, spustite bin/domov suhlas kanal ano.")
     return moduly, rady
 
 

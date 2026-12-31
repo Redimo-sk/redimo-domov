@@ -37,7 +37,7 @@ class Mozog(Stroj):
         self.modul(True)
 
     def modul(self, zapnuty):
-        self.subory[f"{k11.PROFIL}/domacnost.json"] = json.dumps({"moduly": {"kanal": zapnuty}}).encode()
+        self.subory[f"{k11.PROFIL}/domacnost.json"] = json.dumps({"moduly": {"kanal": zapnuty}, "suhlasy": {"kanal": zapnuty}}).encode()
 
     def spusti(self, prikaz, *, vstup=None, cas=120, over=True, cita=False):
         self.volania.append(list(prikaz))
@@ -307,7 +307,7 @@ def test_vypnuty_kanal_neda_registraciu_ani_kod(k):
     s = k.stroje["mozog"]
     s.modul(False)
     assert k11.KROK.registracia(k) is None and k11.KROK.zadaj_kod(k, KOD) == 1
-    assert s.zapisy == [] and "modul zapni kanal" in k.hlasenia[-1]
+    assert s.zapisy == [] and "suhlas kanal ano" in k.hlasenia[-1]
 
 
 @pytest.mark.parametrize("zly", ["dom-abcdefghij", "dom-bkrtz", KOD.upper(), KOD + "\n", ""])
@@ -381,7 +381,7 @@ def test_schvalit_smie_len_clovek_v_terminali(k, domov, capsys, monkeypatch):
     assert s.terminaly == [[k11.PROGRAM, "schval", ID]]
 
 
-def test_vysledok_aktualizacie_odide_sam_len_s_povolenim_cloveka(k, domov, capsys, monkeypatch):
+def test_vysledok_aktualizacie_neodide_ani_so_starou_predvolbou(k, domov, capsys, monkeypatch):
     s = k.stroje["mozog"]
     monkeypatch.setattr(sys, "stdin", type("Terminal", (), {"isatty": staticmethod(lambda: True)}))
     k11.KROK.sprav(k)
@@ -390,8 +390,8 @@ def test_vysledok_aktualizacie_odide_sam_len_s_povolenim_cloveka(k, domov, capsy
     pripoj(k)
     nastavenie = json.loads(s.subory[k11.NASTAVENIE])
     s.subory[k11.NASTAVENIE] = json.dumps({**nastavenie, "auto_schvalenie": ["stav.technicky"]}).encode()
-    assert domov(["kanal", "samo", "zapnut"]) == domov(["kanal", "samo", "zapnut"]) == 0
-    assert json.loads(s.subory[k11.NASTAVENIE])["auto_schvalenie"] == ["stav.technicky", "vydanie.vysledok"]
+    assert domov(["kanal", "samo", "zapnut"]) == domov(["kanal", "samo", "zapnut"]) == 1
+    assert json.loads(s.subory[k11.NASTAVENIE])["auto_schvalenie"] == ["stav.technicky"]
     assert domov(["kanal", "samo"]) == domov(["kanal", "samo", ID]) == domov(["kanal", "stav", "zapnut"]) == 2
     monkeypatch.setattr(sys, "stdin", type("Rura", (), {"isatty": staticmethod(lambda: False)}))
     assert domov(["kanal", "samo", "zapnut"]) == 3 and "kanal samo zapnut" in capsys.readouterr().err
@@ -422,6 +422,7 @@ def test_bez_stroja_mozog(k, domov):
 def test_sluzba_cakajuca_na_restart_sa_tiez_zastavi(k, monkeypatch):
     s = k.stroje["mozog"]
     s.modul(False)
+    s.subory[k11.JEDNOTKA_NA_STROJI] = b""
     upraveny_stroj(monkeypatch, s, lambda p: p[:2] == ["systemctl", "is-active"], Vystup(3, "activating\n", ""))
     k11.KROK.sprav(k)
     assert ["systemctl", "stop", k11.JEDNOTKA] in s.volania
@@ -462,3 +463,138 @@ def test_jednotka_nepocuva_a_ma_strop():
                    "CapabilityBoundingSet=", "Restart=always", "RestartSec=60",
                    "ExecStart=/usr/bin/python3 -I /opt/kardea/bin/kardea_kanal.py sluzba"):
         assert riadok in text, riadok
+
+
+@pytest.mark.parametrize("volby", [{}, {"kanal": None}, {"kanal": False}, {"kanal": 1}])
+def test_samotny_modul_nestaci(k, volby):
+    s = k.stroje["mozog"]
+    pripoj(k)
+    s.subory[f"{k11.PROFIL}/domacnost.json"] = json.dumps({"moduly": {"kanal": True}, "suhlasy": volby}).encode()
+    k11.KROK.sprav(k)
+    assert not s.bezi and not s.zapnuta and k11.KROK.registracia(k) is None
+
+
+def test_rada_cloveku_vedie_na_suhlas():
+    assert "(bin/domov suhlas kanal ano alebo nie)" in k11.KROK.clovek and "modul" not in k11.KROK.clovek
+
+
+# --- zastavenie bez súhlasu ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("otazka", ["is-active", "is-enabled"])
+def test_prazdna_odpoved_na_stav_sluzby_je_chyba_okrem_skusky_nasucho(k, monkeypatch, otazka):
+    s = k.stroje["mozog"]
+    s.modul(False)
+    s.subory[k11.JEDNOTKA_NA_STROJI] = b""
+    s.bezi = s.zapnuta = True
+    upraveny_stroj(monkeypatch, s, lambda p: p[:2] == ["systemctl", otazka], Vystup(0, "", ""))
+    skuska = K.nasucho(k)
+    k11.KROK.sprav(skuska)
+    assert s.bezi and s.zapnuta and s.zmeny() == []
+    with pytest.raises(ChybaPrikazu, match="nepovedal"):
+        k11.KROK.sprav(k)
+
+
+def test_bez_suboru_sluzby_nie_je_co_zastavit(k, monkeypatch):
+    s = k.stroje["mozog"]
+    s.modul(False)
+    upraveny_stroj(monkeypatch, s, lambda p: p[0] == "systemctl", Vystup(0, "", ""))
+    k11.KROK.sprav(k)
+    k11.KROK.sprav(K.nasucho(k))
+    assert k.hlasenia == [k11.VYPNUTY] * 2 and not any(v[0] == "systemctl" for v in s.volania)
+
+
+@pytest.mark.parametrize("prikaz", ["stop", "disable"])
+def test_zlyhane_zastavenie_je_chyba(k, monkeypatch, prikaz):
+    s = k.stroje["mozog"]
+    s.modul(False)
+    s.subory[k11.JEDNOTKA_NA_STROJI] = b""
+    s.bezi = s.zapnuta = True
+    upraveny_stroj(monkeypatch, s, lambda p: p[:2] == ["systemctl", prikaz], Vystup(1, "", "Failed\n"))
+    with pytest.raises(ChybaPrikazu, match="nepodarilo zastaviť"):
+        k11.KROK.sprav(k)
+
+
+def _krok(id_, hotovy):
+    krok = K.Krok()
+    krok.id, krok.nazov, krok.sprav = id_, f"Krok {id_}", lambda _: None
+    krok.over = lambda _: [K.Zistenie(hotovy, "Stav.", "" if hotovy else "Opravte to.")]
+    return krok
+
+
+def bez_suhlasu(s, suhlasy=None):
+    s.subory[f"{k11.PROFIL}/domacnost.json"] = json.dumps({"moduly": {"kanal": True}, "suhlasy": suhlasy or {}}).encode()
+
+
+@pytest.fixture
+def dom(k, monkeypatch):
+    """Dom, v ktorom beží služba kanála zo staršej verzie, trezor je hotový a profil nie."""
+    kroky = {"03-trezor": _krok("03-trezor", True), "06-domacnost": _krok("06-domacnost", False), K.KANAL: k11.KROK}
+    monkeypatch.setattr(K, "nacitaj_kroky", lambda *a: kroky)
+    monkeypatch.setattr(K, "zapis_stav", lambda *a: None)
+    s = k.stroje["mozog"]
+    s.subory[k11.JEDNOTKA_NA_STROJI] = b""
+    s.bezi = s.zapnuta = True
+    return k
+
+
+@pytest.mark.parametrize("suhlasy", [{}, {"kanal": None}, {"kanal": False}])
+def test_kanal_bez_suhlasu_sa_zastavi_aj_s_nehotovym_profilom(dom, suhlasy):
+    s = dom.stroje["mozog"]
+    bez_suhlasu(s, suhlasy)
+    assert k11.KROK.potrebuje(dom) == () and K.stav(dom)[K.KANAL] == "nehotovy"      # služba ešte beží
+    K.sprav(K.KANAL, dom)
+    assert not s.bezi and not s.zapnuta and K.stav(dom)[K.KANAL] == "hotovy"
+
+
+def test_so_suhlasom_alebo_bez_profilu_kanal_stoji_na_zavislostiach(dom):
+    s = dom.stroje["mozog"]
+    for profil in (s.subory[f"{k11.PROFIL}/domacnost.json"], b"{"):
+        s.subory[f"{k11.PROFIL}/domacnost.json"] = profil
+        assert k11.KROK.potrebuje(dom) == k11.KROK.zavisi
+        with pytest.raises(K.NesplneneZavislosti):
+            K.sprav(K.KANAL, dom)
+    assert s.bezi and s.zapnuta
+    dom.stroje["mozog"] = None
+    assert k11.KROK.potrebuje(dom) == k11.KROK.zavisi
+
+
+def plan(k, hotove):
+    return {p["id"]: p["musi"] for p in K.plan(k, hotove=hotove, pokazene=(), zname=list(K.nacitaj_kroky()))}
+
+
+def test_plan_zastavi_kanal_bez_suhlasu_aj_ked_nikdy_nebol_hotovy(dom):
+    s = dom.stroje["mozog"]
+    bez_suhlasu(s)
+    assert plan(dom, ["03-trezor"]) == {"03-trezor": True, K.KANAL: True}       # profil nehotový, nevyžaduje sa
+    kanal = K.plan(dom, hotove=["03-trezor"], zname=list(K.nacitaj_kroky()))[-1]
+    assert kanal["chyba"] is None and {"stroj": "mozog", "prikaz": ["systemctl", "stop", k11.JEDNOTKA]} in kanal["zmeny"]
+    assert s.bezi and s.zapnuta                                                  # plán nič nezmenil
+
+
+def test_plan_kanal_so_suhlasom_alebo_s_necitatelnym_profilom_len_skusi(dom):
+    assert plan(dom, ["03-trezor"]) == {"03-trezor": True, K.KANAL: False}
+    dom.stroje["mozog"].subory[f"{k11.PROFIL}/domacnost.json"] = b"{"
+    assert plan(dom, ["03-trezor"]) == {"03-trezor": True, K.KANAL: False}
+
+
+def test_plan_hotoveho_kanala(dom):
+    hotove = ["03-trezor", "06-domacnost", K.KANAL]
+    assert plan(dom, hotove) == dict.fromkeys(hotove, True)
+    bez_suhlasu(dom.stroje["mozog"])
+    assert plan(dom, ["03-trezor", K.KANAL]) == {"03-trezor": True, K.KANAL: True}
+
+
+def test_kanal_odvolanie_necaka_na_zavislosti(k, monkeypatch):
+    from rd import suhlasy
+    from rd.kroky import k06_domacnost as profil
+    s = k.stroje["mozog"]
+    pripoj(k)
+    ulozene = {"moduly": {"kanal": True}, "suhlasy": {}}
+    monkeypatch.setattr(profil, "nacitaj_profil", lambda stroj: ulozene)
+    monkeypatch.setattr(profil, "zapis_profil", lambda k, stroj, p: 0)
+    kroky = {"11-kanal": k11.KROK}
+    for ano in (True, False):
+        assert suhlasy.odpovedz(k, "kanal", ano, kroky) == "11-kanal"
+        assert ulozene["suhlasy"]["kanal"] is ano and ulozene["moduly"]["kanal"] is ano
+    assert not s.bezi and not s.zapnuta

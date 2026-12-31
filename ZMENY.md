@@ -2,6 +2,24 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.11
+Súhlas: kanal: Chcete pripojiť domácnosť k podpore Redimo, prijímať odpovede a odosielať jednotlivo schválené správy?
+
+Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V akom stave sú časti.
+
+- Spojenie s podporou Redimo funguje, len keď s ním výslovne súhlasíte. Bez súhlasu dom podpore nič nepošle. Súhlas môžete
+  kedykoľvek odvolať a platí to hneď.
+- Ak ste spojenie s podporou používali a na túto otázku ste ešte neodpovedali, aktualizácia ho pozastaví. Nič sa nezmaže a
+  dom vám povie, ako ho znova zapnúť.
+- Každú správu s obsahom schvaľujete osobitne, aj výsledok aktualizácie. Automatické odosielanie sme zrušili. Po súhlase chodia
+  bez schválenia už len technické potvrdenia spojenia.
+- Keď sa aktualizácia nepodarí, dom povie konkrétnejšie, čo ju zastavilo.
+- Keď dom niečo naplánuje na neskôr, sľúbi len to, čo vie dodržať. Ak sa to nepodarí alebo výsledok nebude istý, pokúsi sa
+  vám ozvať.
+- Staršia verzia sa na tento súhlas nepýta. Ak vrátite len programy a spojenie pozastavila aktualizácia, pokúsi sa ho znova
+  zapnúť. Vaše „nie“ pri tom ostane. Úplná obnova zo zálohy vráti nastavenie spojenia z času zálohy, aj keby ste ho
+  medzitým odmietli.
+
 ## 2026.12.10
 Súhlas: pamat_vyznam: Smie sa pamäť domu hľadať aj podľa významu, keď text zapamätaných viet a otázok aj s menami v nich odíde vášmu poskytovateľovi AI a ten si ho môže ponechať podľa svojich podmienok?
 

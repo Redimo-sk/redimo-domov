@@ -73,7 +73,7 @@ def test_neuspech_povie_v_izbe_a_uspech_mlci(monkeypatch):
     async def skuska(ha, domov):
         prislo = agent(monkeypatch, odpoved("Zhasla som lampu.", uspech=True), odpoved("Svetlo v kuchyni nereaguje.", "error"))
         o = await zadaj(ha, "zhasni lampu", 20, ha.obyvacka)
-        assert o.chyba is None and o.text == "Dobre, o 3:24 urobím: zhasni lampu. Keď sa to nepodarí, poviem to."
+        assert o.chyba is None and o.text == "Dobre, o 3:24 urobím: zhasni lampu. Ak sa to nepodarí alebo výsledok nebude istý, skúsim sa ozvať."
         await zadaj(ha, "zhasni svetlo v kuchyni", 30, ha.obyvacka)
         assert prislo == [] and povedane(ha) == []                      # teraz sa nič nestalo
         await ha.posun(20 * 60)

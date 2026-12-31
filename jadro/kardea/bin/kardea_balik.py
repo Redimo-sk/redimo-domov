@@ -367,9 +367,8 @@ def ponukni(balik: Balik, podmienky: bytes, podakovat: bool, zostav) -> tuple[st
 
 
 def _zostav_kanal(profil):
-    if not profil.modul("kanal"):
-        raise ChybaBaliku("Kanál do Redima je vypnutý, ponuka nevznikla. Zapnete ho: bin/domov modul zapni kanal a "
-                          "bin/domov sprav 11-kanal.")
+    if not (profil.modul("kanal") and profil.suhlas("kanal")):
+        raise ChybaBaliku("Kanál do Redima je vypnutý, ponuka nevznikla. Zapnete ho cez bin/domov suhlas kanal ano.")
     return kardea_kanal._zostav_kanal()
 
 

@@ -116,6 +116,9 @@ class Moduly(Krok):
         except ChybaPrikazu as e:
             k.zapis(str(e))
             return 1
+        if id_ == "kanal" and zapnut and dane["suhlasy"].get(id_) is not True:
+            k.zapis("Kanál potrebuje vlastný súhlas. Otázku zobrazíte príkazom bin/domov suhlas.")
+            return 1
         doteraz = (dane["moduly"].get(id_), dane["suhlasy"].get(id_, zapnut))
         if doteraz != (zapnut, zapnut):
             dane["moduly"][id_] = zapnut

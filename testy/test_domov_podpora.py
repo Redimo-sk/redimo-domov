@@ -24,7 +24,7 @@ def svet(tmp_path, monkeypatch, k):
     s = Cesta(tmp_path, monkeypatch, pripoj_sqlite(tmp_path))
     s.mozog = k.stroje["mozog"]
     s.mozog.subory[f"{k11.PROFIL}/domacnost.json"] = json.dumps({
-        "moduly": {"hlas": True, "kamery": False, "rano_vecer": True, "kanal": True}}).encode()
+        "moduly": {"hlas": True, "kamery": False, "rano_vecer": True, "kanal": True}, "suhlasy": {"kanal": True}}).encode()
     pripoj(k)
     monkeypatch.setattr(kroky, "STAV_SUBOR", tmp_path / "stav.json")
     monkeypatch.setattr(kontrola, "STAV_SUBOR", tmp_path / "kontrola.json")
@@ -167,9 +167,9 @@ def test_vypnuty_aj_nepripojeny_kanal_zachova_otazku(svet, prikaz, k):
     s.bezi = s.zapnuta = s.trezor = False
     s.schemy = [1]
     kod, out, err = prikaz("podpora", "opytaj", vstup=("1", "1", "Hlas mlčí.", ""))
-    assert kod == 0 and "modul zapni kanal" in err and "Hlas mlčí." in out and "kanal schval" in out
+    assert kod == 0 and "suhlas kanal ano" in err and "Hlas mlčí." in out and "kanal schval" in out
     assert not s.trezor and not s.bezi and not s.terminaly and 2 in s.schemy
-    s.subory[f"{k11.PROFIL}/domacnost.json"] = json.dumps({"moduly": {"hlas": True, "kanal": True}}).encode()
+    s.subory[f"{k11.PROFIL}/domacnost.json"] = json.dumps({"moduly": {"hlas": True, "kanal": True}, "suhlasy": {"kanal": True}}).encode()
     k11.KROK.sprav(k)
     kod, out, err = prikaz("podpora", "--json")
     assert kod == 0 and "kanal-registracia" in err

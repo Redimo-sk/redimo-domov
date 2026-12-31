@@ -205,7 +205,9 @@ class Odovzdanie(Krok):
         h, z_profilu = k.stroje["hostitel"], self._z_profilu(k)
         a, n = A.Aktualizacia(k), A.nacitaj_nastavenie()
         navody = {m["id"]: REPO / "jadro" / "moduly" / m["id"] / "NAVOD.md" for m in z_profilu["moduly"]}
-        kanal = "zapnuty" if z_profilu["profil"]["moduly"].get("kanal") else "vypnuty"
+        p = z_profilu["profil"]
+        kanal = ("zapnuty" if p["moduly"].get("kanal") is True and p.get("suhlasy", {}).get("kanal") is True
+                 else "vypnuty")
         # Verzia tohto stromu, nie zapnutá: pri aktualizácii beží krok skôr, než sa nová verzia zapne.
         verzia = verzia_stromu()
         kedy = k12.odlozena(k)

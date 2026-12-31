@@ -40,6 +40,19 @@ def subory_strazcu(zdroj) -> list:
     return [c for c in sorted(zdroj.rglob("*")) if c.suffix in (".py", ".json", ".yaml")]
 
 
+def _zdroj(program, ident):
+    # Von smú iba miestne pevné kódy. Otázka cez conversation/process neskúša zvuk ani prepis.
+    if ident is None:
+        return "bez_odpovede"
+    if ident in ("profil", "spojenie"):
+        return ident
+    if program == "dohlad" and ident == "ziva_rec":
+        return "ziva_rec"
+    if program == "povely":
+        return {"skuska": "textova_otazka", "izby": "izby", "asistent": "asistent"}.get(ident, "nerozpoznany")
+    return program
+
+
 class Hlas(Krok):
     id = "08-hlas"
     nazov = "Slovenské povely a rozhovor"
@@ -48,19 +61,28 @@ class Hlas(Krok):
 
     def over(self, k) -> list[Zistenie]:
         s = k.stroje.get("mozog")
+        mena = []
+        getattr(k, "zdroje", {})[self.id] = mena
         if s is None:
+            mena.append("mozog")
             return [Zistenie(False, "Stroj mozog nie je zapojený.", "Najprv dokončite krok 01-stroje.")]
-        z = [z for program, co in ((POISTKY, "Poistky citlivých zariadení ešte nie sú nastavené."),
-                                   (PROGRAM, "Slovenské povely ešte nie sú nastavené."),
-                                   (ROZHOVOR, "Rozhovor s asistentkou ešte nie je nastavený."))
-             for z in rozbor_zisteni(s.spusti([program, "over"], cas=300, over=False, cita=True).text, co, RADA)]
+        z = []
+        for program, zdroj, co in ((POISTKY, "poistky", "Poistky citlivých zariadení ešte nie sú nastavené."),
+                                  (PROGRAM, "povely", "Slovenské povely ešte nie sú nastavené."),
+                                  (ROZHOVOR, "rozhovor", "Rozhovor s asistentkou ešte nie je nastavený.")):
+            vystup = s.spusti([program, "over"], cas=300, over=False, cita=True)
+            z.extend(rozbor_zisteni(vystup.text, co, RADA, oznac=lambda ident, zdroj=zdroj: mena.append(_zdroj(zdroj, ident))))
+        mena.append("ponuka")
         caka = self._cakaju(s, PONUKA)
         z.append(Zistenie(caka, "Nové zariadenia sa ponúkajú samy a čo hlas ovláda, sa kontroluje aspoň každých 5 minút." if caka
                           else "Čo hlas ovláda, sa samo nekontroluje. Nepoznal by nové svetlo ani neprišiel o premenovanú bránu.",
                           RADA))
         nestrazi = "Či hlas funguje, teraz nikto nestráži."
-        return z + (rozbor_zisteni(s.spusti([STRAZCA, "stav"], over=False, cita=True).text, nestrazi, RADA)
-                    if self._cakaju(s, STRAZENIE) else [Zistenie(False, nestrazi, RADA)])
+        if self._cakaju(s, STRAZENIE):
+            vystup = s.spusti([STRAZCA, "stav"], over=False, cita=True)
+            return z + rozbor_zisteni(vystup.text, nestrazi, RADA, oznac=lambda ident: mena.append(_zdroj("dohlad", ident)))
+        mena.append("casovac")
+        return z + [Zistenie(False, nestrazi, RADA)]
 
     def sprav(self, k) -> None:
         s = k.stroje["mozog"]

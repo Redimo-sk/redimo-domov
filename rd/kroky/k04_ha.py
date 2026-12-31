@@ -25,12 +25,21 @@ CLOVEK_TEXT = (
 )
 
 
-def rozbor_zisteni(text: str, co="Príprava Home Assistanta ešte neprebehla.", rada="Spustite krok 04-ha.") -> list[Zistenie]:
+def rozbor_zisteni(text: str, co="Príprava Home Assistanta ešte neprebehla.", rada="Spustite krok 04-ha.", *,
+                   oznac=None) -> list[Zistenie]:
     """Zistenia z výstupu programu; nečitateľný výstup je neúspech, nie prázdny zoznam."""
     try:
-        zistenia = [Zistenie(z["ok"] is True, z["co"], z["rada"], z.get("caka") or "") for z in json.loads(text)]
+        polia = json.loads(text)
+        zistenia = [Zistenie(z["ok"] is True, z["co"], z["rada"], z.get("caka") or "") for z in polia]
     except (ValueError, KeyError, TypeError):
         zistenia = []
+    if oznac is not None:
+        # Presne jedno označenie ku každému výsledku. Pri chybe ani časť pôvodného zoznamu.
+        if zistenia:
+            for z in polia:
+                oznac(z.get("id") if isinstance(z.get("id"), str) else "")
+        else:
+            oznac(None)
     return zistenia or [Zistenie(False, co, rada)]
 
 

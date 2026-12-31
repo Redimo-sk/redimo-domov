@@ -18,7 +18,7 @@
     "step": {
       "init": {
         "title": "Redimo Domov",
-        "description": "Každá zmena začne platiť, až keď ju potvrdíte vo svojom telefóne.",
+        "description": "Každá zmena začne platiť, až keď ju potvrdíte vo svojom telefóne. Podpora je voliteľná. Príjem odpovedí zapnete v konzole príkazom bin/domov suhlas kanal ano a vypnete príkazom bin/domov suhlas kanal nie. Každú správu pre podporu schvaľujete osobitne.",
         "menu_options": {
           "clenovia": "Členovia",
           "telefon": "Môj telefón na potvrdzovanie",

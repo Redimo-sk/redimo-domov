@@ -196,7 +196,7 @@ def test_povel_na_neskor_este_nie_je_hotovy():
 
 
 def test_povel_na_neskor_od_integracie_povie_kedy_a_odmietnutie_neskryje():
-    prijaty = "Dobre, o 3:24 urobím: zhasni lampu. Keď sa to nepodarí, poviem to."
+    prijaty = "Dobre, o 3:24 urobím: zhasni lampu. Ak sa to nepodarí alebo výsledok nebude istý, skúsim sa ozvať."
     neskor = ("redimo_domov__neskor", vysledok((), rec=prijaty))
     assert naraz(tah("o dvadsať minút zhasni lampu", [neskor]), "Hotovo, zhasla som lampu.") == prijaty
     assert naraz(tah("o dvadsať minút zhasni lampu", [neskor]), "Dobre, o dvadsať minút zhasnem.") == "Dobre, o dvadsať minút zhasnem."

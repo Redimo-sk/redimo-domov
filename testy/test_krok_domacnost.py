@@ -494,7 +494,7 @@ def test_novy_modul_s_otazkou_sa_sam_nezapne(nova_verzia):
     # Čo človek rozhodol, na to sa už nikto nepýta, aj keď sa modul ešte len bude nasadzovať.
     s.subory[f"{k06.PROFIL}/domacnost.json"] = json.dumps({**profil(s), "moduly": vsetky, "suhlasy": {"kamery": True}}).encode()
     k06.KROK.sprav(kontext(mozog=s))
-    assert profil(s)["moduly"] == vsetky and list(suhlasy.cakaju(kontext(mozog=s))) == ["pocasie"]
+    assert profil(s)["moduly"] == vsetky and list(suhlasy.cakaju(kontext(mozog=s))) == ["pocasie", "kanal"]
 
 
 def test_odpoved_cloveka_na_otazky_novej_verzie(nova_verzia, monkeypatch, capsys):
@@ -513,13 +513,16 @@ def test_odpoved_cloveka_na_otazky_novej_verzie(nova_verzia, monkeypatch, capsys
         von = capsys.readouterr().out
         return kod, json.loads(von) if von else {}
     kod, von = suhlas()
-    assert kod == 0 and list(von["cakaju"]) == ["kamery", "pocasie"]                                 # hlas už beží
+    assert kod == 0 and list(von["cakaju"]) == ["kamery", "pocasie", "kanal"]                                 # hlas už beží
     assert "Otázka pre človeka: Chcete zapnúť kamery? Kým neodpovie, ostáva to vypnuté." in von["hlasenia"][0]
     kod, von = suhlas("kamery", "nie")
-    assert kod == 0 and list(von["cakaju"]) == ["pocasie"] and "počasie z internetu?" in von["hlasenia"][-1]
+    assert kod == 0 and list(von["cakaju"]) == ["pocasie", "kanal"] and "počasie z internetu?" in von["hlasenia"][-1]
     assert profil(s)["suhlasy"] == {"kamery": False} and profil(s)["moduly"]["kamery"] is False and spustene == ["09-moduly"]
-    assert suhlas("pocasie", "ano")[0] == 0 and suhlas()[1]["hlasenia"][0].startswith("Na nič sa nepýtam")
+    assert suhlas("pocasie", "ano")[0] == 0 and list(suhlas()[1]["cakaju"]) == ["kanal"]
     assert profil(s)["suhlasy"] == {"kamery": False, "pocasie": True} and "pocasie" not in profil(s)["moduly"]
+    assert not profil(s)["moduly"].get("kanal")
+    assert suhlas("kanal", "ano")[0] == 0 and suhlas()[1]["hlasenia"][0].startswith("Na nič sa nepýtam")
+    assert spustene[-1] == "11-kanal" and profil(s)["suhlasy"]["kanal"] is True
     assert suhlas("kamery", "ano")[0] == 0 and profil(s)["moduly"]["kamery"] is True                 # rozmyslieť sa dá vždy
     assert suhlas("neviem", "ano")[0] == suhlas("kamery")[0] == 2
     vysledok[:] = [K.Zistenie(False, "Kamera neodpovedá.", "Zapnite ju.")]
@@ -564,7 +567,8 @@ def test_kazda_schema_ma_vlastne_cislo():
     """Rovnaké číslo v dvoch súboroch: dom, ktorý má prvý, by tabuľky z druhého nikdy nedostal a nikto by to nepovedal."""
     subory = sorted((C.REPO / "schema").glob("*.sql"))
     cisla = [int(c.read_text(encoding="utf-8").split("(`verzia`,`popis`) VALUES (")[1].split(",")[0]) for c in subory]
-    assert cisla == [int(c.name[:3]) for c in subory] == list(range(1, len(subory) + 1))
+    # Medzera v číslach je v poriadku (nevydaný návrh), opakovanie a zlé poradie nie.
+    assert cisla == [int(c.name[:3]) for c in subory] == sorted(set(cisla))
 
 
 def test_programy_clenov_su_na_stroji_cele(tmp_path):
@@ -632,3 +636,18 @@ def test_domov_prijmi_profil_json():
     r = spusti_domov(["prijmi-profil", "--json"], "prijmi_ok")
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["prijmi_profil"] == 0
+
+
+def test_prijmi_profil_vysvetli_pozastavenie_stareho_kanala():
+    s, vety = s_profilom(), []
+    cesta = f"{k06.PROFIL}/domacnost.json"
+    profil = json.loads(s.subory[cesta])
+    profil["moduly"]["kanal"] = True
+    profil.get("suhlasy", {}).pop("kanal", None)
+    s.subory[cesta] = json.dumps(profil).encode()
+    k = K.Kontext(kontext(mozog=s).stroje, {}, None, vety.append)
+    assert k06.KROK.uprav(k) == 0
+    assert k06.KROK.prijmi(k) == 0
+    assert vety.count(k06.suhlasy.POZASTAVENY_KANAL) == 1
+    assert not k06.nacitaj_profil(s)["moduly"].get("kanal")
+    assert "kanal" not in k06.nacitaj_profil(s)["suhlasy"]

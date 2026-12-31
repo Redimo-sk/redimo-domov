@@ -249,6 +249,9 @@ def test_modul_ktory_caka_na_odpoved_zapne_len_clovek(k):
 
 
 def test_modul_mimo_home_assistanta_ukaze_svoj_krok(k):
+    assert k09.KROK.prepni(k, "kanal", True) == 1 and "suhlas" in k.hlasenia[-1]
+    s, cesta = k.stroje["mozog"], f"{k06.PROFIL}/domacnost.json"
+    s.zapis(cesta, json.dumps({**json.loads(s.citaj(cesta)), "suhlasy": {"kanal": True}}))
     assert k09.KROK.prepni(k, "kanal", True) == 0
     assert "sprav 11-kanal" in k.hlasenia[-1] and "09-moduly" not in k.hlasenia[-1]
     assert k09.KROK.prepni(k, "kanal", False) == 0 and k.hlasenia[-1] == "Modul kanal je v profile vypnutý."
@@ -314,7 +317,7 @@ def test_prikaz_domov_modul(k, monkeypatch, capsys):
     assert von["id"] == "tv" and von["modul"] == 0 and "zapnutý" in von["hlasenia"][-1]
     assert domov.main(["modul", "vypni", "tv"]) == 0 and moduly(k)["tv"] is False
     assert domov.main(["modul", "vypni", "neviem"]) == 2 and zastavene == []
-    assert domov.main(["modul", "zapni", "kanal"]) == 0 and zastavene == []
+    assert domov.main(["modul", "zapni", "kanal"]) == 1 and zastavene == []
     assert domov.main(["modul", "vypni", "kanal"]) == 0 and zastavene == [False]
     with pytest.raises(SystemExit) as e:
         domov.main(["modul", "prepni", "tv"])

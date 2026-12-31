@@ -36,6 +36,7 @@ class Kontext:
     profil: object | None          # profil domácnosti z rd/profil.py
     zapis: object                  # funkcia na priebežné hlásenie
     zistene: dict = field(default_factory=dict)    # krok -> čo o ňom tá istá kontrola už vie; odovzdanie to nezisťuje znova
+    zdroje: dict = field(default_factory=dict)    # pevné označenia kontrol pre tú istú správu o závislostiach
 
 
 def pozri_zaznam(stroj: str, *jednotky: str) -> str:
@@ -49,6 +50,10 @@ class Krok:
     zavisi: tuple = ()
     posledny: bool = False         # ide až po všetkých ostatných, aj po tých s vyšším číslom
     clovek: str = ""               # prehľad, čo v kroku robí človek; či naňho naozaj čaká, hovorí Zistenie.caka
+
+    def potrebuje(self, k: Kontext) -> tuple:
+        """Na ktorých krokoch krok práve teraz stojí, pri spustení aj pri kontrole. Len číta; poradie určuje vždy `zavisi`."""
+        return self.zavisi
 
     def over(self, k: Kontext) -> list[Zistenie]:
         """Len číta; krok je hotový, keď všetky zistenia sú ok."""
@@ -64,7 +69,59 @@ class ChybaKrokov(Exception):
 
 
 class NesplneneZavislosti(Exception):
-    """Krok čaká na iný krok, ktorý ešte nie je hotový."""
+    """Pri čakaní oznám len zdroj a poradie neúspešnej kontroly. Text zo stroja nepatrí do logu."""
+
+
+_ZDROJE = {
+    "mozog": "chýba stroj mozog", "poistky": "poistky citlivých zariadení", "povely": "slovenské povely",
+    "rozhovor": "nastavenie rozhovoru", "ponuka": "kontrola nových zariadení",
+    # Len pre výslovný výsledok živej skúšky z overenej verzie. Samotný dohľad ho nevydáva.
+    "ziva_rec": "živá skúška reči",
+    "dohlad": "stav dohľadu nad hlasom", "casovac": "služba alebo časovač dohľadu",
+    "clovek": "čaká sa na človeka", "internet": "chýba internet", "prazdne": "chýba výsledok kontroly",
+    "kontrola": "neúspešná kontrola", "bez_odpovede": "prázdny alebo nečitateľný výsledok kontroly",
+    "profil": "načítanie profilu", "spojenie": "spojenie s Home Assistantom",
+    "asistent": "nastavenie hlasovej asistentky", "izby": "priradenie miestností",
+    "textova_otazka": "odpoveď na slovenskú textovú otázku",
+    "nerozpoznany": "kontrola bez známeho označenia",
+}
+
+
+def _priciny(kroky, zistenia, zdroje, chyba):
+    """Príčiny na konci každej nedokončenej vetvy. Použi len výsledky z tohto volania _staci."""
+    videne = set()
+
+    def prejdi(kluc):
+        if kluc in videne:
+            return
+        videne.add(kluc)
+        vysledky = zistenia.get(kluc, [])
+        if not vysledky:
+            blok = [k for k in kroky[kluc].zavisi if k in zistenia
+                    and not (_vsetky_ok(zistenia[k]) or len_internet(zistenia[k]))]
+            if blok:
+                for k in blok:
+                    yield from prejdi(k)
+            else:
+                yield kluc, 0, "prazdne"
+            return
+        mena = zdroje.get(kluc, ())
+        for i, z in enumerate(vysledky, 1):
+            if z.ok:
+                continue
+            zdroj = mena[i - 1] if len(mena) == len(vysledky) else "kontrola"
+            if z.caka in (CLOVEK, INTERNET):
+                zdroj = z.caka
+            yield kluc, i, zdroj if isinstance(zdroj, str) and zdroj in _ZDROJE else "kontrola"
+
+    return list(prejdi(chyba))
+
+
+def _prekazka(krok_id, zav, priciny):
+    vety = [f"{krok} č. {i} – {_ZDROJE[kod]}" if i else f"{krok} – {_ZDROJE[kod]}" for krok, i, kod in priciny]
+    chyba = NesplneneZavislosti(f"Krok '{krok_id}' čaká na krok '{zav}'. " + ". ".join(vety) + ".")
+    chyba.priciny = priciny
+    return chyba
 
 
 class KrokBezi(Exception):
@@ -213,7 +270,7 @@ def _staci(kroky: dict, kontext: Kontext) -> tuple:
 
     def staci(kluc: str) -> bool:
         if kluc not in zistenia:
-            zistenia[kluc] = over_krok(kroky[kluc], kontext) if all([staci(z) for z in kroky[kluc].zavisi]) else []
+            zistenia[kluc] = over_krok(kroky[kluc], kontext) if all([staci(z) for z in kroky[kluc].potrebuje(kontext)]) else []
         return _vsetky_ok(zistenia[kluc]) or len_internet(zistenia[kluc])
 
     return staci, zistenia
@@ -229,7 +286,7 @@ def prehlad(kontext: Kontext, extra_cesta=None) -> tuple:
         if _vsetky_ok(zistenia[kluc]):
             vysledok[kluc] = "hotovy"
         else:
-            vysledok[kluc] = "nehotovy" if all(staci(z) for z in kroky[kluc].zavisi) else "caka"
+            vysledok[kluc] = "nehotovy" if all(staci(z) for z in kroky[kluc].potrebuje(kontext)) else "caka"
     return vysledok, zistenia
 
 
@@ -271,6 +328,7 @@ def nasucho(kontext: Kontext) -> Kontext:
 
 
 ODOVZDANIE = "13-odovzdanie"
+KANAL = "11-kanal"
 
 
 def ma_doklad(kontext: Kontext) -> bool:
@@ -291,13 +349,15 @@ def s_dokladom(kontext, hotove, pokazene, zname):
     return pokazene
 
 
-def _na_beh(kroky: dict, hotove: set, pokazene: set, zname: set) -> list:
+def _na_beh(kroky: dict, hotove: set, pokazene: set, zname: set, sam=frozenset()) -> list:
     """[(id, musí po nasadení fungovať, je nový)] v poradí. Ide každý hotový krok aj všetko, od čoho závisí, a nový krok, ktorý
-    má na čom stáť. Krok, ktorý domácnosť používa, ale teraz nefunguje, sa tiež skúsi, zdržať však nesmie."""
+    má na čom stáť. Krok, ktorý domácnosť používa, ale teraz nefunguje, sa tiež skúsi, zdržať však nesmie. Krok zo `sam` musí
+    prejsť, jeho závislosti však nie."""
     musia = {i for i in hotove if i in kroky}
     for id_ in reversed(poradie(kroky)):
         if id_ in musia:
             musia |= set(kroky[id_].zavisi)
+    musia |= {i for i in sam if i in kroky}
     pojdu: dict = {}
     for id_ in poradie(kroky):
         novy = id_ not in zname
@@ -314,15 +374,23 @@ def plan(kontext: Kontext, extra_cesta=None, hotove=None, pokazene=(), zname=Non
     zname     kroky, ktoré poznala doterajšia verzia; ostatné sú nové
 
     Krok, ktorý svoje zmeny povedať nevie, má v poli `chyba` prečo. Nevynechá sa: s takým vydaním sa nezačne.
+    Kanál bez súhlasu sa musí zastaviť, aj keď ešte nikdy nebol hotový; na svojich závislostiach vtedy nestojí.
     """
     kroky = nacitaj_kroky(extra_cesta)
     if hotove is None:
         hotove = [i for i, s in stav(kontext, extra_cesta).items() if s == "hotovy"]
     if zname is not None and ODOVZDANIE in kroky:     # aj keď aktualizáciu vedie staršie vydanie
         pokazene = s_dokladom(kontext, hotove, pokazene, zname)
+    sam = set()
+    if (KANAL in kroky and kontext.stroje.get("mozog") is not None
+            and (KANAL in hotove or zname is not None and KANAL in zname)):
+        if not kroky[KANAL].potrebuje(kontext):
+            sam, hotove = {KANAL}, [i for i in hotove if i != KANAL]
+        elif KANAL not in hotove:               # so súhlasom dostane nový program, ale aktualizáciu nezdrží
+            pokazene = [*pokazene, KANAL]
     skuska, vysledok = replace(nasucho(kontext), zapis=lambda veta: None), []
     stroje = {m: s for m, s in skuska.stroje.items() if s is not None}
-    for id_, musi, novy in _na_beh(kroky, set(hotove), set(pokazene), set(kroky if zname is None else zname)):
+    for id_, musi, novy in _na_beh(kroky, set(hotove), set(pokazene), set(kroky if zname is None else zname), sam):
         doteraz, chyba = {m: len(s.zaznam) for m, s in stroje.items()}, None
         try:
             kroky[id_].sprav(skuska)
@@ -350,12 +418,12 @@ def sprav(krok_id: str, kontext: Kontext, extra_cesta=None, nanecisto=False) -> 
     if krok_id not in kroky:
         raise ChybaKrokov(f"Neznámy krok '{krok_id}'. Známe: {', '.join(sorted(kroky))}.")
     krok = kroky[krok_id]
-    staci, _ = _staci(kroky, kontext)
-    for zav in krok.zavisi:
+    zdroje = {}
+    staci, zistenia = _staci(kroky, replace(kontext, zdroje=zdroje))
+    # Zachovať prvú prekážku, nevyvolávať ďalšie kontroly. Nie je to dôkaz jediného dôvodu na opakovanie.
+    for zav in krok.potrebuje(kontext):
         if not staci(zav):
-            raise NesplneneZavislosti(
-                f"Krok '{krok_id}' čaká na krok '{zav}', ten ešte nie je hotový."
-            )
+            raise _prekazka(krok_id, zav, _priciny(kroky, zistenia, zdroje, zav))
     if nanecisto:
         skuska = nasucho(kontext)
         krok.sprav(skuska)

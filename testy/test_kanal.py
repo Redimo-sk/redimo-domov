@@ -332,10 +332,12 @@ def test_navrhni_odmietne_zle_pole_cudziu_akciu_a_nic_neulozi(svet):
     assert svet.db.riadky("SELECT * FROM kanal_odchadzajuce") == []
 
 
-def test_samocinne_schvalenie_len_povolenych_akcii(tmp_path):
+def test_stara_predvolba_neschvali_technicky_stav(tmp_path):
     svet = Svet(tmp_path, auto=("stav.technicky",))
     id = svet.navrh("stav.technicky", schval=False)
-    assert svet.sprava(id)["schvalil"] == "automat" and svet.odosli()["stav"] == "odoslana"
+    assert svet.sprava(id)["stav"] == "navrh"
+    svet.kanal.schval(id, svet.sprava(id)["telo_sha256"], "clovek")
+    assert svet.odosli()["stav"] == "odoslana"
     with pytest.raises(kka.ChybaKanala):
         kka.Nastavenie(DOM, ("podpora.otazka",))
 
@@ -1737,7 +1739,7 @@ def test_vysledok_aktualizacie_je_navrh_kym_majitel_nepovoli_viac(svet, prikaz, 
     assert kod == 0 and svet.sprava(id)["stav"] == "navrh" and svet.sprava(id)["akcia"] == "vydanie.vysledok"
     assert vysledok(kod="Prihlásenie zlyhalo")[0] == vysledok(poznamka="x")[0] == 1        # nič okrem pevných polí
     svet.kanal.nastavenie = kka.Nastavenie(DOM, ("vydanie.vysledok",))
-    assert svet.sprava(vysledok()[1])["schvalil"] == "automat"
+    assert svet.sprava(vysledok()[1])["stav"] == "navrh"
 
 
 def test_preskoc_len_clovek_v_terminali(svet, prikaz):
@@ -2202,3 +2204,61 @@ def test_uviaznuteho_drzitela_zamku_databaza_odpoji(monkeypatch):
     assert volania[0]["init_command"] == "SET SESSION wait_timeout=600"
     # Pri bežnej práci sa služba ozve oveľa skôr, inak by ju databáza odpájala bez dôvodu.
     assert kka.STROP_TICHA_S >= 10 * max(kka._pauza({}, 1), 4 * kka.CAS_SPOJENIA)
+
+
+def test_kanal_zastavi_aj_opakovanie_po_odvolani():
+    from types import SimpleNamespace
+    hlas = iter((True, False))
+    profil = SimpleNamespace(modul=lambda m: m == "kanal", suhlas=lambda vec: next(hlas))
+    spoj = kka.SpojenieDomacnosti(lambda: profil)
+    spoj.prihlasenie = Token()
+    spoj._opener = Opener(http_chyba(401), Odpoved(201))
+    with pytest.raises(kka.ChybaKanala) as chyba:
+        spoj.volaj("GET", "/me")
+    assert chyba.value.druh == "suhlas" and len(spoj._opener.poziadavky) == 1
+
+
+def test_necitatelny_profil_pred_prihlasenim():
+    def chyba():
+        raise OSError
+    spoj = kka.SpojenieDomacnosti(chyba)
+    spoj._opener = Opener()
+    with pytest.raises(kka.ChybaKanala) as vysledok:
+        spoj.posli("POST", kka.ADRESA_PRIHLASENIA, b"", {})
+    assert vysledok.value.druh == "suhlas" and not spoj._opener.poziadavky
+
+
+def test_stare_samocinne_schvalenie_vyzaduje_nove_potvrdenie(svet):
+    id = svet.navrh("stav.technicky", schval=False)
+    svet.kanal.schval(id, svet.sprava(id)["telo_sha256"], "automat")
+    assert svet.kanal.odosli_dalsiu() is None
+    assert svet.sprava(id)["stav"] == "schvalena" and svet.sprava(id)["seq"] is None
+    svet.kanal.schval(id, svet.sprava(id)["telo_sha256"], "clovek")
+    assert svet.odosli()["stav"] == "odoslana"
+
+
+def test_obnova_nezopakuje_stare_automaticke_odoslanie(svet):
+    id = svet.navrh("stav.technicky")
+    assert svet.odosli()["stav"] == "odoslana"
+    svet.db.zmen("UPDATE kanal_odchadzajuce SET schvalil='automat' WHERE id=%s", id)
+    assert svet.kanal.over_odoslane() is False
+
+
+def test_obnova_vyradi_staru_automaticku_a_obsadi_cislo(svet):
+    _, stara, dalsia = odosli_spravy(svet, 3)
+    svet.db.zmen("UPDATE kanal_odchadzajuce SET schvalil='automat' WHERE id=%s", stara)
+    svet.redimo.obnov(2)
+    svet.posun(86400)
+    nova = svet.navrh()
+    assert svet.odosli()["chyba"] == "seq_conflict"
+    svet.redimo.obalky.clear()
+    svet.restart()
+    assert svet.odosli() == {"id": stara, "stav": "odmietnuta", "chyba": "chyba_schvalenie"}
+    assert not svet.redimo.obalky
+    assert svet.sprava(stara)["seq"] is None and svet.sprava(stara)["obalka"] is None
+    do_konca(svet)
+    assert [o["seq"] for o in svet.redimo.obalky] == [2, 3, 4]
+    ping, druha, tretia = svet.redimo.obalky
+    assert ping["id"] != stara and svet.sprava(ping["id"])["akcia"] == "ping"
+    assert (druha["id"], tretia["id"]) == (dalsia, nova)
+    assert svet.prud["zosuladit_do"] is None and svet.prud["dalsie_seq"] == 5

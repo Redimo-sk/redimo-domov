@@ -245,6 +245,27 @@ class Spojenie:
             self.prihlasenie.zahod()  # raz si vyžiada nový token
 
 
+class SpojenieDomacnosti(Spojenie):
+    """Platnosť skontroluj aj pri prihlásení a pri opakovaní po 401."""
+
+    def __init__(self, nacitaj):
+        super().__init__()
+        self.nacitaj = nacitaj
+
+    def over_profil(self):
+        try:
+            profil = self.nacitaj()
+            if profil.modul("kanal") is True and profil.suhlas("kanal") is True:
+                return profil
+        except Exception:
+            pass  # bez platného profilu sa nič neprenesie ani nezverejní príčina
+        raise ChybaKanala("suhlas", "kanal", "Kanál nemá platný súhlas alebo chýba overený profil.")
+
+    def posli(self, metoda, url, data, hlavicky):
+        self.over_profil()
+        return super().posli(metoda, url, data, hlavicky)
+
+
 # --- databáza ------------------------------------------------------------------------------
 
 
@@ -461,6 +482,11 @@ class Kanal:
 
     def _stoji(self):
         """Dôvod, prečo kanál nesmie robiť vôbec nič, alebo None."""
+        if isinstance(self.spoj, SpojenieDomacnosti):
+            try:
+                self.spoj.over_profil()
+            except ChybaKanala:
+                return {"chyba": "suhlas"}
         if self.cesta_stop.exists():
             return {"stop": True}
         return {"chyba": "zneplatnene_kluce"} if self._bez_platneho_kluca() else None
@@ -743,7 +769,7 @@ class Kanal:
         with self.db.transakcia():
             self._zapis_vlakno(slug, predmet, druh)
             self._zapis_spravu(id, akcia, kanonicke, slug, None,
-                               akcia in self.nastavenie.auto_schvalenie)
+                               self.agent_podpory is not None and akcia in self.nastavenie.auto_schvalenie)
         return id
 
     def _zapis_vlakno(self, slug, predmet, druh):
@@ -769,6 +795,14 @@ class Kanal:
                 raise neda_sa
             if not telo_sha256 == r["telo_sha256"] == _sha(r["telo"]):
                 raise ChybaKanala("odtlacok", "schval", "Schvaľované znenie sa líši od uloženého návrhu.")
+            if r["stav"] == "schvalena" and self._bez_schvalenia(r) and kto and kto != "automat":
+                if r["seq"] is not None or self.db.zmen(
+                        "UPDATE kanal_odchadzajuce SET schvalil=%s, schvalene=%s, schvalene_sha256=%s"
+                        " WHERE id=%s AND stav='schvalena' AND seq IS NULL AND telo_sha256=%s"
+                        " AND (schvalil='automat' OR schvalil IS NULL OR schvalil='')",
+                        kto, _cas(self._teraz()), telo_sha256, id, telo_sha256) != 1:
+                    raise neda_sa
+                return
             if r["stav"] == "navrh" and self.db.zmen(
                     "UPDATE kanal_odchadzajuce SET stav='schvalena', schvalene_sha256=%s, schvalil=%s, schvalene=%s,"
                     " chyba=NULL WHERE id=%s AND stav='navrh'", telo_sha256, kto, _cas(self._teraz()), id) != 1:
@@ -787,6 +821,12 @@ class Kanal:
         with self._odosielanie():
             return self._odosli_dalsiu()
 
+    def _bez_schvalenia(self, r):
+        # Staršie automatické výsledky neobnovuj ani pri opakovaní po návrate k zálohe.
+        # Ping je potvrdenie protokolu, nevytvára ho používateľ.
+        return (self.agent_podpory is None and r["akcia"] != "ping"
+                and (not r["schvalil"] or r["schvalil"] == "automat"))
+
     def _odosli_dalsiu(self):
         stoji = self._stoji()
         if stoji:
@@ -799,6 +839,19 @@ class Kanal:
              or self._vyber_schvalenu())
         if r is None:
             return None
+        if self._bez_schvalenia(r):
+            # Pri zosúladení sa aj stará automatická správa vráti do radu s číslom.
+            # Nevracaj počítadlo. Odmietnutie a obsadenie medzery patria do jedného zápisu.
+            if r["stav"] == "odosiela" and r["seq"] is not None:
+                with self.db.transakcia():
+                    if self.db.zmen(
+                            "UPDATE kanal_odchadzajuce SET stav='odmietnuta', seq=NULL, obalka=NULL,"
+                            " chyba='chyba_schvalenie' WHERE id=%s AND stav='odosiela' AND seq=%s"
+                            " AND (schvalil IS NULL OR schvalil='' OR schvalil='automat')",
+                            r["id"], r["seq"]) == 1:
+                        self._obsad(r["seq"])
+                        return {"id": r["id"], "stav": "odmietnuta", "chyba": "chyba_schvalenie"}
+            return {"id": r["id"], "chyba": "chyba_schvalenie"}
         if _sha(r["telo"]) != r["schvalene_sha256"]:
             self._uvolni(r, "odoslana" if self._uz_raz_odisla(r) else "navrh", "zmenene_po_schvaleni")
             return {"id": r["id"], "chyba": "zmenene_po_schvaleni"}
@@ -842,6 +895,8 @@ class Kanal:
         nove_vlakna = self._za(DEN, "kanal_vlakna WHERE zalozene") < MAX_VLAKIEN_ZA_DEN
         for r in self.db.riadky("SELECT * FROM kanal_odchadzajuce WHERE stav='schvalena'"
                                 " ORDER BY vytvorene, id"):
+            if self._bez_schvalenia(r):
+                continue
             if (self._pusti_limit_akcie(r["akcia"])
                     and (nove_vlakna or self._id_vlakna(r["vlakno"]))):
                 return r
@@ -1069,6 +1124,8 @@ class Kanal:
         self.odoslane_overene = self._teraz()
         if r is None:
             return False
+        if self._bez_schvalenia(r) or _sha(r["telo"]) != r["schvalene_sha256"]:
+            return False
         self._zapis_pokus("overenie")
         with contextlib.suppress(_Pockaj):
             _, odp = self._post("/messages", r["obalka"].encode("utf-8"))
@@ -1106,7 +1163,8 @@ class Kanal:
         self._zapis_vlakno(slug, predmet, druh)
         id = self._nove_id()
         self._zapis_spravu(id, "ping", TELO_PINGU, slug, None, True)
-        self.db.zmen("UPDATE kanal_odchadzajuce SET stav='odosiela', seq=%s WHERE id=%s", seq, id)
+        if self.db.zmen("UPDATE kanal_odchadzajuce SET stav='odosiela', seq=%s WHERE id=%s", seq, id) != 1:
+            raise _Pockaj("spracuva_iny_program")
 
     def _precisluj(self, o_kolko):
         """Redimo je ďalej než my: rozoslané správy dostanú vyššie čísla, id sa nemení."""
@@ -1524,13 +1582,13 @@ def _zostav_kanal(zaloz_prud=True) -> Kanal:
     """Poskladá klienta z trezora, profilu domácnosti a nastavenia; len root."""
     import kardea_domacnost
     nastavenie, data = _nacitaj_nastavenie(CESTA_NASTAVENIE)
+    spoj = SpojenieDomacnosti(lambda: kardea_domacnost.nacitaj(data.get("profil_cesta")))
+    profil = spoj.over_profil()
     hodnoty = _hodnoty_trezora()
     if TREZOR_PODPIS not in hodnoty or TREZOR_PRIHLASENIE not in hodnoty:
         raise ChybaKanala("nie_pripojeny", "trezor", NEPRIPOJENY_TEXT)
     kluce_redima = json.loads(Path(data.get("cesta_kluce_redima", CESTA_KLUCOV_REDIMA))
                               .read_text(encoding="utf-8"))
-    spoj = Spojenie()
-    profil = kardea_domacnost.nacitaj(data.get("profil_cesta"))
     kanal = Kanal(_mariadb(), spoj, _par_z_pem(hodnoty[TREZOR_PODPIS]), kluce_redima, nastavenie,
                   profil=profil, zaloz_prud=zaloz_prud, ohlas=lambda kluc: _ohlas_odpoved(profil.adresa("ha"), kluc))
     spoj.prihlasenie = Prihlasenie(
@@ -1690,7 +1748,10 @@ def _prikaz(args) -> int:
     elif args.prikaz == "navrhy":
         for r in db.riadky("SELECT * FROM kanal_odchadzajuce WHERE stav<>'odoslana'"
                            " ORDER BY vytvorene, id"):
-            print(f"{r['id']}  {r['akcia']}  {r['stav']}  {r['vlakno']}  {r['chyba'] or ''}".rstrip())
+            stav = r["stav"]
+            if stav in ("schvalena", "odosiela") and kanal._bez_schvalenia(r):
+                stav = "čaká na schválenie človekom" if r["seq"] is None else "zadržané po odosielaní"
+            print(f"{r['id']}  {r['akcia']}  {stav}  {r['vlakno']}  {r['chyba'] or ''}".rstrip())
     elif args.prikaz in ("ukaz", "schval"):
         r = db.jeden("SELECT * FROM kanal_odchadzajuce WHERE id=%s", args.id)
         if r is None:

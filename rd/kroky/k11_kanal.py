@@ -15,7 +15,7 @@ from rd.kroky import CLOVEK, Krok, Zistenie, pozri_zaznam
 from rd.kroky.k02_mozog import REPO, schema_verzie
 from rd.kroky.k03_trezor import SPUSTAC, nahrad_subor, rozbor_zoznam
 from rd.kroky.k06_domacnost import PROFIL
-from rd.stroj import ChybaPrikazu
+from rd.stroj import ChybaPrikazu, Nasucho
 
 PROGRAMY = ("kardea_kanal_protokol.py", "kardea_domacnost.py", "kardea_kanal.py")
 PROGRAM = "/opt/kardea/bin/kardea_kanal.py"
@@ -124,13 +124,24 @@ class Kanal(Krok):
     id = "11-kanal"
     nazov = "Kanál do Redimo ID"
     zavisi = ("03-trezor", "06-domacnost")
-    clovek = "Rozhodnite, či chcete kanál (bin/domov modul zapni alebo vypni kanal). Ak áno: " + REGISTRUJ
+    clovek = "Rozhodnite, či chcete kanál (bin/domov suhlas kanal ano alebo nie). Ak áno: " + REGISTRUJ
+
+    def potrebuje(self, k) -> tuple:
+        """Kanál bez súhlasu sa musí dať zastaviť aj v dome s nehotovým trezorom alebo profilom."""
+        s = k.stroje.get("mozog")
+        try:
+            if s is not None and not self._zapnuty(s):
+                return ()
+        except ChybaPrikazu:                    # bez čitateľného profilu nevieme, či súhlas chýba
+            pass
+        return self.zavisi
 
     # --- čítanie stavu ---------------------------------------------------------
 
     def _zapnuty(self, s) -> bool:
         try:
-            return json.loads(s.citaj(f"{PROFIL}/domacnost.json"))["moduly"].get("kanal") is True
+            profil = json.loads(s.citaj(f"{PROFIL}/domacnost.json"))
+            return profil["moduly"].get("kanal") is True and profil.get("suhlasy", {}).get("kanal") is True
         except (OSError, ChybaPrikazu, ValueError, KeyError, TypeError, AttributeError):
             raise ChybaPrikazu("Profil domácnosti chýba alebo sa nedá prečítať. Spustite krok 06-domacnost.") from None
 
@@ -173,8 +184,8 @@ class Kanal(Krok):
 
     def _over_vypnuty(self, s) -> list[Zistenie]:
         z = [Zistenie(True, VYPNUTY)]
-        if self._sluzba(s, "is-active") == "active" or self._sluzba(s, "is-enabled") == "enabled":
-            z.append(Zistenie(False, "Služba kanála je ešte zapnutá, hoci modul kanal je vypnutý.", RADA))
+        if self._sluzba(s, "is-active") in ("active", "activating") or self._sluzba(s, "is-enabled") == "enabled":
+            z.append(Zistenie(False, "Služba kanála je ešte zapnutá, hoci nie je zapnutý modul alebo chýba súhlas.", RADA))
         return z
 
     def _over_zapnuty(self, s) -> list[Zistenie]:
@@ -272,10 +283,25 @@ class Kanal(Krok):
             s.spusti(["systemctl", "restart", JEDNOTKA])
 
     def _zastav(self, s) -> None:
-        if self._sluzba(s, "is-active") in ("active", "activating"):    # activating = čaká na reštart
-            s.spusti(["systemctl", "stop", JEDNOTKA])
-        if self._sluzba(s, "is-enabled") == "enabled":
-            s.spusti(["systemctl", "disable", JEDNOTKA])
+        """Služba bez súhlasu nesmie bežať. Čo sa nedá zistiť ani zastaviť, je chyba; skúška nasucho to len vynechá."""
+        nasucho = isinstance(s, Nasucho)
+        subor = s.spusti(["test", "-f", JEDNOTKA_NA_STROJI], over=False, cita=True).kod
+        if subor == 1 or subor and nasucho:     # služba na stroji nie je, nie je čo zastaviť
+            return
+        if subor:
+            raise ChybaPrikazu(f"Na stroji mozog sa nedá zistiť, či je tam služba {JEDNOTKA}. Zopakujte krok 11-kanal.")
+        otazky = (("is-active", ("active", "activating"), "stop"),       # activating = čaká na reštart
+                  ("is-enabled", ("enabled",), "disable"))
+        for otazka, zapnuta, prikaz in otazky:
+            stav = self._sluzba(s, otazka)
+            if not stav and nasucho:
+                continue
+            if not stav:
+                raise ChybaPrikazu(f"Stroj mozog nepovedal, či služba {JEDNOTKA} beží, preto nevieme, či je zastavená. "
+                                   f"Zopakujte krok 11-kanal. Ak nepomôže, {pozri_zaznam('mozog', JEDNOTKA)}.")
+            if stav in zapnuta and s.spusti(["systemctl", prikaz, JEDNOTKA], over=False).kod:
+                raise ChybaPrikazu(f"Službu {JEDNOTKA} sa nepodarilo zastaviť (systemctl {prikaz}). Zopakujte krok "
+                                   f"11-kanal. Ak nepomôže, {pozri_zaznam('mozog', JEDNOTKA)}.")
 
     # --- príkazy bin/domov ----------------------------------------------------
 
@@ -285,7 +311,7 @@ class Kanal(Krok):
         if s is None:
             k.zapis("Stroj mozog nie je zapojený. Najprv dokončite krok 01-stroje.")
         elif not self._zapnuty(s):
-            k.zapis(f"{VYPNUTY} Ak ho chcete: bin/domov modul zapni kanal a potom bin/domov sprav 11-kanal.")
+            k.zapis(f"{VYPNUTY} Ak ho chcete: bin/domov suhlas kanal ano.")
         else:
             return s
         return None
@@ -329,7 +355,10 @@ class Kanal(Krok):
         return 0
 
     def samo(self, k, zapnut: bool) -> int:
-        """Smie výsledok aktualizácie odísť bez pozretia? Majiteľ to povie raz pre všetky ďalšie a kedykoľvek to zruší."""
+        """Starú predvoľbu možno odstrániť, nie obnoviť."""
+        if zapnut:
+            k.zapis("Každú správu podpore schvaľujete osobitne. Návrhy ukáže bin/domov kanal navrhy.")
+            return 1
         s = self._mozog_so_zapnutym(k)
         if s is None:
             return 1
@@ -338,12 +367,10 @@ class Kanal(Krok):
             k.zapis("Kanál ešte nemá kód domácnosti. " + REGISTRUJ)
             return 1
         ine = [a for a in stare.get("auto_schvalenie", []) if a != SAMO]
-        nove = {**stare, "auto_schvalenie": [*ine, SAMO] if zapnut else ine}
+        nove = {**stare, "auto_schvalenie": ine}
         if nove != stare:
             s.zapis(NASTAVENIE, json.dumps(nove, indent=2) + "\n", prava=0o600)
-        k.zapis("Po každej aktualizácii odíde podpore sama správa: verzia, či sa podarila, kde zlyhala a koľko trvala. Zrušíte "
-                "to príkazom bin/domov kanal samo vypnut." if zapnut else
-                "Výsledok aktualizácie sám neodíde. Každý počká na vaše schválenie (bin/domov kanal navrhy).")
+        k.zapis("Výsledok aktualizácie počká na vaše schválenie (bin/domov kanal navrhy).")
         return 0
 
     def program(self, k, co: str, id_: str | None = None) -> tuple:

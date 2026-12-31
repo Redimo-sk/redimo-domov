@@ -25,6 +25,7 @@ from rd import aktualizacia as A
 from rd import kroky as K
 from rd import vetva as V
 from rd.kontext import ChybaNastavenia
+from rd.kroky import k11_kanal as k11
 from rd.stroj import ChybaPrikazu, Lokalny, Stroj, Vystup
 from rd.vydanie import ChybaVydania, cas_z_textu
 from rd.zaloha import ChybaZalohy
@@ -176,7 +177,7 @@ class Mozog(Stroj):
     def citaj(self, cesta):
         if self.kanal is None:
             raise ChybaPrikazu("nie je")
-        return json.dumps({"moduly": {"kanal": self.kanal}}).encode()
+        return json.dumps({"moduly": {"kanal": self.kanal}, "suhlasy": {"kanal": self.kanal}}).encode()
 
     def zapis(self, cesta, obsah, *, prava=0o600, vlastnik="root:root"):
         assert cesta.startswith(("/opt/kardea/bin/kardea_ha_", f"{V.SIET}/{V.VYDANIE}"))
@@ -486,7 +487,7 @@ def test_na_suhlas_sa_spyta_jednou_otazkou(dom, monkeypatch, tmp_path):
     assert dom.a().prehlad().udaje["suhlas"] == {}
     dom.mozog.citaj = lambda cesta: b'{"moduly": {}}'
     p = dom.a().prehlad()
-    assert p.kod == 0 and list(p.udaje["suhlas"]) == ["pocasie"] and "Na vašu odpoveď čaká: Smie si dom" in p.text
+    assert p.kod == 0 and list(p.udaje["suhlas"]) == ["pocasie", "kanal"] and "Na vašu odpoveď čaká: Smie si dom" in p.text
     # Bez odpovede novej verzie sa nasadenie nevráti, len sa nespýta.
     dom.h.otazky = None
     dom.vydaj("2027.3.0")
@@ -962,6 +963,66 @@ def test_vratenu_verziu_mozno_nasadit_znova_vyslovne(dom):
     dom.a().aktualizuj()
     assert dom.a().vrat(potvrd=lambda text: True).kod == 0 and dom.verzia() == "2027.1.0"
     assert dom.a().aktualizuj("2027.2.0").kod == 0 and dom.verzia() == "2027.2.0"
+
+
+@pytest.mark.parametrize("stav", ["pozastaveny", "odmietnuty", "suhlas"])
+def test_navrat_bez_snimky_nezrusi_kanal_bez_suhlasu(dom, monkeypatch, stav):
+    """Staršia verzia súhlas nepozná a pozastavený kanál sa v nej nespojí. Vypnutý v nej zasa stojí na kroku 06. Oba sa len skúsia."""
+    for verzia in ("2027.1.0", "2027.2.0"):
+        dom.h.zavisi[verzia] = {K.KANAL: ()}
+    monkeypatch.setattr(A.K, "stav", lambda k, extra: {**STAVY, K.KANAL: "hotovy"})
+    dom.vydaj("2027.2.0")
+    dom.a().aktualizuj()
+    dom.beh(2 * DEN)
+    modul, suhlasy = {"pozastaveny": (True, {}), "odmietnuty": (False, {"kanal": False}), "suhlas": (True, {"kanal": True})}[stav]
+    dom.mozog.citaj = lambda cesta: json.dumps({"moduly": {"kanal": modul}, "suhlasy": suhlasy}).encode()
+    if stav != "suhlas":
+        dom.h.kody["2027.1.0", K.KANAL] = 1
+    assert dom.a().vrat().kod == 0 and dom.verzia() == "2027.1.0"
+    plan = next(v for v in reversed(dom.h.volania) if v[4:5] == ["plan"])
+    hotove, pokazene = (plan[plan.index(volba) + 1].split(",") for volba in ("--hotove", "--pokazene"))
+    assert (K.KANAL in hotove, K.KANAL in pokazene) == (stav == "suhlas", stav != "suhlas")
+
+
+def test_aktualizacia_zastavi_kanal_ktory_pred_nou_nikdy_nebol_hotovy(dom, monkeypatch, tmp_path):
+    """Staršia verzia nechala bežať kanál bez súhlasu, preto krok 11 nikdy nebol hotový. Profil čaká na človeka."""
+    from testy.test_krok_kanal import Mozog as MozogKanala
+    s = MozogKanala()
+    s.subory[f"{k11.PROFIL}/domacnost.json"] = json.dumps({"moduly": {"kanal": True}, "suhlasy": {}}).encode()
+    s.subory[k11.JEDNOTKA_NA_STROJI] = b""
+    s.bezi = s.zapnuta = True
+    nova = K.Kontext({"mozog": s}, {"stav_subor": str(tmp_path / "kroky-novej.json")}, None, lambda veta: None)
+
+    def krok(id_, hotovy):
+        krok = K.Krok()
+        krok.id, krok.nazov, krok.sprav = id_, f"Krok {id_}", lambda _: None
+        krok.over = lambda _: [K.Zistenie(hotovy, "Stav.")]
+        return krok
+    stavy = {**STAVY, "03-trezor": "hotovy", "06-domacnost": "nehotovy", K.KANAL: "nehotovy"}
+    kroky = {i: krok(i, stav == "hotovy") for i, stav in stavy.items() if i != K.KANAL}
+    monkeypatch.setattr(K, "nacitaj_kroky", lambda *a: {**kroky, K.KANAL: k11.KROK})
+    monkeypatch.setattr(A.K, "stav", lambda k, extra: dict(stavy))
+    povodne = dom.h.spusti
+
+    def spusti(prikaz, **volby):
+        """Príkazy novej verzie idú do skutočných krokov."""
+        if prikaz[0] != "python3" or Path(prikaz[3]).parents[1].name != "2027.2.0" or prikaz[4] not in ("plan", "kroky", "sprav"):
+            return povodne(prikaz, **volby)
+        if prikaz[4] == "plan":
+            hotove, zname, pokazene = (list(filter(None, prikaz[prikaz.index(v) + 1].split(","))) for v in (
+                "--hotove", "--zname", "--pokazene"))
+            return Vystup(0, json.dumps({"ok": True, "kroky": K.plan(nova, hotove=hotove, pokazene=pokazene, zname=zname)}), "")
+        if prikaz[4] == "kroky":
+            return Vystup(0, json.dumps({"kroky": [{"id": i, "stav": st} for i, st in K.prehlad(nova)[0].items()]}), "")
+        try:
+            K.sprav(prikaz[5], nova)
+        except (ChybaPrikazu, K.NesplneneZavislosti) as e:
+            return Vystup(1, "", str(e))
+        return Vystup(0, "", "")
+    monkeypatch.setattr(dom.h, "spusti", spusti)
+    dom.vydaj("2027.2.0")
+    assert dom.a().aktualizuj().kod == 0 and dom.verzia() == "2027.2.0"
+    assert not s.bezi and not s.zapnuta and K.prehlad(nova)[0][K.KANAL] == "hotovy"
 
 
 def test_prehlad_povie_co_pride_a_nic_nemeni(dom):
@@ -1565,3 +1626,108 @@ def test_casovac_spusta_existujuci_prikaz():
     assert "ExecStart=/usr/bin/python3 -I -B /opt/redimo-domov/bin/domov aktualizuj --samo\n" in sluzba
     assert [r for r in sluzba.splitlines() if r.startswith("SuccessExitStatus=")] == ["SuccessExitStatus=3"]
     assert {"OnCalendar=hourly", "Persistent=true"} <= set(casovac.splitlines()) and "RandomizedDelaySec=" in casovac
+
+
+def test_doklad_pokusov_bez_textov_a_zameny_pricin():
+    def pokus(zdroje, **polia):
+        data = {"id": "15-aplikacia", "ok": False, "priciny": [
+            {"krok": "08-hlas", "poradie": i, "zdroj": z} for i, z in enumerate(zdroje, 1)]}
+        return A._pricina_aplikacie(SimpleNamespace(kod=2, text=json.dumps({**data, **polia})))
+    jedna = pokus(["textova_otazka"])
+    viac = pokus(["dohlad", "spojenie"])
+    nezistena = pokus(["nepatri_sem"])
+    assert [p["stav"] for p in (jedna, viac, nezistena)] == ["jedna", "viac", "nezistene"]
+    assert nezistena == pokus([]) == pokus(["profil"], ok=0) == pokus(["profil"], text="nepatri_sem")
+    text = A._vysvetli_pokusy([jedna, viac, nezistena])
+    assert "textovú otázku" in text and "ďalšie príčiny" in text and "nepatri_sem" not in text
+
+
+def test_aplikacia_neprida_stvrty_pokus_a_neprepise_skorsiu_pricinu():
+    out = SimpleNamespace(kod=2, text="", chyba="nepatri_sem")
+    volania = []
+    def prikaz(*args):
+        volania.append(args)
+        out.text = json.dumps({"id": "15-aplikacia", "ok": False, "priciny": [
+            {"krok": "08-hlas", "poradie": 2, "zdroj": "profil" if len(volania) == 1 else "dohlad"}]})
+        return out
+    dom = SimpleNamespace(k=SimpleNamespace(zapis=lambda _: None), cakaj=lambda _: None, _domov=prikaz)
+    with pytest.raises(A.ChybaAktualizacie) as chyba:
+        A.Aktualizacia._sprav_kroky(dom, "2027.1.1", [{"id": "15-aplikacia", "musi": True, "novy": False}])
+    assert len(volania) == 3 and chyba.value.kde == "krok.15-aplikacia" and "nepatri_sem" not in str(chyba.value)
+    assert [p["priciny"][0]["zdroj"] for p in chyba.value.pokusy_aplikacie] == ["profil", "dohlad", "dohlad"]
+
+
+def test_oznam_staremu_aktualizatoru_prida_vetu_k_prvej_otazke(monkeypatch):
+    s = SimpleNamespace(citaj=lambda _: b'{"moduly":{"kanal":true}}')
+    k = SimpleNamespace(stroje={"mozog": s})
+    monkeypatch.setattr("rd.kroky.k14_siet.KROK.caka_na_suhlas", lambda *a: "")
+    monkeypatch.setattr(A, "suhlas", lambda _: None)
+    monkeypatch.setattr(A.suhlasy, "otazky", lambda: {"kanal": "Podpora?", "aktualizacie": "Aktualizovať?"})
+    caka = A.suhlasy.cakaju(k, pre_oznam=True)
+    assert list(caka) == ["aktualizacie", "kanal"]
+    prva = next(iter(caka.values()))
+    assert prva == "Aktualizovať? " + A.suhlasy.POZASTAVENY_KANAL
+    a = SimpleNamespace(k=k, _otazka=lambda _: prva)
+    r = {"verzia": "2027.2.0", "zmeny": [], "ostalo": {"cakaju": [], "pokazene": []}}
+    text = A.Aktualizacia._novinky(a, r)
+    assert text.count(A.suhlasy.POZASTAVENY_KANAL) == text.count("?") == 1
+    s.citaj = lambda _: b'{"moduly":{"kanal":true},"suhlasy":{"kanal":false}}'
+    assert A.suhlasy.cakaju(k, pre_oznam=True) == {"aktualizacie": "Aktualizovať?"}
+
+
+def test_pokus_po_reci_len_raz_pre_rovnaky_supis_a_nove_meranie():
+    v = SimpleNamespace(verzia="2027.2.0", odtlacok_supisu="a" * 64, zavaznost="bezna", kanal="stabilne")
+    n = {"kanal": "stabilne", "funkcne": True}
+    pricina = {"krok": "08-hlas", "poradie": 2, "zdroj": "ziva_rec"}
+    pokus = {"stav": "jedna", "priciny": [pricina]}
+    chyba = {"automaticke": True, "kontroly_navratu": True, "len_rec": True, "ukoncene": 100,
+             "ciel": v.verzia, "povod": "2027.1.0", "supis": v.odtlacok_supisu, "kanal": n["kanal"],
+             "kanal_vydania": v.kanal, "pokusy": [pokus] * 3}
+    stav = {"suhlas_aktualizacie": True, "posledna_chyba_aplikacie": chyba, "zlyhane": [v.verzia]}
+    meranie = {"cas": 130, "overene_od": 130, "vysledok": "overene",
+               "sluzby": {x: {"merane": True, "zle": 0} for x in ("ha", "povely", "hlas", "prepis")}}
+    s = SimpleNamespace(citaj=lambda _: json.dumps(meranie))
+    def smie(d):
+        return A._smie_znova(d, v, "2027.1.0", n, s, 150)
+    assert smie(stav)
+    for zmena in ({"automaticke": False}, {"kontroly_navratu": False}, {"ukoncene": 130},
+                  {"povod": "2027.0.0"}, {"supis": "b" * 64}, {"kanal": "skusobne"}, {"len_rec": False}):
+        assert not smie({**stav, "posledna_chyba_aplikacie": {**chyba, **zmena}})
+    for zdroj in ("dohlad", "textova_otazka", "profil", "casovac", "spojenie"):
+        ina = {**pokus, "priciny": [{**pricina, "zdroj": zdroj}]}
+        assert not A._iba_rec([pokus, ina, pokus])
+    assert not smie({**stav, "opakovane_aplikacie": {v.verzia: v.odtlacok_supisu}})
+    assert not smie({**stav, "suhlas_aktualizacie": False})
+    meranie["sluzby"]["prepis"]["merane"] = False
+    assert not smie(stav)
+
+
+def test_pripravenost_ma_vlastnu_pricinu_a_dohlad_nie_je_rec():
+    from rd.kroky import k08_hlas
+    p = {"krok": "00-pripravenost", "poradie": 1, "zdroj": "kontrola"}
+    data = {"id": "15-aplikacia", "ok": False, "priciny": [p]}
+    assert A._pricina_aplikacie(SimpleNamespace(kod=2, text=json.dumps(data))) == {"stav": "jedna", "priciny": [p]}
+    assert k08_hlas._zdroj("dohlad", "strazca") == "dohlad"
+    assert k08_hlas._zdroj("povely", "skuska") == "textova_otazka"
+    assert k08_hlas._zdroj("dohlad", "ziva_rec") == "ziva_rec"
+
+
+def test_dalsi_pokus_sa_spotrebuje_pred_zasahom_aj_pri_preruseni(monkeypatch):
+    v = SimpleNamespace(verzia="2027.2.0", odtlacok_supisu="b" * 64)
+    stav = {"zlyhane": [v.verzia]}
+    n = {"kanal": "stabilne"}
+    dom = SimpleNamespace(k=SimpleNamespace(stroje={}), extra=None, verzia=lambda: "2027.1.0", cas=lambda: 150)
+    monkeypatch.setattr(A, "nacitaj_stav", lambda: dict(stav))
+    monkeypatch.setattr(A, "zapis_stav", lambda **zmeny: stav.update(zmeny))
+    monkeypatch.setattr(A, "nacitaj_nastavenie", lambda: n)
+    monkeypatch.setattr(A, "_smie_znova", lambda s, *a: v.verzia not in s.get("opakovane_aplikacie", {}))
+
+    def prerus(*args):
+        assert stav["opakovane_aplikacie"] == {v.verzia: v.odtlacok_supisu}
+        raise InterruptedError
+
+    monkeypatch.setattr(K, "stav", prerus)
+    with pytest.raises(InterruptedError):
+        A.Aktualizacia._nasad(dom, v, n, samo=True)
+    assert A.Aktualizacia._nasad(dom, v, n, samo=True).kod == 1
+    assert stav["zlyhane"] == [v.verzia]

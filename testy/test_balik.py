@@ -275,7 +275,7 @@ def test_kym_su_podmienky_navrh_nic_sa_neponukne(prikaz, tmp_path):
 
 def test_s_vypnutym_kanalom_ponuka_nevznikne(prikaz):
     vypnuty = PROFIL.__class__(**{**PROFIL.__dict__, "moduly": {**PROFIL.moduly, "kanal": False}})
-    with pytest.raises(kb.ChybaBaliku, match="modul zapni kanal"):
+    with pytest.raises(kb.ChybaBaliku, match="suhlas kanal ano"):
         kb._zostav_kanal(vypnuty)
 
 

@@ -280,8 +280,7 @@ def _aktualizacie(f: Fakty) -> list:
 def _pomoc(f: Fakty) -> list:
     podpora = {
         "zapnuty": "Máte zapnuté spojenie s podporou Redima. Agent pripraví otázku a odíde, až keď ju schválite.",
-        "vypnuty": "Spojenie s podporou Redima je vypnuté. Zapne ho `bin/domov modul zapni kanal` a potom "
-                   "`bin/domov sprav 11-kanal`. Domácnosť funguje rovnako aj bez neho.",
+        "vypnuty": "Spojenie s podporou Redima je vypnuté. Zapne ho `bin/domov suhlas kanal ano`. Domácnosť funguje rovnako aj bez neho.",
         "nepripraveny": "Spojenie s podporou Redima táto verzia ešte nemá.",
     }[f.kanal]
     return [("h2", "Keď niečo nejde"), ("ul", (

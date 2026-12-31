@@ -18,7 +18,10 @@ REPO = Path(__file__).resolve().parents[1]
 RE_VEC = re.compile(r"([a-z][a-z0-9_]{1,39}): (\S[^;]{8,298}\?)")
 ZIADNY = "žiadny"
 SIET = "siet"
-INY_KROK = {"prepis_uctom": "08-hlas"}       # ostatné odpovede prejaví krok 09-moduly
+POZASTAVENY_KANAL = ("Spojenie s podporou, ktoré ste používali, je pozastavené. "
+                     "Znova ho zapnete, keď ho potvrdíte: bin/domov suhlas kanal ano.")
+OTAZKA_KANALA = "Chcete pripojiť domácnosť k podpore Redimo, prijímať odpovede a odosielať jednotlivo schválené správy?"
+INY_KROK = {"prepis_uctom": "08-hlas", "kanal": "11-kanal"}       # ostatné odpovede prejaví krok 09-moduly
 
 
 def rozbor(hodnota: str) -> dict:
@@ -44,7 +47,9 @@ def zo_zmien(zmeny: str) -> dict:
 def otazky() -> dict:
     """Na čo sa pýta táto verzia. Vývojová zmeny ešte nepíše."""
     subor = REPO / "ZMENY.md"
-    return zo_zmien(subor.read_text(encoding="utf-8")) if subor.exists() else {}
+    zmeny = zo_zmien(subor.read_text(encoding="utf-8")) if subor.exists() else {}
+    zmeny.setdefault("kanal", OTAZKA_KANALA)
+    return zmeny
 
 
 def je_modul(vec: str) -> bool:
@@ -59,7 +64,11 @@ def _mozog(k):
     return s, k06_domacnost, k14_siet
 
 
-def cakaju(k) -> dict:
+def pozastavuje_kanal(profil: dict) -> bool:
+    return profil["moduly"].get("kanal") is True and type(profil["suhlasy"].get("kanal")) is not bool
+
+
+def cakaju(k, *, pre_oznam=False) -> dict:
     """{vec: otázka}, na ktoré domácnosť ešte neodpovedala. Modul, ktorý má človek zapnutý, otázku nepotrebuje; `null` v profile
     znamená, že modul prišiel s novou verziou a čaká."""
     s, domacnost, siet = _mozog(k)
@@ -67,25 +76,41 @@ def cakaju(k) -> dict:
     profil = domacnost.nacitaj_profil(s)
     ot = otazky()
     aktualizacie = ot.pop("aktualizacie", None)
+    kanal = ot.pop("kanal", None)
     caka = {vec: otazka for vec, otazka in ot.items()
             if profil["suhlasy"].get(vec, profil["moduly"].get(vec) or None) is None}
     if aktualizacie and A.suhlas("aktualizacie") is None:
         caka["aktualizacie"] = aktualizacie
-    otazka = siet.KROK.caka_na_suhlas(k, s)
+    if kanal and type(profil["suhlasy"].get("kanal")) is not bool:
+        caka["kanal"] = kanal
+        # Aj aktualizátor .10 berie z výstupu suhlas --json iba prvú hodnotu.
+        if pre_oznam and pozastavuje_kanal(profil):
+            caka[next(iter(caka))] += " " + POZASTAVENY_KANAL
+    try:
+        otazka = siet.KROK.caka_na_suhlas(k, s)
+    except (OSError, ChybaPrikazu):
+        if not (pre_oznam and pozastavuje_kanal(profil)):
+            raise
+        return caka
     return {**caka, SIET: otazka} if otazka else caka
 
 
 def odpovedz(k, vec: str, ano: bool, kroky: dict) -> str:
     """Zapíše odpoveď a vráti krok, ktorý ju prejaví."""
     s, domacnost, siet = _mozog(k)
+    if type(ano) is not bool:
+        raise ChybaPrikazu("Odpoveď musí byť áno alebo nie.")
     if vec == SIET:
         kod, krok = siet.KROK.suhlas(k) if ano else kroky["09-moduly"].prepni(k, SIET, False), siet.KROK.id
     else:
         profil = domacnost.nacitaj_profil(s)
         profil["suhlasy"][vec] = ano
-        if je_modul(vec):
+        if vec == "kanal" or je_modul(vec):
             profil["moduly"][vec] = ano
         kod, krok = domacnost.zapis_profil(k, s, profil), INY_KROK.get(vec, "09-moduly")
     if kod:
         raise ChybaPrikazu("Odpoveď sa nezapísala.")
+    if vec == "kanal" and not ano:
+        # Aj pri nehotových závislostiach kroku 11. Profil už nepovoľuje ďalšie prenosy.
+        kroky[krok]._zastav(s)
     return krok

@@ -174,8 +174,48 @@ def test_sprav_odmieta_nesplnenu_zavislost(tmp_path):
     napis_krok(tmp_path, "k02_zly.py", KROK_ZLY + "class B(T):\n    id = '02-zly'\nKROK = B()\n")
     napis_krok(tmp_path, "k03_caka.py",
                KROK_OK + "class C(T):\n    id = '03-caka'\n    zavisi = ('02-zly',)\nKROK = C()\n")
-    with pytest.raises(K.NesplneneZavislosti):
+    with pytest.raises(K.NesplneneZavislosti) as chyba:
         K.sprav("03-caka", kontext(), str(tmp_path))
+    assert chyba.value.priciny == [("02-zly", 1, "kontrola")]
+    assert "Oprav to." not in str(chyba.value)
+
+
+def test_zavislost_zo_zistenych_vysledkov_bez_opakovania():
+    class Vetva(K.Krok):
+        zavisi = ("08-hlas", "iny")
+
+    kroky = {"medzi": Vetva(), "08-hlas": K.Krok(), "iny": K.Krok()}
+    tajne = "nepreberaj obsah z programu"
+    vysledky = {"medzi": [], "08-hlas": [K.Zistenie(True, ""), K.Zistenie(False, tajne)],
+                "iny": [K.Zistenie(False, tajne, caka=K.CLOVEK)]}
+    dovody = K._priciny(kroky, vysledky, {"08-hlas": ["povely", "dohlad"]}, "medzi")
+    assert dovody == [("08-hlas", 2, "dohlad"), ("iny", 1, "clovek")]
+    e = K._prekazka("15-aplikacia", "medzi", dovody)
+    assert tajne not in str(e) and "stav dohľadu" in str(e) and "človeka" in str(e)
+
+
+def test_zdroj_08_presne_podla_poradia_a_bez_textu():
+    from rd.kroky.k04_ha import rozbor_zisteni
+    from rd.kroky.k08_hlas import _zdroj
+
+    mena = []
+
+    def oznac(ident):
+        mena.append(_zdroj("povely", ident))
+
+    polia = [{"id": meno, "ok": False, "co": "cudzí text", "rada": ""} for meno in
+             ("skuska", "profil", "spojenie", "neschvaleny_text", ["skuska"])]
+    vysledky = rozbor_zisteni(json.dumps(polia), oznac=oznac)
+    assert mena == ["textova_otazka", "profil", "spojenie", "nerozpoznany", "nerozpoznany"]
+    dovody = K._priciny({}, {"08-hlas": vysledky}, {"08-hlas": mena}, "08-hlas")
+    assert dovody == [("08-hlas", i, zdroj) for i, zdroj in enumerate(mena, 1)]
+    chyba = str(K._prekazka("15-aplikacia", "08-hlas", dovody))
+    assert "cudzí text" not in chyba and "neschvaleny_text" not in chyba and "textovú otázku" in chyba
+    assert _zdroj("dohlad", "skuska") == "dohlad"
+    for chybny in ("", "[]", json.dumps([polia[0], {}])):
+        mena.clear()
+        vysledky = rozbor_zisteni(chybny, oznac=oznac)
+        assert mena == ["bez_odpovede"] and len(vysledky) == 1 and not vysledky[0].ok
 
 
 # --- CLI bin/domov cez podproces -------------------------------------------
@@ -415,6 +455,12 @@ def test_co_pojde_pri_aktualizacii():
         ("17", False, True)]
 
 
+def test_krok_ktory_musi_prejst_bez_svojich_zavislosti():
+    """Kanál bez súhlasu sa zastaví aj v dome, ktorý nemá hotový profil."""
+    kroky = _kroky(k01="", k06="01", k11="01 06")
+    assert K._na_beh(kroky, {"01"}, set(), set(kroky), {"11"}) == [("01", True, False), ("11", True, False)]
+
+
 class Hotovy(Stroj):
     """Stroj hotovej domácnosti: na otázku odpovie, akoby všetko bežalo. Čo by niečo zmenilo, sa pri skúške nesmie ani spustiť."""
 
@@ -500,6 +546,15 @@ def test_krok_ktory_zmeny_nepozna_plan_zastavi(tmp_path, capsys):
 def test_domov_sprav_nesplnena_zavislost_kod_2(extra_adresar):
     r = spusti_domov(["sprav", "98-caka"], {"REDIMO_DOMOV_KROKY_EXTRA": extra_adresar})
     assert r.returncode == 2
+    assert "čaká sa na človeka" in r.stderr
+
+
+def test_domov_zavislost_json_bez_obsahu(extra_adresar):
+    r = spusti_domov(["sprav", "98-caka", "--json"], {"REDIMO_DOMOV_KROKY_EXTRA": extra_adresar})
+    assert r.returncode == 2
+    assert json.loads(r.stdout) == {"id": "98-caka", "ok": False,
+                                   "priciny": [{"krok": "99-clovek", "poradie": 1, "zdroj": "clovek"}]}
+    assert "Nespravene." not in r.stdout + r.stderr
 
 
 def test_domov_kroky_json(extra_adresar):
