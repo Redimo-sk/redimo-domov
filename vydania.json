@@ -1,0 +1,280 @@
+{
+ "format": 1,
+ "poradie": 13,
+ "vydane": "2027-01-02T17:14:55Z",
+ "plati_do": "2027-02-01T17:14:55Z",
+ "vydania": [
+  {
+   "verzia": "2026.12.1",
+   "zavaznost": "bezna",
+   "najstarsia": "0.0.0",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Dom sa vie aktualizovať sám. Pri inštalácii si vyberiete všetky aktualizácie, len bezpečnostné alebo žiadne. Kým si nevyberiete, dom nič nehľadá ani neinštaluje. Podrobnosti sú v návode, v časti Aktualizácie.",
+    "Opravy inštalácie, návratu na predošlú verziu, domácej skupiny a dokladu o odovzdaní."
+   ],
+   "cesta": "2026.12.1/",
+   "velkost": 3081950,
+   "odtlacok_supisu": "0f017f43edceefb24263e9a0905c56e7b3189f73cee777d9e1dc9aa50b59d7c5",
+   "zapis": "ac91293dbd433eb978cc3332ca493da6920d11f5",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  },
+  {
+   "verzia": "2026.12.2",
+   "zavaznost": "bezpecnostna",
+   "najstarsia": "2026.12.1",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Upozornenia na osobu vonku sú zatiaľ vypnuté pre všetkých vrátane správcu. Nepríde správa ani snímka, nič nezaznie nahlas a na otázku, či bol niekto vonku, dom neodpovie. Nespoliehajte sa preto na ne a povedzte to aj ostatným v domácnosti.",
+    "Dôvod: vo verzii 2026.12.1 dostal snímku každý dospelý, aj ten, komu správca právo na kamery vypol, a správu bez obrázka aj dieťa a hosť. Kým toto vydanie nenainštalujete, platí to ďalej.",
+    "Pri samočinnej aktualizácii sa upozornenia vypnú aj bez vášho zásahu, nič netreba nastavovať.",
+    "Obraz z kamier si ďalej pozriete v Home Assistante. Vidí ho tam každý, kto v ňom má účet.",
+    "Ostáva jediné hlásenie, o poruche kamery, nie o ľuďoch: keď niektorá kamera vyše hodiny nedáva obraz, dom to napíše do všetkých telefónov bez jej názvu a miesta. Ktorá to je, uvidí správca v Home Assistante.",
+    "Upozornenia vrátime v niektorej z ďalších verzií, termín zatiaľ nepoznáme.",
+    "Snímky, ktoré už prišli do telefónov, vydanie nevymaže.",
+    "Známe obmedzenie: ak ste telefóny zadali agentovi ručne a dva majú rovnaký názov, dom ich môže zameniť. Minútka spustená v telefóne alebo predstavenie nového člena potom príde inému človeku. Opravu pripravujeme do verzie 2026.12.3.",
+    "Ak sa vás to týka, dajte každému telefónu iný názov. V telefóne v aplikácii Home Assistant otvorte jej nastavenia a zmeňte názov zariadenia, potom Home Assistant reštartujte. Nový názov povedzte agentovi."
+   ],
+   "cesta": "2026.12.2/",
+   "velkost": 3078056,
+   "odtlacok_supisu": "015402d8a215e18ab68c6ab71aa6359b843372584419249dc879943fcc1dd28f",
+   "zapis": "ca1f8f79b15a6dc80faaaca008c518c0ddd970c5",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  },
+  {
+   "verzia": "2026.12.3",
+   "zavaznost": "bezpecnostna",
+   "najstarsia": "2026.12.1",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Hlasová jednotka počúva už len po oslovení, aj keď sa Kardea na niečo opýta. Pred každou odpoveďou ju preto oslovte. Predtým sa veta z televízora mohla stať povelom, napríklad zhasnúť svetlá.",
+    "Voľba „Po odpovedi počúvať ďalej“ na stránke Domov zmizne, nič netreba nastavovať.",
+    "Keď vám Kardea nerozumie, povie to a požiada, aby ste ju oslovili znova.",
+    "Rozhovor bez oslovovania vrátime v niektorej z ďalších verzií, termín zatiaľ nepoznáme."
+   ],
+   "cesta": "2026.12.3/",
+   "velkost": 3078494,
+   "odtlacok_supisu": "ba6dfeee306762bbdc15512dc86dda58416a342fd9a2c82a48ef2b02c345e3a8",
+   "zapis": "2702c7a98e061ac5875fa4acb9759fbce998d2de",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  },
+  {
+   "verzia": "2026.12.5",
+   "zavaznost": "bezna",
+   "najstarsia": "2026.12.1",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Cez `bin/domov podpora opytaj` pripravíte otázku pre podporu a pred odoslaním ju schválite v termináli. Odpovede si prečítate cez `bin/domov podpora` a ďalšiu správu pridáte cez `bin/domov podpora dopln <číslo>`.",
+    "Otázka odíde, až keď je domácnosť pripojená k podpore. Kanál je predvolene vypnutý a prvé domácnosti pripája Redimo ručne. Postup je v [docs/KANAL.md](docs/KANAL.md).",
+    "Po 30 dňoch bez správy vás dom upozorní, že podpora dostane doplnenie ako novú otázku, pričom doma zostane číslo rozhovoru aj staršie odpovede.",
+    "Keď sa preruší spojenie cez relé, dom ho skúša obnoviť sám.",
+    "Samokontrola rozlíši, čo naozaj overila, čo je pokazené a čo iba čaká na kontrolu.",
+    "Pribudol návod na výber servera s dvomi zostavami a návod na samostatný dom, ktorý nie je v domácej skupine."
+   ],
+   "cesta": "2026.12.5/",
+   "velkost": 3109283,
+   "odtlacok_supisu": "5a324f1341b98817d5973a3f1468e58d279e0e9b821a2eda8291088470883f34",
+   "zapis": "391145c12cb25f78028ec923e12f31f4ee9b4e7d",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  },
+  {
+   "verzia": "2026.12.6",
+   "zavaznost": "bezna",
+   "najstarsia": "2026.12.1",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Dom, ktorý odhlásite zo siete domácností, sa to dozvie od ktoréhokoľvek iného domu. Nepotrebuje na to centrálu a dozvie sa to aj vtedy, keď bol počas odhlásenia vypnutý.",
+    "Po odchode už dom sieti nič neposiela, ostatné v ňom ide ďalej a ľuďom ostanú ich práva.",
+    "Znova ho pripojíte príkazom `bin/domov siet pripoj`, ktorý pripraví nové kľúče, a potom `bin/domov siet preukaz <výzva>`. Keď sa pripojenie preruší, príkaz zopakujte.",
+    "Text, ktorý ste schválili pre ostatné domácnosti, ostane u vás, kým ho neprevezme aspoň jeden iný dom.",
+    "Známe obmedzenie: po obnove staršej zálohy môže odhlásený dom chvíľu komunikovať so susedom, ktorý o odhlásení ešte nevie. Skončí to, keď sa spojí s domom, ktorý o ňom vie.",
+    "Do siete domácností sa zatiaľ vstupuje len na pozvánku."
+   ],
+   "cesta": "2026.12.6/",
+   "velkost": 3125508,
+   "odtlacok_supisu": "bed6d18ec78232db5f1c14a7e6006f72050cce16139f74558ce53a7dfb5c2f2a",
+   "zapis": "36d4c2de99a8cf31353957060a3e58309b8a9fcc",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  },
+  {
+   "verzia": "2026.12.7",
+   "zavaznost": "bezna",
+   "najstarsia": "2026.12.1",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Ak váš dom už má doklad o odovzdaní, po aktualizácii aj po návrate dostane správne číslo verzie, aj keď ešte niečo čaká na vás, napríklad odobratie prístupu agentovi.",
+    "Keď čaká už len odovzdanie, správa po aktualizácii to povie. Pri prvom prechode zo staršej verzie ho ešte môže uviesť medzi vecami, ktoré nefungovali už predtým. Skutočný stav ukáže `bin/domov over 13-odovzdanie`.",
+    "Ostatné domy vašej skupiny sa vtedy o konci údržby dozvedia hneď, nie až asi po hodine."
+   ],
+   "cesta": "2026.12.7/",
+   "velkost": 3128475,
+   "odtlacok_supisu": "0e7e271af87562b3e1b79ddc9a3479c55d0dd3a48db082444c74ab57aa4f56a8",
+   "zapis": "66220c2d9b94031a29f9d994cacd9fecd3080c7f",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  },
+  {
+   "verzia": "2026.12.8",
+   "zavaznost": "bezna",
+   "najstarsia": "2026.12.1",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Asistentku, ktorá sa na začiatku volá Kardea, môžete premenovať, napríklad „Odteraz sa voláš Iris“, alebo si meno vyberie sama. Zmenu potvrdí správca v telefóne. Hlasová jednotka ďalej počúva len na svoje budiace slovo, na nové meno nie.",
+    "S účtom AI môžete povel odložiť najviac o 24 hodín, napríklad „o dvadsať minút zhasni v kuchyni“. Keď sa nepodarí alebo sa jeho výsledok nepotvrdí, dom to povie v izbe alebo pošle do telefónu. Keď sa podarí, neozve sa.",
+    "Zámky, brány, alarm, vodu ani ohrev odložiť nejde. Tie sa ovládajú len hneď.",
+    "Po reštarte dom odložené povely nevykoná, len povie, ktoré neurobil.",
+    "Známe obmedzenie: pri hudbe a niektorých iných poveloch dom nevie overiť výsledok. Aj keď sa odložený povel vykoná, povie, že výsledok nepotvrdil.",
+    "Ak skôr nastavené meno asistentky nespĺňa pravidlá pre mená, dom bude používať meno Kardea. Uložené nastavenie neprepíše.",
+    "Keď po premenovaní vrátite staršiu verziu a necháte si dnešné údaje, nové meno ostane."
+   ],
+   "cesta": "2026.12.8/",
+   "velkost": 3173781,
+   "odtlacok_supisu": "37b3f725271fb2e89d2cca0542312ba2ffcbed0e15b82987c99049d796650c83",
+   "zapis": "de76ec33419bb82dd8baade24af539ed8cce1a21",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  },
+  {
+   "verzia": "2026.12.9",
+   "zavaznost": "bezna",
+   "najstarsia": "2026.12.1",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "V aplikácii domu pribudla stránka Merače. Prvý merač pridá správca, odpočty potom zapisuje každý dospelý člen vo svojom telefóne. Aplikácia si drží celú históriu.",
+    "Omyl opravíte bez straty pôvodného údaja, svoj odpočet sami, cudzí správca. Pri výmene merača sa naraz uloží konečný stav starého aj začiatok nového.",
+    "Deti, hostia ani spoločný tablet merače nevidia. Odpočty ostávajú v dome a sú v jeho zálohe. Nikam sa neposielajú.",
+    "Vo výpise údajov domácnosti sú aj merače a odpočty, vo výpise jedného človeka len tie, ktoré zapísal.",
+    "Známe obmedzenie: starší chýbajúci odpočet sa dodatočne doplniť nedá a pretočenie číselníka dom nerozpozná.",
+    "Pri návrate na staršiu verziu sa stav domu dá prečítať aj počas výmeny programov."
+   ],
+   "cesta": "2026.12.9/",
+   "velkost": 3188882,
+   "odtlacok_supisu": "f77b24763505aad8c950d1ba07b95238525ed6a6348b8986422cc7c830f9e303",
+   "zapis": "352130d473e6f2437d6fbe8256a6c7588fecc241",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  },
+  {
+   "verzia": "2026.12.10",
+   "zavaznost": "bezna",
+   "najstarsia": "2026.12.1",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Čo asistentke poviete na zapamätanie zo svojho telefónu, uvidíte v pamäti domu len vy. Správca to môže ešte asi desať dní nájsť v histórii Home Assistanta. Čo poviete v izbe, ostáva spoločné, rovnako ako vety spred tejto verzie.",
+    "Pamäť vie hľadať aj podľa významu, nielen podľa slov. Zapne sa, len keď to dovolíte. Potom odíde k vášmu poskytovateľovi AI text viet vrátane osobných.",
+    "Ak je váš dom v sieti domácností, zapamätá si, ako sa mu osvedčili riešenia iných domov. Ostatným to pošle, až keď si správca prečíta nové znenie súhlasu a potvrdí ho.",
+    "Po odchode člena z domácnosti jeho osobné vety nikto neuvidí. V dome ostanú, kým ich správca počítača nezmaže.",
+    "Ak vrátite staršiu verziu, osobné vety ostanú uložené, ale neuvidíte ich. Nové vety z telefónu budú v staršej verzii spoločné."
+   ],
+   "cesta": "2026.12.10/",
+   "velkost": 3237028,
+   "odtlacok_supisu": "babc45e6c4078c6c97000b704ada2c3f03460b3d03e2a7608c9d6989312c2d99",
+   "zapis": "719d6436e4a09588df8f8d29795663d349489279",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  },
+  {
+   "verzia": "2026.12.11",
+   "zavaznost": "bezna",
+   "najstarsia": "2026.12.1",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Spojenie s podporou Redimo funguje, len keď s ním výslovne súhlasíte. Bez súhlasu dom podpore nič nepošle. Súhlas môžete kedykoľvek odvolať a platí to hneď.",
+    "Ak ste spojenie s podporou používali a na túto otázku ste ešte neodpovedali, aktualizácia ho pozastaví. Nič sa nezmaže a dom vám povie, ako ho znova zapnúť.",
+    "Každú správu s obsahom schvaľujete osobitne, aj výsledok aktualizácie. Automatické odosielanie sme zrušili. Po súhlase chodia bez schválenia už len technické potvrdenia spojenia.",
+    "Keď sa aktualizácia nepodarí, dom povie konkrétnejšie, čo ju zastavilo.",
+    "Keď dom niečo naplánuje na neskôr, sľúbi len to, čo vie dodržať. Ak sa to nepodarí alebo výsledok nebude istý, pokúsi sa vám ozvať.",
+    "Staršia verzia sa na tento súhlas nepýta. Ak vrátite len programy a spojenie pozastavila aktualizácia, pokúsi sa ho znova zapnúť. Vaše „nie“ pri tom ostane. Úplná obnova zo zálohy vráti nastavenie spojenia z času zálohy, aj keby ste ho medzitým odmietli."
+   ],
+   "cesta": "2026.12.11/",
+   "velkost": 3250289,
+   "odtlacok_supisu": "41036d680646abf8eb2fc3bdd74bef4c8ad9c95e7ec2516ae323eef1a2a6034f",
+   "zapis": "170208012e8a34241ee6c56c632d4608cddda036",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  },
+  {
+   "verzia": "2026.12.12",
+   "zavaznost": "bezna",
+   "najstarsia": "2026.12.1",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Bezpečnejšie spojenie domov jednej rodiny: povel z iného domu v mene človeka dom prijme, len keď ten človek v oboch domoch svojím telefónom potvrdil, že sú jeho. Posielanie takých povelov ešte pripravujeme.",
+    "Bezpečnejšia sieť domácností: dom vylúčený za zneužitie sa vráti len so súhlasom správcu siete. Pri strate alebo ukradnutí kľúča sa nič nemení.",
+    "V bežnej prevádzke domu sa nič nemení."
+   ],
+   "cesta": "2026.12.12/",
+   "velkost": 3252199,
+   "odtlacok_supisu": "f1a753d1402d508b188653ac8c6771fdc8f86ce125cd4b42035c0f3e1fa07b7f",
+   "zapis": "e8864daeaed61fb7e5b726a40d0bbdcf5202e75f",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  },
+  {
+   "verzia": "2026.12.13",
+   "zavaznost": "bezna",
+   "najstarsia": "2026.12.1",
+   "kanal": "stabilne",
+   "podiel": 100,
+   "zmeny": [
+    "Pribudlo veľa nových možností pre telefón, hlas a domácnosť. Tie, ktoré pracujú s údajmi ľudí, sú vypnuté, kým ich sami nezapnete. Čo už máte nastavené, ostane. Pozriete si ich po témach príkazom `bin/domov suhlasy`.",
+    "Aplikácia domu má nové obrazovky: hudbu, televízor, kúrenie, svetlá, budík a hodiny. Dá sa zamknúť odtlačkom alebo tvárou, na spoločnom tablete vlastným PIN. Balík pre Android ešte nevydávame, čaká ho skúška na skutočnom telefóne. Fungovať bude len v domácej sieti.",
+    "Zdieľanie polohy z telefónu je vypnuté, kým ho človek sám nezapne. Opravili sme pridanie telefónu pozvánkou a čas domu na obrazovke. Odstránené zariadenie z nej hneď zmizne. V nastaveniach nájdete kontakt na vývojára.",
+    "Dom pozná režim pre film, vlastné scény, farbu a odtieň svetla hlasom, pomalé zhasínanie, hudbu vo viacerých izbách a tipy na filmy z knižnice, ktorú si pripojíte. Keď mu poviete, že máte hostí, súkromné veci nepovie nahlas.",
+    "Na volanie o pomoc dom odpovie aj počas filmu a v tichom režime a poradí zavolať 112, sám nikomu nevolá. Pri úniku plynu upozorní a upozornenie opakuje, sám pri ňom nič nezapína ani nevypína.",
+    "Kúrenie má strop, pri mraze a mlčiacich teplomeroch drží bezpečnú teplotu a o neodpovedajúcom kotle pošle naliehavú správu.",
+    "Volanie o pomoc, strop kúrenia, film, scény a hudba vo viacerých izbách ešte neboli vyskúšané so skutočnými zariadeniami. Kúrenie a poplachy si najprv vyskúšajte u seba, až potom sa na ne spoliehajte.",
+    "Dom sleduje batérie, časté výpadky, nezvyčajnú spotrebu a cez deň aj stav počítača, na ktorom beží. Po poplachu príde správa, čo sa skončilo a čo dom nevie potvrdiť. Všeobecne pomenované vypínače dostanú mená podľa miestnosti, vaše mená sa nemenia.",
+    "Správca vidí limity pripojených služieb AI a dom pri ich vyčerpaní použije povolenú náhradu. Pribudli návody na zapojenia a na stavbu domu bez agenta, vypíše ich `bin/domov navod`. Celý dom podľa nich ešte nikto nepostavil.",
+    "Známe obmedzenie: ak máte pripojený účet AI, heslá a čísla, ktoré asistentke poviete, sa môžu dostať k jeho poskytovateľovi. Dom ich zatiaľ neskrýva."
+   ],
+   "cesta": "2026.12.13/",
+   "velkost": 3961442,
+   "odtlacok_supisu": "e0cc487717d1c80d9643ac3fef92a16857c532185bd968371d91c48e500b2590",
+   "zapis": "ee5e8d2ae1915ba47deaacdd834f51c08637caef",
+   "kluce": [
+    "514952fd8415efe861dda649ae3b819d9f570149eb13e6d0b5ff092931791975",
+    "dab9e2e85be19c17130e98d8e00f72f6140da17eedb7c5a05715148736b4a879"
+   ]
+  }
+ ],
+ "prilohy": "https://github.com/Redimo-sk/redimo-domov/releases/download/"
+}
