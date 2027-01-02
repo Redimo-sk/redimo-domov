@@ -1,0 +1,264 @@
+// Test doplní skutočné metódy z Obrazovky a Merania, nahradené sú len ich závislosti.
+import java.util.*;
+
+class Aktivita {
+    protected void onActivityResult(int cislo, int vysledok, Obrazovka.Intent data) {}
+}
+
+class Obrazovka extends Aktivita {
+    static class Build { static class VERSION { static int SDK_INT = 35; } }
+    static class ResolveInfo {
+        ResolveInfo activityInfo = this;
+        String packageName = "systém", name = "Povolenia";
+    }
+    class PackageManager {
+        static final int PERMISSION_GRANTED = 0, MATCH_SYSTEM_ONLY = 1;
+        ResolveInfo resolveActivity(Intent i, int co) {
+            assert co == MATCH_SYSTEM_ONLY;
+            return maPovolenia ? new ResolveInfo() : null;
+        }
+    }
+    PackageManager getPackageManager() { return new PackageManager(); }
+    static class Manifest {
+        static class permission {
+            static final String ACCESS_FINE_LOCATION = "presná", ACCESS_COARSE_LOCATION = "približná",
+                ACCESS_BACKGROUND_LOCATION = "vždy", POST_NOTIFICATIONS = "správy", REQUEST_IGNORE_BATTERY_OPTIMIZATIONS = "batéria";
+        }
+    }
+    static class SharedPreferences {
+        Set<String> kluce = new HashSet<>();
+        boolean contains(String k) { return kluce.contains(k); }
+        Editor edit() { return new Editor(); }
+        class Editor {
+            Editor putBoolean(String k, boolean v) { kluce.add(k); return this; }
+            boolean commit() { return true; }
+            void apply() {}
+        }
+    }
+    class LocationManager { boolean isLocationEnabled() { return polohaZapnuta; } }
+    LocationManager getSystemService(Class<LocationManager> typ) { return new LocationManager(); }
+    static class Meranie {
+        static boolean chcena(Obrazovka o) { return o.zdiela; }
+        static void nastav(Obrazovka o, String komu) { o.zdiela = komu != null; }
+        // MERANIE
+    }
+    static class Sluzba {
+        static final String POZADIE = "pozadie";
+        static boolean zapnuta(Obrazovka o) { return o.ulozene.contains(POZADIE); }
+        static boolean bezSetrenia(Obrazovka o) { return o.ma.contains(BATERIA); }
+        static void spusti(Obrazovka o) { o.bezi = Meranie.vzdy(o) && Meranie.chcena(o); }
+        static void spravy(Obrazovka o) {}
+    }
+    static class Spravy { static boolean ukaze(Obrazovka o) { return o.ma.contains(OZNAMY); } }
+    static class Settings {
+        static final String ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS = "výnimka",
+            ACTION_APP_NOTIFICATION_SETTINGS = "oznámenia", ACTION_APPLICATION_DETAILS_SETTINGS = "detaily",
+            ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS = "šetrenie", EXTRA_APP_PACKAGE = "balík", ACTION_LOCATION_SOURCE_SETTINGS = "poloha";
+    }
+    static class Uri { static String parse(String s) { return s; } }
+    static class Intent {
+        static final String EXTRA_PACKAGE_NAME = "aplikácia";
+        String ciel, balik;
+        Intent setClassName(String balik, String trieda) { assert balik.equals("systém"); return this; }
+        Intent(String c) { ciel = c; }
+        Intent(String c, String b) { ciel = c; balik = b; }
+        Intent putExtra(String kluc, String b) { assert kluc.equals(Settings.EXTRA_APP_PACKAGE) || kluc.equals(EXTRA_PACKAGE_NAME); balik = b; return this; }
+    }
+    static class ActivityNotFoundException extends RuntimeException {}
+    static class Toast {
+        static final int LENGTH_LONG = 1;
+        static Toast makeText(Obrazovka o, String text, int dlzka) { o.vety.add(text); return new Toast(); }
+        void show() {}
+    }
+    static class Hodiny {
+        void post(Runnable r) { r.run(); }
+        void postDelayed(Runnable r, int ms) { r.run(); }
+    }
+    final Hodiny hodiny = new Hodiny();
+    final Set<String> ma = new HashSet<>();
+    final SharedPreferences ulozene = new SharedPreferences();
+    final List<String> okna = new ArrayList<>(), vety = new ArrayList<>();
+    String zlyCiel;
+    boolean stena, maPovolenia = true, polohaZapnuta = true, nasa = true, zdiela, bezi, chybaZiadosti, chybaNastaveni;
+    boolean prijate() { return true; }
+    boolean hasWindowFocus() { return true; }
+    String getPackageName() { return "test.domov"; }
+    void obalSaZmenil() {}
+    int checkSelfPermission(String k) { return ma.contains(k) ? 0 : -1; }
+    boolean shouldShowRequestPermissionRationale(String k) { return false; }
+    void requestPermissions(String[] co, int id) {
+        assert ulozene.contains(co[0]);
+        assert id == (co[0].equals(PRESNA) ? ZIADOST_POLOHA : co[0].equals(VZDY) ? ZIADOST_VZDY : ZIADOST_OZNAMY);
+        if (chybaZiadosti) throw new SecurityException();
+        okna.add(String.join("+", co));
+    }
+    void startActivity(Intent i) {
+        if (i.ciel.equals(zlyCiel)) throw new SecurityException();
+        if (chybaNastaveni) throw new ActivityNotFoundException();
+        okna.add(i.ciel + "/" + i.balik);
+    }
+    void startActivityForResult(Intent i, int id) {
+        assert id == ZIADOST_BATERIA;
+        if (chybaZiadosti) throw new SecurityException();
+        startActivity(i);
+    }
+
+    // OBRAZOVKA
+
+    void cakaj(String... ocakavane) {
+        assert okna.equals(Arrays.asList(ocakavane)) : okna + " namiesto " + Arrays.toString(ocakavane);
+        okna.clear();
+    }
+    void odpoved(int id, String co, boolean ano) {
+        if (ano) ma.add(co);
+        onRequestPermissionsResult(id, new String[]{co}, new int[]{ano ? 0 : -1});
+    }
+    void vysvetli(String ciel, String cast) {
+        cakaj(ciel);
+        assert vety.size() == 1 && vety.get(0).toLowerCase(Locale.ROOT).contains(cast) : vety;
+        vety.clear();
+    }
+    static final String DETAIL = "detaily/package:test.domov", PRAVA = "android.intent.action.MANAGE_APP_PERMISSIONS",
+        PRESNE = "presná+približná", VYNIMKA = "výnimka/package:test.domov";
+
+    void cistyTelefon() {
+        obnovOtazky();
+        naPolohu.run();
+        cakaj();
+        assert Meranie.stav(this).equals("vypnuta");
+        ulozene.kluce.add(Sluzba.POZADIE);
+        povolPozadie(false);
+        poloha("Domácnosť");
+        cakaj(OZNAMY);
+        odpoved(ZIADOST_VZDY, VZDY, false);  // oneskorená odpoveď inej žiadosti
+        cakaj();
+        odpoved(ZIADOST_OZNAMY, OZNAMY, false);
+        cakaj(VYNIMKA);
+        onActivityResult(ZIADOST_BATERIA, 0, null);
+        cakaj(PRESNE);
+        odpoved(ZIADOST_POLOHA, PRESNA, true);
+        cakaj(VZDY);
+        assert !bezi && Meranie.stav(this).equals("povolit");
+        odpoved(ZIADOST_VZDY, VZDY, true);
+        assert bezi && Meranie.stav(this).equals("ide") && vety.isEmpty();
+        povolPozadie(false);
+        naPolohu.run();
+        cakaj();
+        polohaZapnuta = false;
+        poloha("Domácnosť");
+        vysvetli("poloha/null", "telefón");
+    }
+    void zoSedmicky() {
+        zdiela = true;
+        ulozene.kluce.add(Sluzba.POZADIE);
+        obnovOtazky();
+        naPolohu.run();
+        povolPozadie(false);
+        cakaj();
+        assert ulozene.kluce.containsAll(Arrays.asList(PRESNA, VZDY, BATERIA, OZNAMY));
+        poloha("Domácnosť");
+        cakaj(PRESNE);
+        onRequestPermissionsResult(ZIADOST_POLOHA, new String[0], new int[0]);
+        vysvetli(PRAVA + "/test.domov", "presnú");
+        naPolohu.run();
+        cakaj();
+        poloha("Domácnosť");
+        cakaj(PRESNE);
+        odpoved(ZIADOST_POLOHA, PRESNA, true);
+        cakaj(VZDY);
+        zlyCiel = PRAVA;
+        odpoved(ZIADOST_VZDY, VZDY, false);
+        vysvetli(DETAIL, "vždy");
+        ma.add(VZDY);
+        naPolohu.run();
+        assert Meranie.stav(this).equals("ide");
+        cakaj();
+        spravy();
+        cakaj(OZNAMY);
+        odpoved(ZIADOST_OZNAMY, OZNAMY, false);
+        vysvetli("oznámenia/test.domov", "oznámenia");
+        bezSetrenia(true);
+        cakaj(VYNIMKA);
+        onActivityResult(ZIADOST_BATERIA, 0, null);
+        vysvetli(DETAIL, "batérie");
+        bezSetrenia(true);
+        cakaj(VYNIMKA);
+        ma.add(BATERIA);
+        onActivityResult(ZIADOST_BATERIA, 0, null);
+        spravy();
+        cakaj(OZNAMY);
+        odpoved(ZIADOST_OZNAMY, OZNAMY, true);
+        cakaj();
+        assert vety.isEmpty();
+    }
+    void subeh() {
+        obnovOtazky();
+        ulozene.kluce.add(Sluzba.POZADIE);
+        ulozene.kluce.add(OZNAMY);
+        povolPozadie(false);
+        cakaj(VYNIMKA);
+        spravy();
+        cakaj();
+        onActivityResult(ZIADOST_BATERIA, 0, null);
+        cakaj(OZNAMY);
+        odpoved(ZIADOST_OZNAMY, OZNAMY, false);
+        vysvetli("oznámenia/test.domov", "oznámenia");
+    }
+    void bezOkna() {
+        obnovOtazky();
+        ulozene.kluce.add(Sluzba.POZADIE);
+        chybaZiadosti = true;
+        maPovolenia = false;
+        povolPozadie(false);
+        cakaj();
+        assert vety.isEmpty();
+        poloha("Domácnosť");
+        vysvetli(DETAIL, "presnú");
+        zlyCiel = "oznámenia";
+        spravy();
+        vysvetli(DETAIL, "oznámenia");
+        zlyCiel = "detaily";
+        bezSetrenia(true);
+        vysvetli("šetrenie/null", "batérie");
+        chybaNastaveni = true;
+        poloha("Domácnosť");
+        cakaj();
+        assert vety.size() == 1;
+    }
+    /** Tablet na stene: sám sa na batériu ani polohu nepýta a žiadna veta z neho neotvorí nastavenia Androidu. */
+    void naStene() {
+        stena = true;
+        obnovOtazky();
+        ulozene.kluce.add(Sluzba.POZADIE);
+        povolPozadie(false);
+        cakaj(OZNAMY);
+        odpoved(ZIADOST_OZNAMY, OZNAMY, false);
+        naPolohu.run();
+        cakaj();
+        bezSetrenia(true);
+        cakaj();
+        assert vety.isEmpty() && pytaSa == 0 && !ulozene.contains(BATERIA) && !ulozene.contains(PRESNA);
+        for (String co : new String[] {PRESNA, VZDY, OZNAMY, BATERIA, "telefon"}) {
+            chyba(co);
+            cakaj();
+            assert vety.size() == 1 : co;
+            vety.clear();
+        }
+    }
+    public static void main(String[] args) {
+        new Obrazovka().naStene();
+        new Obrazovka().cistyTelefon();
+        new Obrazovka().zoSedmicky();
+        new Obrazovka().subeh();
+        new Obrazovka().bezOkna();
+        Build.VERSION.SDK_INT = 28;
+        Obrazovka starsi = new Obrazovka();
+        starsi.spravy();
+        starsi.vysvetli("oznámenia/test.domov", "oznámenia");
+        starsi.poloha("Domácnosť");
+        starsi.cakaj(PRESNE);
+        starsi.odpoved(ZIADOST_POLOHA, PRESNA, true);
+        starsi.cakaj();
+        assert starsi.bezi;
+    }
+}

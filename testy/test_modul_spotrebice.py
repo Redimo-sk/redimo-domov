@@ -394,3 +394,12 @@ def test_porucha_a_plny_kos_raz_a_bez_snimaca_kosa_funguje():
     assert bez.vysavac("vysavaj") == "Vysávač ide upratovať."
     bez.cakaj(HOD)
     assert bez.povedane == []
+
+
+def test_pri_plyne_sa_vysavac_nerozbehne_po_odchode_ani_na_povel():
+    plyn = "binary_sensor.vzor_plyn"
+    dom = Dom(teraz=p.TERAZ.replace(hour=10), stavy={SAM: "on", plyn: {"stav": "on", "atributy": {"device_class": "gas"}}})
+    odchod(dom)
+    dom.cakaj(20 * MIN)
+    assert "plynu" in dom.vysavac("vysavaj")
+    assert not dom.povely()

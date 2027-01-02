@@ -94,6 +94,11 @@ try:
 except Exception:
     _LOGGER.exception("Povely na neskôr sa nepodarilo načítať, AI ich odložiť nevie")
     neskor = None
+try:
+    from . import pritomnost
+except Exception:
+    _LOGGER.exception("Prítomnosť podľa domácej siete sa nepodarilo načítať, kto je doma, sa zisťuje ako doteraz")
+    pritomnost = None
 
 
 class Domov:
@@ -102,7 +107,7 @@ class Domov:
         self._urcene = urcene                               # čo o zariadeniach povedal vlastník v profile
         self._povolene = povolene                           # skripty zapnutých modulov pre AI s odtlačkom obsahu
         self.strazca = self.vybavenie = self.pravda = self.clenovia = self.aplikacia = self.sluzby = self.nove = None
-        self.dnes = self.hlas = self.meno = self.neskor = None
+        self.dnes = self.hlas = self.meno = self.neskor = self.pritomnost = None
         self.nastavenie_plati, self.pocuvanie_plati = True, False
 
     # --- výsledok povelu ----------------------------------------------------------------------------------
@@ -264,11 +269,22 @@ class Domov:
         except Exception:                                   # účty ostanú s oprávneniami, ktoré majú uložené
             _LOGGER.exception("Členov domácnosti sa nepodarilo spustiť")
 
+    async def spusti_pritomnost(self) -> None:
+        """Bez tejto časti sa o tom, kto je doma, rozhoduje ako doteraz, bez domácej siete. Ide po členoch: stav nesie ich mená."""
+        try:
+            p = pritomnost.Pritomnost(self.hass, lambda: self.clenovia)
+            await p.spusti()
+            for prikaz in pritomnost.PRIKAZY:
+                websocket_api.async_register_command(self.hass, prikaz)
+            self.pritomnost = p
+        except Exception:
+            _LOGGER.exception("Prítomnosť podľa domácej siete sa nepodarilo spustiť")
+
     def spusti_aplikaciu(self) -> None:
         """Bez týchto príkazov aplikácia v telefóne povie, že sa s domom nevie spojiť. Hlas ide ďalej."""
         try:
             self.aplikacia = aplikacia.Aplikacia(self.hass, self)
-            for prikaz in aplikacia.PRIKAZY:
+            for prikaz in (*aplikacia.PRIKAZY, *aplikacia.PRIKAZY_PRITOMNOSTI):
                 websocket_api.async_register_command(self.hass, prikaz)
         except Exception:
             _LOGGER.exception("Povely z aplikácie sa nepodarilo spustiť")
@@ -389,6 +405,23 @@ class Domov:
         if not self.pocuvanie_plati:                      # staršia úspešná odpoveď ostáva spätne zlučiteľná
             vysledok["pocuvanie"] = False
         return vysledok
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "redimo_domov/odkazy", probatio.Required("osoba"): str})
+@callback
+def _ws_odkazy(hass, connection, msg):
+    r = hass.data[DOMAIN].rozhovor
+    connection.send_result(msg["id"], [{"text": x["text"], "do": x["do"]} for x in r.vyber(msg["osoba"])])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "redimo_domov/zelanie", probatio.Required("kluc"): str,
+                                  probatio.Required("cislo"): int, probatio.Required("stav"): str})
+@websocket_api.async_response
+async def _ws_zelanie(hass, connection, msg):
+    await hass.data[DOMAIN].rozhovor.vysledok(msg["kluc"], msg["cislo"], msg["stav"])
+    connection.send_result(msg["id"])
 
 
 @websocket_api.require_admin
@@ -585,7 +618,25 @@ async def async_setup(hass, config) -> bool:
     websocket_api.async_register_command(hass, _ws_stav)
     websocket_api.async_register_command(hass, _ws_skripty)
     await domov.spusti_ziadosti(config.get(DOMAIN) or {})
+    await domov.spusti_pritomnost()
     _priprav_pamat(domov, config)
+    try:
+        from . import hlasenia
+        await hlasenia.spusti(hass)
+    except Exception:
+        _LOGGER.exception("Odložené hlásenia sa nepodarilo pripraviť")
+    try:
+        from . import prosby
+        await prosby.spusti(hass)
+    except Exception:
+        _LOGGER.exception("Úložisko prosieb sa nepodarilo pripraviť")
+    try:
+        from . import rozhovor
+        await rozhovor.spusti(domov)
+        websocket_api.async_register_command(hass, _ws_odkazy)
+        websocket_api.async_register_command(hass, _ws_zelanie)
+    except Exception:
+        _LOGGER.exception("Miestne odpovede sa nepodarilo pripraviť")
     domov.spusti_sluzby()
     await domov.spusti_nove()
     await domov.spusti_meno()
@@ -593,7 +644,17 @@ async def async_setup(hass, config) -> bool:
     domov.spusti_aplikaciu()
     await domov.spusti_dnes()
     await domov.spusti_hlas()
+    try:
+        from .prehlady import Prehlady
+        await Prehlady(hass, domov).spusti()
+    except Exception:
+        _LOGGER.exception("Pozastavenie svetiel a kontrolu spojenia sa nepodarilo spustiť")
     domov.spusti_dennik()
+    try:
+        from . import ucenie
+        ucenie.priprav(hass, domov)
+    except Exception:
+        _LOGGER.exception("Formulár učenia sa nepodarilo pripraviť")
     async_at_started(hass, domov.skontroluj)                # až po štarte sú známe všetky zariadenia a automatizácie
     hass.bus.async_listen("automation_reloaded", domov.skontroluj)
     if not hass.config_entries.async_entries(DOMAIN):       # bez záznamu by integrácia nemala tlačidlo Nastaviť

@@ -70,6 +70,8 @@ PODPISY = {"vydanie": ("SUPIS.json", "SUPIS.sig"), "zoznam": ("vydania.json", "v
 SKUSOBNA_CENTRALA = "uzol-skbsnskbsn"       # kód uzla z jadro/siet/preukaz.py
 # Licencia žiada, aby jej znenie, autor a dodatky išli s každou kópiou programu.
 LICENCIA = ("LICENSE", "NOTICE", "ADDITIONAL-TERMS.md", "TRADEMARKS.md")
+# Pôvod a kontakt na vývojára idú do súpisu vydania tak, ako sú v strome. Starší strom ho ešte nemá.
+POVOD = "jadro/povod.json"
 KTO = "Redimo Domov <noreply@redimo.sk>"
 # Bez vplyvu nastavenia toho, kto vydáva: z toho istého commitu vyjde vždy ten istý archív aj balík.
 GIT_VOLBY = [x for v in ("core.autocrlf=false", "pack.threads=1", "transfer.fsckObjects=true") for x in ("-c", v)]
@@ -110,6 +112,19 @@ def _verzia_a_commit(repo, ref):
         raise Chyba("verzia '%s' je vývojová alebo neplatná; vývojové zostavy do domácností nejdú"
                     % verzia)
     return verzia, commit
+
+
+def _povod(repo, commit):
+    """Obsah jadro/povod.json v zostavovanom commite, None keď tam nie je. Iný tvar než objekt je chyba vydania."""
+    if not _git(repo, ["ls-tree", "-r", "--name-only", commit, "--", POVOD]).strip():
+        return None
+    try:
+        data = json.loads(_git(repo, ["show", "%s:%s" % (commit, POVOD)]).decode("utf-8"))
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or not data:
+        raise Chyba("%s v commite %s nemá tvar JSON objektu; pôvod programu patrí do vydania celý" % (POVOD, commit[:12]))
+    return data
 
 
 def _skontroluj_udaje(repo, commit, zakazane):
@@ -389,6 +404,8 @@ def _zostav_do(args, verzia, commit, zmeny, moduly, suhlas, predosle):
         "odtlacok_archivu": odtlacok,
         "subory": subory,
     }
+    if (povod := _povod(args.repo, commit)) is not None:
+        supis["povod"] = povod
     if args.vetva:
         supis.update(vetva=args.vetva, hlavna=".".join(map(str, _cisla_verzie(args.hlavna))))
     else:

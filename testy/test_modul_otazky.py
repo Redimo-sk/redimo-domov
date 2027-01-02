@@ -427,7 +427,7 @@ def test_kto_si_a_co_vies():
     assert odpoved(h, "KtoSi") == "Som Kardea, umelá inteligencia, ktorá pomáha v tomto dome. Človek nie som."
     assert odpoved(h, "CoVies").startswith("Skúste napríklad: „aké bude zajtra počasie“, ")
     assert odpoved(dom(d=profil(tykanie=True)), "CoVies").startswith("Skús napríklad: ")
-    assert odpoved(h, "CoVies", co="pomoc").startswith("Ak ide o život, volajte stodvanásť. Inak skúste napríklad: ")
+    assert "stodvanásť" in odpoved(h, "Nudza") and "napríklad" not in odpoved(h, "Nudza")
     assert odpoved(h, "Dakujem") == "Rado sa stalo." and odpoved(h, "Pozdrav", pozdrav="Ahoj") == "Ahoj."
 
 
@@ -498,7 +498,8 @@ VETY = {
     "Cas": "koľko je hodín|koľko je teraz hodín|koľko máme hodín|aký je čas",
     "Datum": "aký je dnes deň|aký je deň|ktorý deň je dnes|koľkého je dnes|koľkého je|aký je dnes dátum|aký dátum máme|aký bude zajtra deň|koľkého bude zajtra",
     "KtoSi": "kto to hovorí|predstav sa",
-    "CoVies": "čo vieš|čo všetko dokážeš|pomoc|ako ťa mám používať|čo ti môžem povedať|s čím mi vieš pomôcť",
+    "Nudza": "pomoc|pomôž mi|potrebujem pomoc|horí|spadla som",
+    "CoVies": "čo vieš|čo všetko dokážeš|nápoveda|ako ťa mám používať|čo ti môžem povedať|s čím mi vieš pomôcť",
     "Dakujem": "ďakujem|ďakujem pekne|ďakujem ti|ďakujeme|vďaka",
     "Pozdrav": "ahoj>|dobrý deň>|dobrý večer>|čau>|dobré ráno>RanoVecerRano",
 }

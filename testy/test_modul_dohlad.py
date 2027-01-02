@@ -8,6 +8,7 @@ import pytest
 
 from testy import pomoc_moduly as p
 from testy.pomoc_moduly import TERAZ, Dom, km, uprav, vzor
+from triedenie import neutiseny_poplach
 
 PAMAT = "sensor.redimo_domov_dohlad"
 SATELITY = [f"assist_satellite.vzor_{x}" for x in ("obyvacka", "kuchyna", "detska")]
@@ -168,8 +169,9 @@ def test_dom_len_s_vypnutymi_hlaseniami_poplach_povie_aj_napise():
 def test_opakuje_po_piatich_minutach_najviac_hodinu():
     dom = dom_s_dohladom({VODA: vec(druh="moisture")})
     dom.zmen(VODA, "on")
-    dom.cakaj(3 * 3600)
+    dom.cakaj(25 * 3600)                                      # po hodine už nič, ani do telefónov
     assert casy(dom) == [300 * i for i in range(12)] and len(napisane(dom)) == 12
+    assert "pripomienky" not in dom.stavy[PAMAT]["atributy"]
 
 
 def test_dva_snimace_su_jedna_sprava_a_novy_zaznie_hned():
@@ -193,7 +195,10 @@ def test_ked_stav_pominie_prestane_a_kratke_preblesnutie_nie_je_novy_poplach():
     dom.zmen(VODA, "off")
     zabudni(dom)
     dom.cakaj(1800)
-    assert dom.spravy == [] and VODA not in dom.stavy[PAMAT]["atributy"]["poplachy"]
+    assert VODA not in dom.stavy[PAMAT]["atributy"]["poplachy"]
+    assert povedane(dom) == [] and napisane(dom) == [
+        "Dom už nehlási poplach. Voda na zemi v kuchyni, trvalo to jednu minútu a štyridsať sekúnd."]
+    zabudni(dom)
     dom.zmen(VODA, "on")
     assert len(povedane(dom)) == 1                            # nová udalosť zaznie hneď
 
@@ -350,10 +355,10 @@ def test_nedostupny_uzaver_povie():
     assert zatvorenia(dom) == [] and "Uzáver vody neodpovedá, zatvorte ho ručne." in povedane(dom)[0]
 
 
-def test_pri_plyne_s_hlasenim_na_uzaver_neceka():
+def test_pri_plyne_hlasi_hned_a_uzaver_nespina():
     dom = dom_s_uzaverom(sluzby={"valve.close_valve": lambda *a: None}, stavy={PLYN: vec("on", "gas")})
     dom.zmen(VODA, "on")
-    assert casy(dom) == [0] and len(zatvorenia(dom)) == 1 and "uzáver" not in povedane(dom)[0].lower()
+    assert casy(dom) == [0] and zatvorenia(dom) == [] and "uzáver" not in povedane(dom)[0].lower()
 
 
 def test_snimac_mokry_uz_hodiny_nebrani_zatvorit_pri_novom_uniku():
@@ -495,6 +500,143 @@ def test_poplach_pride_aj_ked_ostatne_zariadenia_mlcia_alebo_zmizli(ako):
     dom.cakaj(1000)
     prislo = {round(t, -2) for t, s, d in dom.volania if s == "notify.vzor_jana" and "voda na zemi v kuchyni" in d["message"]}
     assert prislo == {0, 300, 600, 900}
+
+
+# --- koniec poplachu ---------------------------------------------------------------------------
+
+def test_starsie_vydanie_bez_skoncenych_v_pamati_hlasi_ako_predtym():
+    """Návrat na staršiu verziu: jej senzor pozná len svoje časti, poplachy a „viem o tom“ fungujú ďalej."""
+    dom = dom_s_dohladom({DYM: vec(druh="smoke")})
+    senzor = next(s for b in dom.baliky for t in b.get("template", []) for s in t.get("sensor", [])
+                  if s["unique_id"] == "redimo_domov_dohlad")
+    senzor["attributes"].pop("skoncene")
+    dom.zmen(DYM, "on")
+    pamat = dom.stavy[PAMAT]["atributy"]
+    assert "skoncene" not in pamat and set(pamat["poplachy"]) == {DYM}
+    assert dom.povedz(VIEM) == "Dobre, už to neopakujem: dym v kuchyni. Nebezpečenstvo tým nepominulo."
+
+
+def test_neutiseny_poplach_pozna_len_poplach_ktory_nikto_nevzal_na_vedomie():
+    teraz = 1_900_000_000
+    dym = {DYM: {"druh": "dym", "od": teraz - 60, "kde": "v kuchyni"}}
+    assert neutiseny_poplach({"poplachy": dym, "viem": {}}, teraz)
+    assert not neutiseny_poplach({"poplachy": dym, "viem": {DYM: teraz - 60}}, teraz)
+    assert not neutiseny_poplach({"poplachy": {DYM: dict(dym[DYM], od=teraz - 3600)}}, teraz)      # hranica hodiny ostáva
+    assert not neutiseny_poplach(None, teraz)
+
+
+def test_koniec_poplachu_je_jedna_obycajna_sprava_po_poslednom():
+    dom = dom_s_dohladom({VODA: vec(druh="moisture"), DYM: vec(druh="smoke", izba=None, meno="Chodba")})
+    dom.zmen(VODA, "on")
+    dom.cakaj(90)
+    dom.zmen(DYM, "on")
+    dom.cakaj(510)
+    dom.zmen(VODA, "off")
+    dom.cakaj(300)
+    assert not [s for s in napisane(dom) if s.startswith("Dom už")]                # dym ešte trvá
+    zabudni(dom)
+    dom.zmen(DYM, "off")
+    dom.cakaj(1800)
+    assert povedane(dom) == [] and napisane(dom) == [
+        "Dom už nehlási poplach. Voda na zemi v kuchyni, trvalo to desať minút. Dym, hlási snímač Chodba, trvalo to štrnásť minút."]
+    assert dom.spravy[0][2] == {"text": napisane(dom)[0]}                           # obyčajná správa, nie naliehavá
+    assert dom.stavy[PAMAT]["atributy"]["skoncene"] == {}
+
+
+def test_koniec_po_nedostupnom_snimaci_nie_je_potvrdeny_a_bez_spravy_o_poplachu_nepride():
+    dom = dom_s_dohladom({VODA: vec(druh="moisture")})
+    dom.zmen(VODA, "on")
+    dom.zmen(VODA, "unavailable")
+    dom.cakaj(3540)
+    zabudni(dom)
+    dom.cakaj(120)
+    assert napisane(dom) == ["Dom už nehlási poplach. Voda na zemi v kuchyni: snímač sa neozýva, koniec nie je potvrdený."]
+    dom = dom_s_dohladom({DYM: vec(druh="smoke")})
+    bez(dom, "napis")                                         # do telefónov nič neodišlo, nemá čo skončiť
+    dom.zmen(DYM, "on")
+    dom.cakaj(60)
+    dom.zmen(DYM, "off")
+    bez(dom)
+    dom.cakaj(600)
+    assert napisane(dom) == []
+
+
+def test_koniec_ktory_neodisiel_pride_o_minutu_raz():
+    dom = dom_s_dohladom({VODA: vec(druh="moisture")})
+    dom.zmen(VODA, "on")
+    dom.cakaj(60)
+    dom.zmen(VODA, "off")
+    zabudni(dom)
+    bez(dom, "napis")
+    dom.cakaj(180)
+    assert napisane(dom) == [] and dom.stavy[PAMAT]["atributy"]["skoncene"]
+    dom.zmen(VODA, "unavailable")                             # koniec je zapísaný, neskorší stav snímača ho nemení
+    bez(dom)
+    dom.cakaj(1800)
+    assert napisane(dom) == ["Dom už nehlási poplach. Voda na zemi v kuchyni, trvalo to jednu minútu."]
+
+
+def test_koniec_poplachu_ktory_trval_hodiny():
+    dom = dom_s_dohladom({VODA: vec(druh="moisture")})
+    dom.zmen(VODA, "on")
+    dom.cakaj(4 * 3600)
+    dom.zmen(VODA, "off")
+    zabudni(dom)
+    dom.cakaj(3 * 3600)
+    assert napisane(dom) == ["Dom už nehlási poplach. Voda na zemi v kuchyni, trvalo to štyri hodiny."]
+
+
+def test_skoncenych_poplachov_si_pamata_najviac_dvadsat_a_ostatne_spomenie_poctom():
+    snimace = [f"binary_sensor.vzor_voda_{i}" for i in range(22)]
+    dom = dom_s_dohladom({e: vec("on", "moisture") for e in snimace})
+    dom.start()
+    dom.cakaj(60)
+    for e in snimace:
+        dom.zmen(e, "off")
+    zabudni(dom)
+    bez(dom, "napis")
+    dom.cakaj(120)
+    skoncene = dom.stavy[PAMAT]["atributy"]["skoncene"]
+    assert len(skoncene) == 21 and skoncene["navyse"] == 2 and napisane(dom) == []
+    bez(dom)
+    dom.cakaj(60)
+    assert napisane(dom) == ["Dom už nehlási poplach. Voda na zemi v kuchyni, trvalo to jednu minútu. Dom už nehlási ani ďalšie poplachy: 2. Či sa naozaj skončili, overte, prosím, na mieste."]
+    assert dom.stavy[PAMAT]["atributy"]["skoncene"] == {}
+
+
+def chyba_zastavi_len_svoj_beh(dom):
+    """Ako v Home Assistante: chyba v šablóne ukončí len beh automatizácie, v ktorej nastala. Vráti zoznam, čo zlyhalo."""
+    zlyhalo, pridaj, automatizacie = [], dom._pridaj, {a["id"] for a in dom.automatizacie}
+
+    def chraneny(meno, *a, **k):
+        beh = pridaj(meno, *a, **k)
+        if meno in automatizacie and "gen" in beh:
+            vnutri = beh["gen"]
+
+            def telo():
+                try:
+                    yield from vnutri
+                except (p.jinja2.TemplateError, TypeError, ValueError):
+                    zlyhalo.append(meno)
+            beh["gen"] = telo()
+        return beh
+    dom._pridaj = chraneny
+    return zlyhalo
+
+
+def test_chyba_konca_nezastavi_novy_poplach():
+    """Koniec skladá samostatná automatizácia. Keď spadne na poškodenom zázname, poplach aj tak zaznie, napíše a zatvorí
+    vodu."""
+    dom = dom_s_uzaverom()
+    zlyhalo = chyba_zastavi_len_svoj_beh(dom)
+    dom._udalost("redimo_domov_dohlad_zapis", {"skoncene": {"poškodený záznam": "?"}})
+    dom.cakaj(60)
+    assert zlyhalo and set(zlyhalo) == {"redimo_domov_dohlad_po_poplachu"} and dom.spravy == []
+    dom.zmen(VODA, "on")
+    assert zatvorenia(dom) == [("valve.close_valve", {"entity_id": [UZAVER]})]
+    assert [s for s in povedane(dom) if "voda na zemi v kuchyni" in s] == povedane(dom) and len(povedane(dom)) == 1
+    assert len([s for s in napisane(dom) if "voda na zemi v kuchyni" in s]) == 1
+    assert set(zlyhalo) == {"redimo_domov_dohlad_po_poplachu"}
 
 
 # --- dôležité ----------------------------------------------------------------------------------
@@ -748,7 +890,7 @@ def test_bez_noveho_nalezu_dalsi_den_mlci_a_vyrieseny_sa_vie_vratit():
     dom.zmen("sensor.vzor_b1", "9")
     dom.teraz = o(16, 59, 16)
     dom.cakaj(120)
-    assert napisane(dom)[1] == "Údržba domu. Slabá batéria: Okno (9 %)."
+    assert napisane(dom)[1:] == ["clear_notification", "Údržba domu. Slabá batéria: Okno (9 %)."]
 
 
 def test_zmeskanu_spravu_dobehne_a_nulu_na_chvilu_neveri():
@@ -1075,7 +1217,7 @@ def test_na_noc_povie_aj_odomknute_a_co_sa_neda_overit():
     dom = dom_vecer(o(22), stavy={OKNO: vec("off", "window"), TERASA: vec("unavailable", "door", meno="Terasa")})
     zhasni(dom)
     dom.cakaj(180)
-    assert napisane(dom) == []                                              # o snímači, ktorý mlčí, píše údržba
+    assert napisane(dom) == ["Neviem overiť: Terasa."]
 
 
 def test_na_noc_neopakuje_garaz_o_ktorej_prave_pisal():
@@ -1124,3 +1266,11 @@ def test_na_noc_som_hore_podrzi_a_nedorucena_sprava_sa_zopakuje():
     dom.spadne = frozenset()
     dom.cakaj(60)
     assert napisane(dom)[-1] == NOCNA_SPRAVA and dom.stavy[PAMAT]["atributy"]["noc"] > 0
+
+
+def test_stisena_bateria_ostane_v_prehlade_ale_nie_v_sprave():
+    dom = dom_s_udrzbou({"sensor.vzor_b1": bateria("12"), "sensor.vzor_b2": bateria("10", "Pivnica")}, o(17))
+    dom.stavy[PAMAT]["atributy"]["tiche"] = ["bateria sensor.vzor_b1"]
+    dom.cakaj(900)
+    assert napisane(dom) == ["Údržba domu. Slabá batéria: Pivnica (10 %)."]
+    assert {n[0] for n in dom.stavy[PAMAT]["atributy"]["udrzba"]} == {"bateria sensor.vzor_b1", "bateria sensor.vzor_b2"}

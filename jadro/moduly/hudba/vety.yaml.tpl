@@ -62,6 +62,14 @@
 [% endfor %]
 language: sk
 intents:
+  RedimoDomovHudbaPokracuj:
+    data:
+      - sentences:
+          - "(pokračuj|pokračujte) [ďalej] (v hudbe|v muzike|v prehrávaní hudby)"
+        slots: {co: hudba}
+      - sentences:
+          - "(pokračuj|pokračujte) [ďalej] [v prehrávaní]"
+        slots: {co: neurcene}
   RedimoDomovHudbaPusti:
     data:
       - sentences:

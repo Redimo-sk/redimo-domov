@@ -8,6 +8,10 @@ intents:
   RedimoDomovVzduchStav:
     data:
       - sentences:
+          - "aký je [teraz] vonku vzduch"
+          - "aký je vzduch vonku"
+        slots: {izba: vonku}
+      - sentences:
           - "aký (je|máme) [teraz] tu [teraz] vzduch"
           - "aký [teraz] (je|máme) vzduch tu"
           - "(je|máme) tu [dnes|teraz|príliš|veľmi|nejaký] (dobrý|čerstvý|zlý|vydýchaný|vlhký|suchý) vzduch"

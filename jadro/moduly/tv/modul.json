@@ -13,6 +13,13 @@
       "nove": {"media_player": ["tv"]}
     },
     {
+      "rola": "tv.dostupnost",
+      "domena": "binary_sensor",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré snímače overujú dostupnosť televízorov v sieti? V rovnakom poradí ako televízory."
+    },
+    {
       "rola": "tv.zapnutie",
       "domena": ["switch", "remote", "script"],
       "povinna": false,
@@ -28,6 +35,7 @@
     }
   ],
   "nastavenia": [
+    {"entita": "input_number.redimo_domov_tv_cakanie", "predvolene": 90},
     {"entita": "input_boolean.redimo_domov_tv_vypni_prazdnu", "predvolene": false}
   ],
   "pre_ai": ["script.redimo_domov_tv_povel"]

@@ -1,0 +1,16 @@
+[
+  {"veta": "koľko včera napršalo", "zamer": "RedimoDomovPocasieMinule", "hodnoty": {"druh": "dazd"}},
+  {"veta": "koľko napršalo včera", "zamer": "RedimoDomovPocasieMinule", "hodnoty": {"druh": "dazd"}},
+  {"veta": "koľko včera spadlo zrážok", "zamer": "RedimoDomovPocasieMinule", "hodnoty": {"druh": "dazd"}},
+  {"veta": "koľko spadlo zrážok včera", "zamer": "RedimoDomovPocasieMinule", "hodnoty": {"druh": "dazd"}},
+  {"veta": "mrzlo v noci", "zamer": "RedimoDomovPocasieMinule", "hodnoty": {"druh": "noc"}},
+  {"veta": "bol mráz dnes v noci", "zamer": "RedimoDomovPocasieMinule", "hodnoty": {"druh": "noc"}},
+  {"veta": "v noci mrzlo", "zamer": "RedimoDomovPocasieMinule", "hodnoty": {"druh": "noc"}},
+  {"veta": "dnes v noci bol mráz", "zamer": "RedimoDomovPocasieMinule", "hodnoty": {"druh": "noc"}},
+  {"veta": "aký bol vietor včera", "zamer": "RedimoDomovPocasieMinule", "hodnoty": {"druh": "vietor"}},
+  {"veta": "aký bol včera vietor", "zamer": "RedimoDomovPocasieMinule", "hodnoty": {"druh": "vietor"}},
+  {"veta": "ako silno včera fúkalo", "zamer": "RedimoDomovPocasieMinule", "hodnoty": {"druh": "vietor"}},
+  {"veta": "bude zajtra pršať", "zamer": null},
+  {"veta": "aký bude vietor", "zamer": null},
+  {"veta": "kedy napršalo", "zamer": null}
+]

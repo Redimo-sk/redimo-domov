@@ -10,6 +10,8 @@
 [% endfor %]
 [% set najmenej = [7, profil.teplota_hranice()[0]] | max %]
 [% set najviac = [najmenej + 1, profil.teplota_hranice()[1]] | max %]
+[% set volby = profil.udaje("kurenie") %]
+[% set hlavny = rola("kurenie.hlavny_teplomer") or "" %]
 [% set kotol = rola("kurenie.kotol") %]
 [% set kotol_termostat = kotol is not none and kotol.startswith("climate.") %]
 [% set tyka = profil.asistentka.oslovovanie == "tykanie" %]
@@ -20,7 +22,7 @@
 [# Čo má teraz platiť. Spoločné premenné pre automatizácie aj skripty, aby hlas hovoril to isté, čo dom robí. #]
 [% macro plan() %]
 oblasti: [[ ns.oblasti | y ]]
-kotly: [[ roly("kurenie.kotol") | y ]]
+kotly: [[ (roly("kurenie.kotol") | list + [hlavny]) | y ]]
 ohrev: [[ ohrev | y ]]
 # Časť plánu, ktorá práve platí, a kedy príde ďalšia. Čas skorší než ráno patrí ďalšiemu dňu, napríklad noc od 00:30.
 # Pri rovnakých časoch platí neskoršia časť. Kým časy nie sú nastavené (samé 00:00), plán neplatí a nič sa neposiela.
@@ -175,8 +177,17 @@ input_datetime:
     has_time: true
 [% endfor %]
 
-[% if ns.oblasti or modul("budik") %]
+[% if ns.oblasti or kotol or modul("budik") %]
 input_number:
+[% if kotol %]
+  redimo_domov_kurenie_strop:
+    name: "Prípustné prekročenie izbovej teploty"
+    min: 0
+    max: 5
+    step: 0.1
+    unit_of_measurement: "°C"
+    mode: box
+[% endif %]
 [% if modul("budik") %]
   redimo_domov_kurenie_predstih:
     name: "Začať kúriť pred budíkom"
@@ -367,6 +378,8 @@ script:
         {%- elif not kotol.riadi -%}kotol je vypnutý na svojom termostate
         {%- elif kotol.ide -%}
         {%- elif pamat.get('rucne') == kluc -%}kotol niekto prepol ručne, znova ho začnem riadiť pri ďalšej zmene plánu
+        {%- elif pamat.get('dovod') -%}{{ pamat.dovod }}
+        {%- elif pamat.get('ochrana') -%}izbové teplomery mlčia a platí obmedzená ochrana pred mrazom
         {%- elif pamat.get('naslepo') -%}dlho neviem, koľko je v miestnostiach, a naslepo kotol nezapnem
         {%- elif pamat.get('c') and pamat.get('n', 0) >= 3 -%}kotol neprijal povel
         {%- elif now().timestamp() - pamat.get('od', 0) < 600 -%}kotol má krátku prestávku, o chvíľu ho zapnem
@@ -433,8 +446,12 @@ script:
               {%- set tam = kde(x.id) -%}
               {%- set ns.vety = ['Nekúri sa, lebo ' ~ kotol_preco ~ '.' if kotol_preco else ('Kúri sa.' if x.hreje else 'Termostaty majú kúriť.'),
                   tam[:1] | upper ~ tam[1:] ~ ' je ' ~ teplota_slovom(x.je) ~ ' a nastavené je ' ~ teplota_slovom(x.ma) ~ '.'] -%}
+              {%- elif pamat.get('ochrana') -%}
+              {%- set ns.vety = ['Izbové teplomery mlčia a platí obmedzená ochrana pred mrazom.'] -%}
               {%- elif ns.teple -%}
               {%- set ns.vety = ['Nekúri sa, lebo v izbách je dosť teplo.'] + (['Držím nižšiu teplotu, lebo ' ~ lebo ~ '.'] if lebo else []) -%}
+              {#- Kotol stojí pre prehriatu izbu alebo strop hlavného teplomera: aj to povie. -#}
+              {%- if kotol_preco and kotol_preco == pamat.get('dovod') -%}{%- set ns.vety = ns.vety + ['Kotol stojí, lebo ' ~ kotol_preco ~ '.'] -%}{%- endif -%}
               {%- endif -%}
               {%- if ns.okna -%}{%- set ns.vety = ns.vety + ['Pre otvorené okno sa nekúri ' ~ zoznam_slovom(ns.okna) ~ '.'] -%}{%- endif -%}
               {%- if ns.mlci -%}{%- set ns.vety = ns.vety + ['Termostat neodpovedá ' ~ zoznam_slovom(ns.mlci) ~ '.'] -%}{%- endif -%}
@@ -473,6 +490,8 @@ script:
     mode: parallel
     max: 50
     sequence:
+      - condition: template
+        value_template: "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ not poplach_svetiel(true) }}"
       - action: climate.set_temperature
         continue_on_error: true
         target:
@@ -501,6 +520,8 @@ script:
               variables:
                 text: "{{ text }}"
                 miestnost: dom
+                bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
+                naliehave: "{{ naliehave | default(false) }}"
       - variables:
           hovori: "{{ doma and as_timestamp(state_attr('script.redimo_domov_povedz', 'last_triggered'), 0) >= zaciatok }}"
       - if: "{{ not hovori }}"
@@ -617,6 +638,7 @@ automation:
             'treba': (ns.povely + ns.rucne + ns.pamat + ns.okna + ns.zavedene + ns.spravy) | length > 0 or rano | length > 0} }}
     conditions:
       - "{{ praca.treba }}"
+      - "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ not poplach_svetiel(true) }}"
     actions:
       - repeat:
           for_each: "{{ praca.teploty }}"
@@ -683,12 +705,25 @@ automation:
 
 [% if kotol %]
   # Kotol zapína len skutočná potreba miestností. Hlas ani AI ho cez tento modul zapnúť nevedia, preto naň nie je skript.
+  # Kontrola beží nezávisle aj vtedy, keď sa služba kotla nevráti.
+  - id: redimo_domov_kurenie_over_kotol
+    alias: "Kúrenie: overiť prijatie povelu"
+    mode: restart
+    triggers:
+      - trigger: event
+        event_type: redimo_domov_kurenie_over
+    actions:
+      - delay: 20
+      - event: redimo_domov_kurenie_kontrola
+
   - id: redimo_domov_kurenie_kotol
     alias: "Kúrenie: spoločný kotol"
     description: "Zapne kotol, keď je v niektorej miestnosti chladnejšie, než má byť. Beží aj stojí aspoň desať minút."
     # Kotol, ktorý na povel nikdy neodpovie, by v režime single zastavil celé riadenie. Ďalší pokus visiaci povel zruší.
     mode: restart
     triggers:
+      - trigger: event
+        event_type: redimo_domov_kurenie_kontrola
       - trigger: time_pattern
         minutes: "/1"
       - trigger: homeassistant
@@ -704,31 +739,69 @@ automation:
         {%- set spravy = state_attr('sensor.redimo_domov_kurenie', 'spravy') or {} -%}
         {%- set teraz = now().timestamp() | int -%}
         {%- set od = k.get('od', 0) -%}
-        {%- set ns = namespace(vie=false, ziada=false, slepe=[], spravy=[], vety=[], n=k) -%}
-        {%- for i in izby -%}
-        {%- for t in i.t if t.zije and t.teplota is not none -%}
-        {%- set ns.vie = true -%}
+        {%- from 'redimo_domov.jinja' import meranie, vonkajsia_teplota -%}
+        {%- set von = (vonkajsia_teplota(7200) | from_json).t -%}
+        {%- set mraz = von is not none and von < [[ volby.get("mraz_od", -5) | float(-5) ]] + (1 if k.get('mraz') else 0) -%}
+        {%- set strop = states('input_number.redimo_domov_kurenie_strop') | float(0.5) -%}
+        {%- set tolerancia = [[ (volby.get("tolerancia") if volby.get("tolerancia") is mapping else {}) | y ]] -%}
+        {%- set ns = namespace(vie=false, ziada=false, slepe=[], spravy=[], vety=[], n=k, merania=[], ciele=[],
+            chlad=false, horuco='') -%}
+        {%- for i in izby if i.t -%}
+        {%- if i.ok -%}{%- set ns.ciele = ns.ciele + [i.ciel] -%}{%- endif -%}
+        {%- for t in i.t -%}
+        {%- set stare = (k.get('merania') or {}).get(t.e) or {} -%}
+        {%- set zmena = stare.od if stare and (t.teplota is none or stare.t == t.teplota) else [teraz, t.ozval] | min -%}
+        {%- set ns.merania = ns.merania + [(t.e, {'od': zmena, 't': t.teplota if t.teplota is not none else stare.get('t')})] -%}
+        {%- if not i.ok and t.riadi -%}{%- set ns.ciele = ns.ciele + [t.ma] -%}{%- endif -%}
+        {%- if t.zije and t.teplota is not none -%}
         {%- set chyba = [t.ma, t.chce if i.ok else t.ma] | min - t.teplota if t.riadi else 0 -%}
-        {#- Hlavica pri rovnakej teplote mlčí aj celý deň, a to je v poriadku. Keď však kotol kvôli nej beží takmer hodinu
-            a ona sa neozve, jej údaj je starý a kotol pre ňu ďalej nepobeží. Keď sa ozve, platí znova. -#}
-        {%- set stare = (k.get('slepe') or {}).get(t.e) -%}
-        {%- set este = stare is not none and t.ozval <= stare -%}
-        {%- if este or (chyba > 0 and kotol.ide and teraz - ([t.ozval, od] | max) >= 3480) -%}
-        {%- set ns.slepe = ns.slepe + [(t.e, stare if este else t.ozval)] -%}
+        {%- set slepy = (k.get('slepe') or {}).get(t.e) -%}
+        {%- if teraz - zmena >= (7200 if chyba > 0 else 18000) or (slepy is not none and t.ozval <= slepy)
+            or (chyba > 0 and kotol.ide and teraz - ([t.ozval, od] | max) >= 3480) -%}
+        {%- set ns.slepe = ns.slepe + [(t.e, t.ozval)] -%}
         {%- if ('slepy ' ~ t.e) not in spravy -%}
         {%- set ns.spravy = ns.spravy + [('slepy ' ~ t.e, teraz)] -%}
-        {%- set ns.vety = ns.vety + ['Termostat ' ~ kde(i.id) ~ ' sa hodinu neozval, hoci kotol bežal. Kvôli nemu ho už nezapínam. [[ skontroluj ]] jeho batériu a spojenie.'] -%}
+        {%- set problem = ' dlho hlási rovnakú teplotu.' if teraz - zmena >= 7200 else ' sa hodinu neozval, hoci kotol bežal.' -%}
+        {%- set ns.vety = ns.vety + ['Termostat ' ~ kde(i.id) ~ problem ~ ' Kvôli nemu ho už nezapínam. [[ skontroluj ]] jeho batériu a spojenie.'] -%}
         {%- endif -%}
-        {%- elif chyba >= 0.5 or (chyba > 0 and kotol.ide) -%}{%- set ns.ziada = true -%}
+        {%- else -%}
+        {%- set ns.vie = true -%}
+        {%- set ns.chlad = ns.chlad or t.teplota < [7, [[ volby.get("chlad_od", 16) | float(16) ]]] | max -%}
+        {%- set medza = tolerancia.get(i.id, strop) | float(strop) -%}
+        {%- if t.riadi and i.okno is none and t.teplota > (i.ciel if i.ok else t.ma) + (medza if 0 <= medza <= 10 else strop) -%}
+        {%- set ns.horuco = 'je prehriata izba, ' ~ kde(i.id) ~ ' je priveľmi teplo' -%}
+        {%- endif -%}
+        {%- set ns.ziada = ns.ziada or chyba >= 0.5 or (chyba > 0 and kotol.ide) -%}
+        {%- endif -%}
         {%- endif -%}
         {%- endfor -%}
         {%- endfor -%}
-        {#- Bez údajov ostane kotol chvíľu tak, ako je. Hranica je 58 minút, aby sa aj s minútovou kontrolou zmestil do hodiny. -#}
+        {%- set hlavny = meranie('[[ hlavny ]]', -30, 60, 7200, '[[ "current_temperature" if hlavny.startswith("climate.") else "" ]]') | float(none) -%}
+        {%- set medza = [[ volby.get("strop_beh", 1.5) | float(1.5) ]] if kotol.ide else [[ volby.get("strop_pokoj", 0.5) | float(0.5) ]] -%}
+        {%- set nad = hlavny is not none and ns.ciele and hlavny > ns.ciele | max + medza -%}
+        {#- Prehriatu izbu zavrú jej hlavice. Kotol kvôli nej stojí, len keď teplo nepýta žiadna iná izba. -#}
+        {%- set dovod = '' if ns.chlad else (ns.horuco if not ns.ziada else '') or ('hlavný teplomer prekročil strop kúrenia' if nad else '') -%}
         {%- set bez = none if ns.vie else (k.get('bez') or teraz) -%}
         {%- set naslepo = bez is not none and teraz - bez >= 3480 -%}
-        {%- set chce = false if naslepo else (ns.ziada if ns.vie else kotol.ide) -%}
+        {%- set chce = false if naslepo or dovod else (ns.ziada if ns.vie else kotol.ide and not ns.slepe) -%}
+        {%- set ochrana = naslepo and mraz and ns.ciele | length > 0 and not dovod and ns.ciele | min > 15 -%}
+[% if kotol_termostat %]
+        {%- set rezerva = [0, [5, [[ volby.get("mraz_rezerva", 1) | float(1) ]]] | min] | max -%}
+        {%- set ochrana = ochrana and ns.ciele | min > kotol.dole and rezerva > 0 -%}
+        {%- set ma_byt = [kotol.dole + rezerva, ns.ciele | min, kotol.hore] | min if ochrana
+            else (kotol.hore if chce else kotol.dole) -%}
+[% else %]
+[% if suhlas("mraz_cykly") %]
+        {#- Najprv prestávka. Začiatok cyklu sa nemení reštartom ani kolísaním vonkajšej teploty. -#}
+        {%- if ochrana -%}
+        {%- set chce = (teraz - bez - 3480) % 3600 >= 2700 -%}
+        {%- endif -%}
+[% else %]
+        {%- set ochrana = false -%}
+[% endif %]
         {%- set ma_byt = kotol.hore if chce else kotol.dole -%}
-        {%- set mal_byt = kotol.hore if k.get('c') else kotol.dole -%}
+[% endif %]
+        {%- set mal_byt = k.get('ciel', kotol.hore if k.get('c') else kotol.dole) -%}
 [% if kotol_termostat %]
         {%- set sedi = kotol.riadi and (kotol.ma - ma_byt) | abs < 0.3 -%}
         {%- set drzi = kotol.riadi and (kotol.ma - mal_byt) | abs < 0.3 -%}
@@ -739,44 +812,51 @@ automation:
         {#- Kotol, ktorý po výpadku nabehol inak, neprepol človek. Ručná zmena je len taká, pri ktorej bol stále dostupný. -#}
         {%- set clovek = kotol.riadi and k.get('ok', false) and not drzi -%}
         {%- set rucne = kluc if clovek else (k.get('rucne') if k.get('rucne') == kluc and not drzi else none) -%}
-        {%- set nove = 'c' not in k or k.c != chce -%}
-        {%- set smie = kotol.riadi and (rucne is none or (naslepo and kotol.ide)) -%}
+        {%- set ruka = teraz if clovek else k.get('ruka', 0) -%}
+        {%- if naslepo and mraz -%}{%- set rucne = kluc if teraz - ruka < 10800 else none -%}{%- endif -%}
+        {%- set nove = 'c' not in k or mal_byt != ma_byt -%}
+        {%- set smie = kotol.riadi and (rucne is none or (naslepo and kotol.ide and not chce and not ochrana)) -%}
         {%- set posli = smie and not sedi and (naslepo or teraz - od >= 600 or (not nove and k.n > 0))
-            and (nove or teraz - k.t >= (300 if k.n < 3 else 3600)) -%}
+            and (nove or teraz - k.t >= (20 if k.n == 1 else 600 if k.n == 2 else 3600 if k.n >= 3 else 300)) -%}
         {%- if posli -%}
-        {%- set ns.n = dict(k, c=chce, ok=false, t=teraz, n=1 if nove else k.n + 1, od=teraz if nove or k.n == 0 else od) -%}
+        {%- set ns.n = dict(k, ciel=ma_byt, c=chce, ok=false, t=teraz, n=1 if nove else k.n + 1, od=teraz if nove or k.n == 0 else od) -%}
         {%- elif clovek -%}{%- set ns.n = dict(k, ok=false, t=0, n=0, od=teraz) -%}
-        {%- elif smie and sedi and (nove or not k.ok) -%}{%- set ns.n = dict(k, c=chce, ok=true, t=k.get('t', 0), n=0, od=od) -%}
+        {%- elif smie and sedi and (nove or not k.ok) -%}{%- set ns.n = dict(k, ciel=ma_byt, c=chce, ok=true, t=k.get('t', 0), n=0, od=od) -%}
         {%- elif not kotol.riadi and k.get('ok', false) -%}{%- set ns.n = dict(k, ok=false, t=0, n=0) -%}
         {%- endif -%}
-        {%- set vypla = naslepo and (posli and nove or k.get('vypla', false)) -%}
-        {%- set n = dict(ns.n, bez=bez, naslepo=naslepo, vypla=vypla, rucne=rucne, slepe=dict(ns.slepe)) -%}
+        {%- set vypla = naslepo and not ochrana and (posli and nove or k.get('vypla', false)) -%}
+        {%- set n = dict(ns.n, bez=bez, naslepo=naslepo, vypla=vypla, rucne=rucne, slepe=dict(ns.slepe),
+            merania=dict(ns.merania), dovod=dovod, mraz=mraz, ochrana=ochrana, ruka=ruka,
+            ticho=0 if kotol.zije else (k.get('ticho') or kotol.od or teraz)) -%}
         {#- O tom, že kotol vypla, povie, až keď je naozaj vypnutý. Povel môže visieť alebo skončiť chybou. -#}
         {%- for kluc_spravy, zle, dobre, veta in [
             ('kotol povel', kotol.riadi and not sedi and not nove and rucne is none and k.n >= 3 and teraz - k.t >= 300, sedi,
              'Kotol trikrát neprijal povel ' ~ ('zapnúť' if chce else 'vypnúť') ~ ' sa. [[ skontroluj ]] ho, ja to budem skúšať ďalej.'),
-            ('kotol ticho', not kotol.zije and kotol.od > 0 and teraz - kotol.od >= 3600, kotol.zije,
-             'Kotol už hodinu neodpovedá, neviem ho zapnúť ani vypnúť. [[ skontroluj ]] ho.'),
+            ('kotol ticho', not kotol.zije and teraz - n.ticho >= (1800 if ns.vie else 600), kotol.zije,
+             'Kotol neodpovedá, neviem ho zapnúť ani vypnúť. [[ skontroluj ]] ho.'),
             ('kotol rucne', rucne is not none and chce and not kotol.ide, rucne is none,
              'Kotol niekto prepol ručne, hoci v izbách treba kúriť. Znova ho začnem riadiť pri ďalšej zmene plánu.'),
-            ('kotol naslepo', vypla and sedi, not naslepo,
+            ('kotol mraz', ochrana and sedi and rucne is none, not naslepo,
+             'Izbové teplomery mlčia a vonku mrzne. Platí obmedzená ochrana pred mrazom. [[ skontroluj ]] termostaty.'),
+            ('kotol naslepo', (vypla or naslepo and von is none and not ns.slepe) and sedi, not naslepo,
              'Hodinu neviem, koľko je v miestnostiach, preto kotol vypínam. [[ skontroluj ]] termostaty.')] -%}
         {%- if zle and kluc_spravy not in spravy -%}
         {%- set ns.spravy = ns.spravy + [(kluc_spravy, teraz)] -%}
         {%- set ns.vety = ns.vety + [veta] -%}
-        {%- elif dobre and kluc_spravy in spravy and teraz - spravy[kluc_spravy] >= 86400 -%}
+        {%- elif dobre and kluc_spravy in spravy and (kluc_spravy in ['kotol ticho', 'kotol povel'] or teraz - spravy[kluc_spravy] >= 86400) -%}
         {%- set ns.spravy = ns.spravy + [(kluc_spravy, none)] -%}
         {%- endif -%}
         {%- endfor -%}
         {%- for s, kedy in spravy.items() if s.startswith('slepy ') and s[6:] not in dict(ns.slepe) and teraz - kedy >= 86400 -%}
         {%- set ns.spravy = ns.spravy + [(s, none)] -%}
         {%- endfor -%}
-        {{ {'posli': posli, 'chce': chce, 'ma_byt': ma_byt, 'kotol': n, 'veta': ns.vety | join(' '),
+        {{ {'naliehave': ns.chlad or (von is not none and von < 0) or (naslepo and von is none), 'posli': posli, 'chce': chce, 'ma_byt': ma_byt, 'kotol': n, 'veta': ns.vety | join(' '),
             'zabudni': dict(ns.spravy | selectattr('1', 'none') | list),
             'spravy': dict(ns.spravy | rejectattr('1', 'none') | list),
             'treba': posli or n != k or ns.spravy | length > 0} }}
     conditions:
       - "{{ praca.treba }}"
+      - "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ not poplach_svetiel(true) }}"
     actions:
       - event: redimo_domov_kurenie_zapis
         event_data:
@@ -791,9 +871,12 @@ automation:
               variables:
                 text: "{{ praca.veta }}"
                 spravy: "{{ praca.spravy }}"
-      # Povel ide posledný. Pokus je už zapísaný a o päť minút sa zopakuje, aj keď kotol skončil chybou alebo neodpovedal.
+                naliehave: "{{ praca.naliehave }}"
       - if: "{{ praca.posli }}"
         then:
+          - if: "{{ praca.kotol.n == 1 }}"
+            then:
+              - event: redimo_domov_kurenie_over
 [% if kotol_termostat %]
           - action: climate.set_temperature
             continue_on_error: true

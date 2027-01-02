@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 from rd import kroky as K
 from rd import suhlasy, vydanie, zaloha
 from rd.kontext import ChybaNastavenia
-from rd.kroky.k02_mozog import CAKANIE_BALIKOV, rozrobene_baliky, volne_bajty
+from rd.kroky.k02_mozog import CAKANIE_BALIKOV, rozrobene_baliky, schema_verzie, volne_bajty
 from rd.kroky.k03_trezor import nahrad_subor
 from rd.kroky.k06_domacnost import MENO_BIN, nacitaj_profil
 from rd.kroky.k11_kanal import PROGRAM as KANAL
@@ -478,6 +478,14 @@ def jediny_beh():
         yield
 
 
+def _ochran_vypis(s):
+    verzie = schema_verzie(s.spusti(["mariadb", "kardea", "-N", "-B", "-e", "SELECT verzia FROM rd_schema"],
+                                    cita=True).text)
+    if 15 in verzie and 23 not in verzie:
+        schema = BIN_V_REPO.parents[2] / "schema/023_navrat_programov.sql"
+        s.spusti(["mariadb", "kardea"], vstup=schema.read_text(encoding="utf-8"), cas=300)
+
+
 class Aktualizacia:
     def __init__(self, k, *, extra=None, cas=time.time, miestny=time.localtime, nahoda=random.randrange,
                  cakaj=time.sleep):
@@ -824,11 +832,92 @@ class Aktualizacia:
             raise
         return r
 
+    def _odloz_jednotky(self, r, navyse, jednotky):
+        """Snímka neobsahuje hostiteľa. Pred zastavením zapamätáme aj práva a stav jeho časovačov."""
+        su = r["jednotky"]
+        stav = {}
+        for meno in navyse:
+            cesta = f"{JEDNOTKY}/{meno}"
+            if cesta in su:
+                prava = self.h.spusti(["stat", "-c", "%a", cesta], cita=True).text.strip()
+                stav[meno] = {"prava": int(prava, 8), **{
+                    prikaz: self.h.spusti(["systemctl", prikaz, meno], over=False, cita=True).text.strip()
+                    for prikaz in ("is-enabled", "is-active")}}
+        if stav:
+            r["odlozene_jednotky"] = stav
+            zapis_stav(rozrobene=r)
+            self.h.spusti(["systemctl", "disable", "--now", *stav])
+        return {c: obsah for c, obsah in {**su, **(jednotky or {})}.items() if os.path.basename(c) not in navyse}
+
+    def _obnov_jednotky(self, stav):
+        for meno, z in stav.items():
+            self.h.spusti(["chmod", format(z["prava"], "o"), f"{JEDNOTKY}/{meno}"])
+            if z["is-enabled"] == "enabled":
+                self.h.spusti(["systemctl", "enable", meno])
+            if z["is-active"] == "active":
+                self.h.spusti(["systemctl", "start", meno])
+
+    def _odloz_programy(self, r, plan, jednotky):
+        """Porovná vydania ešte pred prvým ostrým krokom staršej verzie."""
+        from jadro.kardea.bin.kardea_domacnost import ZNAME_MODULY
+        from rd import odlozene
+
+        strom = Path(self._strom(r["verzia"]))
+        zdroj = strom / "jadro/kardea/bin/kardea_domacnost.py"
+        if not zdroj.is_file() and not any(k["id"] in ("06-domacnost", KROK_MODULOV) for k in plan):
+            return jednotky
+        repo = BIN_V_REPO.parents[2]
+
+        def roly(koren):
+            return {r["rola"] for p in (koren / "jadro/moduly").glob("*/modul.json")
+                    for r in json.loads(p.read_bytes()).get("roly", [])}
+
+        def navyse(stroj):
+            adresar = Path("instalacia") / stroj / "systemd"
+            return sorted((p.name for p in (repo / adresar).glob(NASE_JEDNOTKY)
+                           if not (strom / adresar / p.name).exists()), key=lambda m: (m.endswith(".service"), m))
+
+        zname = set(suhlasy.zo_zmien((strom / "ZMENY.md").read_text(encoding="utf-8")))
+        if (strom / "rd/suhlasy.py").is_file():
+            prikaz = ("import sys, json; sys.path.insert(0, sys.argv[1]); from rd import suhlasy; "
+                      "print(json.dumps(sorted(getattr(suhlasy, 'otazky', dict)())))")
+            zname.update(json.loads(self.h.spusti(["python3", "-I", "-B", "-c", prikaz, str(strom)]).text))
+        priprava = dict(zdroj=zdroj.read_text(encoding="utf-8"), moduly=list(ZNAME_MODULY),
+                        suhlasy=sorted(suhlasy.otazky().keys() - set(zname)), roly=sorted(roly(repo) - roly(strom)))
+        s = self.k.stroje["mozog"]
+        if (strom / "jadro/kardea/bin/kardea_udaje.py").is_file() and not (strom / "schema/015_aplikacia_zamok_pin.sql").exists():
+            _ochran_vypis(s)
+        # Služba s otvorenou zásuvkou môže počúvať aj po jej zastavení. Novú verziu
+        # aplikácie zastavíme ešte pred odložením súhlasov, spustí ju až cieľový krok.
+        from rd.kroky import k15_aplikacia as app
+        navyse_mozog = [m for m in navyse("mozog")
+                        if s.spusti(["test", "-f", f"{JEDNOTKY}/{m}"], cita=True, over=False).kod == 0]
+        if navyse_mozog:
+            s.spusti(["systemctl", "disable", "--now", *navyse_mozog])
+        if s.spusti(["test", "-f", app.PROGRAM], cita=True, over=False).kod == 0:
+            krok = next((k for k in plan if k["id"] == app.KROK.id), None)
+            if krok is None:
+                raise ChybaAktualizacie("Aplikácia chýba v pláne návratu. Skontrolujte krok 15-aplikacia.")
+            krok["musi"] = True
+            s.spusti(["systemctl", "stop", app.SLUZBA])
+        moduly = next((k for k in plan if k["id"] == KROK_MODULOV), None)
+        if moduly is not None:
+            moduly["musi"] = True
+        elif s.spusti(["test", "-f", NA_STROJI + "kardea_moduly.py"], cita=True, over=False).kod == 0:
+            raise ChybaAktualizacie("Moduly chýbajú v pláne návratu. Skontrolujte krok 09-moduly.")
+        odlozene.spusti(s, dict(priprava, jednotky=navyse_mozog))
+        if navyse_mozog:
+            s.spusti(["systemctl", "daemon-reload"])
+        # Aj bez záznamu poslednej aktualizácie poznáme vlastné jednotky z oboch stromov.
+        return self._odloz_jednotky(r, navyse("hostitel"), jednotky)
+
     def _vymen(self, r: dict, plan: list, jednotky: dict | None = None) -> Vysledok:
         """Spustí kroky verzie z jej priečinka, overí ich a až potom ju zapne. Pri akejkoľvek chybe vráti všetko späť.
         `jednotky` má návrat na staršiu verziu: aké boli na počítači, kým bežala."""
         verzia = r["verzia"]
         try:
+            if r.get("len_programy") and self.k.stroje.get("mozog") is not None and _novsia(verzia, "2026.12.7"):
+                jednotky = self._odloz_programy(r, plan, jednotky)
             if jednotky is not None:
                 self._vrat_jednotky(jednotky)
             # Až po snímke v _priprav. Aj prerušený prevod oboch profilov vráti _navrat z tej istej snímky.
@@ -863,6 +952,8 @@ class Aktualizacia:
             oznamene={v: o for v, o in s.get("oznamene", {}).items() if _novsia(v, verzia)})
         if spat:
             text = f"Domácnosť je späť na verzii {verzia}, údaje ostali. Verzia {r['z_verzie']} sa už sama nenainštaluje."
+            if r.get("len_programy"):
+                text += " Nové funkcie a ich nastavenia sú odložené a po opätovnej aktualizácii sa vrátia."
             self._povedz_podpore(r["z_verzie"], verzia, "vratena", "clovek", r["cas"])
         else:
             text = self._novinky(r)
@@ -893,6 +984,12 @@ class Aktualizacia:
 
     def _novinky(self, r: dict) -> str:
         vety, ostalo = [f"Domácnosť má novú verziu {r['verzia']}.", tri_vety(r["zmeny"])], r["ostalo"]
+        # Pri prvom prechode pozná starší aktualizátor iba prvé tri vety zo zmien.
+        katalog = "jadro/kardea/bin/kardea_suhlasy.py"
+        if ("z_verzie" in r and "bin/domov suhlasy" not in vety[1]
+                and (Path(self._strom(r["verzia"])) / katalog).is_file()
+                and not (Path(self._strom(r["z_verzie"])) / katalog).is_file()):
+            vety.append("Pribudli možnosti pre telefón, hlas a domácnosť, ktoré sú predvolene vypnuté a nájdete ich v bin/domov suhlasy.")
         otazka = self._otazka(r["verzia"])
         if not otazka and self._kanal_pozastaveny():
             vety.append(suhlasy.POZASTAVENY_KANAL)
@@ -939,6 +1036,7 @@ class Aktualizacia:
                 self._zapni(spat)
                 self._vrat_jednotky(r["jednotky"])
                 zaloha.vrat_snimku(self.k, r["snimka"])
+                self._obnov_jednotky(r.get("odlozene_jednotky", {}))
             except CHYBY as e:
                 return self._porucha("navrat", "navrat", e, hned=True)
             r = {**r, "faza": "vratene"}

@@ -28,6 +28,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .sviatky import sviatok
+from .triedenie import DAR, _norm, skryt_udalost
 
 try:                                            # otázku človeka pozná len denník rozhovoru
     from homeassistant.components.conversation.chat_log import current_chat_log
@@ -166,8 +167,12 @@ class Dnes:
             async with asyncio.timeout(CAS_ZDROJA):
                 v = await self.hass.services.async_call(domena, sluzba, {"entity_id": eid, **udaje}, blocking=True,
                                                         return_response=True)
-            self._udaje[zdroj] = self._teraz(), v[eid]["events" if druh == "events" else "forecast"]
+            hodnoty = v[eid]["events" if druh == "events" else "forecast"]
+            if not isinstance(hodnoty, list):
+                raise ValueError
+            self._udaje[zdroj] = self._teraz(), hodnoty
         except Exception as e:                              # text chyby môže niesť obsah kalendára
+            self._udaje.pop(zdroj, None)
             _LOGGER.debug("Zdroj pre súhrn dňa neodpovedal (%s)", type(e).__name__)
 
     def _smie(self, co: str) -> bool:
@@ -232,8 +237,10 @@ class Dnes:
             return None
         n, teraz, nevie, (vety,) = self.nastavenie, self._teraz(), [], k_otazke
         dnes, zajtra = teraz.date(), teraz.date() + timedelta(days=1)
-        riadky = [self._volno(dnes, zajtra), *self._pocasie(n["pocasie"], dnes, zajtra, nevie),
-                  self._program("V spoločnom kalendári", n["kalendare"], dnes, zajtra, nevie)]
+        riadky = [self._volno(dnes, zajtra), *self._pocasie(n["pocasie"], dnes, zajtra, nevie)]
+        hostia = self.hass.states.get("input_boolean.redimo_domov_hostia")
+        if not hostia or hostia.state == "off":
+            riadky.append(self._program("V spoločnom kalendári", n["kalendare"], dnes, zajtra, nevie))
         riadky += [*self._otvorene(set(n["nehlasit"])), *(self._ludia(n["ludia"]) if self._smie("ludia") else [BEZ_LUDI])]
         if vety:
             riadky.append("Zapamätané, možno k otázke: " + ", ".join(citat(v, 130) for v in vety) + ".")
@@ -294,19 +301,30 @@ class Dnes:
 
     def _program(self, kde, kalendare, dnes, zajtra, nevie) -> str:
         """Udalosti bez opisu a miesta. Prázdny kalendár a kalendár, ktorý sa nedá prečítať, nie sú to isté."""
-        udalosti, znamy = [], False
+        udalosti, znamy, chyba = [], False, False
         for eid in kalendare:
             if (stav := self._stav(eid)) is None:
+                chyba = True
                 continue
-            if (zoznam := self._cerstve(eid, "events")) is None:
+            if stav.state in ("unknown", "unavailable") or (zoznam := self._cerstve(eid, "events")) is None:
+                chyba = True
                 nevie.append(f"kalendár {citat(stav.name, 40)}")
                 continue
             znamy = True
-            for u in zoznam:
+            for u in zoznam[:500]:
+                if skryt_udalost(u):
+                    continue
                 od, do = self._miestny(u["start"]), self._miestny(u["end"])
-                udalosti.append((od, do, len(u["start"]) == 10, citat(u.get("summary") or "udalosť bez názvu")))
+                nazov = u.get("summary") or "udalosť bez názvu"
+                if re.search(DAR, _norm(nazov)):
+                    nazov = "súkromná udalosť"
+                udalosti.append((od, do, len(u["start"]) == 10, citat(nazov)))
+        if chyba and not udalosti:
+            return f"{kde} sa program nedá spoľahlivo overiť."
         if not znamy:
             return ""
+        if chyba:
+            return f"{kde} poznám len časť programu, niektorý kalendár sa nedá overiť."
         return f"{kde} je dnes: {self._den_v_kalendari(udalosti, dnes)}. Zajtra: {self._den_v_kalendari(udalosti, zajtra)}."
 
     def _den_v_kalendari(self, udalosti, den) -> str:

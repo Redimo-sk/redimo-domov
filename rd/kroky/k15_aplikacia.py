@@ -2,7 +2,8 @@
 
 Na stroji mozog nasadí službu, ktorá s aplikáciou hovorí cez HTTPS len v domácej sieti, na adrese https://domov.local a na
 vlastnom mene domu odvodenom z čísla domácnosti. Certifikát jej podpíše vlastná autorita domácnosti, jej tajomstvo vytvorí trezor
-a krok ho nevidí. Zariadenia pridáva správca príkazom `bin/domov aplikacia pozvi`.
+a krok ho nevidí. Zariadenia pridáva správca príkazom `bin/domov aplikacia pozvi`, ďalšie aj člen pozvánkou z aplikácie. Nový
+tablet v továrenskom stave pripraví kód z `bin/domov aplikacia priprav-tablet`.
 
 Súbory samotnej aplikácie prináša vydanie v priečinku jadro/aplikacia. Kým tam nie sú, server beží a čaká na ne.
 """
@@ -22,18 +23,32 @@ ZAKLAD = "/opt/redimo-app"
 INTEGRACIA = "jadro/homeassistant/custom_components/redimo_domov"
 # Strom na stroji je rovnaký ako v repozitári, programy sa podľa neho nájdu navzájom.
 PROGRAMY = (*(f"jadro/kardea/bin/kardea_{m}.py" for m in (
-    "app", "merace", "app_cert", "app_dom", "app_ha", "app_mdns", "domacnost", "kanal", "kanal_protokol")),
+    "app", "merace", "app_cert", "app_dom", "app_ha", "app_pozadie", "app_mdns", "domacnost", "pritomnost",
+    "ha_priprava", "kanal", "kanal_protokol", "povod", "limity", "brana_config", "naklady")),
     *(f"jadro/siet/{m}.py" for m in ("clenstvo", "preukaz", "zapis")), "nastroje/kontrola_udajov.py",
-    f"{INTEGRACIA}/ziadosti.py", f"{INTEGRACIA}/triedenie.py", "jadro/moduly/rano_vecer/meniny.tpl")
+    f"{INTEGRACIA}/app_volby.py", f"{INTEGRACIA}/ziadosti.py", f"{INTEGRACIA}/triedenie.py", "jadro/moduly/rano_vecer/meniny.tpl",
+    "jadro/android/podpis.sha256",                          # odtlačok podpisu vydania do kódu na prípravu tabletu
+    "jadro/povod.json", "VERZIA")                           # časť O Redimo Domov a riadok na prihlasovacej obrazovke
 PROGRAM = f"{ZAKLAD}/jadro/kardea/bin/kardea_app.py"
 APLIKACIA, POPIS = "jadro/aplikacia", "README.md"
 MERACE = REPO / "schema" / "010_merace.sql"
 SCHEMA, SCHEMA_VERZIA = REPO / "schema" / "007_aplikacia.sql", 7
+ZAMOK_PIN, ZAMOK_PIN_VERZIA = REPO / "schema" / "015_aplikacia_zamok_pin.sql", 15    # mení tabuľku zo 7, služba ju číta
+TELEFON, TELEFON_VERZIA = REPO / "schema" / "016_aplikacia_telefon.sql", 16
+SCHEMY = {7: SCHEMA, 10: MERACE, 15: ZAMOK_PIN, 16: TELEFON,
+          17: REPO / "schema" / "017_aplikacia_pozvanky.sql", 18: REPO / "schema" / "018_aplikacia_oznamy.sql",
+          19: REPO / "schema" / "019_aplikacia_tiche.sql", 20: REPO / "schema" / "020_aplikacia_priebeh.sql",
+          21: REPO / "schema" / "021_aplikacia_pozadie.sql", 22: REPO / "schema" / "022_dennik.sql",
+          24: REPO / "schema" / "024_aplikacia_pozadie_kluc.sql", 25: REPO / "schema" / "025_aplikacia_poloha_obdobie.sql",
+          26: REPO / "schema" / "026_aplikacia_tablet.sql"}
+_PRED_DNOM = "DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL 1 DAY, '%Y-%m-%dT%H:%i:%SZ')"
+UPRAC_POZVANKY = ("DELETE FROM kardea.aplikacia_pozvanky "
+                  f"WHERE `do` < {_PRED_DNOM} AND COALESCE(`vydana`, `do`) < {_PRED_DNOM};")
 POUZIVATEL, POUZIVATEL_CERT = "redimo-app", "redimo-app-cert"
 TREZOR = {"KARDEA_APP_AUTORITA": "app_autorita", "KARDEA_APP_KLUC": "app_kluc"}         # položka trezora → súbor v pamäti stroja
 SLUZBA, CERT = "redimo-domov-aplikacia.service", "redimo-domov-aplikacia-cert.service"
 CASOVAC = "redimo-domov-aplikacia-cert.timer"
-JEDNOTKY = (CERT, CASOVAC, SLUZBA)
+JEDNOTKY = (CERT, CASOVAC, SLUZBA, "redimo-domov-pozadie.socket")
 STAV_PRIECINOK = "/var/lib/redimo-app"
 STAV, ZNACKA = f"{STAV_PRIECINOK}/stav.json", f"{STAV_PRIECINOK}/aktualizacie-stoja.json"
 BALIK = "python3-qrcode"
@@ -42,6 +57,7 @@ POKUSY, PAUZA = 20, 3                   # minútu na to, aby sa služba po štar
 RADA = "Spustite krok 15-aplikacia."
 BEZ_SUBOROV = "Súbory aplikácie do telefónu prídu s ďalším vydaním."
 NENASADENA = "Aplikácia ešte nie je nasadená. Spustite bin/domov sprav 15-aplikacia."
+TERMINAL = ("pozvi", "priprav-tablet")     # kód platí raz a smie ho vidieť len človek vo svojom termináli
 
 
 def subory_aplikacie() -> list:
@@ -51,13 +67,24 @@ def subory_aplikacie() -> list:
 
 
 def prikazy_databazy() -> list:
-    """Služba zariadenia zapisuje, pozvánku len označí za použitú, členov len číta. Prihlási sa ako ten istý používateľ stroja.
+    """Služba zariadenia zapisuje, pozvánku vydá alebo zruší, členov len číta. Prihlási sa ako ten istý používateľ stroja.
     Program certifikátu číta len listiny, z čísla domácnosti v nich vyjde vlastné meno domu."""
     kto, certifikat = f"'{POUZIVATEL}'@'localhost'", f"'{POUZIVATEL_CERT}'@'localhost'"
     return [*(f"CREATE USER IF NOT EXISTS {u} IDENTIFIED VIA unix_socket;" for u in (kto, certifikat)),
             f"GRANT SELECT ON kardea.aplikacia_listiny TO {certifikat};",
+            *(f"GRANT SELECT, INSERT, UPDATE, DELETE ON kardea.{t} TO {kto};"
+              for t in ("dom_dennik", "aplikacia_kalendar")),
             f"GRANT SELECT, INSERT, UPDATE ON kardea.aplikacia_zariadenia TO {kto};",
-            f"GRANT SELECT, UPDATE ON kardea.aplikacia_pozvanky TO {kto};",
+            f"GRANT SELECT ON kardea.aplikacia_pozvanky TO {kto};",
+            f"REVOKE ALL PRIVILEGES ON kardea.aplikacia_pozvanky FROM {kto};",
+            f"GRANT SELECT, INSERT, UPDATE (`pouzita`, `zrusena`, `do`) ON kardea.aplikacia_pozvanky TO {kto};",
+            f"GRANT SELECT, UPDATE (`pouzita`) ON kardea.aplikacia_priprava TO {kto};",    # kód vydáva správca v termináli
+            f"GRANT SELECT, INSERT, UPDATE, DELETE ON kardea.aplikacia_tiche TO {kto};",
+            f"GRANT SELECT, INSERT, DELETE ON kardea.aplikacia_priebeh TO {kto};",
+            f"GRANT SELECT ON kardea.aplikacia_priebeh_dospeli TO {kto};",
+            *(f"GRANT SELECT, INSERT, UPDATE, DELETE ON kardea.aplikacia_{t} TO {kto};"
+              for t in ("odbery", "spravy", "poloha")),
+            *(f"GRANT SELECT, INSERT, DELETE ON kardea.aplikacia_{t} TO {kto};" for t in ("divaci", "trasa")),
             *(f"GRANT SELECT, INSERT ON kardea.aplikacia_{t} TO {kto};"
               for t in ("merace", "ciselniky", "odpocty")),
             *(f"GRANT SELECT ON kardea.{pohlad} TO {kto};" for pohlad in ("aplikacia_listiny", "aplikacia_ludia"))]
@@ -164,8 +191,10 @@ class Aplikacia(Krok):
     def sprav(self, k) -> None:
         s = k.stroje["mozog"]
         self._balik(s)
+        self._databaza(s)                           # najprv tabuľky: nový program nad starou schémou by po reštarte nešiel
         zmena = any([self._programy(s), self._aplikacia(s)])
-        self._databaza(s)
+        from rd.skupina import povol_kalendar
+        povol_kalendar(s)
         zmena |= self._tajomstva(s)
         zmena |= self._jednotky(s)
         self._spusti(s, zmena)
@@ -198,11 +227,11 @@ class Aplikacia(Krok):
 
     def _databaza(self, s) -> None:
         verzie = s.spusti(["mariadb", "kardea", "-N", "-B", "-e", "SELECT verzia FROM rd_schema"], over=False, cita=True).text
-        if SCHEMA_VERZIA not in schema_verzie(verzie):
-            s.spusti(["mariadb", "kardea"], vstup=SCHEMA.read_text(encoding="utf-8"), cas=300)
-        if 10 not in schema_verzie(verzie):
-            s.spusti(["mariadb", "kardea"], vstup=MERACE.read_text(encoding="utf-8"), cas=300)
-        s.spusti(["mariadb"], vstup="\n".join(prikazy_databazy()) + "\n", cas=60)
+        hotove = schema_verzie(verzie)
+        for verzia, schema in SCHEMY.items():
+            if verzia not in hotove:
+                s.spusti(["mariadb", "kardea"], vstup=schema.read_text(encoding="utf-8"), cas=300)
+        s.spusti(["mariadb"], vstup="\n".join([*prikazy_databazy(), UPRAC_POZVANKY]) + "\n", cas=60)
 
     def _tajomstva(self, s) -> bool:
         """Hodnoty vytvorí trezor sám, krok ich nevidí. Existujúce nemení, inak by telefóny svoj dom nespoznali."""
@@ -270,13 +299,14 @@ class Aplikacia(Krok):
     # --- príkaz bin/domov aplikacia --------------------------------------------------------------
 
     def program(self, k, co: str, cislo: str | None = None) -> tuple:
-        """(kód, text). Pozvánka ide rovno do terminálu človeka, cez tento program neprejde."""
+        """(kód, text). Pozvánka a kód na prípravu tabletu idú rovno do terminálu človeka, cez tento program neprejdú."""
         s = k.stroje.get("mozog")
         if s is None or not self._je(s, "test", "-f", PROGRAM):
             return 1, NENASADENA
         prikaz = ["python3", "-I", PROGRAM, co, *([cislo] if cislo else [])]
-        if co == "pozvi":                           # domácnosť mohla vzniknúť práve teraz, jej meno má byť v certifikáte hneď
-            s.spusti(["systemctl", "start", CERT], over=False)
+        if co in TERMINAL:
+            if co == "pozvi":                       # domácnosť mohla vzniknúť práve teraz, jej meno má byť v certifikáte hneď
+                s.spusti(["systemctl", "start", CERT], over=False)
             return s.terminal(prikaz), ""
         out = s.spusti(prikaz, over=False, cas=60)
         return out.kod, (out.text or out.chyba).strip()

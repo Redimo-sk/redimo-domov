@@ -129,6 +129,8 @@ class Clenovia:
 
     def smie_ziadatel(self, eid: str) -> bool:
         """Smie o zariadení vedieť ten, kto práve hovorí s asistentom? Povel naň potom ešte posúdi Home Assistant."""
+        if any(o.kalendar == eid for o in self.nastavenie.ludia):
+            return False
         c = self.podla_uctu(ZIADATEL.get())
         if c is None or (pristup := self._pristup(c)) in ("spravca", "cely"):
             return True
@@ -368,6 +370,8 @@ class Clenovia:
             return "ziadny"
         if c["spravca"]:
             return "spravca"
+        if any(o.kalendar for o in self.nastavenie.ludia):
+            return "cast"       # osobný kalendár dostane iba potvrdený telefón
         # Skupina s celým prístupom vidí aj ľudí, preto do nej nepatrí hosť, ani keď má jednotlivo pridané všetky práva.
         return "cely" if all(c["smie"].get(p) is True for p in (*PLNE, "ludia")) else "cast"
 
@@ -450,6 +454,8 @@ class Clenovia:
         dom, von = self._dom(), {}
         osobne = {e.get("device_id") for e in dom.entity.values() if e.get("platform") in OSOBNE_PLATFORMY} - {None}
         for eid in {*dom.entity, *dom.atributy}:
+            if any(o.kalendar == eid for o in self.nastavenie.ludia):
+                continue
             domena, _, nazov = eid.partition(".")
             oblast = next(iter(dom._miesta(eid)["area_id"]), None) if eid in dom.entity else None
             kde, druhy = (self.nastavenie.miestnosti.get(oblast) or {}).get("id"), dom.druhy.get(eid) or {}

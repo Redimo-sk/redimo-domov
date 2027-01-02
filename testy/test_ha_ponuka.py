@@ -419,7 +419,7 @@ def test_jednotky_casovaca():
         c.optionxform = str
         assert c.read(KOREN / "instalacia" / "mozog" / "systemd" / meno, encoding="utf-8")
         return c
-    sluzba, casovac, zarad, spustac = (jednotka(m) for m in k08.JEDNOTKY)
+    sluzba, casovac, zarad, spustac = (jednotka(m) for m in k08.PONUKA)
     s = sluzba["Service"]
     assert s["ExecStart"] == k08.POISTKY + " nove" and s["Type"] == "oneshot"
     assert s["MemoryMax"] == "256M" and s["TimeoutStartSec"] == "300" and s["ReadWritePaths"] == "/var/lib/kardea"
@@ -434,4 +434,4 @@ def test_jednotky_casovaca():
     text = (KOREN / "instalacia/mozog/systemd" / k08.SPUSTAC).read_text(encoding="utf-8")
     assert {r.partition("=")[2] for r in text.splitlines() if r.startswith("PathChanged=")} == {
         str(p.CAKAJU).replace("\\", "/"), "/run/redimo-clenovia/zariadenia"}
-    assert spustac["Path"]["Unit"] == k08.JEDNOTKY[2] and spustac["Install"]["WantedBy"] == "multi-user.target"
+    assert spustac["Path"]["Unit"] == k08.PONUKA[2] and spustac["Install"]["WantedBy"] == "multi-user.target"

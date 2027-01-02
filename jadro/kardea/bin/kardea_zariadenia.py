@@ -37,6 +37,15 @@ def _svetla_izby(dom: Dom, oblast: str) -> list:
     return sorted(e for e in dom.entity if e.startswith("light.") and dom.bezna(e) and oblast in dom._miesta(e)["area_id"])
 
 
+def _skupina(dom: Dom, eid: str) -> bool:
+    """Samostatný skupinový prehrávač. Bežný člen môže tiež hlásiť skupinu, vtedy je v zozname aj sám."""
+    a = dom.atributy.get(eid, {})
+    clenovia = a.get("entity_id") or a.get("group_members")
+    return (isinstance(clenovia, list) and 2 <= len(clenovia) <= 100 and eid not in clenovia
+            and all(isinstance(e, str) and e.startswith("media_player.") and not dom.druhy.get(e, True) for e in clenovia)
+            and len(set(clenovia)) > 1)
+
+
 def doplnene(profil, moduly: dict, nove: list, dom: Dom) -> tuple[dict, list]:
     """(roly, ktoré sa zmenia: meno -> zoznam, názvy modulov, ktoré nové zariadenia používajú)."""
     roly, pouziju = {}, []
@@ -45,10 +54,13 @@ def doplnene(profil, moduly: dict, nove: list, dom: Dom) -> tuple[dict, list]:
         izba = profil.miestnost_podla_oblasti(z["oblast"])
         if dom.druhy.get(eid, True):                       # citlivé, alebo ho Home Assistant už nemá
             continue
+        trieda = z["trieda"]
+        if domena == "media_player" and trieda in ("", "speaker") and _skupina(dom, eid):
+            trieda = "group"
         for modul in (m for m in moduly.values() if profil.modul(m.id) and not m.chyba):
             for r in modul.roly:
                 typy = r.nove.get(domena)
-                if typy is None or typy and z["trieda"] not in typy or IZBA in r.rola and izba is None:
+                if typy is None or typy and trieda not in typy or IZBA in r.rola and izba is None:
                     continue
                 if r.rola.startswith("svetla.pohyb_") and not z["svieti"]:
                     continue                               # človek povedal, že týmto snímačom sa rozsvecovať nemá

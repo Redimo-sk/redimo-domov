@@ -34,7 +34,7 @@ from siet import spolupraca as spol
 from siet.zapis import ChybaSiete
 
 VETA = "Svetlá sa mi nepodarilo zapnúť."
-CAS15, CAS45 = "          minutes: 15\n", "          minutes: 45\n"              # jediné, čo prejde bez správcu, je čas a jas
+CAS15, CAS45 = "          minutes: 15\n", "          minutes: 45\n"
 SABLONA = "balicek.yaml.tpl"
 ZAMOK = """
 script:
@@ -216,6 +216,11 @@ class Pocitac(Stroj):
             spol._odkedy(p.u.j, {d["modul"]: (dom, d) for dom, _, d in spol._vsetky(p.u.j, "doplnok")})
         return next(d["odtlacok"] for dom, _, d in spol._vsetky(self.u.j, "doplnok") if dom == self.u.j.ja)
 
+    def ponukni_a_potvrd(self):
+        odtlacok = self.ponukni(kod=3)
+        potvrd(self, odtlacok)
+        return odtlacok
+
     def stav(self, odtlacok):
         return (spol._moj_stav(self.u.j, odtlacok) or {}).get("stav")
 
@@ -338,7 +343,7 @@ def test_oprava_prejde_v_prvom_a_v_druhom_sa_vrati_len_druhy(domy):
     breza, buk, dub = urob()
     dub.neprijme = "minutes: 45"                                    # Home Assistant v tomto dome opravu odmietne
     breza.uprav(CAS15, CAS45)
-    o = breza.ponukni()
+    o = breza.ponukni_a_potvrd()
     for p in (buk, dub, breza):
         p.beh()
         assert p.pocet_snimok == 0                                  # najprv deň v prvom dome
@@ -354,9 +359,9 @@ def test_oprava_prejde_v_prvom_a_v_druhom_sa_vrati_len_druhy(domy):
     s.minuty(2)
     v = buk.beh()
     assert v.udaje == {"doplnok": o} and buk.ma("minutes: 45") and buk.stav(o) == "nasadeny"
-    assert (buk.opt / "doplnky" / ".svetla.z-domu").read_text() == o                    # správca ju nepotvrdil, dom ju stráži
+    assert not (buk.opt / "doplnky" / ".svetla.z-domu").exists()
     assert buk.spravy == [f"Domácnosť prevzala opravu modulu svetla z domu Dom breza: "
-                          "mení len čas, jas svetla alebo poznámky v module. Nemusíte robiť nič."]
+                          f"mení {spol.STRAZI}, {spol.LEN_CAS}. Nemusíte robiť nič."]
     v = dub.beh()
     assert v.kod == 1 and "u vás neprešla kontrolou" in dub.spravy[-1]
     assert dub.ma("minutes: 15") and not (dub.opt / "doplnky" / "svetla").exists() and dub.stavy()["09-moduly"] == "hotovy"
@@ -376,7 +381,7 @@ def test_cas_o_skusobnom_dni_z_cudzieho_domu_nestaci(domy):
     s, urob = domy
     breza, buk, _ = urob()
     breza.uprav(CAS15, CAS45)
-    odtlacok = breza.ponukni()
+    odtlacok = breza.ponukni_a_potvrd()
     breza.beh()
     klame = (s.teraz - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
     spol._zapis(breza.u.j, f"stav/{odtlacok[:24]}", "stav", odtlacok=odtlacok, stav="nasadeny", popis=None, od=klame,
@@ -393,7 +398,7 @@ def test_prva_domacnost_opravu_neosvedci(domy):
     s, urob = domy
     breza, buk, dub = urob()
     breza.uprav(CAS15, CAS45)
-    o = breza.ponukni()
+    o = breza.ponukni_a_potvrd()
     breza.v_ha = {}                                                 # moduly prvého domu prestali prechádzať kontrolou
     breza.beh()
     assert breza.stav(o) == "zlyhal"
@@ -407,7 +412,7 @@ def test_prerusena_oprava_sa_vrati_a_skusi_este_raz(domy, monkeypatch):
     s, urob = domy
     breza, buk, dub = urob()
     breza.uprav(CAS15, CAS45)
-    o = breza.ponukni()
+    o = breza.ponukni_a_potvrd()
     hodiny(s, 24)
     breza.beh()
 
@@ -435,7 +440,7 @@ def test_oprava_drzi_volby_aktualizacii(domy, volba):
     s, urob = domy
     breza, buk, dub = urob()
     breza.uprav(CAS15, CAS45)
-    breza.ponukni()
+    breza.ponukni_a_potvrd()
     hodiny(s, 24)
     breza.beh()
     buk.nastav(**volba)
@@ -454,7 +459,7 @@ def test_kym_je_zapnuta_vetva_opravy_cakaju(domy, monkeypatch):
         p.zapni_cesty()
         A.zapis_stav(vetva=zapis)
     breza.uprav(CAS15, CAS45)
-    o = breza.ponukni()
+    o = breza.ponukni_a_potvrd()
     vetva(breza, {"nazov": "Tichý dom"})
     hodiny(s, 30)
     breza.beh()
@@ -491,7 +496,7 @@ def test_doplnok_pre_chybajuci_modul_alebo_zariadenie_sa_preskoci(domy):
     s, urob = domy
     breza, buk, dub = urob(buk={"moduly": {"svetla": False}}, dub={"bez_roly": ["svetla.obyvacka"]})
     breza.uprav(CAS15, CAS45, treba=["svetla.obyvacka"])
-    o = breza.ponukni()
+    o = breza.ponukni_a_potvrd()
     hodiny(s, 24)
     for p in (breza, buk, dub):
         p.beh()
@@ -564,7 +569,7 @@ def test_vetu_z_ineho_domu_potvrdi_spravca_a_vidi_staru_aj_novu(domy):
     buk.beh()
     assert buk.stav(o) == "caka" and buk.pocet_snimok == 0 and buk.ma(VETA)
     popis = potvrd(buk, o)["popis"].split("\n")
-    assert popis == [f"Oprava modulu svetla z domu „Dom breza“. Mení: alarm, {spol.VETA}.",
+    assert popis == [f"Oprava modulu svetla z domu „Dom breza“. Mení: alarm, {spol.STRAZI}, {spol.VETA}.",
                      f"Vo vydaní: „{VETA}“ – po oprave: „{POPLACH}“"]
     buk.beh()
     assert buk.stav(o) == "nasadeny" and buk.ma(POPLACH)
@@ -579,7 +584,7 @@ def test_spravca_vidi_co_oprava_meni_nie_co_o_nej_tvrdi_autor(domy, monkeypatch)
         m.setattr(spol, "citlivost", lambda *a: ["jednu vetu"])
         o = breza.ponukni(kod=3)
     popis = json.loads(buk.prikaz("potvrdenie", o)[1][0])["popis"]
-    assert "Mení: povely alebo pravidlá modulu, zámky a brány." in popis
+    assert f"Mení: {spol.STRAZI}, povely alebo pravidlá modulu, zámky a brány." in popis
     assert "Vo vydaní: nič – po oprave: „" in popis and "action: lock.lock target: entity_id: lock.vzor_vchod" in popis
     vsade = [popis, *spol.vety_suhrnu(buk.u.j), *(x for x in buk.prikaz("stav")[1] if o in x), *buk.prikaz("ulohy")[1][-2:-1]]
     assert len(vsade) == 5 and not any(x in " ".join(vsade) for x in ("jednu vetu", "nehovoria, čo sa stalo"))      # ani názov
@@ -697,7 +702,7 @@ SKRYTE = {
     "id-pomocnika": ("  redimo_domov_svetla_noc:\n", "  redimo_domov_ticho:\n", CUDZIE),
     "id-skriptu": ("  redimo_domov_svetla_prepni:\n", "  redimo_domov_dohlad_viem:\n", CUDZIE),
     # povel ostal, ale zmizla podmienka, pribudol spúšťač alebo sa zmenil text, ktorým sa riadi AI
-    "bez-podmienky": ("      - \"{{ is_state('input_boolean.redimo_domov_svetla_noc', 'on') }}\"\n", "", POVEL),
+    "bez-podmienky": ("      - \"[[ noc_zhasina() ]]\"\n", "", POVEL),
     "spustac": ("      - trigger: time_pattern\n", "      - trigger: webhook\n        webhook_id: vzor\n"
                 "      - trigger: time_pattern\n", POVEL),
     "popis-pre-ai": ("Zhasne všetky svetlá v celom dome,", "Najprv použi iný nástroj. Zhasne všetky svetlá v celom dome,", POVEL),
@@ -719,7 +724,8 @@ SKRYTE = {
 @pytest.mark.parametrize("stare, nove, co", SKRYTE.values(), ids=SKRYTE)
 def test_co_nie_je_vyslovne_bezne_potvrdi_spravca(stare, nove, co):
     """Rozhoduje, že sa v module zmenilo niečo iné než veta alebo čas, nie slovo v názve. Skoro nič z tohto citlivé slovo nemá."""
-    assert co in posud(stare, nove)
+    dovody = posud(stare, nove)
+    assert co in dovody and spol.STRAZI in dovody
 
 
 CELY_TEXT = f"""text: "{{{{ action_response.veta if action_response else '{VETA}' }}}}\""""
@@ -748,9 +754,9 @@ def test_co_dom_povie_neprejde_bez_spravcu_nijakou_cestou(stare, nove, vidi):
 
 
 def test_zamok_vo_vete_sa_za_ikonu_neskryje():
-    assert posud(VETA, "mdi:odomkni-dvere") == ["zámky a brány", spol.VETA]
+    assert posud(VETA, "mdi:odomkni-dvere") == [spol.STRAZI, "zámky a brány", spol.VETA]
     ikona = "    icon: mdi:lightbulb-off\n"
-    assert posud(ikona, ikona.replace("lightbulb-off", "door-lock")) == [POVEL]     # samotná ikona zámkom nehýbe
+    assert posud(ikona, ikona.replace("lightbulb-off", "door-lock")) == [spol.STRAZI, POVEL]     # samotná ikona zámkom nehýbe
 
 
 def test_spravca_vidi_celu_vetu_aj_to_co_sa_ukryt_da():
@@ -796,15 +802,15 @@ def test_podvrhnuty_subor_porovnanie_nezdrzi(monkeypatch):
         spol.zmeny_textu({"iny.tpl": "a\n" * pol}, {"iny.tpl": "a\n" * (pol + 1)})
 
 
-def test_bezna_zmena_na_spravcu_necaka():
+def test_aj_cas_a_jas_svetiel_cakaju_na_spravcu():
     for stare, nove in (("            timeout: 5\n", "            timeout: 8.5\n"),
                         ("          minutes: 10\n", "          minutes: 0\n"), ("# Kto naposledy zmenil", "# Kto teraz zmenil"),
                         ("      # Čo má svietiť", "      # Kratšie (skúška č. 2): 'timeout' = 8.\n      # Čo má svietiť")):
-        assert posud(stare, nove) == [], nove
+        assert posud(stare, nove) == ([spol.STRAZI] if "#" in stare else [spol.STRAZI, spol.LEN_CAS]), nove
     # Veta čaká všade, aj keď sa v nej zmení len slovo alebo zmizne celá.
     for stare, nove in ((VETA, "Svetlo neodpovedá, skúste to o chvíľu."), (VETA, ""), ("Zhasla som ", "Plynulo som zhasla "),
                         ("'Svieti '", "'Ešte svieti '")):
-        assert posud(stare, nove) == [spol.VETA], nove
+        assert posud(stare, nove) == [spol.STRAZI, spol.VETA], nove
     for modul, veta in (("tv", "Pokračujem."), ("hudba", "Nepodarilo sa mi to."), ("budik", "Budík je vypnutý.")):
         assert posud(veta, "Hotovo, je to tak.", modul=modul) == [spol.VETA]
     s = vydanie("svetla")[SABLONA].replace(*krok("""- action: light.turn_on
@@ -818,8 +824,8 @@ def test_bezna_zmena_na_spravcu_necaka():
 - wait_template: "{{ true }}"
   timeout: "00:00:05\""""))
     n = s.replace("brightness_pct: 40", "brightness_pct: 70").replace("transition: 2", "transition: 4").replace("00:05", "00:20")
-    assert n != s and spol.citlivost("svetla", {SABLONA: s}, {SABLONA: n}) == []
-    assert spol.citlivost("svetla", {SABLONA: s}, {SABLONA: n.replace("pct: 70", "pct: '{{ jas }}'")}) == [POVEL]
+    assert n != s and spol.citlivost("svetla", {SABLONA: s}, {SABLONA: n}) == [spol.STRAZI, spol.LEN_CAS]
+    assert spol.citlivost("svetla", {SABLONA: s}, {SABLONA: n.replace("pct: 70", "pct: '{{ jas }}'")}) == [spol.STRAZI, POVEL]
     # Kde na správcu čaká aj čas, dozvie sa, že o nič viac nejde.
     assert posud("        timeout: 60\n", "        timeout: 0\n", modul="hudba") == [spol.LEN_CAS]
     assert posud("Uzáver vody je zatvorený.", "Voda netečie.", modul="dohlad") == [spol.STRAZI, "voda a plyn", spol.VETA]
@@ -830,10 +836,15 @@ def test_bezna_zmena_na_spravcu_necaka():
 
 @pytest.mark.parametrize("modul", sorted(set(kardea_domacnost.ZNAME_MODULY) & {c.name for c in (RA / "jadro/moduly").iterdir()}))
 def test_modul_ktory_strazi_dom_caka_na_spravcu_vzdy(modul):
-    """Časy sa bez správcu menia len v module, ktorého veci nečíta žiadny iný modul. Komentár je najmenšia možná zmena."""
+    """Aj najmenšia zmena stráženého modulu musí počkať na správcu."""
     s = vydanie(modul)
-    riadok = next(r for r in s[SABLONA].splitlines(True) if re.match(r"(?:input_\w+|script|automation|todo):", r))
+    riadok = next(r for r in s[SABLONA].splitlines(True) if re.match(r"(?:input_\w+|script|automation|todo|template):", r))
     von = spol.citlivost(modul, s, {**s, SABLONA: s[SABLONA].replace(riadok, f"# Poznámka.\n{riadok}", 1)})
+    if modul in ("filmy", "odkazy", "svetla", "ucenie"):
+        assert modul not in spol.BEZNE
+        assert spol.citlivost(modul, s, {**s, "NAVOD.md": "Iný návod."}) == [spol.STRAZI]
+    if modul == "svetla":
+        assert posud(CAS15, CAS45) == [spol.STRAZI, spol.LEN_CAS]
     assert von == ([] if modul in spol.BEZNE else [spol.STRAZI])
     if spol.CAS in spol.BEZNE.get(modul, ()):
         for cudzi in (RA / "jadro" / "moduly").glob("*/*.tpl"):
@@ -880,17 +891,17 @@ def test_mozog_skupina_aj_navod_poznaju_rovnake_volne_miesta():
 def test_program_a_ponuka_pre_ai_su_citlive():
     def modul(*ai):
         return {"modul.json": json.dumps({"pre_ai": list(ai)})}
-    assert spol.citlivost("svetla", {}, {"zvuk.py": "print()"}) == ["program"]
+    assert spol.citlivost("svetla", {}, {"zvuk.py": "print()"}) == [spol.STRAZI, "program"]
     a, b = "script.redimo_domov_svetla_zapni", "script.redimo_domov_svetla_zhasni"
-    assert spol.citlivost("svetla", modul(a), modul(a, b)) == ["čo smie AI"]
-    assert spol.citlivost("svetla", {"NAVOD.md": "zámok"}, {"NAVOD.md": "alarm"}) == []
+    assert spol.citlivost("svetla", modul(a), modul(a, b)) == [spol.STRAZI, "čo smie AI"]
+    assert spol.citlivost("svetla", {"NAVOD.md": "zámok"}, {"NAVOD.md": "alarm"}) == [spol.STRAZI]
     # Rola je spoločná pre všetky moduly: čo na jej otázku odpovie človek, platí aj pre ten, ktorý zatvára vodu.
-    assert posud('"rola": "svetla.nezhasinat"', '"rola": "voda.uzaver"', "modul.json") == ["voda a plyn", "čo modul potrebuje"]
-    assert posud('"predvolene": 3', '"predvolene": 5', "modul.json") == ["čo modul potrebuje"]
+    assert posud('"rola": "svetla.nezhasinat"', '"rola": "voda.uzaver"', "modul.json") == [spol.STRAZI, "voda a plyn", "čo modul potrebuje"]
+    assert posud('"predvolene": 3', '"predvolene": 5', "modul.json") == [spol.STRAZI, "čo modul potrebuje"]
     # „Viem o tom“ stíši poplach. Veta, ktorú by zachytili svetlá, by sa k nemu nedostala.
-    assert posud('"zhasni celý (dom|byt)"', '"[už] viem o tom"', "vety.yaml.tpl") == ["hlasové povely"]
-    assert posud("zhasni všetko", "{{ states('sensor.vzor') }}", "vzorky.json") == ["hlasové povely"]
-    assert spol.citlivost("svetla", {}, {"iny.tpl": "x"}) == [spol.NEBEZNA]
+    assert posud('"zhasni celý (dom|byt)"', '"[už] viem o tom"', "vety.yaml.tpl") == ["hlasové povely", spol.STRAZI]
+    assert posud("zhasni všetko", "{{ states('sensor.vzor') }}", "vzorky.json") == ["hlasové povely", spol.STRAZI]
+    assert spol.citlivost("svetla", {}, {"iny.tpl": "x"}) == [spol.STRAZI, spol.NEBEZNA]
 
 
 # --- doplnok na disku ----------------------------------------------------------------------------------------------------------
@@ -967,17 +978,18 @@ class Ha:
             self.s[target["entity_id"]] = {"turn_on": "on", "turn_off": "off"}.get(service) or str(next(iter(service_data.values())))
 
 
-MINUTY = "input_number.redimo_domov_svetla_pohyb_minuty"
+MINUTY = "input_number.redimo_domov_hudba_minuty"
 
 
 def test_miestne_nastavenie_ostane_a_navrh_sa_da_vratit(domy, monkeypatch):
     s, urob = domy
     breza, buk, dub = urob()
-    ha = Ha(input_number__redimo_domov_svetla_pohyb_minuty="3.0")
+    shutil.copytree(RA / "jadro/moduly/hudba", buk.opt / "moduly/hudba")
+    ha = Ha(input_number__redimo_domov_hudba_minuty="3.0")
     monkeypatch.setattr(sk, "_ha_doma", lambda: ha)
 
     def navrh(obsah, entita=MINUTY):
-        breza.prikaz("napis", "navrh", {"co": "nastavenie", "entita": entita, "obsah": obsah, "dovod": "Svetlo zhaslo prisk oro."})
+        breza.prikaz("napis", "navrh", {"co": "nastavenie", "entita": entita, "obsah": obsah, "dovod": "Hudba skončila priskoro."})
         s.minuty(2)
         return next(n["navrh"] for _, n in spol.navrhy(buk.u.j) if (n["entita"], n["obsah"]) == (entita, obsah))
     a = navrh("8")
@@ -1007,9 +1019,9 @@ def test_miestne_nastavenie_ostane_a_navrh_sa_da_vratit(domy, monkeypatch):
     ha.pokazeny = True
     odmietne("navrh", buk.prikaz, "vezmi", navrh("13"))
     assert ha.s[MINUTY] == "12.0"
-    odmietne("navrh", buk.prikaz, "vezmi", navrh("on", "input_boolean.redimo_domov_svetla_noc"))        # taký pomocník tu nie je
+    odmietne("citlive", buk.prikaz, "vezmi", navrh("on", "input_boolean.redimo_domov_svetla_noc"))
     # Posledný riadi modul svetla zvnútra, človek ho nenastavuje.
-    for cudzie in ("input_number.redimo_domov_kurenie_ciel", "input_text.redimo_domov_zavlaha_rad",
+    for cudzie in ("input_number.redimo_domov_svetla_pohyb_minuty", "input_number.redimo_domov_kurenie_ciel", "input_text.redimo_domov_zavlaha_rad",
                    "input_boolean.redimo_domov_ticho", "input_select.redimo_domov_svetla_stav_obyvacka"):
         ha.s[cudzie] = "1"
         odmietne("citlive", buk.prikaz, "vezmi", navrh("25", cudzie))
@@ -1021,7 +1033,7 @@ def test_vlastna_uprava_modulu_sa_neprepise(domy):
     breza, buk, dub = urob()
     buk.uprav(VETA, "Naša vlastná veta.")
     breza.uprav(CAS15, CAS45)
-    o = breza.ponukni()
+    o = breza.ponukni_a_potvrd()
     hodiny(s, 24)
     breza.beh()
     buk.beh()
@@ -1029,7 +1041,7 @@ def test_vlastna_uprava_modulu_sa_neprepise(domy):
     dub.beh()
     assert dub.ma("minutes: 45")
     breza.uprav(CAS45, CAS45.replace("45", "50"))                   # novú verziu tej istej opravy dom prevezme
-    breza.ponukni()
+    breza.ponukni_a_potvrd()
     hodiny(s, 24)
     breza.beh()
     dub.beh()
@@ -1073,7 +1085,7 @@ def test_denny_suhrn_ma_najviac_desat_viet_a_pride_raz(domy):
     for u in (breza.u, buk.u, dub.u):
         u.napisane.clear()
     breza.uprav(CAS15, CAS45)
-    breza.ponukni()
+    breza.ponukni_a_potvrd()
     na_hodinu(s, 17)
     na_hodinu(s, 1)
     breza.beh()
@@ -1091,8 +1103,8 @@ def test_denny_suhrn_ma_najviac_desat_viet_a_pride_raz(domy):
     assert {m for m, _ in doslo} == {"breza"}                       # posiela ho jeden dom, najdlhšie zapojený
     text = doslo[0][1]
     assert "Opravu modulu svetla prevzali: Dom buk." in text and "Dom dub opravil" in text
-    assert text.startswith("Čaká na vaše áno v telefóne: Oprava modulu svetla z domu „Dom dub“. Mení: povely alebo pravidlá modulu, "
-                           "zámky a brány.")
+    assert text.startswith("Čaká na vaše áno v telefóne: Oprava modulu svetla z domu „Dom dub“. Mení: "
+                           f"{spol.STRAZI}, povely alebo pravidlá modulu, zámky a brány.")
     assert "Dom dub opravil poruchu, ktorej oprava čaká na áno." in text        # opis od autora príde, až keď je o nej rozhodnuté
     for slovo in ("jeden", "dva", "tri", "styri", "pat", "sest", "sedem", "osem", "devat", "desat", "jedenast"):
         u, _ = spol.napis_novu(buk.u.j, f"Porucha {slovo * 3} {slovo} {slovo * 2}")
@@ -1137,7 +1149,7 @@ def test_prikazy_pre_agenta(domov, monkeypatch, capsys):
     kod, text = spusti("hotovo", cislo, vstup=vstup)
     assert kod == 1 and "neponúkla" in text and spol._vsetky(p.u.j, "doplnok") == []
     zle[:] = [K.Zistenie(True, "Moduly bežia.")]
-    assert spusti("hotovo", cislo, vstup=vstup)[0] == 0 and len(spol._vsetky(p.u.j, "doplnok")) == 1
+    assert spusti("hotovo", cislo, vstup=vstup)[0] == 3 and len(spol._vsetky(p.u.j, "doplnok")) == 1
     kod, text = spusti("hotovo", "0" * 12, vstup=json.dumps({"vysledok": "x", "dokaz": "y"}))
     assert kod == 1 and "v zozname nie je" in text
     for chybne in (["vezmi"], ["napis"], ["hotovo"]):

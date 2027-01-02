@@ -77,6 +77,7 @@ class Dom:
         monkeypatch.setattr(s, "ZALOHA_OD", tmp_path / "zaloha_od")
         monkeypatch.setattr(s, "NAHRADA", tmp_path / "prepis_miestny")
         monkeypatch.setattr(s, "KONTROLA", tmp_path / "kontrola.json")
+        monkeypatch.setattr(s, "STRAZ_POCITACA", tmp_path / "straz-pocitaca.json")
         monkeypatch.setattr(s, "SIET", tmp_path / "siet.json")
         monkeypatch.setattr(s, "VERZIA", tmp_path / "VERZIA")
         monkeypatch.setattr(s.naklady, "NAPOCITANE", tmp_path / "naklady.json")
@@ -154,8 +155,8 @@ class Dom:
         if typ == "config/entity_registry/get":
             return {"platform": "litellm" if "kardea" in polia["entity_id"] else "cloud"}
         if typ == "fire_event":
-            self.naklady_doma, self.kontrola_doma, self.siet_doma = (
-                polia["event_data"].get(k) for k in ("naklady", "kontrola", "siet"))
+            self.naklady_doma, self.kontrola_doma, self.siet_doma, self.straz_doma = (
+                polia["event_data"].get(k) for k in ("naklady", "kontrola", "siet", "straz"))
             return self.udalosti.append(polia["event_data"]["hlas"])
         assert typ == "call_service", typ
         if polia["domain"] == "script":
@@ -737,6 +738,19 @@ def test_vysledok_nocnej_kontroly_odnesie_do_domu(dom, monkeypatch, capsys):
     assert dom.kontrola_doma is None
 
 
+def test_vysledok_dennej_straze_pocitaca_odnesie_do_domu_zvlast(dom, monkeypatch):
+    dom.beh()
+    assert dom.straz_doma is None
+    nalez = {"co": "Na disku počítača je voľných už len 3 %.", "rada": "Uvoľnite miesto."}
+    monkeypatch.setattr(s.sys, "stdin", io.StringIO(json.dumps({"cas": dom.t, "nalezy": [nalez]})))
+    assert s.main(["straz"]) == 0
+    pred = len(dom.udalosti)
+    dom.beh()
+    assert len(dom.udalosti) == pred + 1 and dom.straz_doma["nalezy"] == [nalez] and dom.kontrola_doma is None
+    monkeypatch.setattr(s.sys, "stdin", io.StringIO("{"))
+    assert s.main(["straz"]) == 1 and s.main(["nieco"]) == 2
+
+
 def test_komu_dom_v_sieti_veri_odnesie_do_domu_bez_znakov_sablony(dom):
     dom.beh()
     assert dom.siet_doma is None                                                   # dom, ktorý v sieti nikdy nebol
@@ -1142,3 +1156,13 @@ def test_rozpocet_zastavi_otazku_bez_vypnutia_miestnej_kontroly(dom):
         assert z["rozpocet"] == vysledok and z["ai"] == "odlozene" and z["vysledok"] == "overene"
         assert not dom.mozog.otazky and s.nacitaj_stav()["ai"] == 0
     assert s.prehlad(PROFIL, dom.t + s.HODINA)[0]["rozpocet"] == "neoverene"
+
+
+def test_na_stranku_posle_len_docasne_vynechane_ucty(dom):
+    dom.naklady(1)
+    subor = s.naklady.NAPOCITANE
+    d = json.loads(subor.read_text())
+    d["vynechane"] = {"Google": dom.t + 900, "Mistral": dom.t - 1, "cudzie": dom.t + 900}
+    subor.write_text(json.dumps(d))
+    dom.beh(1)
+    assert dom.naklady_doma["vynechane"] == ["Google"]

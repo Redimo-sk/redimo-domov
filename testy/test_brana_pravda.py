@@ -308,6 +308,17 @@ def test_citaci_nastroj_nie_je_dokaz_a_suhlas_je_povel(ai):
     assert naraz(tah("je mi zima"), "Zvýšila som kúrenie.") == NEUROBILA
 
 
+@pytest.mark.parametrize("text", ["Zapínam svetlo v kuchyni.", "Dobre, púšťam rádio.", "Vypínam to.", "Hneď ho zhasínam."])
+def test_pisany_rozhovor_z_aplikacie_bez_povelu_netvrdi_ze_zapina(ai, text):
+    """Písaná veta z aplikácie ide bránou rovnako ako vyslovená. „Zapínam“ bez nástroja je ten istý sľub ako „zapla som“."""
+    ai.dalsie = odpoved("Hotovo, zapla som ho.")
+    assert naraz(tah("zapni svetlo v kuchyni"), text) == NEUROBILA
+    assert naraz(tah("zapni svetlo v kuchyni", [(ZAPNI, vysledok())]), text) == text                # povel prebehol
+    cast = tah("zapni svetlá", [(ZAPNI, vysledok(("A",), ("Lampa v spálni",)))])
+    assert naraz(cast, text) == "Nepodarilo sa: Lampa v spálni. Ostatné sa podarilo."             # vymenuje, čo nie
+    assert naraz(tah("ako sa máš", predtym=PREDTYM), "Púšťam sa do upratovania.") == "Púšťam sa do upratovania."
+
+
 PREDTYM = tah("zhasni v kuchyni", [(ZAPNI, vysledok())])[1:]
 BEZNE = [
     ("ako sa máš", "Mám sa dobre, ďakujem za opýtanie."),
@@ -420,3 +431,14 @@ def test_po_vetach_tvrdenie_nezaznie(ai, kusy, von_hned, cele):
     von = asyncio.run(vsetko())
     assert text_casti(von) == cele and text_casti(hned) == von_hned
     assert von[-1].usage == 7 and [k for k in von if k.choices][-1].choices[0].finish_reason == "stop"
+
+
+def test_neoznaceny_alebo_dvojity_vysledok_nedokazuje_uspech():
+    for dvakrat in (False, True):
+        spravy = tah("zapni lampu", [(ZAPNI, vysledok())])
+        if dvakrat:
+            spravy.append(dict(spravy[-1]))
+        else:
+            del spravy[-1]["tool_call_id"]
+            del spravy[-2]["tool_calls"][0]["id"]
+        assert naraz(spravy, "Zapla som lampu.") != "Zapla som lampu."

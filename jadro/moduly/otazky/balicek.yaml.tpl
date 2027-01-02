@@ -182,6 +182,15 @@ script:
             {%- else -%}{%- set z.ticho = z.ticho or mlci -%}
             {%- endif -%}
             {%- endfor -%}
+            {%- from 'redimo_domov.jinja' import vonkajsia_teplota, meranie -%}
+            {%- set von = vonkajsia_teplota() | from_json -%}
+            {%- if not vlhkost -%}
+            {%- set z.x = von.merana if von.doma else (z.x if z.predpoved else von.pred) -%}
+            {%- set z.predpoved = not von.doma -%}
+            {%- elif von.doma -%}
+            {%- set h = meranie('[[ rola("pocasie.vlhkost") or "" ]]', 0, 100) | float(none) -%}
+            {%- if h is not none -%}{%- set z.x = h -%}{%- set z.predpoved = false -%}{%- endif -%}
+            {%- endif -%}
             {%- if z.x is not none -%}{{ velke(pocitovo(z.x, true) ~ je('vonku', z.x)) }}{{ ' podľa predpovede' if z.predpoved }}.
             {%- elif z.ticho -%}Neviem, {{ 'predpoveď' if z.predpoved else 'teplomer vonku' }} sa neozýva {{ z.ticho }}.
             {%- else -%}Neviem, vonku nemám čím merať {{ co }}.
@@ -410,6 +419,12 @@ script:
     mode: parallel
     max: 10
     sequence:
+      - if: "{{ is_state('input_boolean.redimo_domov_hostia', 'on') }}"
+        then:
+          - variables:
+              vysledok: {vie: false, veta: "Pred návštevou kalendár nečítam. Pozrite si ho v telefóne."}
+          - stop: "Máme hostí."
+            response_variable: vysledok
 [% if kalendare %]
       - variables:
           rozsah: >-
@@ -437,8 +452,9 @@ script:
             {%- set z = namespace(u=[], zle=0) -%}
 [% for e in kalendare %]
             {%- set k = kalendar_[[ loop.index ]] if kalendar_[[ loop.index ]] is defined and kalendar_[[ loop.index ]] is mapping else {} -%}
-            {%- if k.get('[[ e ]]') is mapping and states('[[ e ]]') != 'unavailable' -%}
-            {%- for u in k['[[ e ]]'].get('events') or [] -%}
+            {%- if k.get('[[ e ]]') is mapping and k['[[ e ]]'].get('events') is sequence
+                and k['[[ e ]]'].events is not string and states('[[ e ]]') not in ['unknown', 'unavailable'] -%}
+            {%- for u in (k['[[ e ]]'].get('events') or [])[:500] if u.get('visibility', '') | lower != 'private' and not (u.get('summary', '') | string | regex_search([[ skryt_udalost | y ]])) -%}
             {%- set nazov = (u.get('summary', '') | string | regex_replace('\\s+', ' ') | trim | regex_replace('[.!?;:, ]+$', ''))[:60] | trim or 'udalosť bez názvu' -%}
             {%- set zac = u.get('start', '') | string -%}
             {%- set cely = zac | length <= 10 -%}
@@ -454,7 +470,7 @@ script:
             {%- endif -%}
 [% endfor %]
             {%- set u = z.u | unique | sort -%}
-            {%- if z.zle == [[ kalendare | length ]] -%}Neviem, kalendár sa mi nepodarilo prečítať.
+            {%- if z.zle and not u -%}Neviem, kalendár sa mi nepodarilo prečítať.
             {%- elif kedy == 'najblizsie' and u -%}Najbližšie je v kalendári {{ u[0][1] }}, {{ den_slovom(u[0][3]) }} {{ u[0][2] }}.
             {%- elif u -%}
             {%- set v = namespace(z=[]) -%}
@@ -464,7 +480,7 @@ script:
             {%- else -%}
             {{ 'Cez víkend' if kedy == 'vikend' else ('Najbližšie dva mesiace' if kedy == 'najblizsie' else velke(den_slovom(rozsah.prvy))) }} v spoločnom kalendári nič nie je.
             {%- endif -%}
-            {{- ' Jeden kalendár sa mi však nepodarilo prečítať.' if 0 < z.zle < [[ kalendare | length ]] else '' -}}
+            {{- ' Jeden kalendár sa mi však nepodarilo prečítať.' if u and 0 < z.zle < [[ kalendare | length ]] else '' -}}
 [% else %]
       - variables:
           veta: "Neviem, v profile domu nie je určený spoločný kalendár."
@@ -828,8 +844,49 @@ intent_script:
     platforms: [redimo_domov]
     speech:
       text: >-
-        {{ '[[ ("Ak ide o život, volajte stodvanásť. Inak skúste" if vykanie else "Ak ide o život, volaj stodvanásť. Inak skús") | safe ]]' if co | default('') == 'pomoc' else '[[ skuste ]]' }} napríklad: [[ priklady | safe ]].
-        {{- '' if co | default('') == 'pomoc' else ' Ďalšie vety sú na stránke Domov v časti Pomoc.' }}
+        {%- set co = tema | default('') -%}
+        {%- set ns = namespace(vety=[]) -%}
+        {%- if not co -%}
+        {%- set ns.vety = ['[[ skuste ]] napríklad: [[ priklady | safe ]].'] -%}
+        {%- endif -%}
+[% for tema, nazov, domena in [("svetla", "Svetlá", "light"), ("kurenie", "Kúrenie", "climate"), ("hudba", "Hudba", "media_player")] %]
+        {%- if not co or co == '[[ tema ]]' -%}
+[% if modul(tema) %]
+        {%- set veci = namespace(v=[]) -%}
+        {%- for s in states.[[ domena ]] if not is_hidden_entity(s.entity_id) -%}
+        {%- set veci.v = veci.v + [s] -%}
+        {%- endfor -%}
+        {%- set veci = veci.v -%}
+        {%- set zle = veci | selectattr('state', 'in', ['unavailable', 'unknown']) | list -%}
+        {%- set ns.vety = ns.vety + ['Modul [[ nazov | safe ]]' ~ (' teraz neviem overiť.' if not veci else
+            ' je bez spojenia.' if zle | length == veci | length else ' funguje len čiastočne.' if zle else ' má dostupné zariadenia.')] -%}
+[% else %]
+        {%- if co -%}{%- set ns.vety = ns.vety + ['Modul [[ nazov | safe ]] nie je zapnutý.'] -%}{%- endif -%}
+[% endif %]
+        {%- endif -%}
+[% endfor %]
+        {%- if not co or co == 'hlas' -%}
+        {%- set h = state_attr('sensor.redimo_domov_samokontrola', 'hlas') or {} -%}
+        {%- set ns.vety = ns.vety + ['Stav hlasu neviem overiť.' if now().timestamp() - h.get('cas', 0) | float(0) > 3700
+            else 'Časť hlasu má poruchu.' if h.get('nejde') else 'Kontrola hlasu je v poriadku.'] -%}
+        {%- endif -%}
+        {%- if co == 'ochrana' -%}
+[% for druh, nazov in [("zamky", "zámku"), ("brany", "brány"), ("alarm", "alarmu"), ("ohrev", "ohrevu")] %]
+[% if not profil.citlive_povolene(druh) %]
+        {%- set ns.vety = ns.vety + ['Ovládanie [[ nazov | safe ]] hlasom nie je povolené.'] -%}
+[% endif %]
+[% endfor %]
+        {%- endif -%}
+        {%- if not co or co == 'ochrana' -%}
+        {%- set ns.vety = ns.vety + ['Bez potvrdenia neodomknem, neotvorím bránu, nevypnem alarm ani nezapnem ohrev.'] -%}
+        {%- endif -%}
+        {%- if co -%}{{ ns.vety | join(' ') | replace('. ', ', ') }}
+        {%- else -%}{{ ns.vety[0] }} {{ (ns.vety[1:] | join(' ') | replace('. ', ', ')) }}
+        {%- endif -%}
+  RedimoDomovOtazkyNudza:
+    platforms: [redimo_domov]
+    speech:
+      text: [[ nudza | y ]]
   RedimoDomovOtazkyDakujem:
     platforms: [redimo_domov]
     speech:

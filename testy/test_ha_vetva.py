@@ -179,6 +179,16 @@ def test_skutocny_modul_sa_da_vydat_vo_vetve_a_ovlada_cez_strazcu(vetva, id_):
     subory, mena = m.vypln_modul(modul, PROFIL, zapnute)
     hlavne, mena_hlavnej = m.vypln_modul(m.nacitaj_modul(m.MODULY / id_), PROFIL, zapnute)
     assert modul.z_vetvy and mena == mena_hlavnej and "redimo_domov.vetva" in subory[balik]
+    if id_ == "svetla":
+        pauza = "redimo_domov.pozastav"
+        data = {"co": "svetla_pohyb", "dokedy": "zajtra"}
+        assert v.povel_vetvy(id_, pauza, {}, data) == ("redimo_domov", "pozastav", None)
+        for iny, udaje in (("budik", data), (id_, {**data, "co": "alarm"}), (id_, {**data, "navyse": True})):
+            with pytest.raises(ValueError):
+                v.povel_vetvy(iny, pauza, {}, udaje)
+    if id_ in ("budik", "rano_vecer"):
+        with pytest.raises(ValueError):
+            v.povel_vetvy(id_, "script.redimo_domov_povedz", {}, {"telefony": []})
     priame = {a["action"] for c in yaml.safe_load(subory[balik]).values() for a in _vsetky(c)}
     assert all(a == "redimo_domov.vetva" or a.startswith("script.") for a in priame)
     assert {c: t for c, t in subory.items() if c != balik} == {c: t for c, t in hlavne.items() if c != balik}
@@ -750,9 +760,13 @@ def test_kazda_sluzba_integracie_ma_popis_v_oboch_jazykoch():
     popis = yaml.safe_load((INTEGRACIA / "services.yaml").read_text(encoding="utf-8"))
     kod = "".join(c.read_text(encoding="utf-8") for c in INTEGRACIA.glob("*.py"))
     vlastne = kod.count("services.async_register(") - kod.count('services.async_register("script", ')     # skripty pripojených služieb
-    assert vlastne == len(popis) == 3 and set(popis) == {"vetva", "dennik_smie", "pamat"}
+    assert vlastne == len(popis)
+    assert set(popis) == {"vetva", "dennik_smie", "pamat", "pozastav", "odloz_hlasenie", "prosby", "spravy"}
     polia = set(popis["vetva"]["fields"])
     assert polia == {"modul", "sluzba", "ciel", "udaje"}
     for jazyk in ("sk", "en"):
         preklad = json.loads((INTEGRACIA / "translations" / f"{jazyk}.json").read_text(encoding="utf-8"))["services"]
-        assert set(preklad) == set(popis) and set(preklad["vetva"]["fields"]) == polia and preklad["vetva"]["description"]
+        assert set(preklad) == set(popis)
+        for meno, sluzba in preklad.items():
+            assert sluzba["name"] and sluzba["description"]
+            assert set(sluzba.get("fields", {})) == set((popis[meno] or {}).get("fields", {}))

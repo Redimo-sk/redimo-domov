@@ -1,6 +1,21 @@
 [# Televízor. Roly: tv.televizory televízory, tv.zapnutie čím sa zapne odpojený televízor, svetla.pohyb_<izba> snímače pohybu. #]
 [% set televizory = roly("tv.televizory") %]
 [% set zapnutie = roly("tv.zapnutie") %]
+[% set siet = roly("tv.dostupnost") %]
+[# Rozpor s rolou tv.dostupnost: čerstvý snímač hlási zapnutý televízor, alebo pri prepínacom ovládači nepotvrdí, že je vypnutý.
+   Odpojený televízor (unavailable) je vypnutý, keď to čerstvý snímač potvrdí. Bez roly ostáva správanie spred nej. #]
+[% macro rozpor(tv, snimac, sposob) %]
+[% if snimac %]
+{%- set z = [[ sposob ]] -%}
+{%- set prepina = z.startswith(('remote.', 'script.')) -%}
+{%- set s = states['[[ snimac ]]'] -%}
+{%- set cerstvy = s is not none and 0 <= now().timestamp() - s.last_reported.timestamp() <= 60 -%}
+{{ (cerstvy and s.state == 'on') or (prepina and
+    (states('[[ tv ]]') not in ['off', 'unavailable'] or not cerstvy or s.state != 'off')) }}
+[% else %]
+{{ false }}
+[% endif %]
+[% endmacro %]
 [% set nebezi = ["off", "standby", "unavailable", "unknown"] %]
 [% set pohnite = "Ak ho pozeráš, pohni sa." if profil.asistentka.oslovovanie == "tykanie" else "Ak ho pozeráte, pohnite sa." %]
 [% set ns = namespace(kde={}, pohyb={}) %]
@@ -90,6 +105,12 @@ input_datetime:
 
 # Televízor po vypnutí hlasitosť nehlási, preto si ju dom pamätá sám. Človek to nenastavuje.
 input_number:
+  redimo_domov_tv_cakanie:
+    name: "Ako dlho počkať na zapnutie televízora"
+    min: 15
+    max: 90
+    step: 1
+    unit_of_measurement: s
 [% for tv in televizory %]
 [% set k = tv.split(".")[1] %]
 [% set poradie = " " ~ loop.index if televizory | length > 1 else "" %]
@@ -104,8 +125,74 @@ input_number:
 [% endfor %]
 [% endfor %]
 
-[% if ns.pohyb %]
+[% set sleduje = suhlas("tv_pozeranie") %]
+[% if sleduje %]
+recorder:
+  exclude:
+    entities: [sensor.redimo_domov_tv_pozeranie]
+
+[# Rovnaký výpočet pre stav domu aj jednotlivé izby. Bez názvu relácie a bez zoznamu minulých stavov. #]
+[% macro pozeranie() %]
+{%- set z = this.attributes.get('televizory') or {} -%}
+{%- set ns = namespace(tv={}) -%}
+{%- set t = now().timestamp() -%}
+{%- for e in [[ televizory | y ]] -%}
+{%- set s, p = states[e], z.get(e, {}) -%}
+{%- set stav = states(e) -%}
+{%- set pred = p.get('stav', 'neviem') -%}
+{%- set app = state_attr(e, 'app_id') or state_attr(e, 'source') or '' -%}
+{%- set ina = app and p.get('app') and app != p.app -%}
+{%- set od = p.get('zmena') or t if ina else 0 -%}
+{%- set chyba = (p.get('vypadok') or t) if stav in ['unknown', 'unavailable'] else 0 -%}
+{%- set dlzka = state_attr(e, 'media_duration') | float(0) -%}
+{%- set koniec = dlzka > 0 and state_attr(e, 'media_position') | float(0) >= 0.9 * dlzka -%}
+{%- if chyba -%}
+{%- set teraz = pred if 0 <= t - chyba < 120 else 'neviem' -%}
+{%- elif stav in ['off', 'standby'] -%}
+{%- set teraz = 'vypnuty' -%}
+{%- elif t - s.last_reported.timestamp() > 900 -%}
+{%- set teraz = 'pozera' -%}
+{%- elif ina and t - od < 180 -%}
+{%- set teraz = pred -%}
+{%- elif stav in ['playing', 'buffering', 'on'] -%}
+{%- set teraz = 'pozera' -%}
+{%- elif stav in ['idle', 'paused'] -%}
+{%- set drzat = stav == 'paused' or (pred == 'pozera' and not ina) -%}
+{%- set teraz = 'pozera' if drzat and t - s.last_changed.timestamp() < (120 if koniec or stav == 'idle' else 1200) else 'volny' -%}
+{%- else -%}
+{%- set teraz = 'neviem' -%}
+{%- endif -%}
+{%- set caka = ina and t - od < 180 and teraz != 'vypnuty' -%}
+{%- set ns.tv = dict(ns.tv, **{e: {'stav': teraz, 'vypadok': chyba, 'zmena': od if caka else 0,
+    'app': p.get('app', '') if caka or chyba else ('' if teraz == 'vypnuty' else app)}}) -%}
+{%- endfor -%}
+[% endmacro %]
+[% endif %]
+[% if ns.pohyb or sleduje %]
 template:
+[% endif %]
+[% if sleduje %]
+  - triggers:
+      - trigger: state
+        entity_id: [[ televizory | y ]]
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+    sensor:
+      - name: "Redimo Domov tv pozeranie"
+        unique_id: redimo_domov_tv_pozeranie
+        default_entity_id: sensor.redimo_domov_tv_pozeranie
+        state: >-
+          [[ pozeranie() | trim | indent(10) ]]
+          {%- set stavy = ns.tv.values() | map(attribute='stav') | list -%}
+          {{ 'pozera' if 'pozera' in stavy else 'neviem' if 'neviem' in stavy else 'volny' if 'volny' in stavy else 'vypnuty' }}
+        attributes:
+          televizory: >-
+            [[ pozeranie() | trim | indent(12) ]]
+            {{ ns.tv }}
+[% endif %]
+[% if ns.pohyb %]
   - binary_sensor:
 [% for tv in televizory %]
 [% set k = tv.split(".")[1] %]
@@ -207,6 +294,21 @@ script:
 [% for tv in televizory %]
 [% set k = tv.split(".")[1] %]
 [% set poradie = " " ~ loop.index if televizory | length > 1 else "" %]
+[% set snimac = siet[loop.index0] if loop.index0 < siet | length else "" %]
+  redimo_domov_tv_dobeh_[[ k ]]:
+    alias: [[ ("Redimo Domov: over zapnutie televízora" ~ poradie) | y ]]
+    mode: single
+    sequence:
+      - wait_template: >-
+          {{ states('[[ tv ]]') not in [[ nebezi | y ]] }}
+        timeout: "{{ [sekundy | int(75), 75] | min }}"
+        continue_on_timeout: true
+      - action: script.redimo_domov_napis
+        data:
+          text: >-
+            {{ 'Televízor sa už zapol.' if states('[[ tv ]]') not in [[ nebezi | y ]]
+               else 'Televízor sa neozval. Skontrolujte napájanie a pripojenie ovládača.' }}
+
   redimo_domov_tv_urob_[[ k ]]:
     alias: [[ ("Redimo Domov: povel pre televízor" ~ poradie) | y ]]
     mode: queued
@@ -281,6 +383,9 @@ script:
             {%- elif povel == 'pokracuj' -%}{{ 'prehraj' if vie | bitwise_and(16384) else '' }}
             {%- elif povel == 'zdroj' and vie | bitwise_and(2048) and state_attr('[[ tv ]]', 'source_list') -%}zdroj
             {%- endif -%}
+          rozpor: >-
+            [[ rozpor(tv, snimac, "ako") | trim | indent(12) ]]
+          cakanie: "{{ ([states('input_number.redimo_domov_tv_cakanie') | int(90), 90] | min) - 15 }}"
           # Zo stavu „on“ sa zastavenie overiť nedá a bez hlásenej hlasitosti ani stíšenie, preto sa zbytočne nečaká.
           overit: >-
             {{ not (povel == 'zastav' and stav not in ['playing', 'buffering']) and not (ako in ['krok', 'krok_hore'] and zvuk < 0) }}
@@ -291,6 +396,8 @@ script:
           # Odpoveď, pri ktorej sa televízoru nič neposiela.
           hned: >-
             {%- if povel == 'zapni' and bezi -%}{{ velke }} už je zapnutý.{{ ' Sám sa už nevypne.' if cakalo else '' }}
+            {%- elif povel == 'zapni' and is_state('script.redimo_domov_tv_dobeh_[[ k ]]', 'on') -%}Ešte čakám na zapnutie televízora.
+            {%- elif povel == 'zapni' and ako and rozpor -%}Neviem potvrdiť, že je televízor vypnutý. Skontrolujte jeho pripojenie.
             {%- elif povel == 'zapni' and ako -%}
             {%- elif povel == 'zapni' and zapina -%}{{ velke }} teraz zapnúť neviem, to, čím sa zapína, sa neozýva.
             {%- elif povel == 'zapni' -%}{{ velke }} {{ 'sa neozýva a na diaľku ho' if mrtvy else 'na diaľku' }} zapnúť neviem.
@@ -386,6 +493,14 @@ script:
       - variables:
           splnil: >-
             [[ splnene(tv, k) | trim | indent(12) ]]
+      - if: "{{ not splnil and povel == 'zapni' and cakanie > 0 }}"
+        then:
+          - action: script.turn_on
+            target:
+              entity_id: script.redimo_domov_tv_dobeh_[[ k ]]
+            data:
+              variables:
+                sekundy: "{{ cakanie }}"
       - if: "{{ splnil and povel == 'vypni' }}"
         then:
           - action: input_boolean.turn_off
@@ -420,11 +535,19 @@ script:
     mode: parallel
     max: 10
     sequence:
+      - condition: template
+        value_template: "{% from 'redimo_domov.jinja' import poplach_prehravaca %}{{ not poplach_prehravaca() }}"
       - choose:
 [# Dva povely naraz by prepínací ovládač znova vypli, preto sa použije len jeden spôsob. #]
 [% for z in zapnutie %]
           - conditions: "{{ sposob == '[[ z ]]' }}"
             sequence:
+              - condition: template
+                value_template: >-
+                  {%- set dokaz -%}
+                  [[ rozpor(tv, snimac, "sposob") | trim | indent(18) ]]
+                  {%- endset -%}
+                  {{ dokaz | trim == 'False' and states('[[ tv ]]') in [[ nebezi | y ]] }}
               - action: [[ z.split(".")[0] ]].turn_on
                 target:
                   entity_id: [[ z ]]
@@ -484,6 +607,19 @@ script:
 [% endif %]
 [% endfor %]
 automation:
+[% for z in zapnutie %]
+  - id: redimo_domov_tv_ovladac_[[ loop.index ]]
+    alias: "Televízor: výpadok ovládača [[ loop.index ]]"
+    triggers:
+      - trigger: state
+        entity_id: [[ z ]]
+        to: unavailable
+        for: "00:02:00"
+    actions:
+      - action: script.redimo_domov_napis
+        data:
+          text: "Ovládač televízora sa neozýva. Skontrolujte jeho napájanie a pripojenie k sieti."
+[% endfor %]
 [% for tv in televizory %]
 [% set k = tv.split(".")[1] %]
 [% set poradie = " " ~ loop.index if televizory | length > 1 else "" %]
@@ -664,6 +800,7 @@ automation:
                       entity_id: script.redimo_domov_povedz
                     data:
                       variables:
+                        bez_odkladu: true
                         text: "Televízor sa mal vypnúť, ale nepotvrdil to."
                         miestnost: >-
                           {{ [[ miesta.izby | y ]].get(area_id('[[ tv ]]'), 'dom') }}
@@ -729,6 +866,7 @@ automation:
       - action: script.redimo_domov_povedz
         continue_on_error: true
         data:
+          bez_odkladu: true
           text: "{{ veta }}"
           miestnost: dom
         response_variable: odpoved
@@ -774,6 +912,7 @@ automation:
         value_template: "{{ not (vysledok is mapping and vysledok.ok) }}"
       - action: script.redimo_domov_povedz
         data:
+          bez_odkladu: true
           text: "T{{ meno[1:] }} sa mi nepodarilo vypnúť."
           miestnost: dom
 

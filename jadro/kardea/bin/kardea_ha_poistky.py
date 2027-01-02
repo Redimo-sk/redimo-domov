@@ -46,10 +46,10 @@ from triedenie import ASISTENTI, BEZNE, DRUHY, JADRO, NEISTE, PODLA_NAZVU, Dom, 
 PONUKA = Path("/var/lib/kardea/ponuka.json")
 CAKAJU = Path("/var/lib/kardea/zariadenia-cakaju")   # nové zariadenia pre moduly, stráži ho redimo-domov-zariadenia.path
 MODULY = Path("/var/lib/kardea/moduly.json")         # zapisuje ho kardea_moduly.py
-SUBORY_INTEGRACIE = ("__init__.py", "aplikacia.py", "binary_sensor.py", "clenovia.py", "config_flow.py", "dennik.py", "dnes.py",
-                     "llm.py", "manifest.json", "meno.py", "neskor.py", "nove.py", "pocuvanie.py", "pravda.py", "repairs.py", "sensor.py",
-                     "services.yaml", "sluzba_popis.py", "sluzby.py", "straz.py", "sviatky.py", "triedenie.py",
-                     "translations/en.json", "translations/sk.json", "tts.py", "vetva.py", "vybavenie.py", "ziadosti.py")
+SUBORY_INTEGRACIE = ("__init__.py", "aplikacia.py", "app_volby.py", "binary_sensor.py", "clenovia.py", "config_flow.py", "dennik.py", "dnes.py",
+                     "filmy.py", "hlasenia.py", "llm.py", "manifest.json", "meno.py", "neskor.py", "nove.py", "okno.py", "pocuvanie.py", "pravda.py", "prehlady.py", "pritomnost.py", "prosby.py", "rozhodca.py", "rozhovor.py", "repairs.py", "sensor.py",
+                     "services.yaml", "sluzba_popis.py", "sluzby.py", "straz.py", "svet.py", "sviatky.py", "triedenie.py",
+                     "translations/en.json", "translations/sk.json", "tts.py", "ucenie.py", "vetva.py", "vybavenie.py", "ziadosti.py")
 KAM = "custom_components/redimo_domov"
 BALIK = "packages/redimo_domov_straz.yaml"
 BALIK_SKRIPTOV = "packages/redimo_domov_straz_skripty.yaml"
@@ -390,11 +390,13 @@ def nastavenie_strazcu(profil) -> str:
         "povolene": sorted(_povolene(profil)),
         "brany_s_ochranou": sorted(profil.brany_s_ochranou),
         "osoby": [osoba(o) for o in profil.potvrdzovatelia()],
-        "ludia": [{**osoba(o), "host": o.rola == "host"} for o in profil.osoby],
+        "ludia": [{**osoba(o), "host": o.rola == "host", **({"kalendar": o.kalendar} if o.kalendar else {})}
+                  for o in profil.osoby],
         "tlacidla": list(profil.roly_zoznam("potvrdenie.tlacidlo")),
         "zariadenia": profil.urcene_zariadenia(),
         "zavlaha": list(profil.roly_zoznam("zavlaha.okruhy")),
-        "miestnosti": {m.oblast_ha: {"id": m.id, "nazov": m.nazov, "hovori": hovori and bool(m.satelit or m.reproduktor)}
+        "miestnosti": {m.oblast_ha: {"id": m.id, "nazov": m.nazov, "satelit": m.satelit,
+                                     "hovori": hovori and bool(m.satelit or m.reproduktor)}
                        for m in profil.miestnosti}}
     balik = {"redimo_domov": udaje}
     if hovori and profil.modul("samokontrola"):     # skúša ich každých päť minút a v aktivite domu by nebolo vidno nič iné

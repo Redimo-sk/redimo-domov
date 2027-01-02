@@ -134,7 +134,7 @@ POLOZKY = {
                         "doplnky domácnosti", 60, 40000, 2000),
     "o_cloveku": Polozka({"text": _t(8000)}, "databáza", 15, 40000, 5000),
     "oslovenie": Polozka({"oslovenie": _r(80)}, "profil", 60, 512, 50),
-    "kalendar": Polozka({"nazov": _r(300), "od": _CAS, "do": _null(_CAS)}, "zatiaľ žiadny", 15, 2048, 2000),
+    "kalendar": Polozka({"nazov": _r(300), "od": _CAS, "do": _null(_CAS)}, "potvrdený osobný kalendár", 15, 2048, 2000),
     "budiky": Polozka({"cas": _r(40), "popis": _null(_r(200)), "aktivny": _log}, "modul budik", 5, 1024, 200),
     "spolupraca": Polozka({"vec": spol.je_vec}, "agenti domov", 1, 36000, 5000, 400),
 }
@@ -2139,7 +2139,10 @@ def z_ha(stavy: list, profil, osoby: dict) -> dict:
     von = {"merania": {}, "spotreba": {}, "automatizacie": {}, "zariadenia": {}, "pritomnost": {}, "verzie": {}}
     stav = {"teploty": [], "otvorene": [], "baterie": [], "nedostupnych": 0}
     roly = {e: r for r in profil.roly for e in profil.roly_zoznam(r)}
+    telefony = set(profil.roly_zoznam("telefon.bateria"))
     for eid, s in sorted(st.items()):
+        if eid in telefony:
+            continue
         a, h, oblast = s.get("attributes") or {}, s.get("state"), eid.partition(".")[0]
         nazov, trieda, jednotka = _riadok(a.get("friendly_name"), 80, eid[:80]), a.get("device_class"), a.get("unit_of_measurement")
         stav["nedostupnych"] += h == "unavailable"
@@ -2260,7 +2263,8 @@ def z_profilu(profil, osoby: dict) -> dict:
     """Nastavenia modulov, rutiny a oslovenie. Položka s heslom sa zastaví celá až pri uložení."""
     udaje = {m: json.dumps(dict(profil.udaje(m)), ensure_ascii=False, sort_keys=True, default=_obycajne) for m in profil.moduly}
     return {"zariadenia": {e: {"nazov": e, "druh": e.partition(".")[0], "rola": r, "dostupne": None}
-                           for r in profil.roly for e in profil.roly_zoznam(r)},
+                           for r in profil.roly if r not in ("telefon.bateria", "kalendar.osobne")
+                           for e in profil.roly_zoznam(r)},
             "nastavenia": {m: {"zapnute": profil.modul(m), "udaje": udaje[m]} for m in profil.moduly},
             "rutiny": {m: {"nazov": m, "popis": None if udaje[m] == "{}" else udaje[m][:12000], "aktivna": profil.modul(m)}
                        for m in RUTINNE if m in profil.moduly},
@@ -2301,7 +2305,32 @@ def stav_zaloh(j: Jadro) -> dict:
     return {"skupina": {"kedy": max((x["kedy"] for x in cele), default=None), "ok": len(cele) >= max(1, potreba), "popis": popis}}
 
 
-def zdroje_domu(j: Jadro, profil, stavy, verzia: str) -> dict:
+def osobny_program(j, profil, osoby, nacitaj):
+    """Do skupiny sa číta len kalendár vlastníka s oboma potvrdeniami."""
+    if not profil.suhlas("osobny_kalendar") or not nacitaj:
+        return {}
+    from zoneinfo import ZoneInfo
+    pasmo = ZoneInfo(profil.casove_pasmo)
+    von = {}
+    for r in j.db.riadky("SELECT osoba,profil,entita FROM skupina_kalendar LIMIT 100"):
+        kto, e = r["osoba"], r["entita"]
+        o = profil.osoba(r["profil"])
+        if not o or o.kalendar != e or osoby.get(o.id) != kto or not any(
+                j._smie(j.ja, dom, "kalendar", kto) for dom in j.ostatne()):
+            continue
+        for u in nacitaj(e)[:100]:
+            try:
+                od, do = (datetime.fromisoformat(u[k]) for k in ("start", "end"))
+                od, do = (_cas(t if t.tzinfo else t.replace(tzinfo=pasmo)) for t in (od, do))
+            except (TypeError, KeyError, ValueError):
+                continue
+            nazov = _riadok(u.get("summary"), 300)
+            kluc = hashlib.sha256(_json([od, do, nazov]).encode()).hexdigest()
+            von[kluc, kto] = {"od": od, "do": do, "nazov": nazov}
+    return von
+
+
+def zdroje_domu(j: Jadro, profil, stavy, verzia: str, kalendar=None) -> dict:
     """`stavy()` prečíta Home Assistant, pri výpadku vyhodí výnimku a posledné údaje ostanú. Za tik sa číta raz."""
     pamatane = {}
 
@@ -2327,6 +2356,7 @@ def zdroje_domu(j: Jadro, profil, stavy, verzia: str) -> dict:
     z["zariadenia"] = lambda: {**pf()["zariadenia"], **ha()["zariadenia"]}
     z["verzie"] = lambda: {**ha()["verzie"], "redimo_domov": {"verzia": verzia}}
     z["stav_zaloh"] = lambda: stav_zaloh(j)
+    z["kalendar"] = lambda: osobny_program(j, profil, osoby(), kalendar)
     z["riesenia"] = z_doplnkov
     return z
 
@@ -2494,6 +2524,11 @@ class HaDoma:
 
     def stavy(self) -> list:
         return self._zavolaj("get_states")
+
+    def kalendar(self, eid):
+        vysledok = self._zavolaj("call_service", domain="calendar", service="get_events", target={"entity_id": eid},
+                                 service_data={"duration": {"days": 3}}, return_response=True)
+        return vysledok["response"][eid]["events"]
 
     def _skript(self, meno, **udaje) -> bool:
         try:
@@ -2831,7 +2866,7 @@ def domaca(j: Jadro, token: str) -> Domaca:
         verzia = "neznáma"
     if not j.nastavenie("nazov"):
         j.nastav("nazov", _riadok(profil.nazov, 80))
-    return Domaca(j, zdroje=zdroje_domu(j, profil, ha.stavy, verzia), napis=ha.napis, povedz=ha.povedz, vykonaj=ha.vykonaj,
+    return Domaca(j, zdroje=zdroje_domu(j, profil, ha.stavy, verzia, ha.kalendar), napis=ha.napis, povedz=ha.povedz, vykonaj=ha.vykonaj,
                   citliva=citliva_podla_profilu(profil), citlive_z_domu=profil.suhlas("citlive_z_domu"))
 
 

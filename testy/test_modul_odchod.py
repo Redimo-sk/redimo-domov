@@ -224,8 +224,11 @@ def test_povel_odchadzame_hned_a_povie_co_ostalo():
     odpoved = h.povedz("RedimoDomovOdchodOdchadzame")
     nalez = "Pozor, vodu hlási Snímač pri práčke. Tečie voda, meria to Prietokomer."
     mlci = "Neozýva sa mi Okno v spálni, preto to neviem overiť."
-    assert odpoved == f"Dobre, majte sa. Zhasla som svetlá a zastavila prehrávanie. {nalez} {mlci}"
-    assert spravy(h)[0] == f"Pri odchode: {nalez} {mlci}"
+    # Pri úniku vody musí ostať svetlo aj prehrávač, z ktorého môže znieť poplach.
+    assert h.states(SVETLO) == "on" and h.states(HUDBA) == "playing"
+    assert odpoved == (f"Dobre, majte sa. Nepodarilo sa mi zhasnúť jedno svetlo. "
+                       f"Prehrávanie sa mi nepodarilo zastaviť. {nalez} {mlci}")
+    assert spravy(h)[0] == f"Pri odchode: Nezhaslo: {SVETLO}. {nalez} {mlci}"
     assert h.states(PREC) == "on" and h.states(PAMAT) == "prec_povel"
 
 
@@ -572,6 +575,14 @@ def test_bez_snimaca_pohybu_privita_po_minute(entita, stav, veta):
     assert set(hlasenia(h)) == {"Vitajte doma. " + veta}
 
 
+@pytest.mark.parametrize("trieda", ["moisture", "smoke", "gas"])
+def test_prisli_sme_pocas_poplachu_rozsvieti_len_ked_nejde_o_plyn(trieda):
+    """Výhrada: pri vode alebo dyme „Prišli sme“ potme nerozsvietilo. Pri plyne dom nespína nič."""
+    h = dom(stavy(**{VODA: vec("on", trieda, "Snímač")}))
+    h.povedz("RedimoDomovOdchodPrisli")
+    assert h.states(CHODBA) == ("off" if trieda == "gas" else "on")
+
+
 def test_nerozsvietene_svetlo_pri_prichode_prizna():
     h = dom(d=profil("tykanie"))
     h.pokazene.add(CHODBA)
@@ -802,3 +813,210 @@ def test_sprava_o_odchode_ktora_neodisla_pride_o_minutu():
     h.spadne = frozenset()
     h.cakaj(300)
     assert spravy(h) == ["Pri odchode: Otvorené ostalo: Okno v kuchyni."]
+
+
+# --- odchod podľa vchodu a telefónov -----------------------------------------------------------
+
+HOSTIA = "input_boolean.redimo_domov_hostia"
+HOST = "person.vzor_host"
+VCHOD = "sensor.redimo_domov_odchod_vchod"
+
+
+def pri_dverach(pocet=1, host=False, suhlas=True, dvere=True, hodina=23, **zmeny):
+    d = profil(host=HOST if host else None)
+    osoby = d.osoby[:pocet] + (d.osoby[-1:] if host else ())
+    roly = {k: v for k, v in d.roly.items() if dvere or k != "dvere.vchod"}
+    roly["oznamenia.telefony"] = ("notify.mobile_app_vzor_prvy", "notify.mobile_app_vzor_druhy")
+    d = p.uprav(d, osoby=osoby, suhlasy={"pritomnost": True} if suhlas is None else {"navsteva": suhlas}, roly=roly)
+    s = stavy(**zmeny)
+    for t, meno in zip(TELEFONY, ("vzor_prvy", "vzor_druhy")):
+        s[t] = vec("home", zariadenie=meno)
+    h = dom(s, d, teraz=p.TERAZ.replace(hour=hodina))
+    h.cakaj(60)
+    h.zmen(POHYB, "on")
+    h.zmen(POHYB, "off")
+    return h
+
+
+def zavri(h):
+    h.zmen(DVERE, "on")
+    h.zmen(DVERE, "off")
+
+
+def odide(h, kto=0):
+    zavri(h)
+    h.zmen(TELEFONY[kto], "not_home")
+
+
+@pytest.mark.parametrize("hodina, rozdiel", [(0, -600), (4, 0), (12, 600), (23, -180)])
+def test_rychly_odchod_aj_na_hranici_bez_ohlasenia(hodina, rozdiel):
+    h = pri_dverach(hodina=hodina)
+    if rozdiel >= 0:
+        zavri(h)
+        h.cakaj(rozdiel)
+    h.zmen(TELEFONY[0], "not_home")
+    if rozdiel < 0:
+        h.cakaj(-rozdiel)
+        zavri(h)
+    h.cakaj(max(600 + min(0, rozdiel), 120) - 1)
+    assert h.states(PREC) == "off"
+    h.cakaj(2)
+    assert (h.states(PAMAT), h.states(SVETLO), h.states(HUDBA)) == ("prec_sam", "off", "paused")
+    assert not hlasenia(h) and not any(s.startswith(("notify.", "lock.", "alarm_control_panel.")) for _, s, _ in h.volania)
+
+
+@pytest.mark.parametrize("rozdiel", [-601, 601])
+def test_vybity_telefon_sa_nespoji_so_vzdialenymi_dverami_ani_po_starte(rozdiel):
+    h = pri_dverach()
+    if rozdiel < 0:
+        h.zmen(TELEFONY[0], "not_home")
+        h.cakaj(-rozdiel)
+        zavri(h)
+    else:
+        zavri(h)
+        h.cakaj(rozdiel)
+        h.zmen(TELEFONY[0], "not_home")
+    restart(h)
+    h.cakaj(1200)
+    assert h.states(PREC) == "off"
+
+
+@pytest.mark.parametrize("chyba", ["dvere", "telefon", "cas", "chyba_udaj", "pohyb", "chyba_snimac", "tv", "plyn"])
+def test_neisty_odchod_nezhasne(chyba):
+    h = pri_dverach()
+    if chyba == "telefon":
+        h.zmen(TELEFONY[0], "unavailable")
+    odide(h)
+    if chyba == "dvere":
+        h.zmen(DVERE, "on")
+    if chyba == "cas":
+        h.stavy[VCHOD]["atributy"]["telefony"][TELEFONY[0]]["od"] = "pokazený"
+    if chyba == "chyba_udaj":
+        del h.stavy[VCHOD]
+    if chyba == "chyba_snimac":
+        h.zmen(POHYB, "unavailable")
+    if chyba == "pohyb":
+        h.cakaj(121)
+        h.zmen(POHYB, "on")
+        h.zmen(POHYB, "off")
+    if chyba == "tv":
+        h.zmen(TV, "playing")
+    if chyba == "plyn":
+        h.zmen("binary_sensor.vzor_plyn", "on", device_class="gas")
+    h.cakaj(900)
+    assert h.states(PREC) == "off" and h.states(SVETLO) == "on"
+
+
+def test_dve_osoby_maju_kazda_vlastne_zavretie_a_restart_nepredlzi_cakanie():
+    h = pri_dverach(2)
+    odide(h)
+    h.cakaj(1200)
+    assert h.states(PREC) == "off"
+    odide(h, 1)
+    h.cakaj(300)
+    restart(h)
+    h.cakaj(299)
+    assert h.states(PREC) == "off"
+    h.cakaj(2)
+    assert h.states(PREC) == "on"
+    kedy = h.states[PAMAT].attributes["kedy"]
+    restart(h)
+    h.cakaj(660)
+    assert h.states(PREC) == "on" and h.states[PAMAT].attributes["kedy"] == kedy
+
+
+def test_spiaceho_clena_neodhlasia_dvere_druheho():
+    h = pri_dverach(2)
+    h.zmen(TELEFONY[0], "not_home")
+    h.cakaj(1200)
+    odide(h, 1)
+    h.cakaj(900)
+    assert h.states(PREC) == "off"
+
+
+def test_navrat_v_polovici_zrusi_aj_rozpracovany_odchod():
+    h = pri_dverach()
+    odide(h)
+    h.cakaj(300)
+    h.zmen(TELEFONY[0], "home")
+    restart(h)
+    h.cakaj(900)
+    assert h.states(PREC) == "off"
+    h.zmen(TELEFONY[0], "not_home")
+    h.cakaj(900)
+    assert h.states(PREC) == "off"
+
+
+@pytest.mark.parametrize("volby", [{"pocet": 3}, {"suhlas": False}, {"suhlas": None}, {"dvere": False}])
+def test_bez_uplneho_profilu_alebo_suhlasu_ostane_ohlasenie(volby):
+    from rd import suhlasy
+
+    assert {"pritomnost", "navsteva"} <= suhlasy.otazky().keys()
+    h = pri_dverach(hodina=12, **volby)
+    odidu(h)
+    zavri(h)
+    h.cakaj(900)
+    assert VCHOD not in h.stavy and h.states(PREC) == "off"
+    h.cakaj(3000)
+    assert h.states(PREC) == "on" and set(hlasenia(h)) == {OHLASENIE}
+
+
+def otazky(h):
+    return [(s, d["data"]["actions"]) for _, s, d in h.volania
+            if s.startswith("notify.") and "actions" in d.get("data", {})]
+
+
+def odpoved(h, tlacidlo, kto):
+    from types import SimpleNamespace
+
+    ucet = "vzor_" + str(kto)
+    h.zmen("person.vzor_clen", "not_home", user_id=ucet, device_trackers=[TELEFONY[kto]])
+    udalost = SimpleNamespace(data={"action": tlacidlo}, context=SimpleNamespace(user_id=ucet))
+    h._udalost_spustaca("event", lambda t: t["event_type"] == "mobile_app_notification_action", {"event": udalost})
+    h.cakaj(3)
+
+
+@pytest.mark.parametrize("host", [True, False])
+def test_host_dostane_ochranu_a_len_spravca_jednu_otazku(host):
+    h = pri_dverach(host=host, **{HOST: "home", HOSTIA: "off" if host else "on"})
+    odide(h)
+    h.cakaj(660)
+    restart(h)
+    h.cakaj(3900)
+    assert h.states(PREC) == "off" and h.states(HUDBA) == "playing" and h.states(SVETLO) == "on"
+    (sluzba, (tlacidlo,)), = otazky(h)
+    assert sluzba == "notify.mobile_app_vzor_prvy"
+    odpoved(h, tlacidlo["action"], 1)
+    odpoved(h, tlacidlo["action"] + "0", 0)
+    assert h.states(PREC) == "off"
+    odpoved(h, tlacidlo["action"], 0)
+    assert h.states(PREC) == "on" and h.states(SVETLO) == "off"
+
+
+def test_stare_tlacidlo_po_navrate_neplati():
+    h = pri_dverach(**{HOSTIA: "on"})
+    odide(h)
+    h.cakaj(660)
+    stare = otazky(h)[0][1][0]["action"]
+    h.zmen(TELEFONY[0], "home")
+    odide(h)
+    h.cakaj(660)
+    assert len(otazky(h)) == 2
+    odpoved(h, stare, 0)
+    assert h.states(PREC) == "off"
+
+
+@pytest.mark.parametrize("rucne", ["hlas", "prepinac", "nie"])
+def test_len_samocinny_koniec_hosti_chrani_aj_cez_den(rucne):
+    h = pri_dverach(hodina=3, **{HOSTIA: "on"})
+    h.cakaj(3600)
+    assert h.states(HOSTIA) == "off"
+    restart(h)
+    if rucne == "hlas":
+        h.povedz("RedimoDomovHlasHostiaVypni")
+    if rucne == "prepinac":
+        h.zmen(HOSTIA, "on")
+        h.zmen(HOSTIA, "off")
+    odide(h)
+    h.cakaj(900)
+    assert (h.states(PREC), len(otazky(h))) == (("off", 1) if rucne == "nie" else ("on", 0))

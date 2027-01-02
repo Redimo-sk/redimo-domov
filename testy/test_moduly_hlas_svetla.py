@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
+from rd import licencie
 from testy import pomoc_moduly as p
 from testy.pomoc_moduly import TERAZ, ChybaSluzby, Dom, km, uprav, vyhodnot, vzor
 import sviatky  # noqa: E402 - z integrácie, cestu k nej pripravil pomocník
@@ -366,6 +367,15 @@ def test_sprava_ktora_neodisla_do_ziadneho_telefonu_je_aspon_v_aplikacii(telefon
     assert napisane(dom) == ukaze and {s for s, _ in dom.sluzby_volane(*telefony)} == set(telefony) - {pokazeny}
 
 
+def test_sprava_povie_kolkym_telefonom_odisla():
+    """Súkromná správa bez dostupného telefónu neodišla nikam. Volajúci to z odpovede pozná a skúsi ju znova."""
+    profil = uprav(vzor(), roly={**vzor().roly, "oznamenia.telefony": ("notify.telefon_peter",)})
+    nedostupny = hlasny(profil, notify__telefon_peter="unavailable")
+    assert nedostupny.spusti("redimo_domov_napis", text="Ahoj.", osoby=["peter"], sukromne=True) == {"poslane": 0}
+    assert napisane(nedostupny) == []
+    assert hlasny(profil, notify__telefon_peter="unknown").spusti("redimo_domov_napis", text="Ahoj.") == {"poslane": 1}
+
+
 def test_tichy_rezim_a_dovolenka_hlasom():
     dom = hlasny()
     dom.povedz("RedimoDomovHlasTichoZapni")
@@ -717,8 +727,10 @@ def test_dlhe_zoznamy_sa_zmestia_do_pomocnikov():
 def test_predstavenie_sa_neda_vypnut_ani_nastavit():
     balik = p.vypln(vzor(), "hlas")[0]
     automatizacie = {a["id"]: a for a in balik["automation"]}
-    assert len(balik["input_text"]) == 3 and set(automatizacie) == {
-        "redimo_domov_predstavenie", "redimo_domov_jednotka_strazca", "redimo_domov_nerozumela"}
+    assert set(balik["input_text"]) == {"redimo_domov_predstavenie_osoby", "redimo_domov_predstavenie_izby",
+                                        "redimo_domov_predstavenie_telefon", "redimo_domov_vypnute_dnes"}
+    assert set(automatizacie) == {"redimo_domov_predstavenie", "redimo_domov_jednotka_strazca",
+                                 "redimo_domov_nerozumela", "redimo_domov_koniec_hosti"}
     assert automatizacie["redimo_domov_predstavenie"]["initial_state"] is True
     assert not [e for e, _ in p.nacitane()["hlas"].nastavenia if "predstav" in e]
 
@@ -816,6 +828,18 @@ def test_na_otazku_kto_to_je_povie_pravdu():
     assert hlasny().povedz("RedimoDomovHlasKtoSom") == "Som Kardea, hlasová asistentka s umelou inteligenciou."
 
 
+def test_na_otazku_kto_ho_vytvoril_odpovie_z_povodu_v_jazyku_otazky():
+    """Pevná odpoveď bez modelu z jadro/povod.json. Premenovaná asistentka ani iný profil ju nezmenia."""
+    povod = licencie.povod()
+    odpovede, udaje = povod.odpovede(), povod.udaje()
+    iris = uprav(vzor(), asistentka=uprav(vzor().asistentka, meno="Iris"))
+    for profil in (vzor(), iris):
+        dom = hlasny(profil)
+        assert [dom.povedz("RedimoDomovHlasPovod", jazyk=j) for j in ("sk", "cs", "en")] == [odpovede[j] for j in ("sk", "cs", "en")]
+    for veta in odpovede.values():
+        assert all(udaje[k] in veta for k in ("nazov", "vyvojar", "web", "kontakt")) and "Iris" not in veta and "Kardea" not in veta
+
+
 # hassil tu nemusí byť, preto stačí preklad vzoru na regulárny výraz s voľnými medzerami.
 def vzory(zamer, nasadene=None):
     vety = p.vypln(vzor(), "hlas", nasadene)[1]
@@ -829,7 +853,9 @@ def vzory(zamer, nasadene=None):
 
 @pytest.mark.parametrize("zamer, musi", [
     ("RedimoDomovHlasKtoSom", {"si človek", "si robot", "si umelá inteligencia", "s kým sa rozprávam", "kto si"}),
-    ("RedimoDomovHlasSukromie", {"nahrávaš ma", "kam posielaš moje slová"})])
+    ("RedimoDomovHlasSukromie", {"nahrávaš ma", "kam posielaš moje slová"}),
+    ("RedimoDomovHlasPovod", {"kto ťa vytvoril", "kto je tvoj vývojár", "ako sa spojím s redimom", "kdo tě vytvořil",
+                              "jak se spojím s redimem", "who created you", "who is your developer", "how do i contact redimo"})])
 def test_vety_na_otazku_kto_to_je(zamer, musi):
     vzorky = json.loads((p.nacitane()["hlas"].cesta / "vzorky.json").read_text("utf-8"))
     assert musi <= {v["veta"] for v in vzorky if v["zamer"] == zamer}
@@ -1213,3 +1239,29 @@ def test_pomocnik_vracia_druhy_hodnot_a_neznamu_vec_ohlasi():
     with pytest.raises(p.jinja2.UndefinedError):
         vyhodnot("{{ preklep }}", {})
     assert km.MAKRA_SUBOR == "redimo_domov.jinja"
+
+
+def test_pozvanka_potvrdi_len_uspesne_odoslanie():
+    profil = uprav(vzor(), roly={**vzor().roly, "oznamenia.telefony": ("notify.telefon_peter",)})
+    for porucha in (False, True):
+        dom = hlasny(profil, notify__telefon_peter="unknown", device_tracker__vzor_telefon_peter="home",
+                     sluzby={"notify.send_message": pokazene} if porucha else {})
+        for eid in ("notify.telefon_peter", "device_tracker.vzor_telefon_peter"):
+            dom.stavy[eid]["zariadenie"] = "telefon-peter"
+        o = dom.spusti("redimo_domov_napis", text="Ahoj.", osoby=["jana", "peter"], sukromne=True, potvrdit=True)
+        assert o == {"prijali": [] if porucha else ["peter"]}
+
+
+def test_priamu_spravu_neposle_znova_ani_nahradna_cesta():
+    profil = uprav(vzor(), suhlasy={"pozadie_spravy": True},
+                   roly={**vzor().roly, "oznamenia.telefony": ("notify.telefon_peter", "notify.druhy")})
+    dom = hlasny(profil, notify__telefon_peter="unknown", device_tracker__vzor_telefon_peter="home")
+    for eid in ("notify.telefon_peter", "device_tracker.vzor_telefon_peter"):
+        dom.stavy[eid]["zariadenie"] = "telefon-peter"
+    dom.odpovede["redimo_domov.spravy"] = lambda d, e, data: {"prijali": ["peter"]}
+    assert dom.spusti("redimo_domov_napis", text="Hotovo.", osoby=["peter"], sukromne=True,
+                      potvrdit=True) == {"prijali": ["peter"]}
+    assert dom.spusti("redimo_domov_napis", text="Hotovo.") == {"poslane": 2}
+    dom.cakaj(35)
+    assert not napisane(dom) and not dom.sluzby_volane("notify.send_message")
+    assert len(dom.sluzby_volane("notify.druhy")) == 1

@@ -60,7 +60,12 @@ _CITACIE = {
     "findmnt": lambda a: len(a) == 5 and a[:2] == ["-J", "-T"] and a[2].startswith("/")
     and a[3:] == ["-o", "SOURCE,FSTYPE,UUID"],
     "pveam": lambda a: a[:1] in (["available"], ["list"]),
-    "qm": lambda a: a[:1] in (["config"], ["status"]) or (a[:2] == ["guest", "cmd"] and a[3:] == ["network-get-interfaces"]),
+    "qm": lambda a: a[:1] in (["config"], ["status"]) or (
+        a[:2] == ["guest", "cmd"] and a[3:] in (["network-get-interfaces"], ["get-fsinfo"])),
+    # Zdravie a teplota disku. Spiaci disk smartctl s `-n standby` nezobudí.
+    "smartctl": lambda a: a == ["--scan", "-j"] or (
+        len(a) == 8 and a[:6] == ["-n", "standby", "-H", "-A", "-j", "-d"] and re.fullmatch(r"[\w,+-]{1,20}", a[6]) is not None
+        and re.fullmatch(r"/dev/[\w/-]{1,40}", a[7]) is not None),
     "pct": lambda a: a[:1] in (["config"], ["status"], ["list"]) or (
         a[:1] == ["exec"] and a[2:3] == ["--"] and len_cita(a[3:])),
     "curl": lambda a: bool(_KOD_ODPOVEDE.fullmatch(" ".join(a))),
@@ -75,6 +80,7 @@ _CITACIE = {
     "/opt/kardea/bin/kardea_ha_rozhovor.py": lambda a: a == ["over"],
     "/opt/kardea/bin/kardea_ha_satelity.py": lambda a: a == ["over"],
     "/opt/kardea/bin/kardea_strazca.py": lambda a: a == ["stav"],
+    "/opt/kardea/bin/kardea_limity.py": lambda a: a == ["prehlad"],
     # `schval`, `kluce`, `raz` a ďalšie menia, preto tu nie sú.
     "/opt/kardea/bin/kardea_kanal.py": lambda a: a in (["stav"], ["navrhy"]) or (
         len(a) == 2 and a[0] == "ukaz" and re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", a[1]) is not None),

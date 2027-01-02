@@ -18,3 +18,17 @@ vetva:
         object:
 dennik_smie:
 pamat:
+
+pozastav:
+  name: Pozastaviť rozsvecovanie
+  description: Dospelý člen môže pozastaviť alebo obnoviť rozsvecovanie pri pohybe.
+  fields:
+    co:
+      required: true
+      example: svetla_pohyb
+    dokedy:
+      required: true
+      example: zajtra
+odloz_hlasenie:
+prosby:
+spravy:

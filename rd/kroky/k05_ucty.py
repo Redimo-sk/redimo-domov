@@ -17,7 +17,9 @@ from rd.stroj import ChybaPrikazu
 PROGRAMY = ("kardea_brana_config.py", "kardea_brana_siet.py", "kardea_domacnost.py")
 DOPLNKY = ("kardea_brana_pravda.py", "pravda_slova.json",          # asistentka netvrdí, čo neurobila
            "kardea_brana_strop.py",                                # koľko AI stojí a mesačný strop
-           "kardea_brana_google.py")                               # prepis reči cez účet Google
+           "kardea_brana_google.py",                               # prepis reči cez účet Google
+           "kardea_limity.py")                                     # limity účtov, zdroj je medzi programami (Z_PROGRAMOV)
+Z_PROGRAMOV = ("kardea_limity.py",)
 BRANA = "/opt/kardea/bin/kardea_brana_config.py"
 SIET = "/opt/kardea/bin/kardea_brana_siet.py"
 JEDNOTKA = "kardea-litellm.service"
@@ -126,7 +128,8 @@ class Ucty(Krok):
             s.spusti(["systemctl", "daemon-reload"])
         # Skôr než nastavenie: brána by bez súboru, na ktorý ukazuje, nenabehla.
         for meno in DOPLNKY:
-            zmena |= nahrad_subor(s, REPO / "jadro" / "kardea" / "litellm" / meno, f"/opt/kardea/litellm/{meno}", 0o644)
+            zdroj = REPO / "jadro" / "kardea" / ("bin" if meno in Z_PROGRAMOV else "litellm") / meno
+            zmena |= nahrad_subor(s, zdroj, f"/opt/kardea/litellm/{meno}", 0o644)
         # Účty pridané po poslednom behu sa dostanú do súborov, z ktorých číta služba.
         s.spusti([SPUSTAC, "napln"])
         # Pri skúške nasucho program mlčí. Vtedy sa ráta s reštartom, lebo zmenu vylúčiť nevie.

@@ -5,6 +5,9 @@ odstráni a poistku teploty nasadí vždy. Pred modulmi založí zoznam úloh, s
 (kardea_ha_pripomienky.py), po nich pripraví stránku Domov (kardea_ha_stranka.py) a nastaví hlasové jednotky v izbách
 (kardea_ha_satelity.py). Čo je zapnuté, mení `bin/domov modul zapni|vypni <id>`: zmení len profil a nový
 profil najprv skontroluje. V Home Assistante sa zmena prejaví až týmto krokom.
+
+Modul pritomnost nie je v Home Assistante, ale program s časovačom na stroji mozog (kardea_pritomnost.py). Časovač beží vždy:
+pri vypnutom module program len upratá, čo po ňom ostalo, a zapnutie či vypnutie sa preto prejaví do minúty.
 """
 from __future__ import annotations
 
@@ -15,8 +18,9 @@ from rd.kroky.k02_mozog import REPO
 from rd.kroky.k03_trezor import nahrad_subor
 from rd.kroky.k04_ha import nastav, over_nastavenie, rozbor_zisteni
 from rd.kroky.k06_domacnost import NAVRH, nacitaj_profil, zapis_profil
-from rd.kroky.k08_hlas import SPOLOCNE
+from rd.kroky.k08_hlas import KROK as HLAS, SPOLOCNE
 from rd.stroj import ChybaPrikazu
+from rd.suhlasy import VLASTNY_SUHLAS
 
 KARDEA = "/opt/kardea"
 PROGRAM = f"{KARDEA}/bin/kardea_moduly.py"
@@ -25,10 +29,13 @@ SLOVA = "/var/lib/kardea/satelity.json"          # program si sem zapíše, na �
 STRANKA = f"{KARDEA}/bin/kardea_ha_stranka.py"
 ZOZNAMY = f"{KARDEA}/bin/kardea_ha_pripomienky.py"
 SO_ZOZNAMOM = ("nakup",)                          # moduly, ktorým zoznam zakladá tento krok; pamat a agenti majú vlastné kroky
-PROGRAMY = ("kardea_moduly.py", "kardea_ha_subory.py", "kardea_ha_poistky.py", "kardea_ha_povely.py",
+PROGRAMY = ("kardea_ucenie_udaje.py", "kardea_moduly.py", "kardea_pamat.py", "kardea_ha_subory.py", "kardea_ha_poistky.py", "kardea_ha_povely.py",
             "kardea_ha_priprava.py", "kardea_domacnost.py", "kardea_ha_satelity.py", "kardea_ha_pomoc.py",
-            "kardea_ha_stranka.py", "kardea_vetva.py", "kardea_doplnok.py", "kardea_ha_pripomienky.py",
-            "kardea_brana_config.py")
+            "kardea_ha_stranka.py", "kardea_suhlasy.py", "kardea_vetva.py", "kardea_doplnok.py", "kardea_ha_pripomienky.py",
+            "kardea_brana_config.py", "kardea_pritomnost.py", "kardea_ucenie.py")
+POVOD = ("povod.json", "kardea/bin/kardea_povod.py")    # v repozitári pod jadro/, na stroji pod /opt/kardea/
+UCENIE = "redimo-domov-ucenie.service"
+PRITOMNOST = ("redimo-domov-pritomnost.service", "redimo-domov-pritomnost.timer")
 PRIECINKY = ("moduly", "homeassistant")       # v repozitári pod jadro/, na stroji pod /opt/kardea/
 RADA = "Spustite krok 09-moduly."
 # Moduly mimo Home Assistanta a krok, ktorý ich obsluhuje.
@@ -60,11 +67,45 @@ class Moduly(Krok):
         s = k.stroje.get("mozog")
         if s is None:
             return [Zistenie(False, "Stroj mozog nie je zapojený.", "Najprv dokončite krok 01-stroje.")]
-        return [z for prikaz, co in (
+        return self._over_ucenie(s) + [z for prikaz, co in (
             *(([ZOZNAMY, "over", m], "Zoznam úloh pre modul ešte nie je skontrolovaný.") for m in self._so_zoznamom(s)),
             ([PROGRAM, "over"], "Moduly ešte nie sú nasadené."),
             ([SATELITY, "over"], "Hlasové jednotky ešte nie sú skontrolované."))
                 for z in rozbor_zisteni(s.spusti(prikaz, cas=300, over=False, cita=True).text, co, RADA)]
+
+    def _ucenie(self, s):
+        try:
+            p = nacitaj_profil(s)
+        except ChybaPrikazu:
+            return None
+        return p["moduly"].get("ucenie") is True and p["suhlasy"].get("ucenie") is True
+
+    def _over_ucenie(self, s):
+        zapnut = self._ucenie(s)
+        if zapnut is None:
+            return []
+        bezi = HLAS._stav(s, "is-active", UCENIE) == "active"
+        zapnute = HLAS._stav(s, "is-enabled", UCENIE) == "enabled"
+        ok = bezi == zapnute == zapnut
+        return [Zistenie(ok, "Učenie z viet zodpovedá súhlasu." if ok else "Služba učenia nezodpovedá súhlasu.", RADA)]
+
+    def _nastav_ucenie(self, s, zmena):
+        zapnut = self._ucenie(s)
+        if zapnut is None:
+            return
+        if not zapnut:
+            if HLAS._stav(s, "is-enabled", UCENIE) == "enabled" or HLAS._stav(s, "is-active", UCENIE) == "active":
+                s.spusti(["systemctl", "disable", "--now", UCENIE])
+            if s.spusti(["test", "-f", "/var/lib/kardea/ucenie.json"], cita=True, over=False).kod == 0:
+                s.spusti([f"{KARDEA}/bin/kardea_ucenie.py", "vymaz"])
+            return
+        if nahrad_subor(s, REPO / "instalacia" / "mozog" / "systemd" / UCENIE, f"/etc/systemd/system/{UCENIE}", 0o644):
+            s.spusti(["systemctl", "daemon-reload"])
+            zmena = True
+        if HLAS._stav(s, "is-enabled", UCENIE) != "enabled":
+            s.spusti(["systemctl", "enable", UCENIE])
+        if zmena or HLAS._stav(s, "is-active", UCENIE) != "active":
+            s.spusti(["systemctl", "restart", UCENIE])
 
     def _so_zoznamom(self, s) -> list:
         try:
@@ -77,11 +118,16 @@ class Moduly(Krok):
         s = k.stroje["mozog"]
         for meno, cesta in SPOLOCNE.items():
             nahrad_subor(s, cesta, f"{KARDEA}/bin/{meno}", 0o644)
+        zmena = False
         for meno in PROGRAMY:
-            nahrad_subor(s, REPO / "jadro" / "kardea" / "bin" / meno, f"{KARDEA}/bin/{meno}", 0o755)
+            zmena |= nahrad_subor(s, REPO / "jadro" / "kardea" / "bin" / meno, f"{KARDEA}/bin/{meno}", 0o755)
         for meno in ("VERZIA", "NOTICE"):          # verziu, autora a licenciu ukazuje stránka Domov
             nahrad_subor(s, REPO / meno, f"{KARDEA}/{meno}", 0o644)
+        for cesta in POVOD:                        # pôvod a kontakt na vývojára pre hlas, nie program na spúšťanie
+            nahrad_subor(s, REPO / "jadro" / cesta, f"{KARDEA}/{cesta.removeprefix('kardea/')}", 0o644)
         self._prenes(s)
+        HLAS._zapni_jednotky(s, PRITOMNOST)
+        self._nastav_ucenie(s, zmena)
         k.zapis("Nasadzujem moduly do Home Assistanta. Ak ich neprijme, ostanú doterajšie.")
         sam = ("aktualizacia",) if k.nastavenie.get("aktualizacia") else ()        # vtedy krok neopakuje človek
         over_nastavenie([z for (program, *co), cas in (*(((ZOZNAMY, m), 2100) for m in self._so_zoznamom(s)),
@@ -116,8 +162,8 @@ class Moduly(Krok):
         except ChybaPrikazu as e:
             k.zapis(str(e))
             return 1
-        if id_ == "kanal" and zapnut and dane["suhlasy"].get(id_) is not True:
-            k.zapis("Kanál potrebuje vlastný súhlas. Otázku zobrazíte príkazom bin/domov suhlas.")
+        if id_ in VLASTNY_SUHLAS and zapnut and dane["suhlasy"].get(id_) is not True:
+            k.zapis(VLASTNY_SUHLAS[id_] + " potrebuje vlastný súhlas. Pozrite bin/domov suhlas a bin/domov suhlasy.")
             return 1
         doteraz = (dane["moduly"].get(id_), dane["suhlasy"].get(id_, zapnut))
         if doteraz != (zapnut, zapnut):

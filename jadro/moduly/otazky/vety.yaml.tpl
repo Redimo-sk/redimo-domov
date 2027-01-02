@@ -380,6 +380,13 @@ intents:
           - "(kto|s kým) (to hovorí|hovorí)"
   RedimoDomovOtazkyCoVies:
     data:
+[% for tema, tvary in [("svetla", "so svetlami|o svetlách"), ("kurenie", "s kúrením|o kúrení"),
+                       ("hudba", "s hudbou|o hudbe"), ("hlas", "s hlasom|o hlase"),
+                       ("ochrana", "so zámkami|s alarmom|s bránou|so zabezpečením")] %]
+      - sentences:
+          - "čo [všetko] (vieš|dokážeš|viete|dokážete) ([[ tvary | safe ]]) [robiť|urobiť]"
+        slots: {tema: [[ tema ]]}
+[% endfor %]
       - sentences:
           - "[a] čo [všetko] [ešte|ty] (vieš|dokážeš|zvládneš|umieš|viete|dokážete) [všetko|ešte] [robiť|urobiť|spraviť]"
           - "(povedz|povedzte) [mi|nám] čo [všetko] (vieš|dokážeš|viete)"
@@ -390,9 +397,10 @@ intents:
           - "na čo sa ťa (mám|máme|môžem|môžeme) (pýtať|opýtať|spýtať)"
           - "čo ti (mám|máme|môžem|môžeme) (povedať|hovoriť)"
           - "aké [hlasové] povely (poznáš|vieš)"
-      - sentences:
-          - "(pomoc|nápoveda|pomôž mi|pomôžte mi|pomôž|potrebujem pomoc)"
-        slots: {co: pomoc}
+          - "nápoveda"
+  RedimoDomovOtazkyNudza:
+    data:
+      - sentences: [[ tiesen | list | y ]]
   RedimoDomovOtazkyDakujem:
     data:
       - sentences:

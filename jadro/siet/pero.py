@@ -74,6 +74,12 @@ class Pero:
         telo = zapis.nove_telo(polia)
         self._skontroluj(druh, telo, balik)
         with self.db.transakcia():
+            # Služba učenia po strate odpovede opakuje rovnaký zápis. Človek má rozhodovať iba raz.
+            if druh == "poznatok" and polia.get("modul") == "ucenie":
+                for r in self.db.riadky("SELECT n.cislo, o.telo FROM siet_navrhy n JOIN siet_navrhy_obsah o ON o.cislo=n.cislo "
+                                        "WHERE n.druh='poznatok' AND n.stav='caka' ORDER BY n.cislo DESC LIMIT %s", MAX_CAKA):
+                    if self._polia(r["telo"]) == polia:
+                        return r["cislo"]
             if self.db.jeden("SELECT COUNT(*) AS n FROM siet_navrhy WHERE stav='caka'")["n"] >= MAX_CAKA:
                 _chyba("plno", f"Na rozhodnutie človeka čaká už {MAX_CAKA} zápisov. Najprv treba rozhodnúť o nich.")
             return self._vloz_navrh(druh, telo, balik, "caka")

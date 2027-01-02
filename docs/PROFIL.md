@@ -25,7 +25,7 @@ Vzorová (vymyslená) domácnosť je v `domacnost-vzor/`.
 | `asistent` | nepovinné; `meno` asistentky a `vybrala_sama`: `true`, keď si ho vybrala sama, inak `false`; bez neho platí staršie platné alebo predvolené meno, pravidlá sú v časti Meno asistentky |
 | `asistentka` | `budiace_slovo`, `oslovovanie`: `vykanie`/`tykanie`; `meno` je len v starších profiloch a pri chýbajúcom poli `asistent` sa tiež kontroluje |
 | `osoby` | zoznam: `id` (`^[a-z0-9_]{2,24}$`), `meno`, `oslovenie`, `rola` (`vlastnik`/`dospely`/`dieta`/`host`), `pritomnost` (entity_id alebo `null`); aspoň jeden `vlastnik`; id bez duplicít |
-| `moduly` | meno známeho modulu → `true`/`false`; známe: hlas, svetla, hudba, budik, rano_vecer, kurenie, portal, pamat, kamery, tv, zavlaha, agenti, kanal, odchod (odchod a príchod), dohlad (upozornenia na vodu, mrazničku, batérie, okná), siet (sieť domácností), samokontrola (či hlas funguje a čo v dome nejde), nakup (nákupný zoznam), casovac (minútky), spotrebice (práčka, sušička, umývačka, vysávač), vzduch (vlhkosť, ventilátor, čistička), otazky (odpovede na bežné otázky bez AI); čo z nich zapne návrh, je v časti Čo navrhne program; vlastný modul domácnosti sa volá `doplnok_<meno>`, pozri [MODULY.md](MODULY.md), časť Doplnky |
+| `moduly` | meno známeho modulu → `true`/`false`; známe: hlas, svetla, hudba, budik, rano_vecer, kurenie, portal, pamat, kamery, tv, zavlaha, agenti, kanal, odchod (odchod a príchod), dohlad (upozornenia na vodu, mrazničku, batérie, okná, výpadky a spotrebu), siet (sieť domácností), samokontrola (či hlas funguje a čo v dome nejde), nakup (nákupný zoznam), casovac (minútky), spotrebice (práčka, sušička, umývačka, vysávač), vzduch (vlhkosť, ventilátor, čistička), otazky (odpovede na bežné otázky bez AI), pritomnost (kto je doma aj podľa telefónu v domácej sieti), ucenie (učenie z nepochopených viet), pocasie (výstrahy a merania zo stanice), prosba (pomoc doma), odkazy, filmy; čo z nich zapne návrh, je v časti Čo navrhne program; vlastný modul domácnosti sa volá `doplnok_<meno>`, pozri [MODULY.md](MODULY.md), časť Doplnky |
 | `miesta` | nepovinné; zoznam `{ id, nazov, kde, opis }`: domov a ďalšie miesta, o ktorých sa hovorí, napríklad chata; `opis` je jedna veta alebo `null` |
 | `citlive` | nepovinné; o čo smie hlas a AI požiadať, kto to potvrdí a v akých hraniciach je teplota, pozri nižšie |
 | `suhlasy` | nepovinné; odpovede na otázky, ktoré prišli s novou verziou ([VYDAVANIE.md](VYDAVANIE.md)): vec → `true`, `false`, alebo `null`, kým človek neodpovie. Zapisuje ich `bin/domov suhlas`. Čo nie je `true`, to je vypnuté |
@@ -96,7 +96,8 @@ prepínač nemá a hlas ani AI ju vypnúť nesmú.
 
 Kto môže potvrdiť: osoba potrebuje v Home Assistante vlastný účet, ten má byť priradený jej osobe (Nastavenia, Ľudia) a
 rovnakým účtom má byť prihlásená aplikácia v telefóne. `pritomnost` v profile musí byť táto osoba (`person.…`) alebo
-zariadenie, podľa ktorého sa sleduje. Bez telefónu sa dá potvrdiť tlačidlom vnútri z roly `potvrdenie.tlacidlo` (`event`
+zariadenie, podľa ktorého sa sleduje. S modulom `pritomnost` má to byť osoba: telefón v domácej sieti pribudne k nej, nie k
+zariadeniu. Bez telefónu sa dá potvrdiť tlačidlom vnútri z roly `potvrdenie.tlacidlo` (`event`
 alebo `binary_sensor`) v miestnosti, kde má dom čím hovoriť. Tlačidlo musí patriť skutočnému prístroju: vypočítané
 (šablóna, skupina, prah) ani softvérové nepotvrdí nič a dom to povie v Opravách aj v `bin/domov over 08-hlas`. Keď nemôže
 potvrdiť nikto, žiadosť sa neprijme.
@@ -199,12 +200,18 @@ má predvolené tie najopatrnejšie hodnoty a chýbajúce `miesta` znamenajú pr
 dataclass, tuple, MappingProxyType).
 
 ## Čo navrhne program
+Porovnanie odchodu s dverami a pohybom pri možnej návšteve povoľuje samostatný súhlas `navsteva`.
+
+Modul `pritomnost` je vypnutý. Po súhlase domácnosti cez `bin/domov suhlas pritomnost ano` si každý člen sám vyberie svoj telefón.
+
 Návrh prečíta Home Assistant a zapíše, čo v ňom spoznal. Človek ho pred prijatím smie zmeniť celý.
 
 - **Nový dom sa ozve od prvého dňa.** Moduly `hlas`, `dohlad`, `rano_vecer`, `odchod`, `pamat`, `samokontrola`, `nakup`,
-  `casovac`, `vzduch` a `otazky` sú zapnuté vždy, `svetla`, `kurenie`, `tv`, `budik` a `hudba` vtedy, keď dom má svetlo, termostat,
+  `casovac`, `vzduch`, `otazky` sú zapnuté vždy, `prosba` až po súhlase, `svetla`, `kurenie`, `tv`, `budik` a `hudba` vtedy, keď dom má svetlo, termostat,
   televízor alebo reproduktor, `spotrebice` vtedy, keď sa našiel spotrebič alebo vysávač. Zapnutá je aj `siet`, spustí sa však až
   po súhlase.
+- **Učenie z viet** ostáva vypnuté. Vyžaduje zapnutý modul aj súhlas `ucenie`. Otázky pri `bin/domov suhlas` rozlišujú
+  miestne učenie a odovzdanie viet agentovi domácnosti (`ucenie_agent`).
 - **Na vodu a súkromie sa pýta:** `zavlaha` a `kamery` ostanú vypnuté, kým človek nepovie áno. Zariadenia pre ne už v rolách sú.
   Spoločný kalendár vyberá tiež človek, lebo jeho udalosti zaznejú nahlas.
 - **Roly, ktoré doplní sám:** svetlá, termostaty, vchod a televízory; telefóny ľudí s aplikáciou Home Assistant; predpoveď

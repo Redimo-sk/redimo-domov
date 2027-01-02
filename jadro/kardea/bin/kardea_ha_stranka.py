@@ -27,6 +27,7 @@ import kardea_domacnost
 import kardea_ha_pomoc as pomoc
 import kardea_ha_subory
 import kardea_moduly as km
+import kardea_suhlasy as suhlasy
 from kardea_ha_priprava import ETC, ChybaHa, Ha, zistenie
 
 STRANKA, NOVA = pomoc.STRANKA, pomoc.STRANKA + "-nova"
@@ -58,6 +59,67 @@ NEMA = {
     "vzduch": (("vzduch.ventilator_", "Vlhkosť neodsávam, nemám určený ventilátor."),),
     "casovac": (("oznamenia.telefony", "Minútka spustená v telefóne sa ozve len tu, nemám telefón, do ktorého smiem písať."),),
 }
+# Nastavenia podľa toho, čo človek chce, nie podľa modulov: nadpis a pri každej voľbe veta, čo dom spraví. Predvolenú hodnotu
+# berie stránka z modul.json. Voľba, ktorá v žiadnej skupine nie je, ostane pri svojom module.
+P = "input_boolean.redimo_domov_", "input_number.redimo_domov_", "input_datetime.redimo_domov_", "input_select.redimo_domov_"
+SKUPINY = (
+    ("Ráno", {
+        P[0] + "rano_vecer_bez_budika": "Keď nie je nastavený budík, poviem ranný prehľad o desiatej.",
+        P[0] + "rano_vecer_volno": "Cez víkend, sviatok a voľno poviem ráno len to najdôležitejšie.",
+        P[3] + "budik_sviatky": "Či budík na pracovné dni zvoní aj cez sviatky a voľno.",
+        P[1] + "budik_hlasitost": "Ako nahlas budík zvoní.",
+        P[1] + "budik_trvanie": "Najdlhšie takto dlho budík zvoní, potom stíchne sám.",
+        P[1] + "budik_svitanie": "Takto dlho pred budíkom začnem pomaly rozsvecovať.",
+        P[0] + "budik_radio": "Budím rádiom namiesto melódie.",
+        "input_text.redimo_domov_budik_stanica": "Adresa rádia, ktorým budím."}),
+    ("Večer", {
+        P[0] + "rano_vecer_pripomienka": "Večer pripomeniem zajtrajší program, počasie a budík. Keď na zajtra nič nie je, mlčím.",
+        P[2] + "rano_vecer_pripomienka_cas": "V tento čas pripomeniem zajtrajšok.",
+        P[0] + "rano_vecer_suhrn": "Večer zhrniem deň bez čítania súkromných údajov.",
+        P[2] + "rano_vecer_suhrn_cas": "V tento čas poviem zhrnutie.",
+        P[0] + "rano_vecer_kratko": "Poviem najviac dve časti.",
+        P[0] + "rano_vecer_dom": "Zhrniem stav domu a čo dnes robil.",
+        P[0] + "rano_vecer_ulohy": "Pripomeniem, že čakajú úlohy.",
+        P[0] + "rano_vecer_pocasie": "Pridám predpoveď na zajtra.",
+        P[0] + "budik_otazka": "Večer sa opýtam, keď na zajtra nie je nastavený budík.",
+        P[2] + "pamat_vecer": "V tento čas pripomeniem domáce termíny na zajtra.",
+        P[0] + "dohlad_noc": "Keď sa dom ukladá spať, napíšem, čo ostalo otvorené alebo odomknuté.",
+        P[2] + "dohlad_noc_cas": "Čo ostalo otvorené, píšem najskôr v tento čas."}),
+    ("Keď odídem", {
+        P[0] + "odchod_niekto_doma": "Zapnite, keď je doma niekto bez telefónu. Dom sa potom nespráva ako prázdny.",
+        P[0] + "svetla_prazdny_dom": "Keď nikto nie je doma, zhasnem, čo svietilo pri odchode.",
+        P[0] + "tv_vypni_prazdnu": "Vypnem televízor v izbe, kde nikto nie je.",
+        P[0] + "dovolenka": "Počas dovolenky nezvonia opakované budíky. Po návrate pripomeniem, aby ste ju vypli."}),
+    ("Svietenie", {
+        P[0] + "svetla_pohyb": "Pri pohybe v tme rozsvietim a keď sa nikto nehýbe, zhasnem.",
+        P[1] + "svetla_pohyb_minuty": "Po toľkých minútach bez pohybu zhasnem, čo rozsvietil pohyb. Čo zapol človek, svieti dvakrát tak dlho.",
+        P[1] + "svetla_jas": "Pri pohybe rozsvecujem, len keď je v izbe tmavšie.",
+        P[0] + "svetla_noc": "Keď už všetci spia, zhasnem zabudnuté svetlá.",
+        P[2] + "svetla_noc_cas": "Zabudnuté svetlá zhasínam najskôr v tento čas.",
+        "input_text.redimo_domov_svetla_ozdobne_od": "Od tohto dátumu rozsvecujem ozdobné svetlá.",
+        "input_text.redimo_domov_svetla_ozdobne_do": "Do tohto dátumu rozsvecujem ozdobné svetlá.",
+        P[2] + "svetla_ozdobne_vecer_do": "Večer nechám ozdobné svetlá svietiť aspoň do tohto času.",
+        P[2] + "svetla_ozdobne_rano_od": "Ráno rozsvietim ozdobné svetlá najskôr v tento čas.",
+        P[0] + "svetla_ozdobne_prazdny": "Keď doma nikto nie je, zhasnem ozdobné svetlá."}),
+    ("Teplo", {
+        **{P[2] + f"kurenie_{v}{cast}": f"{kedy} od tohto času kúrim ako {ako}."
+           for v, kedy in (("", "V pracovný deň"), ("vikend_", "Cez víkend"))
+           for cast, ako in (("rano", "ráno"), ("den", "cez deň"), ("vecer", "večer"), ("noc", "v noci"))},
+        P[1] + "kurenie_predstih": "Takto skoro pred budíkom začnem kúriť."}),
+    ("Stráženie", {
+        P[1] + "dohlad_mraznicka": "Keď je mraznička teplejšia, napíšem a poviem to.",
+        P[1] + "dohlad_chladnicka": "Keď je chladnička teplejšia, napíšem a poviem to.",
+        P[2] + "dohlad_udrzba": "V tento čas napíšem o slabých batériách a zariadeniach, ktoré sa neozývajú.",
+        P[0] + "kamery_nahlas_noc": "Aj v noci poviem nahlas, keď kamera uvidí vonku osobu."}),
+    ("Hlas", {
+        P[0] + "ticho": "Správy len píšem, nahlas hovorím iba pri nebezpečenstve.",
+        P[2] + "noc_od": "Od tohto času je noc: nahlas hovorím len pri nebezpečenstve, ostatné napíšem.",
+        P[2] + "noc_do": "Do tohto času je noc.",
+        P[0] + "prosba_deti": "O drobnú pomoc môžem poprosiť aj dieťa.",
+        P[3] + "hlas": "Ktorým hlasom hovorím.",
+        P[0] + "dnes": "Do rozhovoru s umelou inteligenciou pošlem súhrn dňa."}),
+)
+PREDVOLENE = f"script.{km.PREDPONA}predvolene"
 DVERE = {"door", "window", "garage_door", "opening", "garage", "gate"}
 BEZ_DVERI = "Čo ostalo na noc otvorené, nenapíšem, na dverách ani oknách nemám snímač."
 BEZ_POLOHY = "Že ste odišli, sám nespoznám, nikto z domu nemá telefón s polohou. Povedzte „Odchádzame“."
@@ -82,6 +144,9 @@ NAKLADY = r"""
   {%- endfor -%}
   {%- if n.bez_ceny -%}
     {{- '\n\nCenu modelu ' ~ n.modely | join(', ') ~ ' dom nepozná, skutočná suma je vyššia.' -}}
+  {%- endif -%}
+  {%- if n.get('vynechane') -%}
+    {{- '\n\nDočasne vynechané účty AI: ' ~ n.vynechane | join(', ') ~ '. Skontrolujte kredit a platnosť kľúča.' -}}
   {%- endif -%}
   {{- '\n\nPresnú sumu ukáže účet u poskytovateľa.' -}}
 {%- endif -%}
@@ -264,6 +329,40 @@ def oddiel(nadpis: str, karty: list) -> dict:
     return {"type": "grid", "cards": [{"type": "heading", "heading": nadpis}, *karty]}
 
 
+def slovom(hodnota, stav: dict) -> str:
+    """Predvolená hodnota z modul.json tak, ako ju povie človek."""
+    if hodnota is None:
+        return "nenastavené"
+    if isinstance(hodnota, bool):
+        return "zapnuté" if hodnota else "vypnuté"
+    if isinstance(hodnota, str):
+        return hodnota[:5] if km.RE_CAS.fullmatch(hodnota) else hodnota
+    jednotka = (stav.get("attributes") or {}).get("unit_of_measurement")
+    return f"{hodnota}".replace(".", ",") + (f" {jednotka}" if jednotka else "")
+
+
+def skupiny(ukazat: list, entity: dict) -> tuple[list, set]:
+    """Oddiely nastavení podľa toho, čo človek chce, a voľby, ktoré v nich sú. Tlačidlo vráti predvolené hodnoty celej skupiny,
+    až keď to človek potvrdí."""
+    predvolene = {e: h for m in ukazat for e, h in m.nastavenia}
+    oddiely, v_skupine = [], set()
+    for nadpis, volby in SKUPINY:
+        tu = [(e, veta) for e, veta in volby.items() if e in predvolene and e in entity]
+        if not tu:
+            continue
+        karty = [k for e, veta in tu
+                 for k in (dlazdica(e), karta_modulu(f"{veta} Predvolene: {slovom(predvolene[e], entity[e][0])}."))]
+        vratit = {e: predvolene[e] for e, _ in tu if predvolene[e] is not None}
+        if vratit and PREDVOLENE in entity:
+            karta = tlacidlo("Vrátiť predvolené", "mdi:restore", PREDVOLENE, nastavenia=vratit)
+            karta["tap_action"]["confirmation"] = {
+                "text": f"Vrátiť všetky nastavenia v časti {nadpis} na predvolené? Čo ste v nej zmenili, sa stratí."}
+            karty.append(karta)
+        oddiely.append(oddiel(nadpis, karty))
+        v_skupine.update(e for e, _ in tu)
+    return oddiely, v_skupine
+
+
 def miestnost(m, profil, entity: dict) -> list:
     """Svetlo, teplota a čo hrá. Prázdny zoznam, keď miestnosť nič z toho nemá."""
     tu = sorted(e for e, (_, oblast) in entity.items() if m.oblast_ha and oblast == m.oblast_ha)
@@ -307,7 +406,7 @@ def veta_o_dome(profil, dohlad: bool) -> str:
 
 def vety(modul, profil, plan, moduly=()) -> list:
     """Najviac päť viet zo vzorky.json, každá na inú vec, a len také, ktorým táto domácnosť rozumie."""
-    if modul.id not in plan.nasadit or not (modul.cesta / "vety.yaml.tpl").exists():
+    if modul.id == "doplnok_naucene" or modul.id not in plan.nasadit or not (modul.cesta / "vety.yaml.tpl").exists():
         return []
     subory, _ = km.vypln_modul(modul, profil, plan.nasadit, moduly=moduly)
     zamery = set(yaml.safe_load(subory[km.cesty(modul.id)["vety"]])["intents"]) - km.Z_INTEGRACIE.get(modul.id, set())
@@ -355,10 +454,16 @@ def o_programe() -> str:
     return "\n\n".join((o.replace("\n", "\n\n") if i < 2 else o.replace("\n", " ")) for i, o in enumerate(odseky))
 
 
-def stranka(profil, moduly: dict, plan, entity: dict, doklad: str, s_temou: bool) -> dict:
+def stranka(profil, moduly: dict, plan, entity: dict, doklad: str, s_temou: bool, spravcovia: tuple = ()) -> dict:
+    """`spravcovia` sú účty, ktoré vidia vety, ktorým dom nerozumel. Bez nich ich nevidí nikto."""
     ukazat = zobrazene(moduly, plan, entity)
     mena = {m.id for m in ukazat}
     domov = [{**oddiel("Ako je doma", [text_karta(veta_o_dome(profil, "dohlad" in mena))]), "column_span": 3}]
+    if "svetla" in mena and moduly["svetla"].pozastavit and "input_boolean.redimo_domov_svetla_pohyb" in entity:
+        domov.append(oddiel("Rozsvecovanie pri pohybe", [
+            tlacidlo(text, "mdi:motion-sensor", "redimo_domov.pozastav", co="svetla_pohyb", dokedy=volba)
+            for volba, text in (("1", "Pozastaviť na hodinu"), ("zajtra", "Do zajtra do 6.00"),
+                                ("trvalo", "Kým nezapnem"), ("obnov", "Obnoviť"))]))
     if "casovac" in mena and MINUTKY in entity:
         domov.append({**oddiel("Minútky", [text_karta(MINUTKY_TEXT), tlacidlo(
             "Zrušiť všetky", "mdi:timer-off-outline", f"script.{km.PREDPONA}casovac_zrus", vsetky=True)]),
@@ -375,10 +480,31 @@ def stranka(profil, moduly: dict, plan, entity: dict, doklad: str, s_temou: bool
             tlacidla.append(tlacidlo(napis, ikona, skript))
     if tlacidla:
         domov.append(oddiel("Jedným ťuknutím", tlacidla))
-    nastavenia = [oddiel(nazov(m), [karta_modulu(opis(m) + nema(m, profil, entity)),
-                                   *(dlazdica(e) for e, _ in m.nastavenia if e in entity)]) for m in ukazat]
-    for o in (o for o, m in zip(nastavenia, ukazat) if m.id == "samokontrola"):
+    podla_cloveka, v_skupine = skupiny(ukazat, entity)
+    o_moduloch = [oddiel(nazov(m), [karta_modulu(opis(m) + nema(m, profil, entity)),
+                                   *(dlazdica(e) for e, _ in m.nastavenia if e in entity and e not in v_skupine)]) for m in ukazat]
+    for o in (o for o, m in zip(o_moduloch, ukazat) if m.id == "samokontrola"):
         o["cards"] += [text_karta(t.strip()) for t in (KONTROLA, DENNIK, DOVERA, NAKLADY)]
+    for o in (o for o, m in zip(o_moduloch, ukazat) if m.id == "ucenie"):
+        o["cards"].append({"type": "custom:redimo-ucenie"})
+        o["visibility"] = [{"condition": "user", "users": list(spravcovia)}]          # čo kto povedal, nie je pre hostí a deti
+    for o in (o for o, m in zip(o_moduloch, ukazat) if m.id == "hlas"):
+        for m in profil.miestnosti:
+            prepinac = f"input_boolean.redimo_domov_okno_{m.id}"
+            verzia_jednotky = f"input_text.redimo_domov_overena_{m.id}"
+            if m.satelit and prepinac in entity and verzia_jednotky in entity:
+                o["cards"].extend([dlazdica(verzia_jednotky), dlazdica(prepinac)])
+    nastavenia = podla_cloveka + o_moduloch
+    if spravcovia:
+        karty = []
+        for nazov_temy, moznosti in suhlasy.TEMY.values():
+            riadky = [f"**{nazov_temy}**", ""]
+            for vec, moznost in moznosti.items():
+                stav = "zapnuté" if suhlasy.zapnute(profil.suhlasy, vec) else "vypnuté"
+                riadky.append(f"- {moznost.nazov} – {stav}")
+            karty.append(text_karta("\n".join(riadky)))
+        nastavenia.append({**oddiel("Súhlasy", karty),
+                           "visibility": [{"condition": "user", "users": list(spravcovia)}]})
     povely = [karta_modulu(f"**{nazov(m)}**\n\n" + "\n".join(f"- „{v}“" for v in vs))
               for m in ukazat if (vs := vety(m, profil, plan, moduly))]
     o_dome = o_zalohach(doklad) + (f"\n\nRedimo Domov, verzia {verzia()}." if verzia() else "")
@@ -525,6 +651,15 @@ async def stranky_domu(ha, menit: bool, nove: dict, cesta: Path) -> dict:
     return zistenie("stranka", True, f"Stránku Domov ste si upravili, nechávam ju. {co}")
 
 
+async def _spravcovia(ha) -> tuple:
+    """Účty správcov Home Assistanta. Keď sa nedajú zistiť, nikto."""
+    try:
+        return tuple(sorted(u["id"] for u in await ha.zavolaj("config/auth/list") or ()
+                            if "system-admin" in (u.get("group_ids") or ()) and not u.get("system_generated")))
+    except ChybaHa:
+        return ()
+
+
 async def _ma_vlastnu_temu(ha) -> bool:
     temy = await ha.zavolaj("frontend/get_themes") or {}
     return any(temy.get(k) not in (None, "default", TEMA) for k in ("default_theme", "default_dark_theme"))
@@ -541,7 +676,9 @@ async def priprav(menit: bool, profil, token: str, doklad: str = "", spojenie=Ha
                                await ha.zavolaj("config/device_registry/list"))
             # Keď si domácnosť vybrala vlastnú tému, stránka ju nechá; našu si môže zvoliť.
             s_temou = not await _ma_vlastnu_temu(ha)
-            *_, nove = km.bez_chybnych(profil, moduly, lambda m, plan: stranka(profil, m, plan, entity, doklad, s_temou))
+            spravcovia = await _spravcovia(ha)
+            *_, nove = km.bez_chybnych(profil, moduly,
+                                       lambda m, plan: stranka(profil, m, plan, entity, doklad, s_temou, spravcovia))
             z = [*zle, await stranky_domu(ha, menit, nove, cesta)]
     except km.ChybaModulu as e:
         return 3, [zistenie("stranka", False, str(e), km.RADA_VYDANIE)]

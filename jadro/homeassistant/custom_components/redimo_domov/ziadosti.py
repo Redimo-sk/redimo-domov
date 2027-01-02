@@ -99,6 +99,7 @@ class Osoba:
     entita: str
     vlastnik: bool
     host: bool | None = None               # staršie nastavenie nerozlišovalo hosťa od člena
+    kalendar: str | None = None
 
 
 @dataclass(frozen=True)
@@ -108,7 +109,7 @@ class Nastavenie:
     osoby: tuple = ()
     tlacidla: tuple = ()
     zle_tlacidla: tuple = ()                                # iný druh entity, fyzické tlačidlo to byť nemôže
-    miestnosti: dict = field(default_factory=dict)          # oblasť v HA → {"id", "nazov", "hovori"}
+    miestnosti: dict = field(default_factory=dict)          # oblasť v HA → {"id", "nazov", "hovori", "satelit"}
     zavlaha: frozenset = frozenset()                        # okruhy závlahy, púšťa ich len jej modul
     ludia: tuple = ()                                       # všetci z profilu, na prepojenie členov s účtom
 
@@ -136,9 +137,9 @@ def nacitaj_nastavenie(dane) -> Nastavenie:
     if NEISTE in urcene.values() or len(urcene) != len(dane.get("zariadenia") or {}):
         raise ValueError("neznámy druh v poli zariadenia")
     fyzicke = tuple(t for t in zoznamy["tlacidla"] if t.startswith(("event.", "binary_sensor.")))
-    osoby, ludia = (tuple(Osoba(o["id"], o["meno"], o["entita"], o["vlastnik"] is True, o.get("host"))
+    osoby, ludia = (tuple(Osoba(o["id"], o["meno"], o["entita"], o["vlastnik"] is True, o.get("host"), o.get("kalendar"))
                           for o in dane.get(kto) or []) for kto in ("osoby", "ludia"))
-    miestnosti = {oblast: {"id": m["id"], "nazov": m["nazov"], "hovori": m["hovori"] is True}
+    miestnosti = {oblast: {"id": m["id"], "nazov": m["nazov"], "hovori": m["hovori"] is True, "satelit": m.get("satelit")}
                   for oblast, m in (dane.get("miestnosti") or {}).items()}
     return Nastavenie(frozenset(zoznamy["povolene"]), frozenset(zoznamy["brany_s_ochranou"]), osoby,
                       fyzicke, tuple(t for t in zoznamy["tlacidla"] if t not in fyzicke), miestnosti,

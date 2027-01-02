@@ -30,7 +30,8 @@ def subory_programu() -> dict:
     """Meno na stroji -> súbor vo vydaní."""
     bin_, siet = REPO / "jadro" / "kardea" / "bin", REPO / "jadro" / "siet"
     return {**balik.subory_programu(),
-            **{m: bin_ / m for m in ("kardea_navrhy.py", "kardea_git.py", "kardea_odovzdavka.py", "kardea_podklady.py")},
+            **{m: bin_ / m for m in ("kardea_navrhy.py", "kardea_git.py", "kardea_odovzdavka.py", "kardea_podklady.py",
+                                     "kardea_limity.py")},
             **{f"siet/{m}": siet / m for m in ("git_domu.py", "ponuka.py", "zapis.py")}}
 
 

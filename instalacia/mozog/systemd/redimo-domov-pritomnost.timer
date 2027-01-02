@@ -1,0 +1,10 @@
+# Redimo Domov: každú minútu sa pozrie, či sú v domácej sieti telefóny členov, ktorí si to zapli. Nič neopustí dom.
+[Unit]
+Description=Kto je doma podľa domácej siete, každú minútu
+
+[Timer]
+OnCalendar=*:*:00
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -23,6 +23,19 @@
 [% set _ = h.saty.update({m.satelit: m.reproduktor}) %]
 [% endif %]
 [% endfor %]
+[% set skupina = rola("hudba.skupina") or "" %]
+[% set jednotlive = h.repy | list | reject("eq", skupina) | list %]
+[% if skupina %]
+[% set _ = h.repy.update({skupina: {"izba": "dom", "kde": "všade"}}) %]
+[% endif %]
+[% macro cleny() %]
+((state_attr('[[ skupina ]]', 'entity_id') or state_attr('[[ skupina ]]', 'group_members') or [[ jednotlive | y ]]) | select('in', [[ jednotlive | y ]]) | unique | list)
+[% endmacro %]
+[% macro clenovia(zoznam) %]
+[% if skupina %]
+(([[ zoznam ]] | reject('eq', '[[ skupina ]]') | list + ([[ cleny() | trim | replace('\n', ' ') ]] if '[[ skupina ]]' in [[ zoznam ]] else [])) | unique | list)
+[% else %][[ zoznam ]][% endif %]
+[% endmacro %]
 [# Prepínače „práve zvoní“ z modulu budik, ten má pre každý reproduktor z roly tri. #]
 [% if modul("budik") %]
 [% for e in roly("budik.reproduktor") %]
@@ -110,6 +123,24 @@
 {%- for rep in [[ zoznam | safe ]] if [[ ak | safe ]] -%}{%- set ns.z = ns.z + [rep] -%}{%- endfor -%}
 {{ ns.z }}
 [% endmacro %]
+[% macro film(zoznam, opatrne) %]
+{%- from 'redimo_domov.jinja' import pozera_sa -%}
+{%- set ns = namespace(blok=false) -%}
+{%- for r in [[ clenovia(zoznam) | trim ]] -%}
+{%- set oblast = ([[ h.izby | y ]].values() | selectattr('rep', 'eq', r) | map(attribute='oblast') | first | default('')) or area_id(r) -%}
+{%- if pozera_sa(oblast, [[ opatrne | safe ]]) | trim == 'true' -%}{%- set ns.blok = true -%}{%- endif -%}
+{%- endfor -%}
+{{ ns.blok }}
+[% endmacro %]
+[% macro kontrola_filmu() %]
+[% if suhlas("tv_pozeranie") and modul("tv") %]
+- variables:
+    film: >-
+      [[ film("repy", "automaticky | default(false)") | trim | indent(6) ]]
+    chyba: "{{ 'Na televízore tam niečo hrá. Hudbu môžem pustiť v inej izbe.' if film else '' }}"
+[[ ak_chyba() ]]
+[% endif %]
+[% endmacro %]
 [% macro hraju_a_vedia(zoznam, povel) %][[ vyber(zoznam, hra("rep") ~ " and " | safe ~ vie("rep", povel)) ]][% endmacro %]
 [# --- Kroky skriptov, vkladajú sa ako zapis("repy", "none") | indent(n). --- #]
 [# Rovnaká zmena pre všetky reproduktory zo zoznamu komu, none záznam zmaže. #]
@@ -142,7 +173,7 @@
     nad_stropom: >-
       {%- from 'redimo_domov.jinja' import dom_spi -%}
       {%- set ns = namespace(z=[]) -%}
-      {%- for rep in [[ komu ]] if dom_spi() == 'true' and not [[ zaznam("rep") ]].get('strop')
+      {%- for rep in [[ clenovia(komu) | trim ]] if dom_spi() == 'true' and not [[ zaznam("rep") ]].get('strop')
           and state_attr(rep, 'volume_level') | float(0) > strop + 0.01 -%}{%- set ns.z = ns.z + [rep] -%}{%- endfor -%}
       {{ ns.z }}
 [[ povel("nad_stropom", "media_player.volume_set", "{'volume_level': strop}") ]]
@@ -225,6 +256,8 @@ odkial:
       stanica: "{{ stanica }}"
       spolu: "{{ spolu }}"
       polozky: "{{ vybrane.polozky }}"
+      bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
+      automaticky: [[ "true" if ak_spolu else '"{{ automaticky | default(false) }}"' | safe ]]
 [%- endmacro %]
 [# Reproduktory z plánu hlasitosti, ktoré ešte nehlásia, čo mali nastaviť. Hrubý krok hlasitosti nevadí. #]
 [% macro nezmenene() %]
@@ -273,6 +306,8 @@ template:
         icon: mdi:music
         state: "{{ now().isoformat() }}"
         attributes:
+          pokracovanie: >-
+            {{ trigger.event.data.get('pokracovanie', this.attributes.get('pokracovanie') or {}) }}
 [% for kam in ["prehravace", "stisene"] %]
           [[ kam ]]: >-
             {%- set spolu = trigger.event.data.get('ak_spolu') -%}
@@ -304,7 +339,13 @@ script:
         {%- set len_hrajuce = hrajuce | default(false) | bool(false) -%}
         {%- set z = [[ zaznamy() ]] -%}
         {%- set ns = namespace(mozne=[], stoja=[], mrtve=[], tu='', repy=[], chyba='') -%}
+[% if skupina %]
+        {%- set skupina = '[[ skupina ]]' -%}
+        {%- set spolu = len_hrajuce and (z.get(skupina) or {}).get('stav') in ['hra', 'pusta', 'stoji'] -%}
+        {%- for rep in ([skupina] if spolu else [[ jednotlive | y ]]) -%}
+[% else %]
         {%- for rep in REPY -%}
+[% endif %]
         {%- set stav = (z.get(rep) or {}).get('stav') -%}
         {#- Melódia budíka má prestávky, aj vtedy zvoní. -#}
         {%- if len_hrajuce -%}
@@ -329,7 +370,7 @@ script:
         {%- elif izba.rep and izba.rep in ns.mozne + ns.stoja -%}{%- set ns.repy = [izba.rep] -%}
         {%- elif izba.rep and not len_hrajuce -%}{%- set ns.chyba = 'Reproduktor ' ~ izba.kde ~ ' neodpovedá.' -%}
         {%- elif chcem -%}{%- set ns.chyba = Kde ~ ' teraz nič nehrá.' -%}
-        {%- elif not len_hrajuce and REPY | length > 1 -%}{%- set ns.chyba = 'V ktorej miestnosti to má hrať?' -%}
+        {%- elif not len_hrajuce and [[ jednotlive | length ]] > 1 -%}{%- set ns.chyba = 'V ktorej miestnosti to má hrať?' -%}
         {%- else -%}
         {%- set jedine = ns.mozne or ns.stoja -%}
         {%- if jedine | length == 1 -%}{%- set ns.repy = jedine -%}
@@ -340,6 +381,13 @@ script:
         {%- else -%}{%- set ns.chyba = 'Teraz nič nehrá.' -%}
         {%- endif -%}
         {%- endif -%}
+[% if skupina %]
+        {%- if chcem == 'dom' and not len_hrajuce and states(skupina) not in ['unknown', 'unavailable'] -%}
+        {%- set ns.repy = [skupina] -%}{%- set ns.chyba = '' -%}
+        {%- elif spolu and izba.rep and izba.rep in [[ jednotlive | y ]] -%}
+        {%- set ns.repy = [skupina] -%}{%- set ns.chyba = '' -%}
+        {%- endif -%}
+[% endif %]
         {%- if chcem == 'dom' -%}{%- set kde = 'všade' -%}
         {%- elif izba.rep in ns.repy -%}{%- set kde = izba.kde -%}
         {%- else -%}{%- set kde = REPY[ns.repy[0]].kde if ns.repy else '' -%}
@@ -368,6 +416,8 @@ script:
         value_template: >-
           {{ not (sluzba == 'media_player.play_media' and [[ povedz_ide() ]])
              and not (zastavuje and ([[ hlasi("rep") ]] or [[ zaznam("rep") ]].get('spolu', bolo) != bolo)) }}
+      - condition: template
+        value_template: "{% from 'redimo_domov.jinja' import poplach_prehravaca %}{{ not poplach_prehravaca() }}"
       - action: "{{ sluzba }}"
         target:
           entity_id: "{{ rep }}"
@@ -407,7 +457,8 @@ script:
                 {%- set nove = volne | rejectattr('media_content_id', 'in', ns.boli) | list
                     or volne | rejectattr('media_content_id', 'in', ns.boli[-1:]) | list or volne -%}
                 {%- if nove -%}
-                {%- set c = nove | random -%}
+                {%- set obnov = volne | selectattr('media_content_id', 'eq', skladba | default('')) | list -%}
+                {%- set c = obnov[0] if obnov else nove | random -%}
                 {%- set nazov = c.title | default('', true) | string | regex_replace('[.][A-Za-z0-9]{2,4}$', '') -%}
                 {%- set ns.z = ns.z + [{'id': c.media_content_id | string, 'nazov': nazov}] -%}
                 {%- endif -%}
@@ -447,6 +498,15 @@ script:
             - variables:
                 polozka: "{{ repeat.item }}"
                 ciele: "{{ [[ cakaju("repy") ]] }}"
+[% if suhlas("tv_pozeranie") and modul("tv") %]
+            - variables:
+                film: >-
+                  [[ film("ciele", "automaticky") | trim | indent(18) ]]
+            - if: "{{ film }}"
+              then:
+                [[ zapis("ciele", "none", "spolu") | trim | indent(16) ]]
+                - stop: "Začal sa film."
+[% endif %]
             - if: "{{ ciele | length > 0 and ([[ zvoni() ]] or [[ povedz_ide() ]]) }}"
               then:
                 [[ zapis("ciele", "none", "spolu") | trim | indent(16) ]]
@@ -468,6 +528,15 @@ script:
                     ciele: "{{ [[ cakaju("ciele") ]] }}"
                     zacalo: "{{ now().timestamp() }}"
                     zvuk: "{{ {'media_content_type': 'music', 'media_content_id': polozka.id} }}"
+[% if suhlas("tv_pozeranie") and modul("tv") %]
+                - variables:
+                    film: >-
+                      [[ film("ciele", "automaticky") | trim | indent(22) ]]
+                - if: "{{ film }}"
+                  then:
+                    [[ zapis("ciele", "none", "spolu") | trim | indent(20) ]]
+                    - stop: "Počas hlásenia sa začal film."
+[% endif %]
                 [[ povel("ciele", "media_player.play_media", "zvuk") | trim | indent(16) ]]
                 # Vypnutý prehrávač hlasitosť nehlási. Keď sa ozve nad nočným stropom, do sekundy sa stíši.
                 - repeat:
@@ -498,7 +567,7 @@ script:
                       {%- set ns = namespace(z=[]) -%}
                       {%- for rep in hraju -%}
                       {%- set boli = ([[ zaznam("rep") ]].get('posledne') or []) + ([polozka.id] if druh == 'hudba' else []) -%}
-                      {%- set ns.z = ns.z + [(rep, {'stav': 'hra', 'od': now().timestamp() | int, 'nazov': polozka.nazov,
+                      {%- set ns.z = ns.z + [(rep, {'stav': 'hra', 'od': now().timestamp() | int, 'nazov': polozka.nazov, 'polozka': polozka.id,
                           'obsah': state_attr(rep, 'media_content_id') or '', 'posledne': boli[-20:],
                           'strop': dom_spi() == 'true'})] -%}
                       {%- endfor -%}
@@ -516,9 +585,24 @@ script:
             [[ hraju_a_vedia("zvysne", 4096) | trim | indent(12) ]]
       [[ povel("hrali", "media_player.media_stop") | trim | indent(6) ]]
       [[ zapis("zvysne", "none", "spolu") | trim | indent(6) ]]
+[% if skupina %]
+      - if: "{{ '[[ skupina ]]' in zvysne }}"
+        then:
+          - action: script.redimo_domov_hudba_zaloha
+            data:
+              bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
+              druh: "{{ druh }}"
+              stanica: "{{ stanica }}"
+              polozky: "{{ polozky }}"
+            response_variable: zaloha
+          - if: "{{ zaloha.ok }}"
+            then:
+              - stop: "Hudbu preberie reproduktor."
+[% endif %]
       - action: script.redimo_domov_povedz
         continue_on_error: true
         data:
+          bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
           miestnost: "{{ REPY[zvysne[0]].izba if zvysne | length == 1 else 'dom' }}"
           text: >-
             {%- from 'redimo_domov.jinja' import zoznam_slovom -%}
@@ -531,6 +615,28 @@ script:
             {%- endif -%}
             {%- if mrtve %} [[ neodpovedaju("mrtve") | trim | indent(12) ]]{%- endif -%}
 
+[% if skupina %]
+  redimo_domov_hudba_zaloha:
+    alias: "Redimo Domov: náhradný reproduktor"
+    mode: single
+    sequence:
+      - variables:
+          repy: >-
+            {{ ([[ cleny() | trim ]] | select('is_state', ['idle', 'off', 'standby'])
+                | reject('in', [[ zaznamy() ]]) | list)[:1] }}
+          spolu: "{{ 'z' ~ (now().timestamp() * 1000000) | int }}"
+          teraz: "{{ now().timestamp() | int }}"
+          automaticky: true
+          vybrane: {polozky: "{{ polozky }}"}
+          vysledok:
+            ok: >-
+              {{ repy and polozky and not [[ zvoni() ]] and states('[[ skupina ]]') not in ['playing', 'buffering'] and true or false }}
+      - if: "{{ vysledok.ok }}"
+        then:
+          [[ pusti("{'naposledy': teraz}") | trim | indent(10) ]]
+      - stop: "Výsledok náhrady."
+        response_variable: vysledok
+[% endif %]
   # Zastaví hudbu a overí to. Vráti reproduktory, ktoré stále hrajú. Čo pustil niekto iný, zastaví len s aj_cudzie.
   redimo_domov_hudba_skonci:
     alias: "Redimo Domov: hudba, skončiť"
@@ -623,6 +729,46 @@ script:
           [[ zapis("[rep]", "none", kam="stisene") | trim | indent(10) ]]
 
   # --- skripty pre hlas a AI, každý vráti odpoved, vetu pre človeka --------------------------------------------------------
+  redimo_domov_hudba_pokracuj:
+    alias: "Redimo Domov: pokračuj v hudbe"
+    mode: single
+    sequence:
+      - variables:
+          z: "{{ state_attr('sensor.redimo_domov_hudba_stav', 'pokracovanie') or {} }}"
+          chyba: >-
+            {%- if co != 'hudba' -%}Mám pokračovať vo filme alebo v hudbe?
+            {%- elif not 0 <= now().timestamp() - z.get('od', 0) < 14400 -%}Za posledné štyri hodiny nemám zastavenú hudbu.
+            {%- endif -%}
+[% if modul("tv") and roly("tv.televizory") %]
+          pauza: >-
+            {{ [[ roly("tv.televizory") | y ]] | select('is_state', 'paused') | list }}
+      - if: "{{ co != 'hudba' and pauza | length == 1 }}"
+        then:
+[% for tv in roly("tv.televizory") %]
+          - if: "{{ pauza[0] == '[[ tv ]]' }}"
+            then:
+              - action: script.redimo_domov_tv_urob_[[ tv.split(".")[1] ]]
+                data:
+                  povel: pokracuj
+                response_variable: film
+              - variables:
+                  vysledok: {odpoved: "{{ film.veta }}"}
+              - stop: "Pokračovanie filmu."
+                response_variable: vysledok
+[% endfor %]
+[% endif %]
+      [[ ak_chyba() | trim | indent(6) ]]
+      - action: script.redimo_domov_hudba_pusti
+        data:
+          bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
+          miestnost: "{{ z.miestnost }}"
+          co: "{{ z.co }}"
+          stanica: "{{ z.stanica }}"
+          skladba: "{{ z.skladba }}"
+        response_variable: vysledok
+      - stop: "Hotovo."
+        response_variable: vysledok
+
   redimo_domov_hudba_pusti:
     alias: "Pusti rádio alebo hudbu"
     description: >-
@@ -650,6 +796,7 @@ script:
       REPY: [[ h.repy | y ]]
     sequence:
       [[ zaciatok("false") | trim | indent(6) ]]
+      [[ kontrola_filmu() | trim | indent(6) ]]
       - variables:
           druh: "{{ 'hudba' if co | default('', true) | string | trim | lower == 'hudba' else 'radio' }}"
           stanica: >-
@@ -660,18 +807,33 @@ script:
             {{ ns.id if druh == 'radio' else '' }}
           spolu: "{{ 's' ~ (now().timestamp() * 1000000) | int }}"
           chyba: >-
+[% if skupina %]
+            {%- set g = '[[ skupina ]]' -%}
+            {%- set ns = namespace(cudzie=false) -%}
+            {%- for rep in [[ cleny() | trim ]] if [[ hra("rep") ]] and (not [[ zaznam("rep") ]] or [[ ine("rep") ]]) -%}
+            {%- set ns.cudzie = true -%}
+            {%- endfor -%}
+            {%- if g in repy and (ns.cudzie or [[ hra("g") ]]) and (not [[ zaznam("g") ]] or [[ ine("g") ]]) -%}Na reproduktore už niečo hrá. Nechám ho hrať.
+            {%- elif g not in repy and [[ zaznam("g") ]].get('stav') in ['hra', 'pusta'] -%}Najprv treba zastaviť hudbu v skupine.
+            {%- elif [[ zvoni() ]] -%}Práve zvoní budík, hudbu teraz nepustím.
+[% else %]
             {%- if [[ zvoni() ]] -%}Práve zvoní budík, hudbu teraz nepustím.
+[% endif %]
             {%- elif druh == 'radio' and not stanica -%}Takú stanicu nepoznám.
             {%- endif -%}
       [[ ak_chyba() | trim | indent(6) ]]
       - action: script.redimo_domov_hudba_vyber
         data:
+          skladba: "{{ skladba | default('') }}"
           druh: "{{ druh }}"
           stanica: "{{ stanica }}"
           repy: "{{ repy }}"
         response_variable: vybrane
       - variables:
-          chyba: "{{ '' if vybrane.polozky else 'Priečinok s hudbou je prázdny alebo sa nedá prečítať.' }}"
+          chyba: >-
+            {%- if not vybrane.polozky -%}Priečinok s hudbou je prázdny alebo sa nedá prečítať.
+            {%- elif druh == 'hudba' and skladba | default('') and vybrane.polozky[0].id != skladba -%}Tú skladbu už nevidím.
+            {%- endif -%}
       [[ ak_chyba() | trim | indent(6) ]]
       [[ pusti("{'naposledy': teraz}") | trim | indent(6) ]]
       - variables:
@@ -720,6 +882,7 @@ script:
             {%- elif druh == 'radio' and STANICE | length == 1 -%}Mám len jednu stanicu.
             {%- endif -%}
       [[ ak_chyba() | trim | indent(6) ]]
+      [[ kontrola_filmu() | trim | indent(6) ]]
       - action: script.redimo_domov_hudba_vyber
         data:
           druh: "{{ druh }}"
@@ -768,6 +931,10 @@ script:
     sequence:
       [[ zaciatok("true") | trim | indent(6) ]]
       - variables:
+[% if skupina %]
+          repy: >-
+            {{ [[ clenovia("repy") | trim ]] }}
+[% endif %]
           smer: "{{ smer | default('', true) | string | trim | lower }}"
           uroven: "{{ uroven | default(0, true) | int(0) }}"
           # Povel prišiel hlasom, preto je hudba práve stíšená. Ráta sa z hlasitosti pred rozhovorom a povel stíšenie ukončí.
@@ -858,11 +1025,28 @@ script:
                   Hudbu {{ kde if nase | length == repy | length else [[ kde_slovom("nase") ]] }} vypnem {{ cas_slovom(o, 'o') }}.
           - stop: "Hotovo."
             response_variable: vysledok
+      - variables:
+          posledne: >-
+            {%- set ns = namespace(z={}, platne=true) -%}
+            {%- for rep in repy -%}
+            {%- set z = [[ zaznam("rep") ]] -%}
+            {%- if z.get('stav') != 'hra' or [[ ine("rep") ]] or (ns.z and z.spolu != ns.z.spolu) -%}
+            {%- set ns.platne = false -%}
+            {%- else -%}{%- set ns.z = z -%}{%- endif -%}
+            {%- endfor -%}
+            {{ {'co': ns.z.druh, 'stanica': ns.z.stanica, 'skladba': (ns.z.get('posledne') or [''])[-1],
+                'miestnost': REPY[repy[0]].izba if repy | length == 1 else 'dom', 'od': teraz}
+               if ns.platne and ns.z else {} }}
       - action: script.redimo_domov_hudba_skonci
         data:
           repy: "{{ repy }}"
           aj_cudzie: true
         response_variable: koniec
+      - if: "{{ hlasom | default(false) and not koniec.nezastavene and not koniec.po_hlaseni }}"
+        then:
+          - event: redimo_domov_hudba_zapis
+            event_data:
+              pokracovanie: "{{ posledne }}"
       - variables:
           vysledok:
             odpoved: >-
@@ -942,6 +1126,7 @@ script:
         then:
           - action: script.redimo_domov_hudba_zastav
             data:
+              hlasom: "{{ hlasom | default(false) }}"
               miestnost: "{{ miestnost | default('', true) }}"
               odkial: "{{ odkial | default('', true) }}"
             response_variable: vysledok
@@ -1053,6 +1238,52 @@ automation:
 
 [% endif %]
   # Reproduktor prestal hrať a modul ho nezastavil. Po hlásení hudbu vráti, po dohranej pesničke pustí ďalšiu, inak nechá ticho.
+[% if skupina and jednotlive %]
+  - id: redimo_domov_hudba_vlastna
+    alias: "Hudba: člen skupiny hrá niečo vlastné"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: [[ jednotlive | y ]]
+        attribute: media_content_id
+    variables:
+      g: "[[ skupina ]]"
+      z: "{{ [[ zaznam("g") ]] }}"
+      rep: "{{ trigger.entity_id }}"
+      obsah: "{{ state_attr(rep, 'media_content_id') }}"
+    conditions:
+      - >-
+        {{ z.get('stav') == 'hra' and z.get('obsah') and obsah and obsah != z.obsah
+           and rep in [[ cleny() | trim ]] and not [[ povedz_ide() ]] and not [[ zvoni() ]] }}
+    actions:
+      [[ zapis("[g]", "none", "z.spolu") | trim | indent(6) ]]
+[% endif %]
+[% if skupina %]
+  - id: redimo_domov_hudba_vypadok
+    alias: "Hudba: skupina sa odpojila"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: [[ skupina ]]
+        to: unavailable
+    variables:
+      g: "[[ skupina ]]"
+      z: "{{ [[ zaznam("g") ]] }}"
+    conditions:
+      - "{{ z.get('stav') == 'hra' and trigger.from_state is not none and trigger.from_state.state == 'playing' }}"
+      - "{{ not z.get('obsah') or trigger.from_state.attributes.get('media_content_id') == z.obsah }}"
+    actions:
+      - delay: 3
+      - condition: template
+        value_template: "{{ is_state(g, 'unavailable') and [[ zaznam("g") ]].get('spolu') == z.spolu }}"
+      [[ zapis("[g]", "none", "z.spolu") | trim | indent(6) ]]
+      - action: script.redimo_domov_hudba_zaloha
+        data:
+          druh: "{{ z.druh }}"
+          stanica: "{{ z.stanica }}"
+          polozky: "{{ [{'id': z.polozka, 'nazov': z.nazov}] }}"
+        response_variable: zaloha
+[% endif %]
   - id: redimo_domov_hudba_skoncila
     alias: "Hudba: keď prestane hrať"
     mode: parallel
@@ -1279,7 +1510,7 @@ intent_script:
 [% for zamer, skript, polia in [
   ("Pusti", "pusti", {"co": "co", "stanica": "stanica"}), ("Dalsia", "dalsia", {}),
   ("Hlasitost", "to", {"povel": "smer", "uroven": "uroven", "menovane": "co"}), ("To", "to", {"povel": "povel"}),
-  ("Zastav", "zastav", {}),
+  ("Pokracuj", "pokracuj", {"co": "co"}), ("Zastav", "zastav", {}),
   ("VypniO", "zastav", {"minuty": "minuty"}), ("CoHra", "co_hra", {})] %]
   RedimoDomovHudba[[ zamer ]]:
     action:
@@ -1288,6 +1519,9 @@ intent_script:
         data:
           miestnost: "{{ izba | default('') }}"
           odkial: "{{ preferred_area_id | default('') }}"
+[% if zamer in ["Zastav", "To"] %]
+          hlasom: true
+[% endif %]
 [% for pole, slot in polia.items() %]
           [[ pole ]]: "{{ [[ slot ]] | default('') }}"
 [% endfor %]

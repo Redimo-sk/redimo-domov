@@ -671,6 +671,7 @@ script:
                 izba: "{{ zvoniaci }}"
                 ako: "{{ 'odklad' if zvoniaci == izba else 'vynechat' }}"
                 nove: "{{ nove if zvoniaci == izba else '' }}"
+                bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
       - action: input_datetime.set_datetime
         target:
           entity_id: "input_datetime.redimo_domov_budik_vynechat_{{ izba }}"
@@ -876,6 +877,7 @@ script:
               - action: script.redimo_domov_budik_zastav
                 data:
                   miestnost: "{{ izby[izba].oblast or area_id(izby[izba].reproduktor) or '' }}"
+                  bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
                 response_variable: vysledok
               - stop: "Zvonenie je vypnuté."
                 response_variable: vysledok
@@ -909,6 +911,7 @@ script:
                         izba: "{{ izba }}"
                         ako: clovek
                         nove: "{{ po_vynechani }}"
+                        bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
               - wait_template: >-
                   {{ is_state('input_datetime.redimo_domov_budik_najblizsie_' ~ izba, po_vynechani)
                      and not (dnesny and [[ zije() ]]) }}
@@ -1040,6 +1043,7 @@ script:
                     ako: "{{ 'odklad' if minut > 0 else 'clovek' }}"
                     nove: "{{ (utcnow() + timedelta(minutes=minut, seconds=30)).astimezone(now().tzinfo).strftime('%Y-%m-%d %H:%M:00') if minut > 0 else '' }}"
                     vsetky: "{{ minut > 0 }}"
+                    bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
               - wait_template: "{{ is_state('input_boolean.redimo_domov_budik_zvoni_' ~ izba, 'off') }}"
                 timeout: 3
                 continue_on_timeout: true
@@ -1075,6 +1079,7 @@ script:
                   izba: "{{ izba }}"
                   ako: vynechat
                   nove: "{{ po_budiku }}"
+                  bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
               - variables:
                   vysledok:
                     ok: true
@@ -1099,6 +1104,7 @@ script:
             data:
               miestnost: "{{ izby[izba].oblast or area_id(izby[izba].reproduktor) or '' }}"
               budik: "{{ '' if nejasny else izba }}"
+              bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
             response_variable: vysledok
           - stop: "Budík je zrušený."
             response_variable: vysledok
@@ -1242,7 +1248,7 @@ script:
             {%- from 'redimo_domov.jinja' import volno_komu -%}
             {%- set ns = namespace(dni={}) -%}
             {%- set dnes = strptime(now().strftime('%Y-%m-%d'), '%Y-%m-%d') -%}
-            {%- for u in odpoved[kalendar].get('events', [])[:500] if u.get('start', '') | string | length == 10 -%}
+            {%- for u in odpoved[kalendar].get('events', [])[:500] if u.get('visibility', '') | lower != 'private' and not (u.get('summary', '') | string | regex_search([[ skryt_udalost | y ]])) and u.get('start', '') | string | length == 10 -%}
             {%- set komu = volno_komu(u.get('summary', '')) | trim -%}
             {%- set od = [strptime(u.start, '%Y-%m-%d', dnes), dnes] | max -%}
             {%- set po = strptime(u.get('end', '') | string, '%Y-%m-%d', none) or od + timedelta(days=1) -%}
@@ -1427,6 +1433,7 @@ script:
                 {%- set miesto_budika = izby[izba].kde or kde(area_id(izby[izba].reproduktor)) -%}
                 Budík{{ ' ' ~ miesto_budika if miesto_budika }} zvonil {{ pocet_slovom(states('input_number.redimo_domov_budik_trvanie') | int(15), 'minútu', 'minúty', 'minút', 'z') }}, preto som ho vypla.
               miestnost: "{{ izby[izba].miestnost or izba }}"
+              bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
 
   # Vracia hlasitosť po budíku, kým ju prehrávač naozaj nemá, najviac päť minút. Niektoré prehrávače po každej novej skladbe
   # aj desiatky sekúnd neprijmú nijaký povel. Naraz čaká vždy len jeden: povel, ktorý by prišiel po človeku, by mu hlasitosť
@@ -1668,6 +1675,8 @@ script:
     mode: parallel
     max: 20
     sequence:
+      - condition: template
+        value_template: "{% from 'redimo_domov.jinja' import poplach_prehravaca %}{{ not poplach_prehravaca() }}"
       - action: "{{ sluzba }}"
         target:
           entity_id: "{{ prehravac }}"
@@ -1678,6 +1687,8 @@ script:
     mode: parallel
     max: 20
     sequence:
+      - condition: template
+        value_template: "{% from 'redimo_domov.jinja' import poplach_prehravaca %}{{ not poplach_prehravaca() }}"
       - if: "{{ stisit is defined }}"
         then:
           - action: media_player.volume_mute
@@ -1714,6 +1725,8 @@ script:
       [[ zvuk_hotovy() | trim | indent(6) ]]
       - condition: template
         value_template: "{{ url != '' and [[ to_iste() ]] }}"
+      - condition: template
+        value_template: "{% from 'redimo_domov.jinja' import poplach_prehravaca %}{{ not poplach_prehravaca() }}"
       - action: media_player.play_media
         continue_on_error: true
         target:
@@ -1732,6 +1745,8 @@ script:
     mode: parallel
     max: 20
     sequence:
+      - condition: template
+        value_template: "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ not poplach_svetiel() }}"
       - if: "{{ jas > 0 }}"
         then:
           - action: light.turn_on
@@ -2265,10 +2280,14 @@ is_state(svetlo, 'on') and (jas < 10 or (now() - states[svetlo].last_updated).to
                             svetlo: "{{ svetlo }}"
                             jas: "{{ jas if stmieva else 0 }}"
             - wait_template: >-
-                {{ not is_state('input_datetime.redimo_domov_budik_najblizsie_' ~ izba, najblizsie)
+                {%- from 'redimo_domov.jinja' import poplach_svetiel -%}
+                {{ poplach_svetiel() == 'true' or not is_state('input_datetime.redimo_domov_budik_najblizsie_' ~ izba, najblizsie)
                    or is_state('input_select.redimo_domov_budik_opakovanie_' ~ izba, 'vypnutý') }}
               timeout: "{{ 60 - now().second }}"
               continue_on_timeout: true
+            - if: "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ poplach_svetiel() == 'true' }}"
+              then:
+                - stop: "Poplach prerušil svitanie."
       # Budík niekto zrušil alebo presunul skôr, než zazvonil. Zhasne len to, čo rozsvietil a človek odvtedy nezmenil.
       - condition: template
         value_template: "{{ now().timestamp() < zazvoni }}"
@@ -2284,6 +2303,8 @@ is_state(svetlo, 'on') and (jas < 10 or (now() - states[svetlo].last_updated).to
             {%- set ns = namespace(z=[]) -%}
             {%- for svetlo in svetla if [[ nase() | indent(12) ]] -%}{%- set ns.z = ns.z + [svetlo] -%}{%- endfor -%}
             {{ ns.z }}
+      - condition: template
+        value_template: "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ not poplach_svetiel() }}"
       - if: "{{ zhasnut | length > 0 }}"
         then:
           - action: light.turn_off

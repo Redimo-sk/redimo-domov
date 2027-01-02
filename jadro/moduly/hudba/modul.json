@@ -5,6 +5,14 @@
   "zavisi": ["hlas"],
   "roly": [
     {
+      "rola": "hudba.skupina",
+      "domena": "media_player",
+      "povinna": false,
+      "viac": false,
+      "otazka": "Ktorý skupinový prehrávač má hrať pri povele všade?",
+      "nove": {"media_player": ["group"]}
+    },
+    {
       "rola": "budik.reproduktor",
       "domena": "media_player",
       "povinna": false,

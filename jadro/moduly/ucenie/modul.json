@@ -1,0 +1,9 @@
+{
+  "id": "ucenie",
+  "nazov": "Učenie z viet",
+  "popis": "Zapíše si text viet, ktorým nerozumel ani dom, ani AI, a na stránke Domov vám ich ponúkne naučiť. Zvuk nikdy.",
+  "zavisi": ["hlas"],
+  "roly": [],
+  "nastavenia": [],
+  "pre_ai": []
+}

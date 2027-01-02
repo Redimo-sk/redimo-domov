@@ -24,6 +24,7 @@
           "telefon": "Môj telefón na potvrdzovanie",
           "skupina": "Domáca skupina",
           "pamat": "Čo o mne dom vie",
+          "pritomnost": "Môj telefón v domácej sieti",
           "kod": "Nový obnovovací kód domácnosti"
         }
       },
@@ -79,6 +80,13 @@
         "description": "Vyberte zariadenia, na ktorých budete potvrdzovať zmeny. Spoločný tablet medzi ne nepatrí: potvrdil by na ňom ktokoľvek, kto ho má v ruke. Ďalší telefón potvrdíte na tom doterajšom.",
         "data": {
           "telefony": "Zariadenia"
+        }
+      },
+      "pritomnost": {
+        "title": "Môj telefón v domácej sieti",
+        "description": "{stav}\n\nKeď to zapnete, dom sa každú minútu pozrie, či je toto zariadenie v domácej sieti. Kým ho vidí, ste doma, aj keď telefón práve nehlási polohu. Za preč vás sieť nepovažuje skôr než po 15 minútach ticha a vtedy rozhoduje poloha z telefónu ako doteraz. Dom si zapamätá len adresu tohto zariadenia, iné zariadenia v sieti neukladá, a nič z toho neodchádza z domu. Otvorte to na telefóne pripojenom na domácu Wi-Fi. Zrušiť to môžete tu kedykoľvek.",
+        "data": {
+          "volba": "Čo urobiť"
         }
       },
       "pamat": {
@@ -216,32 +224,61 @@
     }
   },
   "services": {
-    "pamat": {"name": "Pamäť", "description": "Zápisy oprávneného člena a spoločné vety."},
+    "pamat": {
+      "name": "Memory",
+      "description": "Stores entries from authorised members and shared phrases."
+    },
     "vetva": {
-      "name": "Povel z vetvy",
-      "description": "Vnútorná služba. Automatizácia z vetvy cez ňu požiada o povel a strážca citlivých zariadení rozhodne, či sa vykoná. Ručne ju nepoužívajte.",
+      "name": "Branch command",
+      "description": "Checks a command from a branch before running it. For internal use only.",
       "fields": {
         "modul": {
-          "name": "Modul",
-          "description": "Modul vetvy, ktorý o povel žiada."
+          "name": "Module",
+          "description": "Branch module requesting the command."
         },
         "sluzba": {
-          "name": "Povel",
-          "description": "Služba Home Assistanta, napríklad light.turn_on."
+          "name": "Service",
+          "description": "Home Assistant service to call."
         },
         "ciel": {
-          "name": "Zariadenia",
-          "description": "Zariadenia, ktorých sa povel týka."
+          "name": "Devices",
+          "description": "Targets of the command."
         },
         "udaje": {
-          "name": "Údaje",
-          "description": "Ďalšie údaje povelu."
+          "name": "Data",
+          "description": "Additional command data."
         }
       }
     },
     "dennik_smie": {
-      "name": "Kto smie vedieť o ľuďoch",
-      "description": "Vnútorná služba. Denník domu sa ňou opýta, či ten, kto sa práve pýta, smie vedieť, kto bol doma. Ručne ju nepoužívajte."
+      "name": "Home log access",
+      "description": "Checks whether the requester may learn who was at home."
+    },
+    "pozastav": {
+      "name": "Pause motion lighting",
+      "description": "Allows an adult member to pause or resume motion lighting.",
+      "fields": {
+        "co": {
+          "name": "Automation",
+          "description": "Motion lighting."
+        },
+        "dokedy": {
+          "name": "Duration",
+          "description": "How long to pause or when to resume."
+        }
+      }
+    },
+    "odloz_hlasenie": {
+      "name": "Defer announcement",
+      "description": "Stores an announcement for later playback in a room."
+    },
+    "prosby": {
+      "name": "Requests for help",
+      "description": "Stores household requests for help and responses from members."
+    },
+    "spravy": {
+      "name": "Messages",
+      "description": "Delivers a message to selected members in the app."
     }
   }
 }

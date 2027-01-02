@@ -263,6 +263,46 @@ def test_vynimka_pre_tajomstvo_nie_je_dovolena(tmp_path):
         ku.nacitaj_vynimky(str(subor))
 
 
+def test_verejny_text_pusti_len_presny_text_v_presnom_subore(tmp_path):
+    (tmp_path / "zakazane.txt").write_text("slovo:Hviezdoslava\n", encoding="utf-8")
+    pravidla = ku.nacitaj_zakazane(str(tmp_path / "zakazane.txt"))
+    zoznam = tmp_path / "v.json"
+    zoznam.write_text(json.dumps([{"subor": "povod.json", "druh": "verejny_text", "dovod": "autor",
+                                   "casti": ["Vymyslený Autor ", "Hviezdo", "slava"]}]), encoding="utf-8")
+    vynimky = ku.nacitaj_vynimky(str(zoznam))
+    assert "zakazane" not in [n.druh for n in ku.kontroluj_obsah("v.json", zoznam.read_bytes(), pravidla, vynimky)]
+
+    def nalezy(subor, riadok):
+        return [n.druh for n in ku.kontroluj_obsah(subor, (riadok + "\n").encode(), pravidla, vynimky)]
+    presny = '  "vyvojar": "Vymyslený Autor ' + 'Hviezdoslava",'
+    assert nalezy("povod.json", presny) == []
+    assert nalezy("iny.json", presny) == ["zakazane"]                             # iný súbor
+    assert nalezy("povod.json", '  "vyvojar": "Hviezdo' + 'slava",') == ["zakazane"]     # iný tvar mena
+    assert nalezy("povod.json", presny + " Hviezdo" + "slava") == ["zakazane"]       # meno aj mimo presného textu
+    assert nalezy("povod.json", presny + " " + ip(10, 1, 2, 3)) == ["adresa"]        # iný druh výnimka nepustí
+    for zle in ({"casti": []}, {"casti": ["", "x"]}, {"casti": "Vymyslený Autor"}, {"casti": ["kratke"]}, {"subor": ""}):
+        zoznam.write_text(json.dumps([{"subor": "povod.json", "druh": "verejny_text", "dovod": "autor",
+                                       "casti": ["Vymyslený Autor"], **zle}]), encoding="utf-8")
+        with pytest.raises(ku.Chyba):
+            ku.nacitaj_vynimky(str(zoznam))
+
+
+def test_meno_autora_prejde_len_v_povode_a_pravnych_suboroch(tmp_path):
+    """Brána má meno autora v zozname zakázaných. Strom musí prejsť, ten istý riadok v inom súbore alebo iný tvar mena nie."""
+    povod = json.loads((ROOT / "jadro" / "povod.json").read_text(encoding="utf-8"))
+    priezvisko = povod["vyvojar"].split(" – ")[0].split()[-1]
+    zoznam = tmp_path / "zakazane.txt"
+    zoznam.write_text("slovo:%s\n" % priezvisko, encoding="utf-8")
+    vysledok = spusti("--strom", "--repo", str(ROOT), "--zakazane", str(zoznam))
+    assert vysledok.returncode == 0, vysledok.stdout + vysledok.stderr
+    pravidla, vynimky = ku.nacitaj_zakazane(str(zoznam)), ku.nacitaj_vynimky(str(ROOT / "nastroje" / "kontrola_vynimky.json"))
+    riadok = ('  "vyvojar": "%s",\n' % povod["vyvojar"]).encode()
+    assert ku.kontroluj_obsah("jadro/povod.json", riadok, pravidla, vynimky) == []
+    assert [n.druh for n in ku.kontroluj_obsah("jadro/kardea/bin/kardea_povod.py", riadok, pravidla, vynimky)] == ["zakazane"]
+    iny_tvar = ('  "vyvojar": "%s",\n' % priezvisko).encode()
+    assert [n.druh for n in ku.kontroluj_obsah("jadro/povod.json", iny_tvar, pravidla, vynimky)] == ["zakazane"]
+
+
 # --- rozhranie príkazového riadka (kritériá prijatia) --------------------
 
 
@@ -322,6 +362,7 @@ def test_vlastny_strom_redimo_domov_je_cisty():
     vysledok = spusti("--strom", "--repo", str(ROOT))
     assert vysledok.returncode == 0, vysledok.stdout + vysledok.stderr
     nove = [str(ROOT / "nastroje" / "kontrola_udajov.py"), str(ROOT / "nastroje" / "pre-receive"), str(ROOT / "testy" / "test_kontrola_udajov.py")]
+    nove.extend(str(ROOT / subor) for subor in ("jadro/android/assets/ZXing-LICENSE.txt", "jadro/kardea/bin/kardea_suhlasy.py"))
     vysledok = spusti("--subory", *nove, "--repo", str(ROOT))
     assert vysledok.returncode == 0, vysledok.stdout + vysledok.stderr
 

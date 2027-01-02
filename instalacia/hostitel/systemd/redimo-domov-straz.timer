@@ -1,0 +1,12 @@
+# Redimo Domov: každých päť minút, prvýkrát päť minút po štarte počítača. Tak často kvôli internetu: výpadok dlhší ako desať
+# minút tak nevypadne medzi dvoma skúškami. Disky, stroje a ostatné stráž kontroluje raz za štvrťhodinu.
+[Unit]
+Description=Redimo Domov: denná stráž počítača
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,22 @@
+# Redimo Domov: kto je doma podľa domácej siete, len telefóny členov, ktorí si to sami zapli. Nič neopustí dom.
+# Spúšťa ju redimo-domov-pritomnost.timer. Pri vypnutom module len upratá, čo po ňom ostalo.
+[Unit]
+Description=Kto je doma podľa domácej siete
+Wants=trezor-kardea.service
+After=network-online.target trezor-kardea.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/kardea/bin/kardea_pritomnost.py raz
+# Dve čakania na odpovede ARP a dve krátke spojenia s Home Assistantom; ďalší beh príde o minútu.
+TimeoutStartSec=55
+MemoryMax=64M
+Nice=10
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kardea
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

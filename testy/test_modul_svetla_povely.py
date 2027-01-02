@@ -234,3 +234,109 @@ def test_vypni_vsetko_nepretne_hlasenie_na_reproduktore():
     th.poplach(d)
     d.cakaj(5)
     assert d.povedz(VSETKO) == "Vypla som svetlá. Hudba skončí hneď po hlásení." and not th.pretate(d)
+
+
+def test_posun_bielej_a_navrat_platia_len_pri_znamom_stave():
+    d = dom({STROP: svetlo("on", brightness=102, color_mode="color_temp", color_temp_kelvin=4000)})
+    assert "teplejšie" in d.povedz(FARBA, farba="teplejsie", izba="spalna")
+    assert d.states[STROP].attributes["color_temp_kelvin"] == 3100 and jas(d) == 40
+    d.povedz(FARBA, farba="teplejsie", kratko="ano")
+    assert d.states[STROP].attributes["color_temp_kelvin"] == 2700
+    assert "Ďalej" in d.povedz(FARBA, farba="teplejsie", kratko="ano")
+    assert "vrátila" in d.povedz(FARBA, povel="spat")
+    assert d.states[STROP].attributes["color_temp_kelvin"] == 3100
+    d.povedz(FARBA, farba="studensie", izba="spalna")
+    assert d.states[STROP].attributes["color_temp_kelvin"] == 4000
+    d.cakaj(900)
+    assert "Neviem" in d.povedz(FARBA, povel="spat")
+    assert "Kúrenie" in d.povedz(FARBA, farba="teplejsie", kratko="ano")
+    assert d.states[STROP].attributes["color_temp_kelvin"] == 4000
+
+
+def test_farba_na_slabom_svetle_a_spat_vratane_zhasnuteho():
+    d = dom({STROP: svetlo("on", brightness=3, color_mode="hs", hs_color=[120, 100]), LAMPA: svetlo()})
+    d.povedz(FARBA, farba="modra", izba="spalna", rozsviet="ano")
+    assert jas(d) == 40 and d.states(LAMPA) == "on"
+    d.povedz(FARBA, povel="spat")
+    assert jas(d) == 1 and d.states[STROP].attributes["hs_color"] == [120, 100] and d.states(LAMPA) == "off"
+    d.povedz(FARBA, farba="tepla", izba="spalna")
+    assert jas(d) == 1
+
+
+@pytest.mark.parametrize("atributy", [{"brightness": 30}, {"color_mode": "hs", "hs_color": [0, 100]}])
+def test_navrat_bez_jasu_alebo_farby_nic_neskusa(atributy):
+    d = dom({STROP: svetlo("on", **atributy)})
+    d.povedz(FARBA, farba="modra", izba="spalna")
+    assert "Neviem" in d.povedz(FARBA, povel="spat")
+    assert len(d.sluzby_volane("light.turn_on")) == 1
+
+
+@pytest.mark.parametrize("vynechaj, chyba", [("hs_color", "Farbu"), ("brightness_pct", "Nový jas"), ("", "na modro")])
+def test_spolocny_povel_rozlisi_nepotvrdenu_cast(vynechaj, chyba):
+    def prijmi(d, e, data):
+        zapni(d, e, {k: v for k, v in data.items() if k != vynechaj})
+    d = dom({STROP: svetlo("on", brightness=3)}, **{"light.turn_on": prijmi})
+    veta = d.povedz(FARBA, farba="modra", hodnota=65, izba="spalna")
+    assert chyba in veta and veta.count("nepotvrdilo") == bool(vynechaj)
+    assert len(d.sluzby_volane("light.turn_on")) == 1
+
+
+POMALY = "RedimoDomovSvetlaPomaly"
+
+
+def test_pomaly_zhasne_len_rozsvietene_a_pamata_si_koniec():
+    d = dom({STROP: svetlo("on", brightness=255), LAMPA: svetlo()})
+    assert "pomaly" in d.povedz(POMALY, izba="spalna", minuty=2)
+    d.cakaj(60)
+    assert jas(d) == 50 and d.states(LAMPA) == "off"
+    d = p.Dom(d.profil, d.stavy, d.teraz, moduly=("hlas", "svetla"), sluzby=d.sluzby)
+    d.cakaj(60)
+    assert d.states(STROP) == "off"
+    assert "Nevidím" in d.povedz(POMALY, izba="spalna")
+
+
+@pytest.mark.parametrize("zasah", ["zrus", "jas", "farba", "poplach", "vypinac"])
+def test_zasah_zrusi_pomaly_koniec(zasah):
+    d = dom({STROP: svetlo("on", brightness=255)})
+    assert "120" in d.povedz(POMALY, izba="spalna", minuty=121)
+    d.povedz(POMALY, izba="spalna")
+    d.cakaj(60)
+    assert jas(d) == 95
+    if zasah == "zrus":
+        assert "zrušila" in d.povedz(POMALY, zrus="ano")
+    elif zasah == "poplach":
+        d.zmen("binary_sensor.vzor_dym", "on", device_class="smoke")
+        d.zmen("binary_sensor.vzor_dym", "off")
+    elif zasah == "vypinac":
+        d.zmen(STROP, "off")
+        d.zmen(STROP, "on")
+    elif zasah == "farba":
+        d.zmen(STROP, "on", hs_color=[120, 100])
+    else:
+        d.zmen(STROP, "on", brightness=51)
+    bolo = jas(d)
+    d.cakaj(1200)
+    assert jas(d) == bolo
+
+
+def test_denna_biela_neprebije_volbu_ani_stmievanie():
+    d = dom({STROP: svetlo("on", brightness=51), "sun.sun": "above_horizon"}, {"svetla.podla_dna": (STROP,)})
+    d.cakaj(300)
+    assert not d.sluzby_volane("light.turn_on")
+    d.zmen("input_boolean.redimo_domov_svetla_podla_dna", "on")
+    d.cakaj(300)
+    assert d.states[STROP].attributes["color_temp_kelvin"] == 4000 and jas(d) == 20
+    d.povedz(FARBA, farba="studena", izba="spalna")
+    d.zmen("sun.sun", "below_horizon")
+    d.cakaj(300)
+    assert d.states[STROP].attributes["color_temp_kelvin"] == 5000
+    d.zmen(STROP, "off")
+    d.cakaj(300)
+    assert d.states(STROP) == "off"
+    d.zmen(STROP, "on")
+    d.cakaj(300)
+    assert d.states[STROP].attributes["color_temp_kelvin"] == 2700
+    d.povedz(POMALY, izba="spalna")
+    d.zmen("sun.sun", "above_horizon")
+    d.cakaj(300)
+    assert d.states[STROP].attributes["color_temp_kelvin"] == 2700

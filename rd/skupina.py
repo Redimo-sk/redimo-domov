@@ -127,6 +127,13 @@ def _napln(s) -> None:
     s.spusti(["systemctl", "try-restart", CLENOVIA], over=False)
 
 
+def povol_kalendar(s):
+    if _je(s, "id", POUZIVATEL):
+        verzie = s.spusti(["mariadb", "kardea", "-N", "-B", "-e", "SELECT verzia FROM rd_schema"], cita=True).text
+        if "22" in verzie.split():
+            s.spusti(["mariadb"], vstup=f"GRANT SELECT ON kardea.skupina_kalendar TO '{POUZIVATEL}'@'localhost';")
+
+
 def priprav(s, zmena: bool = False) -> bool:
     """Kľúč uloženia musí byť na mieste skôr, než program zamkne prvé tajomstvo skupiny. Vráti, či sa niečo zmenilo."""
     if nahrad_subor(s, JEDNOTKA_V_REPO, JEDNOTKA, 0o644):
@@ -136,6 +143,7 @@ def priprav(s, zmena: bool = False) -> bool:
         s.spusti(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", POUZIVATEL])
     if zmena or not prava_su(s, POUZIVATEL, prikazy_databazy()):      # nové vydanie mohlo pridať tabuľku
         s.spusti(["mariadb"], vstup="\n".join(prikazy_databazy()) + "\n", cas=60)
+    povol_kalendar(s)
     if not _je(s, "test", "-f", TREZOR_SUBOR):
         s.spusti([TREZOR, "generuj", TREZOR_KLUC])      # hodnotu vytvorí trezor, tu ju nikto nevidí
         _napln(s)

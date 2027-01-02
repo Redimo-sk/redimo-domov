@@ -1,7 +1,7 @@
 {
   "id": "kamery",
   "nazov": "Kamery",
-  "popis": "Napíše, keď niektorá kamera vyše hodiny nedáva obraz. Upozornenia a snímky o ľuďoch sú v tejto verzii vypnuté.",
+  "popis": "Napíše, keď niektorá kamera vyše hodiny nedáva obraz. Obraz a upozornenie na osobu v aplikácii zapnete samostatnými súhlasmi.",
   "zavisi": ["hlas"],
   "roly": [
     {
@@ -24,6 +24,13 @@
       "povinna": false,
       "viac": true,
       "otazka": "Ktoré ďalšie snímače rozpoznajú osobu vonku? Hlas ani AI ich potom nedostanú."
+    },
+    {
+      "rola": "kamery.bateriove",
+      "domena": "camera",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré kamery sú na batériu a majú sa prebudiť iba po ťuknutí?"
     },
     {
       "rola": "kamery.nehlasit",

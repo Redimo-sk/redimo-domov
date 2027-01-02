@@ -248,7 +248,8 @@ def test_vypadok_pocasia_ani_kalendara_odpoved_nezdrzi(monkeypatch):
         text = (await opytaj(ha))[0]
         prva, zaciatok = time.monotonic() - zaciatok, time.monotonic()
         assert "Teraz sa nedá zistiť: predpoveď na dnes, predpoveď na zajtra, kalendár „Rodina“." in text
-        assert "V spoločnom kalendári" not in text                              # že je prázdny, by nebola pravda
+        assert "V spoločnom kalendári sa program nedá spoľahlivo overiť." in text
+        assert "V spoločnom kalendári je dnes:" not in text
         for _ in range(3):
             assert (await opytaj(ha))[0]
         dalsie = time.monotonic() - zaciatok
@@ -265,19 +266,25 @@ def test_stary_udaj_nie_je_fakt(monkeypatch):
     """Predpoveď spred troch hodín a včerajšie okno kalendára sa nepoužijú, súhrn to prizná."""
     async def praca(ha, zdroje, domov, modul):
         assert "Zubár" in (await opytaj(ha))[0]
-        zdroje.pokazene |= {METEO, RODINA}
+        # Pri pomalom čítaní ešte platí posledný údaj. Výslovná chyba zdroja by ho hneď zrušila.
+        zdroje.mlcia |= {METEO, RODINA}
         monkeypatch.setitem(ph.HODINY, "teraz", "2026-12-25T09:30:00+00:00")
         assert "Zubár" in (await opytaj(ha))[0]                                 # posledné známe, ešte čerstvé
         monkeypatch.setitem(ph.HODINY, "teraz", "2026-12-25T09:43:00+00:00")
         text = (await opytaj(ha))[0]
         assert "Zubár" not in text and "nedá zistiť: predpoveď na dnes" in text
-        zdroje.pokazene.clear()
+        zdroje.mlcia.clear()
+        citania = list(domov.dnes._bezi.values())
+        for uloha in citania:
+            uloha.cancel()
+        await asyncio.gather(*citania, return_exceptions=True)
         monkeypatch.setitem(ph.HODINY, "teraz", "2026-12-25T23:50:00+00:00")
         assert "Zajtra: celý deň „Výlet“" in (await opytaj(ha))[0]
-        zdroje.pokazene |= {RODINA}
+        zdroje.mlcia.add(RODINA)
         monkeypatch.setitem(ph.HODINY, "teraz", "2026-12-26T00:10:00+00:00")
         text = (await opytaj(ha))[0]
         assert "Výlet" not in text and "kalendár „Rodina“" in text
+        domov.dnes._bezi[RODINA, "events"].cancel()
     skus(monkeypatch, praca)
 
 

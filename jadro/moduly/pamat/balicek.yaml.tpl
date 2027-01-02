@@ -6,6 +6,7 @@
    Od je deň, z ktorého sa rátajú ďalšie, preto termín presunutý raz rytmus nepokazí. Naposledy je pripomienka, ktorá už bola.
    Úloha len s dňom je domáci termín (odpad, narodeniny), úloha s hodinou pripomienka na presný čas. Po splnení sa posunie na
    ďalší termín a zo zoznamu nezmizne. #]
+[% set ODPAD = "vyvoz|odvoz|odpad|smet|kontajner|popolnic|vyvaz|odvaz" %]
 [% set KROKY = {"každý deň": "d1", "každý pracovný deň": "p", "každý týždeň": "d7", "každý druhý týždeň": "d14",
                 "každý tretí týždeň": "d21", "každý štvrtý týždeň": "d28", "každý mesiac": "m1", "každý druhý mesiac": "m2",
                 "každé tri mesiace": "m3", "každého pol roka": "m6", "každý rok": "m12",
@@ -973,7 +974,7 @@ script:
       od: >-
         [[ zaciatok() | indent(8) ]]
       s_vecerom: >-
-        {{ uloha_text | string | slugify(' ') | regex_search('vyvoz|odvoz|odpad|smet|kontajner|popolnic|vyvaz|odvaz') }}
+        {{ uloha_text | string | slugify(' ') | regex_search('[[ ODPAD | safe ]]') }}
       v: >-
         {%- set x = vopred | default('', true) | string | trim | lower -%}
         {{ x if x in ['vecer', 'rano'] or 0 < x | int(0) <= 60 else ('vecer' if s_vecerom else 'rano') }}
@@ -1307,8 +1308,6 @@ automation:
                 plati: >-
                   {{ repeat.item.den >= dnes if repeat.item.den else
                      teraz - repeat.item.kedy <= 7200 or noc and repeat.item.kedy >= noc_od }}
-                # V noci a v tichom režime by to povedz len napísalo.
-                povedat: "{{ doma and not ticho and plati }}"
                 caka: >-
                   {{ '' if not (nove and plati) else 'po návrate' if not doma else 'ráno' if noc and [[ (hovori != []) | y ]] else '' }}
                 text: >-
@@ -1321,11 +1320,42 @@ automation:
                   Pripomínam neskoro, malo to byť [[ kedy("repeat.item.kedy") ]]: {{ repeat.item.co }}.
                   {%- else -%}Pripomínam: {{ repeat.item.co }}.
                   {%- endif -%}
+                # Keď sa má iba písať, správu odošle priamo pripomienka, presne raz.
+                povedat: >-
+                  {%- from 'redimo_domov.jinja' import sukromie -%}
+                  {{ doma and not ticho and plati and not sukromie(text, true) }}
+[% if modul("prosba") %]
+                odpad: >-
+                  {{ nove and plati and p.den in [dnes, zajtra] and p.co | string | slugify(' ') | regex_search('[[ ODPAD | safe ]]') }}
+                vec: "{{ 'pamat odpad ' ~ p.uid ~ ' ' ~ p.den }}"
+            - if: "{{ odpad }}"
+              then:
+                - event: redimo_domov_prosba
+                  event_data:
+                    vec: "{{ vec }}"
+                    co: "pripraviť odpad na vývoz"
+                    preco: "{{ text }}"
+                    miesto: ""
+                    hotovo: {}
+                    deti: false
+                - delay: 1
+            - action: redimo_domov.prosby
+              response_variable: prijem
+              continue_on_error: true
+            - variables:
+                prevzate: >-
+                  {{ odpad and prijem is defined and prijem is mapping
+                     and (vec in prijem.get('rad', {}) or vec in prijem.get('bolo', {})) }}
+                caka: "{{ '' if prevzate else caka }}"
+                hlasit: "{{ nove and not prevzate }}"
+[% else %]
+                hlasit: "{{ nove }}"
+[% endif %]
                 zaciatok: "{{ now().timestamp() }}"
 [% if hovori %]
-            - if: "{{ nove and povedat }}"
+            - if: "{{ hlasit and povedat }}"
               then:
-                [[ spusti("povedz", {"text": "text"}) | trim | indent(16) ]]
+                [[ spusti("povedz", {"text": "text", "sukromne": "true", "bez_odkladu": "true"}) | trim | indent(16) ]]
                 - wait_template: "{{ not is_state('script.redimo_domov_povedz', 'on') }}"
                   timeout: 90
                   continue_on_timeout: true
@@ -1333,7 +1363,7 @@ automation:
             # Vetu, ktorú nikto nepočul, napíše povedz samo. Inak ju napíše pripomienka, aj keď hlásenie skončilo chybou.
             - if: >-
                 {%- set s = states['sensor.redimo_domov_povedane'] -%}
-                {{ nove and not (povedat and s is not none and s.last_changed.timestamp() >= zaciatok
+                {{ hlasit and not (povedat and s is not none and s.last_changed.timestamp() >= zaciatok
                    and not s.attributes.get('pocute')) }}
               then:
                 [[ spusti("napis", {"text": "text"}) | trim | indent(16) ]]
@@ -1341,7 +1371,7 @@ automation:
             - condition: template
               value_template: >-
                 {%- set s = states['sensor.redimo_domov_povedane'] -%}
-                {{ not nove or [[ odislo("napis") ]] or (povedat and s is not none and s.last_changed.timestamp() >= zaciatok
+                {{ not hlasit or [[ odislo("napis") ]] or (povedat and s is not none and s.last_changed.timestamp() >= zaciatok
                    and s.attributes.get('pocute') | default([], true) | length > 0) }}
             - if: "{{ nove }}"
               then:
@@ -1375,7 +1405,7 @@ automation:
                    povie_sa | map(attribute='napisane') | unique | join, 'Medzitým som písala') }}
                 {{- ' viac pripomienok. Sú v telefóne.' if povie_sa | length > 3 else
                     ' pripomienku: ' ~ povie_sa | map(attribute='co') | join('; ') ~ '.' }}
-          [[ spusti("povedz" if hovori else "napis", {"text": "text"}) | trim | indent(10) ]]
+          [[ spusti("povedz" if hovori else "napis", {"text": "text", "sukromne": "true", "bez_odkladu": "true"} if hovori else {"text": "text"}) | trim | indent(10) ]]
       - condition: template
         value_template: "{{ not nove or [[ odislo("povedz" if hovori else "napis") ]] }}"
       - event: redimo_domov_pamat

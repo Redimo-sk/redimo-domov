@@ -473,6 +473,23 @@ def test_bez_jasneho_suhlasu_sa_vydanie_nezostavi(tmp_path, riadok, zavaznost, s
         assert json.loads((vystup / "SUPIS.json").read_text(encoding="utf-8"))["suhlas"] == suhlas
 
 
+def test_supis_nesie_povod_z_vydavaneho_stromu(tmp_path):
+    """Pôvod a kontakt na vývojára idú do súpisu tak, ako sú v jadro/povod.json vydávaného commitu. Údaje sú vymyslené."""
+    povod = {"nazov": "Redimo Domov", "vyvojar": "Vymyslený vývojár", "web": "https://example.org"}
+    repo, sha = _mini_repo(tmp_path / "repo", VERZIA, "## %s\nModuly: rd\nSúhlas: žiadny\n- Zmena pre ľudí.\n" % VERZIA,
+                           extra_subor=("jadro/povod.json", json.dumps(povod, ensure_ascii=False) + "\n"))
+    zakazane = tmp_path / "zakazane.txt"
+    zakazane.write_text("slovo:%s\n" % ZAKAZANE_SLOVO, encoding="utf-8")
+
+    def zostav(ref, vystup):
+        return vydaj.main(["zostav", "--repo", str(repo), "--ref", ref, "--vystup", str(vystup), "--zakazane", str(zakazane),
+                           "--zavaznost", "bezna", "--najstarsia", NAJSTARSIA, *PRVE])
+    assert zostav(sha, tmp_path / "v1") == 0
+    assert json.loads((tmp_path / "v1" / "SUPIS.json").read_text(encoding="utf-8"))["povod"] == povod
+    zly = _zapis_do(repo, {"jadro/povod.json": "[]\n"}, "pokazeny povod")
+    assert zostav(zly, tmp_path / "v2") == 1 and not (tmp_path / "v2" / "SUPIS.json").exists()
+
+
 CAS = "2027-02-05T18:00:00Z"
 
 

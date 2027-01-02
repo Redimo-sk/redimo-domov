@@ -34,6 +34,19 @@
 - Kotol: povedzte svojmu agentovi, čím sa zapína, zapíše to do `roly.json` ako `kurenie.kotol`. Vlastnú ochranu kotla
   proti zamrznutiu nechajte zapnutú. Keď Home Assistant nebeží, kotol ostane tak, ako bol.
 
+## Strop a mráz
+- Pomocník „Prípustné prekročenie izbovej teploty“ začína na 0,5 °C. V `moduly/kurenie.json`
+  môže mať izba vlastný limit, napríklad `{"tolerancia": {"kupelna": 2}}`.
+- `kurenie.hlavny_teplomer` meria teplotu domu. Nad najvyššou žiadanou teplotou povoľuje
+  `strop_beh` 1,5 °C pri kúrení a `strop_pokoj` 0,5 °C pri prestávke. Ak niektorá izba
+  klesne pod `chlad_od` (16 °C), strop nebráni kúreniu podľa plánu.
+- Po 58 minútach bez údajov pri teplote pod `mraz_od` (−5 °C) termostat drží rezervu
+  `mraz_rezerva` (1 °C nad bežnými 15 °C), najviac po najnižšie želanie izieb.
+  Ochrana skončí po oteplení o stupeň alebo po strate čerstvého vonkajšieho merania.
+- Pri vypínači sú cykly vypnuté. Až po posúdení kúrenárom ich môže správca povoliť cez
+  `bin/domov suhlas mraz_cykly ano`. Po 45 minútach prestávky môže kotol bežať 15 minút.
+  Pri výpadku riadenia musí kotol bezpečne zastaviť vlastná poistka.
+
 ## Keď to nejde
 - Opýtajte sa „Prečo sa nekúri v spálni?“ Dom povie skutočný dôvod.
 - „Termostat neodpovedá“: vymeňte batériu a skúste, či ho vidno v Home Assistante.

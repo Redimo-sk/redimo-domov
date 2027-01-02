@@ -2,9 +2,12 @@
 
 Údaje sú v SUCASTI.json, súbor LICENCIE je z nich vygenerovaný. Po zmene súpisu ho obnovte z koreňa stromu:
   python3 -m rd.licencie > LICENCIE
+
+Pôvod Redimo Domov a kontakt na vývojára sú v jadro/povod.json, číta ich povod().
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -43,6 +46,17 @@ def autori(strom) -> str:
             text = f" Text licencie: {s['text']}" if s.get("text") else ""
             riadky.append(f"- {s['nazov']}, {s['licencia']}. {s['autor']}.{text}")
     return "Súčasti, pri ktorých licencia žiada uviesť autora:\n" + "\n".join(riadky) + "\n"
+
+
+def povod():
+    """Modul s pôvodom programu (jadro/kardea/bin/kardea_povod.py). Ten istý číta aj stroj mozog, údaje sú len v jadro/povod.json."""
+    cesta = Path(__file__).resolve().parents[1] / "jadro" / "kardea" / "bin" / "kardea_povod.py"
+    spec = importlib.util.spec_from_file_location("rd_kardea_povod", cesta)
+    modul = sys.modules.get(spec.name)
+    if modul is None:
+        modul = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modul)
+    return modul
 
 
 def supis(strom) -> str:

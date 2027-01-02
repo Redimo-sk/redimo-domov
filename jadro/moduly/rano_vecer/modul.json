@@ -4,6 +4,8 @@
   "popis": "Ráno povie, čo vás čaká, a na dobrú noc upokojí dom.",
   "zavisi": ["hlas"],
   "roly": [
+    {"rola": "telefon.bateria", "domena": "sensor", "povinna": false, "viac": true,
+     "otazka": "Ktoré batérie telefónov má dom so súhlasom večer skontrolovať?"},
     {
       "rola": "kalendar.rodina",
       "domena": "calendar",
@@ -16,7 +18,7 @@
       "domena": "calendar",
       "povinna": false,
       "viac": true,
-      "otazka": "Ktoré osobné kalendáre smie dom čítať nahlas, keď to zapnete?"
+      "otazka": "Ktoré kalendáre treba vynechať zo spoločného prehľadu?"
     },
     {
       "rola": "pocasie.domov",
@@ -55,10 +57,16 @@
     }
   ],
   "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_rano_vecer_bez_budika", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_rano_vecer_suhrn", "predvolene": false},
+    {"entita": "input_datetime.redimo_domov_rano_vecer_suhrn_cas", "predvolene": "21:00:00"},
+    {"entita": "input_boolean.redimo_domov_rano_vecer_kratko", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_rano_vecer_pocasie", "predvolene": true},
+    {"entita": "input_boolean.redimo_domov_rano_vecer_ulohy", "predvolene": true},
+    {"entita": "input_boolean.redimo_domov_rano_vecer_dom", "predvolene": true},
     {"entita": "input_boolean.redimo_domov_rano_vecer_pripomienka", "predvolene": true},
     {"entita": "input_datetime.redimo_domov_rano_vecer_pripomienka_cas", "predvolene": "19:00:00"},
-    {"entita": "input_boolean.redimo_domov_rano_vecer_volno", "predvolene": true, "len_novy_dom": true},
-    {"entita": "input_boolean.redimo_domov_rano_vecer_osobne", "predvolene": false}
+    {"entita": "input_boolean.redimo_domov_rano_vecer_volno", "predvolene": true, "len_novy_dom": true}
   ],
   "pre_ai": ["script.redimo_domov_rano_vecer_rano", "script.redimo_domov_rano_vecer_noc"]
 }

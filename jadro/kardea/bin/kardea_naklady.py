@@ -24,7 +24,7 @@ def nacitaj() -> dict | None:
     try:
         d = json.loads(NAPOCITANE.read_text(encoding="utf-8"))
         dni = {str(den): {str(k): {p: h[p] for p in _POLIA} for k, h in druhy.items()} for den, druhy in d["dni"].items()}
-        return {"dni": dni, "modely": [str(m) for m in d["modely"]], "zlyhania": {k: int(v) for k, v in d["zlyhania"].items()}}
+        return {"vynechane": d.get("vynechane", {}), "dni": dni, "modely": [str(m) for m in d["modely"]], "zlyhania": {k: int(v) for k, v in d["zlyhania"].items()}}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 

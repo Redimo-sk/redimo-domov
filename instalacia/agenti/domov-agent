@@ -223,6 +223,21 @@ def stav() -> int:
 
 # --- spustenie agenta človekom ---------------------------------------------------------------------
 
+def limit_agenta(program: str, nazov: str) -> str:
+    """Veta, keď má nástroj agenta podľa podkladov vyčerpaný limit. Iný nástroj tu nie je, agent teda počká; dom ide ďalej."""
+    sys.path.insert(0, str(VYDANIE / "jadro" / "kardea" / "bin"))
+    try:
+        import kardea_limity as kl
+        udaje = json.loads((PODKLADY / "limity.json").read_text(encoding="utf-8"))["stav"]
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        return ""                                          # bez podkladov o limite nevieme, agent sa spustí
+    s = kl.stav(f"agent_{program}", udaje if isinstance(udaje, dict) else {})
+    if s["stav"] != kl.VYCERPANE:
+        return ""
+    return (f"{nazov} má teraz vyčerpaný limit účtu domácnosti, iný nástroj agenta tu nie je. Skúste to po obnove limitu. "
+            "Dom a jeho povely fungujú ďalej.")
+
+
 def spusti() -> int:
     """Nahradí tento program zvoleným agentom. Prihlasuje sa v ňom človek vlastným účtom, nič sa tu nečíta ani neukladá."""
     try:
@@ -235,6 +250,8 @@ def spusti() -> int:
         podklady()
     except (Chyba, OSError, subprocess.SubprocessError) as e:
         print(f"Podklady sú staršie, nové sa nepodarilo stiahnuť: {e}", file=sys.stderr)
+    if veta := limit_agenta(program, str(nastroj.get("nazov") or program)):
+        raise Chyba(veta)
     os.chdir(DOMOV)
     if prihlasenie != [program] and not (DOM / nastroj["prihlaseny"]).is_file():
         if subprocess.run(prihlasenie).returncode:

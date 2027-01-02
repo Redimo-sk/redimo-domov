@@ -4,6 +4,8 @@
   "popis": "Pri odchode zhasne, zastaví hudbu a pripomenie, čo ostalo otvorené. Po návrate rozsvieti.",
   "zavisi": ["hlas"],
   "roly": [
+    {"rola": "svetla.dovolenka", "domena": "light", "povinna": false, "viac": true,
+     "otazka": "Ktoré svetlá majú večer svietiť počas dovolenky?"},
     {
       "rola": "svetla.prichod",
       "domena": ["light", "switch"],
@@ -70,6 +72,9 @@
     }
   ],
   "nastavenia": [
+    {"entita": "input_datetime.redimo_domov_odchod_svetla_do", "predvolene": "22:30:00"},
+    {"entita": "input_datetime.redimo_domov_odchod_svetla_od", "predvolene": "18:00:00"},
+    {"entita": "input_boolean.redimo_domov_odchod_svetla", "predvolene": false},
     {"entita": "input_boolean.redimo_domov_odchod_prec", "predvolene": false},
     {"entita": "input_boolean.redimo_domov_odchod_niekto_doma", "predvolene": false}
   ],

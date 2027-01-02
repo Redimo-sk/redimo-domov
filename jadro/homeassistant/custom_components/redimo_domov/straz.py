@@ -2,11 +2,16 @@
 
 Home Assistant sa pred každým povelom pýta ExposedEntities.async_should_expose. Strážca túto otázku obalí a odpovie „nie“
 podľa toho, čo je v registroch, stavoch a skriptoch práve teraz. Keď nevie odpovedať, odpoveď je tiež „nie“.
+
+Kým sa písaná veta len plánuje (PLAN), strážca pustí k AI len čítanie a zápis do plánu. Každý iný nástroj, zámer či skript
+zastaví skôr, než by čokoľvek zapol alebo povedal. O pláne potom rozhodne aplikacia.py podľa práv človeka.
 """
 from __future__ import annotations
 
 import logging
 import re
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from itertools import chain
 
 from homeassistant.components import homeassistant as ponuka_ha
@@ -34,6 +39,54 @@ SKUSKA = "lock.redimo_domov_samokontrola"        # nikdy neexistuje, pýta sa na
 POSUDZOVANE = PODLA_NAZVU | {"climate"}
 # Z atribútov rozhodujú o zaradení len tieto. „restored“ sa mení, keď sa entita načíta nanovo, napríklad skript.
 SLEDOVANE = ("friendly_name", "device_class", "entity_id", "max_temp", "temperature_unit", "restored")
+# Pri úniku plynu dostane hlas aj AI len to, čo nič nespína: stavy, polohu, počasie, kalendár a zoznamy.
+LEN_CITA = frozenset({"sensor", "binary_sensor", "weather", "person", "device_tracker", "sun", "zone", "calendar", "todo",
+                      "event"})
+
+# --- len naplánuj ---------------------------------------------------------------------------------
+NAJVIAC_KROKOV = 8
+ZAMER_DOM, ZAMER_POVEL = "RedimoDomovPlanDom", "RedimoDomovPlanPovel"        # zámery aplikacia.py: čítanie a zápis do plánu
+NASTROJE = "redimo_domov__"
+NASTROJE_PLANU = (NASTROJE + "plan_dom", NASTROJE + "naplanuj")
+# Nástroje a zámery Home Assistanta, ktoré len čítajú. Pri plánovaní prejdú len tie, nové meno ostane zastavené.
+CITANIE = frozenset({"GetLiveContext", "GetDateTime", "HassGetState", "HassGetWeather", "HassGetCurrentDate",
+                     "HassGetCurrentTime", "todo_get_items", "calendar_get_events"})
+LEN_PLAN = ("Teraz sa povely len plánujú a nič sa nevykoná. Povel zapíš nástrojom redimo_domov__naplanuj, o ostatnom "
+            "rozhodne dom.")
+
+
+@dataclass
+class Plan:
+    """Povely, ktoré AI navrhla. Nič z toho sa nevykonalo; o každom rozhodne aplikacia.py podľa práv človeka `osoba`."""
+    osoba: str
+    kroky: list = field(default_factory=list)       # (entita, akcia, hodnota)
+    zastavene: int = 0                              # iné povely, ktoré strážca nepustil
+
+    def pridaj(self, krok: tuple) -> bool:
+        if len(self.kroky) >= NAJVIAC_KROKOV:
+            return False
+        self.kroky.append(krok)
+        return True
+
+
+PLAN: ContextVar = ContextVar("redimo_domov_plan", default=None)
+
+
+def unik_plynu(hass) -> bool:
+    """Aj priamy povel hlasu alebo aplikácie musí počkať na koniec úniku. Platí snímač aj zápis dohľadu, ktorý preklenie
+    výpadok snímača počas poplachu."""
+    dohlad = hass.states.get("sensor.redimo_domov_dohlad")
+    poplachy = (dohlad.attributes.get("poplachy") or {}) if dohlad else {}
+    return (any(p.get("druh") == "plyn" for p in poplachy.values())
+            or any(s.state == "on" and s.attributes.get("device_class") == "gas" for s in hass.states.async_all("binary_sensor")))
+
+
+def zastav_pri_plane() -> bool:
+    """Plánuje sa práve? Potom sa povel nevykoná, len sa zaráta medzi zastavené."""
+    plan = PLAN.get()
+    if plan is not None:
+        plan.zastavene += 1
+    return plan is not None
 
 
 def _nastavenia(hass, cast: str) -> list:
@@ -95,6 +148,13 @@ class Strazca:
                                    (getattr(llm, "APIInstance", None), "async_call_tool", lambda a, k: a[0].llm_context.context)):
             if hasattr(kde, meno):
                 setattr(kde, meno, self._obal_ziadatela(getattr(kde, meno), kontext))
+        planu = (ZAMER_DOM, ZAMER_POVEL)
+        for kde, meno, nazov, nase in (
+                (intent, "async_handle", lambda a, k: k.get("intent_type") or a[2], lambda m: m in planu),
+                (getattr(llm, "APIInstance", None), "async_call_tool", lambda a, k: (k.get("tool_input") or a[1]).tool_name,
+                 lambda m: m in planu or m in NASTROJE_PLANU)):
+            if hasattr(kde, meno):
+                setattr(kde, meno, self._obal_planu(getattr(kde, meno), nazov, nase))
 
     # --- čo je teraz citlivé ---------------------------------------------------------------------
 
@@ -137,8 +197,13 @@ class Strazca:
             self._zlyhal = self._ohlasene = self._nic = False
         return self._dom
 
+    def _unik_plynu(self) -> bool:
+        return unik_plynu(self.hass)
+
     def citliva(self, eid: str) -> bool:
         domena = eid.partition(".")[0]
+        if domena not in LEN_CITA and self._unik_plynu():
+            return True
         if domena in DOMENY or domena not in ("light", "switch") and self._na_kamere(eid):
             return True
         stav = self.hass.states.get(eid)
@@ -186,11 +251,33 @@ class Strazca:
     def _obal_nastroja(self, povodny, smie):
         """Dva nástroje AI sa na ponuku v okamihu povelu nepýtajú: skript a ľubovoľná akcia správcovskej AI."""
         async def strazeny(nastroj, hass, tool_input, llm_context):
+            if zastav_pri_plane():
+                raise HomeAssistantError(LEN_PLAN)
             if not smie(nastroj, tool_input, llm_context):
                 raise HomeAssistantError("Toto hlas ani AI spustiť nesmú. Citlivé zariadenie potvrdí vždy človek.")
             return await povodny(nastroj, hass, tool_input, llm_context)
         strazeny.strazca = self
         return strazeny
+
+    def _obal_planu(self, povodna, nazov, nase):
+        """Kým sa plánuje, prejde len čítanie a nástroje plánu. `nazov(a, k)` je meno nástroja či zámeru, `nase(meno)` povie,
+        či je to nástroj plánu. Meno, ktoré sa nedá zistiť, sa nepustí."""
+        async def len_citanie(*a, **k):
+            if PLAN.get() is not None:
+                try:
+                    meno = nazov(a, k)
+                except (AttributeError, IndexError):
+                    meno = None
+                if meno not in CITANIE and not (meno and nase(meno)) and zastav_pri_plane():
+                    raise HomeAssistantError(LEN_PLAN)
+            return await povodna(*a, **k)
+        len_citanie.plan = self
+        return len_citanie
+
+    def plan_plati(self) -> bool:
+        """Zastaví strážca pri plánovaní všetko okrem čítania? Bez oboch obalov sa plán odmietne."""
+        return all(getattr(getattr(kde, meno, None), "plan", None) is self
+                   for kde, meno in ((intent, "async_handle"), (getattr(llm, "APIInstance", None), "async_call_tool")))
 
     def _obal_ziadatela(self, povodna, kontext):
         """Povel z telefónu nesie účet človeka. Kým sa vybavuje, ponuka zariadení sa zúži na to, čo smie vidieť on."""
@@ -216,6 +303,8 @@ class Strazca:
     def _smie_akciu(self, _nastroj, vstup, _llm_context) -> bool:
         krok = {k: vstup.tool_args.get(k) for k in ("action", "target", "data")}
         dom = self.dom()
+        if self._unik_plynu():                                  # pri plyne AI nespustí žiadnu akciu
+            return False
         return not dom.co_ovladaju([krok]) and not self._podsuva(dom, krok)
 
     def _podsuva(self, dom: Dom, krok: dict) -> bool:

@@ -16,6 +16,7 @@ import pytest
 
 from rd import aktualizacia as A
 from rd import kroky as K
+from rd import licencie
 from rd import odovzdanie as O
 from rd import pristup as P
 from rd import vydanie
@@ -622,6 +623,7 @@ def test_kym_ma_pristup_cudzi_kluc_dom_nie_je_odovzdany(odovzdany, capsys):
     dom.kluce(vlastny)
     assert dom.kod() == 0
     assert "nano /root/.ssh/authorized_keys" in "\n".join(dom.hlasenia) and "nano /root/.ssh/authorized_keys" in dom.doklad()
+    assert licencie.povod().text().rstrip("\n") in dom.hlasenia                  # záver inštalácie: pôvod z jadro/povod.json
 
 
 @pytest.mark.parametrize("riadok, meno", [

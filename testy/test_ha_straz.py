@@ -11,7 +11,7 @@ import pytest
 
 from testy import pomoc_ha as ph
 from testy.pomoc_ha import ASISTENTI, Hass, HomeAssistantError, Kontext, integracia
-from testy.pomoc_moduly import bohata as bohaty_profil, km, nacitane
+from testy.pomoc_moduly import bohata as bohaty_profil, km, nacitane, uprav
 
 JANA, PETER, CUDZI = "ucet-jana", "ucet-peter", "ucet-cudzi"
 VSETKO = ["alarm", "brany", "ohrev", "ventily", "zamky"]
@@ -229,6 +229,7 @@ ODCHOD, POSLI = "script.redimo_domov_odchod_odchadzame", "script.redimo_domov_po
 def jadro():
     """Balíky zapnutých modulov tak, ako ich dostane Home Assistant, a zoznam pre strážcu."""
     d, moduly = bohaty_profil(), nacitane()
+    d = uprav(d, suhlasy={**d.suhlasy, "prosba": True})
     plan = km.rozvrh(d, moduly)
     subory = km.subory_domacnosti(d, moduly, plan)[0]
     skripty = km.skripty_modulov(plan, subory)
@@ -465,6 +466,10 @@ def test_spolocne_udaje_s_mozgom():
     assert triedenie.IZBOVY_STROP == kardea_domacnost.IZBOVY_STROP
     assert set(triedenie.DRUHY) == set(kardea_domacnost.ZNAME_CITLIVE)
     preklady = [json.loads((ph.ZDROJ / "translations" / f"{j}.json").read_text("utf-8")) for j in ("sk", "en")]
+    def polozky(x):                                     # služby majú popis v oboch jazykoch, ostatné texty sú spoločné
+        return {k: polozky(v) for k, v in x.items()} if isinstance(x, dict) else None
+    sluzby = [p.pop("services", {}) for p in preklady]
+    assert polozky(sluzby[0]) == polozky(sluzby[1])
     assert preklady[0] == preklady[1] and set(preklady[0]["issues"]) == {
         "straz", "obchadzka", "tlacidlo", "ziadosti", "spravca_navyse", "ucet_ostal", "ciastocne", "novy_kod", "nove_zariadenia",
         "pocuvanie"}

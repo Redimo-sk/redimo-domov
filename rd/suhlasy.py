@@ -1,6 +1,6 @@
 """Súhlasy: čo vydanie prinesie vypnuté a zapne sa, až keď človek odpovie áno (docs/VYDAVANIE.md).
 
-Nový tok údajov von, poskytovateľ AI, kamera, mikrofón, zámok alebo rozpoznávanie osôb má v ZMENY.md riadok
+Voliteľné možnosti sú v ponuke podľa tém. Samostatné otázky majú v ZMENY.md riadok
 `Súhlas: vec: otázka?`. V kóde ho drží vypínač `suhlas("vec")`, alebo je to nový modul s tým istým id. Odpovede sú v profile
 domácnosti, pole `suhlasy`. Na čo človek neodpovedal, to je vypnuté.
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from jadro.kardea.bin.kardea_suhlasy import PONUKA, TEMY, zapnute
 from rd.stroj import ChybaPrikazu
 
 REPO = Path(__file__).resolve().parents[1]
@@ -21,6 +22,8 @@ SIET = "siet"
 POZASTAVENY_KANAL = ("Spojenie s podporou, ktoré ste používali, je pozastavené. "
                      "Znova ho zapnete, keď ho potvrdíte: bin/domov suhlas kanal ano.")
 OTAZKA_KANALA = "Chcete pripojiť domácnosť k podpore Redimo, prijímať odpovede a odosielať jednotlivo schválené správy?"
+VLASTNY_SUHLAS = {"ucenie": "Učenie", "pritomnost": "Domáca sieť", "kanal": "Kanál",
+                  "prosba": "Prosba", "odkazy": "Modul Odkazy", "filmy": "Modul Filmy"}
 INY_KROK = {"prepis_uctom": "08-hlas", "kanal": "11-kanal"}       # ostatné odpovede prejaví krok 09-moduly
 
 
@@ -44,12 +47,25 @@ def zo_zmien(zmeny: str) -> dict:
     return vsetky
 
 
-def otazky() -> dict:
+def povinne_otazky() -> dict:
     """Na čo sa pýta táto verzia. Vývojová zmeny ešte nepíše."""
     subor = REPO / "ZMENY.md"
     zmeny = zo_zmien(subor.read_text(encoding="utf-8")) if subor.exists() else {}
     zmeny.setdefault("kanal", OTAZKA_KANALA)
     return zmeny
+
+
+def otazky() -> dict:
+    """Všetky prípustné odpovede vrátane voliteľných možností."""
+    return {**{vec: m.udaje for vec, m in PONUKA.items()}, **povinne_otazky()}
+
+
+def prehlad(k, tema=None):
+    s, domacnost, _ = _mozog(k)
+    volby = domacnost.nacitaj_profil(s)["suhlasy"]
+    return {id_: {"nazov": nazov, "moznosti": {
+        vec: {**vars(m), "zapnute": zapnute(volby, vec)} for vec, m in moznosti.items()}}
+        for id_, (nazov, moznosti) in TEMY.items() if tema is None or id_ == tema}
 
 
 def je_modul(vec: str) -> bool:
@@ -74,11 +90,11 @@ def cakaju(k, *, pre_oznam=False) -> dict:
     s, domacnost, siet = _mozog(k)
     from rd import aktualizacia as A
     profil = domacnost.nacitaj_profil(s)
-    ot = otazky()
+    ot = povinne_otazky()
     aktualizacie = ot.pop("aktualizacie", None)
     kanal = ot.pop("kanal", None)
     caka = {vec: otazka for vec, otazka in ot.items()
-            if profil["suhlasy"].get(vec, profil["moduly"].get(vec) or None) is None}
+            if profil["suhlasy"].get(vec, None if vec in VLASTNY_SUHLAS else profil["moduly"].get(vec) or None) is None}
     if aktualizacie and A.suhlas("aktualizacie") is None:
         caka["aktualizacie"] = aktualizacie
     if kanal and type(profil["suhlasy"].get("kanal")) is not bool:
@@ -104,8 +120,16 @@ def odpovedz(k, vec: str, ano: bool, kroky: dict) -> str:
         kod, krok = siet.KROK.suhlas(k) if ano else kroky["09-moduly"].prepni(k, SIET, False), siet.KROK.id
     else:
         profil = domacnost.nacitaj_profil(s)
-        profil["suhlasy"][vec] = ano
-        if vec == "kanal" or je_modul(vec):
+        volby = profil["suhlasy"]
+        if ano and vec in PONUKA and (najprv := PONUKA[vec].najprv) and not zapnute(volby, najprv):
+            raise ChybaPrikazu(f"Najprv povoľte možnosť {PONUKA[najprv].nazov} ({najprv}).")
+        volby[vec] = ano
+        if not ano:
+            for kluc, moznost in PONUKA.items():
+                if moznost.najprv == vec and volby.get(kluc) is True:
+                    volby[kluc] = False
+                    k.zapis(f"Vypnuté aj {moznost.nazov}. {moznost.vymazanie}".strip())
+        if vec in ("kanal", "pritomnost") or je_modul(vec):
             profil["moduly"][vec] = ano
         kod, krok = domacnost.zapis_profil(k, s, profil), INY_KROK.get(vec, "09-moduly")
     if kod:
@@ -113,4 +137,6 @@ def odpovedz(k, vec: str, ano: bool, kroky: dict) -> str:
     if vec == "kanal" and not ano:
         # Aj pri nehotových závislostiach kroku 11. Profil už nepovoľuje ďalšie prenosy.
         kroky[krok]._zastav(s)
+    if not ano and vec in PONUKA and PONUKA[vec].vymazanie:
+        k.zapis(PONUKA[vec].vymazanie)
     return krok

@@ -1,0 +1,19 @@
+[
+  {"veta": "hotovo", "zamer": "RedimoDomovProsbaHotovo"},
+  {"veta": "už je to hotové", "zamer": "RedimoDomovProsbaHotovo"},
+  {"veta": "už som to urobila", "zamer": "RedimoDomovProsbaHotovo"},
+  {"veta": "neskôr", "zamer": "RedimoDomovProsbaNeskor"},
+  {"veta": "urobím to neskôr", "zamer": "RedimoDomovProsbaNeskor"},
+  {"veta": "teraz nemám čas", "zamer": "RedimoDomovProsbaNeskor"},
+  {"veta": "nejde to", "zamer": "RedimoDomovProsbaNejde"},
+  {"veta": "nedá sa to", "zamer": "RedimoDomovProsbaNejde"},
+  {"veta": "nemôžem to urobiť", "zamer": "RedimoDomovProsbaNejde"},
+  {"veta": "teraz ma nepros", "zamer": "RedimoDomovProsbaPauza"},
+  {"veta": "neotravuj ma teraz", "zamer": "RedimoDomovProsbaPauza"},
+  {"veta": "o čo si ma dnes poprosila", "zamer": "RedimoDomovProsbaDnes"},
+  {"veta": "o čo ste nás dnes prosili", "zamer": "RedimoDomovProsbaDnes"},
+  {"veta": "je práčka hotová", "zamer": null},
+  {"veta": "čo nejde", "zamer": null},
+  {"veta": "koľko je hodín", "zamer": null},
+  {"veta": "zapni svetlo", "zamer": null}
+]

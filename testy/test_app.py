@@ -41,7 +41,11 @@ import kardea_kanal as kanal  # noqa: E402
 
 ZMLUVA = yaml.safe_load((RA / "docs" / "ROZHRANIE-APP.yaml").read_text(encoding="utf-8"))
 SCHEMY = "\n".join((RA / "schema" / s).read_text(encoding="utf-8")
-                   for s in ("004_skupina.sql", "006_clenovia.sql", "007_aplikacia.sql"))
+                   for s in ("004_skupina.sql", "006_clenovia.sql", "007_aplikacia.sql", "015_aplikacia_zamok_pin.sql",
+                             "016_aplikacia_telefon.sql", "017_aplikacia_pozvanky.sql", "018_aplikacia_oznamy.sql",
+                             "019_aplikacia_tiche.sql", "020_aplikacia_priebeh.sql", "021_aplikacia_pozadie.sql",
+                             "022_dennik.sql", "024_aplikacia_pozadie_kluc.sql", "025_aplikacia_poloha_obdobie.sql",
+                             "026_aplikacia_tablet.sql"))
 DOMA, INDE = (str(ipaddress.ip_network(s)[777]) for s in ("192.168.0.0/16", "10.0.0.0/8"))
 ZVONKA = str(ipaddress.ip_address(0x08080808))          # verejná adresa, zloží sa až za behu
 SVETLO, IZBA_EMY, TERMOSTAT = "light.vzor_strop", "light.vzor_detska", "climate.vzor_obyvacka"
@@ -107,9 +111,11 @@ class Zasuvka:
             return None if m["type"] == "get_states" else self.von.put(
                 {"id": id, "type": "result", "success": False, "error": {"code": "unknown_command"}})
         von = {"get_states": lambda: list(self.ha.stavy.values()),
-               "redimo_domov/aplikacia": lambda: {"ok": True, "zariadenia": self.ha.zariadenia},
+               "redimo_domov/aplikacia": lambda: {"ok": True, "zariadenia": self.ha.zariadenia, "rozhovor_povely": True,
+                                                 **getattr(self.ha, "navyse", {})},
                "redimo_domov/aplikacia_povel": lambda: self.ha.povel(m),
                "redimo_domov/aplikacia_rozhovor": lambda: self.ha.rozhovor(m),
+               "fire_event": lambda: self.ha.udalosti.append(m),
                "call_service": lambda: self.ha.sluzba(m)}[m["type"]]
 
         def odpovedz():
@@ -128,6 +134,8 @@ class FalosnyHa:
         self.stavy, self.zariadenia, self.povely, self.spravy, self.spojenia, self.zije = {}, dict(ZARIADENIA), [], [], [], True
         self.odpoved = None                             # funkcia povelu; bez nej zariadenie poslúchne
         self.otazky, self.mlci, self.nabieha = [], False, False
+        self.udalosti = []
+        self.plany = []                                 # pole plan pri každej otázke
         self.udaje = {}                                 # entita → čo o nej povie služba predpovede, kalendára alebo zoznamu
 
     def pripoj(self):
@@ -171,7 +179,8 @@ class FalosnyHa:
 
     def sluzba(self, m):
         if m["domain"] == "script":
-            return self.spravy.append(m["service_data"])
+            self.spravy.append(m["service_data"])
+            return {"response": {"prijali": m["service_data"].get("osoby", [])}}
         assert (m["domain"], m["service"]) in (("weather", "get_forecasts"), ("calendar", "get_events"),
                                                ("todo", "get_items")) and m["return_response"]
         eid = m["target"]["entity_id"]
@@ -179,6 +188,7 @@ class FalosnyHa:
 
     def rozhovor(self, m):
         self.otazky.append((m["osoba"], m["text"], m["konverzacia"]))
+        self.plany.append(m.get("plan"))
         return {"ok": True, "veta": f"Odpoveď na: {m['text']}", "konverzacia": "k1"}
 
 
@@ -209,6 +219,16 @@ class Databaza(tss.Sqlite):
             tss.sqlite3 = sys.modules["sqlite3"]
         for pohlad in re.findall(r"CREATE VIEW IF NOT EXISTS .*?;", SCHEMY, re.S):
             self.c.execute(pohlad)
+        prechod(self.c, SCHEMY)
+
+
+def prechod(c, schema):
+    """Zmena tabuľky zo schémy tak, ako ju urobí MariaDB: pridá každý stĺpec, ktorý tabuľka ešte nemá."""
+    for tabulka, zmeny in re.findall(r"ALTER TABLE `(\w+)`(.*?);", schema, re.S):
+        ma = {r["name"] for r in c.execute(f"PRAGMA table_info({tabulka})").fetchall()}
+        for meno, typ in re.findall(r"ADD COLUMN IF NOT EXISTS `(\w+)` ([^,;]+)", zmeny):
+            if meno not in ma:
+                c.execute(f"ALTER TABLE {tabulka} ADD COLUMN {meno} {typ.strip()}")
 
 
 class Telefon:
@@ -246,7 +266,7 @@ class Telefon:
     def volaj(self, metoda, cesta, polia=None, **hlavicky):
         c = http.client.HTTPSConnection(self.meno)
         c.sock = self.spojenie()
-        telo = None if polia is None else urlencode(polia).encode()
+        telo = polia if polia is None or isinstance(polia, bytes) else urlencode(polia).encode()
         try:
             c.request(metoda, cesta, telo, {**self._hlavicky(), **hlavicky})
             o = c.getresponse()
@@ -335,6 +355,44 @@ class Telefon:
             dalsia.stav = stav
             yield dalsia
 
+    def pozadie_prud(self, kluc, hlavicky=None, cas=20, cesta="/app/pozadie/prud"):
+        """Spojenie so správami tak, ako ho otvorí obal na pozadí (Spravy.spoj): bez sušienky, kľúč v hlavičke. Vráti (kód, udalosti,
+        ozveny), udalosti [(druh, údaje, číslo)] prečíta ako Udalosti.riadok, kým server spojenie nezavrie."""
+        riadky = [f"GET {cesta} HTTP/1.1", f"Host: {self.meno}", f"X-Pozadie: {kluc}", "Accept: text/event-stream",
+                  "Accept-Encoding: identity", *(f"{k}: {v}" for k, v in {"Last-Event-ID": 0, "X-Vypnute": 0, "X-Nezobrazene": 0,
+                                                                          **(hlavicky or {})}.items())]
+        with self.spojenie() as s:
+            s.settimeout(cas)
+            s.sendall(("\r\n".join(riadky) + "\r\n\r\n").encode())
+            with s.makefile("rb") as f:
+                kod = int(f.readline().split()[1])
+                while f.readline().strip():
+                    pass
+                return (kod, *citaj_udalosti(f)) if kod == 200 else (kod, [], 0)
+
+
+def citaj_udalosti(f):
+    """text/event-stream po riadkoch presne ako Udalosti.riadok v obale: event, data a id s číslom, prázdny riadok udalosť ukončí,
+    riadok s dvojbodkou na začiatku je ozvena."""
+    udalosti, ozveny, druh, data, cislo = [], 0, "", [], 0
+    for riadok in f:
+        riadok = riadok.decode("utf-8").removesuffix("\n").removesuffix("\r")
+        if not riadok:
+            if data:
+                udalosti.append((druh, json.loads("\n".join(data)), cislo))
+            druh, data, cislo = "", [], 0
+            continue
+        pole, _, hodnota = riadok.partition(":")
+        hodnota = hodnota.removeprefix(" ")
+        ozveny += not pole
+        if pole == "event":
+            druh = hodnota
+        elif pole == "data":
+            data.append(hodnota)
+        elif pole == "id" and re.fullmatch(r"[0-9]{1,15}", hodnota):
+            cislo = int(hodnota)
+    return udalosti, ozveny
+
 
 class Svet:
     """Dom so správkyňou Janou, dospelým Petrom, dieťaťom Emou (jej izba) a hosťom Hugom (obývačka, do zajtra)."""
@@ -388,7 +446,7 @@ class Svet:
         kluc = cert.kluc(self.tajne[1], "server")
         self.jadro = app.Jadro(dom, app.Sklad(lambda: self.mozog.db), cert.odtlacok(kluc.public_key()),
                                app.Subory(priecinok / "aplikacia"), app.Obal(priecinok / "obal", priecinok / "stav"), teraz)
-        self.jadro.ha = spoj.Spojenie(dom, self.ha.pripoj, "skusobny", self.jadro.oznam_zmenu, pauza=0.02)
+        self.jadro.ha = spoj.Spojenie(dom, self.ha.pripoj, "skusobny", self.jadro.oznam_zmenu, pauza=0.02, priebeh=self.jadro.z_jednotky)
         self.server = app.Server(("127.0.0.1", 0), self.jadro, app.Tls(priecinok / "cert" / cert.RETAZ, priecinok / "kluc.pem"),
                                  priecinok / "cert" / cert.AUTORITA)
         self.port = self.server.server_address[1]
@@ -424,13 +482,13 @@ class Svet:
         jana = self.osoba("jana")
         self.mozog.k.potvrd(self.mozog.k.navrhni(jana, druh, polia)["id"], jana, "telefon-jana")
 
-    def pozvanka(self, kto):
+    def pozvanka(self, kto, tablet=False):
         """Kód z QR, ktoré správca ukázal na obrazovke domáceho počítača. `kto` None je spoločný tablet."""
         videl, ludia = [], ["Ema", "Hugo", "Jana", "Peter", None]
         ludia = [m for m in ludia if m is None or self.mozog.k.j.domacnost().stav.uloha(self.osoba(m.lower()), cas())]
         povodny, app._qr = app._qr, lambda text: f"QR {text} "
         try:
-            assert app.pozvi(self.jadro, DOMA, videl.append, lambda _: str(ludia.index(kto) + 1)) == 0
+            assert app.pozvi(self.jadro, DOMA, videl.append, lambda _: str(ludia.index(kto) + 1 + (len(ludia) if tablet else 0))) == 0
         finally:
             app._qr = povodny
         udaje = parse_qs(urlsplit(re.search(r"QR (\S+)", "\n".join(videl))[1]).query)
@@ -525,9 +583,88 @@ def over_dom(d, kto):
         assert "" not in izba.values()                      # čo dom nemá, to vynechá
 
 
+def zdroj(meno):
+    """Skript obrazovky z vydania v strome. JavaScript sa v skúškach nespúšťa, porovnáva sa s tým, čo skript číta."""
+    return (next((RA / "jadro" / "aplikacia" / "s").iterdir()) / meno).read_text(encoding="utf-8")
+
+
+def test_prud_posiela_to_co_cita_spojenie_js(svet, monkeypatch):
+    js = zdroj("spojenie.js")
+    kluce = re.search(r'addEventListener\("zmena".*?const \{([^}]*)\} = JSON\.parse\(u\.data\)', js, re.S)[1]
+    assert "dom.cas = o.cas ?? o;" in js
+    zoznamy = set(re.findall(r"prec\?\.(\w+) \|\| \[\]", js))
+    monkeypatch.setattr(app, "OZVENA", 1)
+    with svet.telefon("Jana").prud() as dalsia:
+        _, zmena = dalsia("zmena")
+        assert set(zmena) == {k.strip() for k in kluce.split(",")}
+        assert zoznamy == {"stavy", "stena"} and zmena["prec"] == {"stavy": [], "stena": []}
+        udalost, cas_servera = dalsia()
+        assert (udalost, type(cas_servera), cas_servera) == ("ozvena", int, zmena["cas"])
+        svet.ha.vypadni()                               # bez spojenia dom o otvorených oknách a kalendári nehovorí
+        while "otvorene" not in (zmena := dalsia("zmena")[1])["prec"]["stena"]:
+            pass
+    assert set(zmena["prec"]) == zoznamy and zmena["prec"]["stavy"] == [] and not set(zmena["stena"]) & {"otvorene"}
+
+
+def test_odmietnutie_rozhovoru_ma_vetu_tam_kde_ju_cita_rozhovor_js(svet):
+    js = zdroj("rozhovor.js")
+    assert "o.ok && o.odpoved" in js and re.search(r"o\.sprava \|\|", js)
+    ema, jana = svet.telefon("Ema"), svet.telefon("Jana")
+    assert ema.post("/app/rozhovor", otazka="Ahoj").json == {"ok": False, "odpoved": app.BEZ_ROZHOVORU, "sprava": app.BEZ_ROZHOVORU}
+    svet.ha.rozhovor = lambda m: {"ok": False, "veta": "Teraz neviem odpovedať."}
+    assert jana.post("/app/rozhovor", otazka="Ahoj").json == {
+        "ok": False, "odpoved": "Teraz neviem odpovedať.", "sprava": "Teraz neviem odpovedať."}
+    assert jana.post("/app/rozhovor", otazka="  ").json["sprava"] == "Napíšte, prosím, čo potrebujete."
+    svet.ha.vypadni()
+    cakaj(lambda: not svet.jadro.dom.spojene)
+    assert jana.post("/app/rozhovor", otazka="Ahoj").json["sprava"] == spoj.MLCI
+
+
+def test_vydany_obal_prihlasuje_klucom_a_obrazovky_nevedu_na_adresu_ktoru_server_nema(svet):
+    svet.jadro.subory = app.Subory(app.APLIKACIA)
+    znacka = re.search(r'dataset\.prihlasenie === "(\w+)"', zdroj("kluc.js"))[1]
+    assert re.search(rf'<html\b[^>]*\bdata-prihlasenie="{znacka}"', Telefon(svet).get("/app/").telo.decode())
+    trasy = {c for _, c in app.TRASY}
+    assert set(re.findall(r'"(/[^"]*)"', zdroj("kluc.js"))) <= trasy                     # pozvánka, výzva, prihlásenie
+    js = zdroj("spojenie.js")
+
+    assert set(re.findall(r'"(/[^"]*)"', js)) <= trasy
+
+
+def test_obrazovky_dostanu_casove_pasmo_domu(svet):
+    jana = svet.telefon("Jana")
+    assert jana.dom()["pasmo"] == "Europe/Bratislava"
+    svet.profil(casove_pasmo="America/New_York")
+    assert jana.dom()["pasmo"] == "America/New_York"
+    zaklad, spojenie = zdroj("zaklad.js"), zdroj("spojenie.js")
+    assert "export function nastavPasmo(nove)" in zaklad and "timeZone: pasmo" in zaklad
+    assert "nastavPasmo(popis.pasmo);" in spojenie
+
+
+def test_o_programe_vidi_kazdy_clen_aj_tablet_a_prihlasovacia_obrazovka(svet):
+    """Pôvod z jadro/povod.json: rovnaký pre každého, len na čítanie. Bez prihlásenia ho server dá celý, nič o domácnosti."""
+    povod = {**json.loads((RA / "jadro" / "povod.json").read_text(encoding="utf-8")),
+             "verzia": (RA / "VERZIA").read_text(encoding="utf-8").strip()}
+    for kto in ("Jana", "Ema", None):
+        assert svet.telefon(kto).dom()["povod"] == povod, kto
+    o = Telefon(svet).get("/app/povod.json")
+    assert o.kod == 200 and o.json == povod and "Set-Cookie" not in o.hlavicky
+    over(o.json, ("/app/povod.json", "get", "200"), "povod")
+    assert app.TRASY[("GET", "/app/povod.json")] == ("povod", True) and ("GET", "/app/povod.json") in app.ZAMKNUTE_SMIE
+    js = zdroj("pridaniezariadenia.js")
+    assert '"/app/povod.json"' in js and "p?.podpis" in js
+    panely, stena = zdroj("panely.js"), zdroj("stena.js")
+    assert "dom.popis.povod" in panely and "dom.popis.povod" in stena                # aj spoločný tablet bez PIN-u
+    for pole in set(povod) - {"podpis"}:
+        assert f"p.{pole}" in panely, pole
+
+
 def test_kazda_trasa_je_v_zmluve_a_kazda_zo_zmluvy_na_serveri():
     zo_zmluvy = {(m.upper(), c) for c, metody in ZMLUVA["paths"].items() for m in metody}
-    assert {t for t in app.TRASY if t[1] not in NAD_ZMLUVU} == zo_zmluvy
+    volitelne = ZMLUVA["x-volitelne-trasy"]
+    assert zo_zmluvy <= set(app.TRASY)
+    for metoda, cesta in set(app.TRASY) - zo_zmluvy:
+        assert cesta in NAD_ZMLUVU or metoda in volitelne[cesta]
     assert not any(c.startswith("/app/") for c in NAD_ZMLUVU)
 
 
@@ -559,7 +696,8 @@ def test_kazda_odpoved_zodpoveda_zmluve_pre_kazdeho(svet):
     assert jana.dom()["stena"]["pozor"][0]["text"] == "Voda na zemi v kúpeľni."
     id = jana.prvok("Obývačka Strop")[0]
     o = jana.post("/dom/povel", prvok=id, akcia="zapni")
-    assert (o.kod, set(o.json)) == (200, polia(opis("/dom/povel", "post")["description"])) and len(o.json["stavy"]) == 2
+    assert o.kod == 200 and polia(opis("/dom/povel", "post")["description"]) <= set(o.json)
+    assert len(o.json["stavy"]) == 2 and "vysledok" not in o.json
     for s in o.json["stavy"].values():
         over(s, "Stav", "povel")
     for cesta, posli in (("/app/nakup", {"akcia": "pridaj", "text": "mlieko"}), ("/app/rozhovor", {"otazka": "Koľko je hodín?"}),
@@ -579,6 +717,18 @@ def test_kazda_odpoved_zodpoveda_zmluve_pre_kazdeho(svet):
 
 def nazvy(d):
     return {p["nazov"] for p in d["prvky"].values()}
+
+
+def test_vypinac_pomenovany_domom_ma_v_miestnosti_cele_meno(svet):
+    """Integrácia pomenuje vypínač so všeobecným menom „Kanál 2 – Kuchyňa“. Aj v kuchyni ostane celé, aby bolo jedinečné."""
+    kuchyna = next(m for m in svet.jadro.dom.profil.miestnosti if m.nazov == "Kuchyňa")
+    dom, eid = kd.Dom(svet.jadro.dom.profil, h32("id"), []), "switch.skuska_kanal"
+    dom.spojene = True
+    dom.zariadenia = {eid: {"nazov": "Kanál 2 – Kuchyňa", "izba": kuchyna.id, "citlive": False, "hlas": True, "ziadosti": []}}
+    dom.stavy = {eid: {"entity_id": eid, "state": "on", "attributes": {}}}
+    p = dom.pohlad(kd.TABLET, teraz().astimezone(ZoneInfo("Europe/Bratislava")))
+    [prvok] = [x for x in p.popis["prvky"].values() if x["nazov"] == "Kanál 2 – Kuchyňa"]
+    assert prvok["kratko"] == "Kanál 2 – Kuchyňa" and prvok["druh"] == "spotrebic"
 
 
 def test_kazdy_vidi_len_svoje(svet):
@@ -662,6 +812,20 @@ def test_povel_ktory_zariadenie_nesplnilo(svet):
     o = jana.povel("Obývačka Strop", "zapni")
     assert (o["ok"], o["sprava"]) == (False, "Obývačka Strop nereaguje.")
     assert o["stavy"][jana.prvok("Obývačka Strop")[0]]["zapnuty"] is False       # skutočný stav, nie želaný
+
+
+def test_povel_a_rozhovor_povedia_skutocny_vysledok_z_domu(svet):
+    """Výsledok zistil dom zo zariadenia. Server ho len odovzdá; neznámy alebo chýbajúci nevymýšľa."""
+    jana, zistujem = svet.telefon("Jana"), "Zisťujem, ako to dopadlo. Výsledok uvidíte na obrazovke."
+    svet.ha.odpoved = lambda m: {"ok": False, "veta": zistujem, "vysledok": "zistujem"}
+    o = jana.povel("Obývačka Strop", "zapni")
+    assert (o["ok"], o["sprava"], o["stav_povelu"]) == (False, zistujem, "zistujem")
+    for ine in ({"vysledok": "urcite hotovo"}, {}):                     # cudzie slovo a starší Home Assistant
+        svet.ha.odpoved = lambda m, ine=ine: {"ok": True, "veta": "Hotovo.", **ine}
+        assert jana.povel("Obývačka Strop", "zapni")["stav_povelu"] is None
+    veta = "Zapla som: Obývačka Strop. Svetlá pri posteli nereagujú."
+    svet.ha.rozhovor = lambda m: {"ok": True, "veta": veta, "konverzacia": "k1", "vysledok": "ciastocne"}
+    assert jana.post("/app/rozhovor", otazka="Zapni svetlá.").json == {"ok": True, "odpoved": veta, "vysledok": "ciastocne"}
 
 
 def test_budik_sa_nastavi_podla_mena_pola(svet):
@@ -805,7 +969,7 @@ def test_zhasnut_miestnost_a_byt(svet):
         return {"ok": True, "veta": "Hotovo."}
     svet.ha.odpoved = odpoved
     v = tablet.post("/dom/povel", prvok=byt, akcia="vypni").json
-    assert (v["ok"], v["sprava"], v["potvrdenie"]) == (False, "Nezhaslo: Obývačka Strop.", None)
+    assert (v["ok"], v["sprava"], v["potvrdenie"], v["stav_povelu"]) == (False, "Nezhaslo: Obývačka Strop.", None, "ciastocne")
     assert sorted(svet.ha.povely) == [(None, IZBA_EMY, "vypni", None), (None, SVETLO, "vypni", None)]      # záhrada svieti stále
     assert set(v["stavy"]) == {x for n in ("Obývačka Strop", "Svetlá pri posteli") for x in (
         jana.prvok(n, d)[0], jana.prvok(n, d)[1]["izba"])}
@@ -908,6 +1072,130 @@ def test_rozhovor_patri_jednej_obrazovke(svet):
     assert druhy.get("/app/rozhovor").json["rozhovor"] == []
     jana.post("/app/rozhovor", otazka="Nová téma.", nove="1")
     assert [k for _, _, k in svet.ha.otazky] == [None, "k1", None] and len(jana.get("/app/rozhovor").json["rozhovor"]) == 1
+    assert svet.ha.plany == [None] * 3                                  # bez súhlasu ide veta po starom
+
+
+def test_rozhovor_s_planom_dostane_aj_dieta_az_ked_to_domacnost_dovoli(svet):
+    ema, tablet = svet.telefon("Ema"), svet.telefon(None)
+    assert not ema.dom()["rozhovor"]
+    assert ema.post("/app/rozhovor", otazka="Zapni lampu.").json == app._odpoved(False, app.BEZ_ROZHOVORU)
+    svet.profil(suhlasy=MappingProxyType({"rozhovor_plan": True}))
+    assert ema.dom()["rozhovor"] and not tablet.dom()["rozhovor"]                   # tablet nie je človek
+    assert ema.post("/app/rozhovor", otazka="Zapni lampu.").json["odpoved"] == "Odpoveď na: Zapni lampu."
+    assert [t for _, t, _ in svet.ha.otazky] == ["Zapni lampu."] and svet.ha.plany == [True]
+    assert tablet.post("/app/rozhovor", otazka="Zapni lampu.").json["odpoved"] == app.BEZ_ROZHOVORU
+
+
+# --- ponuky hudby, televízora, kúrenia a svetla --------------------------------------------------------------------------
+
+
+def test_ponuka_hudby_podla_prav_a_toho_co_dom_naozaj_ma(svet):
+    svet.ha.stav("script.redimo_domov_hudba_pusti", "off")
+    svet.ha.stav("input_select.redimo_domov_hudba_stanica", "Rádio Vzor", options=["Rádio Vzor", "Rádio Druhé"])
+    svet.ha.stav("sensor.redimo_domov_hudba_stav", "x", prehravace={RADIO: {"stav": "hra"}})
+    jana, ema, hugo, tablet = (svet.telefon(k) for k in ("Jana", "Ema", "Hugo", None))
+    d = cakaj(lambda: (x := jana.dom()).get("hudba") and x.get("hudba", {}).get("stanice") and x)
+    over_dom(d, "Jana")
+    h, kde = d["hudba"], d["hudba"]["kde"][0]["id"]
+    assert [k["nazov"] for k in h["kde"]] == ["Obývačka"] and [s["nazov"] for s in h["stanice"]] == ["Rádio Vzor", "Rádio Druhé"]
+    assert h["hlasitost"] == [5, 60] and len(h["co"]) == 2 and d["stavy"]["hudba_stop"] == {"dostupny": True}
+    assert d["stena"]["hudba"] == {"dostupny": True, "zapnuty": True, "text": "Hrá: Pieseň · v obývačke", "kratko": "Pieseň",
+                                   "hodnota": 30, "hlasnejsie": 40, "tichsie": 20, "dalsia": True, "neznamy": False}
+    assert tablet.dom()["hudba"] == h and "hudba" not in ema.dom() and "hudba" not in hugo.dom()  # Ema tu reproduktor nemá, hosť neovláda
+    o, stanica = svet.osoba("jana"), h["stanice"][1]["id"]
+    assert jana.post("/dom/povel", prvok="hudba", akcia="pust", hodnota="20", kde=kde, co=stanica).json["ok"]
+    assert svet.ha.povely[-2:] == [(o, RADIO, "hudba_pust", {"co": "radio", "stanica": "Rádio Druhé"}), (o, RADIO, "hudba_hlasitost", 20)]
+    n = len(svet.ha.povely)
+    for polia_ in ({"akcia": "pust", "hodnota": "90", "kde": kde, "co": stanica}, {"akcia": "pust", "kde": "ina", "co": stanica},
+                   {"akcia": "zmaz"}):
+        assert not jana.post("/dom/povel", prvok="hudba", **polia_).json["ok"]          # nad strop ani do cudzej izby
+    assert not ema.post("/dom/povel", prvok="hudba", akcia="pust", kde=kde, co=stanica).json["ok"] and len(svet.ha.povely) == n
+    assert jana.post("/dom/povel", prvok="hudba", akcia="hlasnejsie").json["ok"] and svet.ha.povely[-1] == (o, RADIO, "hudba_hlasitost", 40)
+    assert jana.post("/dom/povel", prvok="hudba_stop", akcia="spusti").json["ok"] and svet.ha.povely[-1] == (o, RADIO, "hudba_vypni", None)
+    svet.ha.stav(RADIO, "unavailable")
+    s = cakaj(lambda: (x := jana.dom()["stena"]["hudba"])["dostupny"] is False and x)
+    assert s["zakaz"] == "Reproduktor v obývačke neodpovedá." and s["radio_zakaz"] == {kde: s["zakaz"]} and not s["zapnuty"]
+    v = jana.post("/dom/povel", prvok="hudba", akcia="pust", kde=kde, co=h["co"][0]["id"]).json
+    assert not v["ok"] and "neodpovedá" in v["sprava"] and len(svet.ha.povely) == n + 2     # dôvod povie server, do domu nič
+    svet.ha.vypadni()
+    cakaj(lambda: jana.dom()["stena"]["hudba"] is None)
+
+
+def test_televizor_a_odtiene_svetla_len_podla_toho_co_vedia(svet):
+    tv, lampa, stropne = "media_player.vzor_televizor", "light.vzor_lampa", "light.vzor_stropne"
+    svet.profil(moduly=MappingProxyType({**svet.jadro.dom.profil.moduly, "tv": True}),
+                roly=MappingProxyType({**svet.jadro.dom.profil.roly, "tv.televizory": tv}))
+    svet.ha.zariadenia |= {tv: zariadenie("Televízor", "obyvacka"), lampa: zariadenie("Lampa", "obyvacka"),
+                           stropne: zariadenie("Stropné", "spalna")}
+    svet.ha.stav(tv, "on", device_class="tv", supported_features=4 | 8 | 32 | 2048, source_list=["HDMI 1", "Kino"])
+    svet.ha.stav(lampa, "on", supported_color_modes=["color_temp", "hs"], color_mode="hs", hs_color=[238, 90],
+                 min_color_temp_kelvin=2200, max_color_temp_kelvin=6500, brightness=128)
+    svet.ha.stav(stropne, "on", supported_color_modes=["color_temp"], color_mode="color_temp", color_temp_kelvin=2650,
+                 min_color_temp_kelvin=2700, max_color_temp_kelvin=5000)
+    svet.ha.spojenia[-1].close()                        # zoznam zariadení sa načíta znova
+    cakaj(lambda: tv in svet.jadro.dom.zariadenia and svet.jadro.dom.spojene)
+    jana, hugo, o = svet.telefon("Jana"), svet.telefon("Hugo"), svet.osoba("jana")
+    d = jana.dom()
+    over_dom(d, "Jana")
+    assert set(d["televizor"]["klavesy"]) == {"hlasnejsie", "tichsie", "stlmit", "program_dalej"}     # prehrávať nevie
+    assert [a["nazov"] for a in d["televizor"]["aplikacie"]] == ["HDMI 1", "Kino"] and d["stavy"]["televizor"]["zapnuty"]
+    assert "televizor" in jana.izba("Obývačka", d)[0]["prvky"] and "televizor" not in hugo.dom()
+    assert "televizor" not in hugo.dom()["prvky"]                                    # hosť televízor vidí, ale neovláda
+    assert jana.post("/dom/povel", prvok="televizor", akcia="klaves", hodnota="stlmit").json["ok"]
+    assert jana.post("/dom/povel", prvok="televizor", akcia="aplikacia", hodnota=d["televizor"]["aplikacie"][1]["id"]).json["ok"]
+    assert svet.ha.povely[-2:] == [(o, tv, "tv_stlmit", None), (o, tv, "tv_zdroj", "Kino")]
+    farby, biele = ({x["nazov"]: x["id"] for x in d["odtiene"][k]} for k in ("farby", "biele"))
+    _, p_lampy, s_lampy = jana.prvok("Lampa", d)
+    _, p_stropu, s_stropu = jana.prvok("Stropné", d)
+    assert p_lampy["farby"] and "farby" not in p_stropu and (s_lampy["odtien"], s_lampy["odtien_ide"]) == (farby["Modrá"], True)
+    assert s_stropu == {"dostupny": True, "zapnuty": True, "hodnota": None, "biela": 2650}
+    assert p_stropu["svetlo"] == {"biela": [2700, 5000], "rezimy": []}
+    assert p_lampy["svetlo"] == {"biela": [2200, 6500], "farba": True, "rezimy": []}
+    for nazov, eid, akcia, hodnota, cakam in (
+            ("Lampa", lampa, "odtien", biele["Studená biela"], ("biela", 6500)), ("Lampa", lampa, "odtien", farby["Modrá"], ("farba", 235)),
+            ("Lampa", lampa, "farba", "10", ("farba", 10)), ("Stropné", stropne, "biela", "3000", ("biela", 3000)),
+            ("Stropné", stropne, "odtien", biele["Teplá biela"], ("biela", 2700))):
+        assert jana.povel(nazov, akcia, hodnota)["ok"], (nazov, akcia, hodnota)
+        assert svet.ha.povely[-1] == (o, eid, *cakam)
+    n = len(svet.ha.povely)
+    for nazov, akcia, hodnota in (("Stropné", "odtien", farby["Modrá"]), ("Stropné", "odtien", biele["Studená biela"]),
+                                  ("Stropné", "biela", "6000"), ("Lampa", "farba", "400"), ("Lampa", "biela", "1500"),
+                                  ("Lampa", "odtien", "ina"), ("Obývačka Strop", "farba", "10")):
+        v = jana.povel(nazov, akcia, hodnota)
+        assert not v["ok"] and v["sprava"], (nazov, akcia, hodnota)
+    for akcia, hodnota in (("klaves", "prehrat"), ("klaves", "hore"), ("aplikacia", "Kino")):
+        assert not jana.post("/dom/povel", prvok="televizor", akcia=akcia, hodnota=hodnota).json["ok"]
+    assert len(svet.ha.povely) == n                                                  # nič z toho do domu neodišlo
+
+
+def test_kurenie_celeho_bytu_meni_len_kto_smie_a_vypnute_nezapne(svet):
+    jana, hugo, tablet = (svet.telefon(k) for k in ("Jana", "Hugo", None))
+    d = jana.dom()
+    teplejsie, chladnejsie = d["kurenie"]["akcie"]
+    assert (d["prvky"][teplejsie]["kratko"], d["stavy"][teplejsie]) == ("O stupeň teplejšie", {"dostupny": True})
+    assert "kurenie" not in tablet.dom() and "kurenie" not in hugo.dom()               # spoločný tablet kúrenie nemení
+    assert not tablet.post("/dom/povel", prvok=teplejsie, akcia="spusti").json["ok"] and svet.ha.povely == []
+    v = jana.post("/dom/povel", prvok=chladnejsie, akcia="spusti").json
+    assert v["ok"] and svet.ha.povely == [(svet.osoba("jana"), TERMOSTAT, "teplota", 20)]
+    assert jana.prvok("Termostat", d)[0] in v["stavy"]
+    svet.ha.stav(TERMOSTAT, "off")
+    cakaj(lambda: "kurenie" not in jana.dom())                                       # vypnutý termostat aplikácia nezapne
+    assert not jana.post("/dom/povel", prvok=teplejsie, akcia="spusti").json["ok"] and len(svet.ha.povely) == 1
+
+
+def test_budik_na_stene_vidi_len_ten_komu_patri(svet):
+    jana, tablet = svet.telefon("Jana"), svet.telefon(None)
+    assert jana.dom()["stena"]["budik"] == {"veta": "Budík zazvoní 3. 1. o 6:30.", "kedy": "2026-01-03T06:30:00+01:00"}
+    assert "budik" not in tablet.dom()["stena"]
+    svet.ha.stav("input_text." + BUDIK.format("pre"), "Peter")
+    cakaj(lambda: "budik" not in jana.dom()["stena"])                                # Petrov budík smie nastaviť, ale nie je jej
+    assert jana.get("/app/budik").json["riadky"][0]["nazov"] == "Spálňa, Peter"
+    svet.ha.stav("input_text." + BUDIK.format("pre"), "Jana")
+    cakaj(lambda: jana.dom()["stena"].get("budik"))
+    svet.ha.stav("input_datetime." + BUDIK.format("najblizsie"), "unavailable")
+    cakaj(lambda: jana.dom()["stena"]["budik"] is None)                              # neznámy čas sa neodhaduje
+    svet.ha.stav("input_select." + BUDIK.format("opakovanie"), "vypnutý")
+    cakaj(lambda: jana.dom()["stena"]["budik"] == {"veta": "Budík nie je zapnutý.", "kedy": None})
 
 
 # --- výpadok a návrat --------------------------------------------------------------------------------------------------------
@@ -1020,10 +1308,10 @@ def test_pozvanka_plati_raz_a_stvrt_hodiny(svet, monkeypatch):
     assert druhy.volaj("POST", "/zariadenie/nove", podvrh).kod == 401
     assert prvy.pridaj(kod).json["meno"] == "Peter" and prvy.prihlas().kod == 200
     o = druhy.pridaj(kod)
-    assert o.kod == 401 and "platí raz" in o.json["sprava"]
+    assert (o.kod, o.json["sprava"]) == (401, app.POUZITA)
     stara = svet.pozvanka("Peter")
     posun(monkeypatch, minutes=15)
-    assert druhy.pridaj(stara).kod == 401 and druhy.pridaj("vymysleny").kod == 401
+    assert [(o.kod, o.json["sprava"]) for o in (druhy.pridaj(stara), druhy.pridaj("vymysleny"))] == [(401, app.STARA_POZVANKA)] * 2
     ulozene = [r for t in ("pozvanky", "zariadenia") for r in svet.mozog.db.riadky(f"SELECT * FROM aplikacia_{t}")]
     assert kod not in json.dumps(ulozene) and [r["osoba"] for r in ulozene if "nazov" in r] == [svet.osoba("peter")]
     cakaj(lambda: svet.ha.spravy)                       # o novom zariadení vie správca aj ten, komu patrí
@@ -1215,6 +1503,7 @@ def test_zmena_treba_csrf_a_spravnu_adresu(svet):
     for cesta in ("/app/../../../etc/hostname", "/app/obal/redimo-domov.apk", "/app/kluc.pem", "/etc/hostname", "/app/dom.json/"):
         assert jana.get(cesta).kod == 404, cesta
     assert "HttpOnly" in jana.prihlas().hlavicky["Set-Cookie"]
+    assert re.fullmatch(r"__Host-kardea_portal=[A-Za-z0-9_-]{43}", jana.susienka)
     assert jana.get("/app/dom.json").hlavicky["Cache-Control"] == "no-store"
     assert [svet.server.verify_request(None, (a, 1)) for a in (DOMA, ZVONKA)] == [True, False]
 
@@ -1312,6 +1601,7 @@ def test_sluzba_sa_spusti_ako_zo_systemd_a_povie_ze_databaza_mlci(tmp_path, monk
         t = Telefon(svet)
         verzia = next((RA / "jadro/aplikacia/s").iterdir()).name        # obrazovky z tohto vydania
         assert f"/s/{verzia}/" in t.get("/app/").telo.decode() and t.get(f"/app/s/{verzia}/app.js").kod == 200
+        assert re.search(r'<html\b[^>]*\bdata-prihlasenie="kluc"', t.get("/app/").telo.decode())     # vydaný obal prihlasuje kľúčom
         import kardea_domacnost
         assert (tmp_path / kardea_domacnost.doklad_mena("a" * 32, bezi[0].jadro.dom.profil.asistentka.meno)).is_file()
         assert t.get("/app/dom.json").kod == 503
@@ -1827,7 +2117,7 @@ def test_spolocny_povel_neprekryje_poruchu_poslednym_uspechom():
     j, kto = app.Jadro(None, None, "", None, None), SimpleNamespace(osoba="vzor")
     stav = {"a": True, "b": True, "c": None}
     j.dom = SimpleNamespace(spojene=True, svieti=stav.get, zariadenia={},
-                            budik=lambda kto: {"budik_stav": 1},
+                            budik=lambda kto, zmeny=None: {"budik_stav": 1}, nastavene_budiky=dict,
                             povely_budika=lambda kto, udaje: [("a", "prvy", None), ("b", "druhy", None)])
     volania = []
 
@@ -1840,3 +2130,1063 @@ def test_spolocny_povel_neprekryje_poruchu_poslednym_uspechom():
     assert not j._zhasni(kto, ("b", "c"), "vypni")[0] and j._doklad()["povel"] == "nezname"
     assert not j.budik(kto, {"budik_stav": 1})[1]["ok"] and j._doklad()["povel"] == "neuspesne"
     assert sorted(volania[:2]) == ["a", "b"] and volania[2:] == ["b", "a", "b"]
+
+def test_caka_na_meranie_po_povele_a_nie_na_hodiny(svet, monkeypatch):
+    jana = svet.telefon("Jana")
+    svet.ha.odpoved = lambda m: {"ok": False, "vysledok": "zistujem", "veta": "Čakám."}
+    i, _, pred = jana.prvok("Obývačka Strop")
+    with jana.prud() as dalsia:
+        dalsia("zmena")
+        posun(monkeypatch, seconds=2)
+        o = jana.povel("Obývačka Strop", "jas", "51")
+        assert o["caka"] and o["ciel"] == {i: {"zapnuty": True, "hodnota": 51}} and o["presnost"] == 2
+        assert o["povodne"] == {i: pred} and o["udaje"] < o["odoslane"] == jana.dom()["cas"]
+        posun(monkeypatch, seconds=1)
+        svet.ha.stav(SVETLO, "on", brightness=130, supported_color_modes=["brightness"])
+        zmena = dalsia("zmena")[1]
+        assert zmena["udaje"] > o["odoslane"] and zmena["stavy"][i]["hodnota"] == 51
+        posun(monkeypatch, seconds=1)
+        svet.ha.stav(SVETLO, "on", brightness=130, supported_color_modes=["brightness"])
+        znova = dalsia("zmena")[1]
+        assert znova["udaje"] > zmena["udaje"] and znova["stavy"][i] == zmena["stavy"][i]
+    assert "caka" not in jana.povel("Vchodové dvere", "vypni")
+    assert "caka" not in jana.povel("Obývačka Strop", "jas", "110")
+    svet.ha.vypadni()
+    cakaj(lambda: not svet.jadro.dom.spojene)
+    o = jana.povel("Obývačka Strop", "vypni")
+    assert o["vypadok"] and not o["udaje"] and "caka" not in o
+
+
+def test_hodiny_a_presny_koniec_casovaca(svet):
+    jana, tablet, host = (svet.telefon(k) for k in ("Jana", None, "Hugo"))
+    kedy = int(teraz().timestamp()) + 600
+    eid = "sensor.redimo_domov_casovac"
+    c = {"id": 41, "kedy": kedy, "nazov": "Čaj", "izba": "", "osoba": "jana"}
+    svet.ha.stav(eid, "beží", bezia=[c, {**c, "id": 42, "osoba": "peter"}])
+    h = cakaj(lambda: (h if (h := jana.dom()["stena"]["hodiny"])["casovace"] else None))
+    assert h["budiky"][0]["cas"] == "06:30" and h["zrusit"]
+    assert h["casovace"] == [{"id": "41", "koniec": kedy * 1000, "kde": "", "nazov": "Čaj"}]
+    assert not tablet.dom()["stena"]["hodiny"]["casovace"]
+    for t, i, ms in ((jana, 42, 0), (jana, 41, 1), (host, 41, 0), (tablet, 41, 0)):
+        assert not t.post("/app/rozhovor", zrus_casovac=i, koniec=kedy * 1000 + ms).json["ok"]
+    assert svet.ha.povely == [] and svet.ha.otazky == []
+    assert jana.post("/app/rozhovor", zrus_casovac=41, koniec=kedy * 1000).json["ok"]
+    assert svet.ha.povely == [(svet.osoba("jana"), eid, "zrus_casovac", {"id": 41, "koniec": kedy * 1000})]
+
+
+def test_starsia_integracia_neprijme_plan_ani_vetu_dietata(svet):
+    svet.profil(suhlasy=MappingProxyType({"rozhovor_plan": True}))
+    j = svet.jadro
+    j.ha._prijmi_zoznam({"success": True, "result": {"ok": True, "zariadenia": j.dom.zariadenia}})
+    assert not svet.telefon("Ema").post("/app/rozhovor", otazka="Ahoj").json["ok"]
+    jana = svet.telefon("Jana")
+    assert not jana.dom().get("rozhovor_povely") and jana.post("/app/rozhovor", otazka="Ahoj").json["ok"]
+    assert svet.ha.plany == [None]
+
+
+def test_volba_plati_raz_v_tej_istej_relacii_minutu(svet, monkeypatch):
+    svet.profil(suhlasy=MappingProxyType({"rozhovor_plan": True}))
+    jana, ina = svet.telefon("Jana"), svet.telefon("Jana")
+    assert jana.dom()["rozhovor_povely"]
+    volby = []
+
+    def odpoved(m):
+        if "volba" not in m:
+            return dict(ok=True, vysledok="caka", veta="Zapnúť?", otazka="Zapnúť?", konverzacia="k1",
+                        potvrdenie=secrets.token_urlsafe(16))
+        volby.append((m["volba"], m["konverzacia"]))
+        return dict(ok=True, veta="Rozumiem.", konverzacia="k1")
+
+    svet.ha.rozhovor = odpoved
+    cesta = "/app/rozhovor"
+    for volba in ("ano", "nie", "ano"):
+        navrh = jana.post(cesta, otazka="Zapni lampu.").json
+        assert navrh["otazka"] == "Zapnúť?"
+        data = {"volba": volba, "potvrdenie": navrh["potvrdenie"]}
+        assert not ina.post(cesta, **data).json["ok"]
+        vyprsi = len(volby) == 2
+        if vyprsi:
+            posun(monkeypatch, seconds=60)
+        assert jana.post(cesta, **data).json["ok"] != vyprsi
+        assert not jana.post(cesta, **data).json["ok"]
+    assert volby == [("ano", "k1"), ("nie", "k1")]
+
+
+def test_hlas_len_so_suhlasom_a_platnym_zvukom(svet, monkeypatch):
+    jana = svet.telefon("Jana")
+    zvuk = app.struct.pack("<4sI8sIHHIIHH4sI", b"RIFF", 38, b"WAVEfmt ", 16, 1, 1, 16000, 32000, 2, 16, b"data", 2) + bytes(2)
+
+    def posli(telo, csrf=jana.csrf):
+        return jana.volaj("POST", "/app/hlas", telo, **{"Content-Type": "audio/wav", "X-Portal-CSRF": csrf})
+
+    assert posli(zvuk).kod == 403
+    assert jana.get("/app/").hlavicky["Permissions-Policy"] == "microphone=()"
+    svet.profil(suhlasy=MappingProxyType({"rozhovor_hlas": True}))
+    assert jana.dom()["rozhovor_hlas"] and posli(zvuk, "").kod == 403
+    assert jana.get("/app/").hlavicky["Permissions-Policy"] == "microphone=(self)"
+    assert svet.telefon(None).get("/app/").hlavicky["Permissions-Policy"] == "microphone=()"
+    assert posli(bytes(640046)).kod == 413
+    with app.PREPISY:
+        assert posli(zvuk).kod == 429
+    assert posli(bytes(46)).kod == 400 and posli(bytes(3)).kod == 400
+    velke = SimpleNamespace(headers={"Content-Length": "640046"}, path="/app/hlas")
+    assert app.Rozhranie._telo(velke) is None and velke.close_connection
+    data = {"result": "success", "text": "Dobrý deň."}
+
+    class Prepis:
+        status = 200
+
+        def request(self, metoda, cesta, telo, hlavicky):
+            assert cesta == "/api/stt/stt.faster_whisper" and telo == bytes(2)
+
+        def getresponse(self):
+            return self
+
+        def read(self, n):
+            return json.dumps(data).encode()
+
+        def close(self):
+            pass
+
+    klient = SimpleNamespace(HTTPConnection=lambda *a, **k: Prepis(), HTTPException=http.client.HTTPException)
+    monkeypatch.setattr(spoj, "http", SimpleNamespace(client=klient))
+    assert posli(zvuk).json == {"ok": True, "text": "Dobrý deň."}
+    data["text"] = ""
+    assert posli(zvuk).kod == 422
+    data.clear()
+    assert posli(zvuk).kod == 503
+    data.update(result="success", text="Dobrý deň.")
+    assert all(posli(zvuk).kod == 200 for _ in range(7))
+    assert posli(zvuk).kod == 429
+    posun(monkeypatch, seconds=60)
+    assert posli(zvuk).kod == 200
+    assert jana.get("/app/rozhovor").json["rozhovor"] == []
+
+
+def test_stisenie_patri_domu_a_po_hodine_opravy_zanikne(svet, monkeypatch):
+    jana, tablet = svet.telefon("Jana"), svet.telefon(None)
+    kluc = "bateria sensor.vzor_b1"
+    nalezy = [[kluc, "bateria", "Okno"], ["mraznicka x", "mraznicka", "Teplo"],
+              ["ticho x", "dolezite", "Plyn"], ["stoji x", "stoji", "Čo teraz?"]]
+    svet.ha.stav(kd.DOHLAD, "ok", udrzba=nalezy)
+    (u,) = cakaj(lambda: jana.dom()["stena"]["pozor"])
+    id = u["ticho"]
+
+    def zmen(akcia, hodnota=id):
+        return jana.post("/dom/povel", prvok="hlasenie", akcia=akcia, hodnota=hodnota)
+
+    assert zmen("stis", "neplatne").kod == 400
+    assert tablet.post("/dom/povel", prvok="hlasenie", akcia="stis", hodnota=id).kod == 403
+    assert zmen("stis").json["ok"] and svet.ha.udalosti[-1]["event_data"]["tiche"] == [kluc]
+    assert jana.dom()["stena"]["tiche"][0]["kto"] == "Jana"
+    assert "kto" not in tablet.dom()["stena"]["tiche"][0] and not tablet.dom()["stena"]["pozor"]
+    assert zmen("hlas").json["ok"] and jana.dom()["stena"]["pozor"] == [u]
+    assert zmen("stis").json["ok"]
+    svet.ha.stav(kd.DOHLAD, "ok", udrzba=[])
+    cakaj(lambda: not svet.jadro.dom.udrzba())
+    svet.jadro._tiche()
+    posun(monkeypatch, minutes=59)
+    assert id in svet.jadro._tiche()
+    posun(monkeypatch, minutes=1)
+    svet.ha.stav(kd.DOHLAD, "ok", udrzba=nalezy)
+    assert cakaj(lambda: jana.dom()["stena"]["pozor"]) == [u]
+
+
+def test_tablet_hlasi_raz_az_do_nabitia_a_po_hodine_len_cez_den(svet):
+    jana, tablet = svet.telefon("Jana"), svet.telefon(None)
+    hodiny, _, _ = vydaj(svet, 4)
+    tablet.hlas(3, percent="19", nabija="0")
+    o, mena = svet.jadro.obal, {tablet.id: "Tablet"}
+    assert jana.dom()["tablety"][0]["id"] == tablet.id and "tablety" not in tablet.dom()
+    assert o.tablety(mena, True, True)[1] and not o.tablety(mena, True, True)[1]
+    tablet.hlas(3, percent="25")
+    tablet.hlas(3, percent="15", nabija="0")
+    assert o.tablety(mena, True, True)[1]
+    hodiny.t += 3600
+    o = app.Obal(svet.priecinok / "obal", svet.priecinok / "stav", lambda: hodiny.t)
+    assert not o.tablety(mena, True, True)[1]
+    hodiny.t += 3600
+    assert not o.tablety(mena, False, True)[1]
+    assert o.tablety(mena, True, True)[1] and not o.tablety(mena, True, True)[1]
+
+
+def zobud(kto, tablet, ano):
+    return kto.post("/app/tablet/zobudenie", id=tablet.id, zobudenie="1" if ano else "0")
+
+
+def hlasenie_tabletu(tablet):
+    """Obal spoločného tabletu povie, čo na ňom beží, a vráti celú odpoveď aj s voľbou správcu."""
+    o = tablet.post("/app/zariadenie", id=tablet.ident, cislo="3", samy="1", android="14", percent="80", nabija="1",
+                    teplota="31", vysledok="")
+    assert o.kod == 200 and o.json["ok"], o.telo
+    return o.json
+
+
+def test_zobudenie_tabletu_zapne_len_spravca_z_telefonu_a_len_so_suhlasom(svet):
+    jana, peter, tablet = svet.telefon("Jana"), svet.telefon("Peter"), svet.telefon(None)
+    assert hlasenie_tabletu(tablet) == {"ok": True, "obal": 0}          # kým správca nevolil, tablet nič nedostane
+    # bez súhlasu domácnosti: prepínač nie je, voľba neprejde, kamera sa nezapne
+    assert "zobudenie" not in jana.dom()["tablety"][0] and "zobudenie" not in tablet.dom()["spolocny"]
+    assert (zobud(jana, tablet, True).kod, zobud(jana, tablet, True).json) == (403, {"ok": False, "sprava": app.ZOBUDENIE_NIE})
+    assert hlasenie_tabletu(tablet) == {"ok": True, "obal": 0}
+    svet.profil(suhlasy={"tablet_zobudenie": True})
+    d, t = jana.dom(), tablet.dom()
+    over_dom(d, "Jana")
+    over_dom(t, "tablet")
+    assert d["tablety"][0]["id"] == tablet.id and d["tablety"][0]["zobudenie"] is False                # predvolene vypnuté
+    assert t["spolocny"]["zobudenie"] is True and hlasenie_tabletu(tablet) == {"ok": True, "obal": 0}
+    # len správca z vlastného telefónu a len pre spoločný tablet
+    assert zobud(peter, tablet, True).kod == 403 and zobud(tablet, tablet, True).kod == 403
+    assert zobud(jana, jana, True).kod == 404 and jana.post("/app/tablet/zobudenie", id=tablet.id, zobudenie="ano").kod == 400
+    assert hlasenie_tabletu(tablet) == {"ok": True, "obal": 0}
+    o = zobud(jana, tablet, True)
+    assert (o.kod, o.json) == (200, {"ok": True, "id": tablet.id, "zobudenie": True})
+    assert jana.dom()["tablety"][0]["zobudenie"] is True
+    assert hlasenie_tabletu(tablet) == {"ok": True, "obal": 0, "zobudenie": True, "zmena": 1}
+    assert zobud(jana, tablet, False).json["zobudenie"] is False
+    assert hlasenie_tabletu(tablet) == {"ok": True, "obal": 0, "zobudenie": False, "zmena": 2}
+    assert zobud(jana, tablet, True).kod == 200 and hlasenie_tabletu(tablet)["zmena"] == 3
+    # odvolaný súhlas: tablet kameru vypne a po novom súhlase ostane vypnutá, kým ju správca znova nezapne
+    svet.profil(suhlasy={})
+    assert "zobudenie" not in jana.dom()["tablety"][0] and zobud(jana, tablet, False).kod == 403
+    assert tablet.dom()["spolocny"]["zobudenie"] is True
+    assert hlasenie_tabletu(tablet) == {"ok": True, "obal": 0, "zobudenie": False, "zmena": 4}
+    svet.profil(suhlasy={"tablet_zobudenie": True})
+    assert hlasenie_tabletu(tablet) == {"ok": True, "obal": 0, "zobudenie": False, "zmena": 4}
+    assert jana.dom()["tablety"][0]["zobudenie"] is False
+    assert svet.mozog.db.riadky("SELECT zobudenie FROM aplikacia_zariadenia WHERE osoba IS NOT NULL AND zobudenie_zmena>0") == []
+
+
+def test_zobudenie_tabletu_nezapne_spravca_z_osobneho_tabletu(svet):
+    jana, tablet, osobny = svet.telefon("Jana"), svet.telefon(None), Telefon(svet)
+    assert osobny.pridaj(svet.pozvanka("Jana", tablet=True), "Tablet").kod == 200 and osobny.prihlas().kod == 200
+    hlasenie_tabletu(tablet)
+    svet.profil(suhlasy={"tablet_zobudenie": True})
+    assert "zobudenie" not in osobny.dom()["tablety"][0] and zobud(osobny, tablet, True).kod == 403
+    assert hlasenie_tabletu(tablet) == {"ok": True, "obal": 0}                      # kamera tabletu ostala vypnutá
+    assert zobud(jana, tablet, True).kod == 200 and hlasenie_tabletu(tablet)["zobudenie"] is True
+
+
+def vyber_pripravu(videl):
+    """(obsah QR, kód) z výpisu bin/domov aplikacia priprav-tablet."""
+    qr = json.loads(re.search(r"QR (\{.*\}) ", "\n".join(videl))[1])
+    adresa = urlsplit(qr["android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION"])
+    return qr, parse_qs(adresa.query)["priprava"][0]
+
+
+def test_kod_na_pripravu_tabletu_plati_raz_a_dve_hodiny_a_bez_vydania_nevznikne(svet, monkeypatch, tmp_path):
+    videl = []
+    monkeypatch.setattr(app, "_qr", lambda text: f"QR {text} ")
+    assert app.priprav_tablet(svet.jadro, DOMA, videl.append) == 1 and videl == [app.BEZ_VYDANIA_OBALU]
+    _, _, obsah = vydaj(svet, 4)
+    podpis = app.PODPIS_OBALU
+    monkeypatch.setattr(app, "PODPIS_OBALU", tmp_path / "nie-je")
+    videl.clear()
+    assert app.priprav_tablet(svet.jadro, DOMA, videl.append) == 1 and videl == [app.BEZ_VYDANIA_OBALU]
+    assert svet.mozog.db.riadky("SELECT * FROM aplikacia_priprava") == []
+    monkeypatch.setattr(app, "PODPIS_OBALU", podpis)
+    videl.clear()
+    assert app.priprav_tablet(svet.jadro, DOMA, videl.append) == 0
+    text = "\n".join(videl)
+    qr, kod = vyber_pripravu(videl)
+    adresa = urlsplit(qr["android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION"])
+    assert (adresa.scheme, adresa.hostname, adresa.path) == ("https", DOMA, "/app/redimo-domov.apk")
+    assert qr["android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE"] == {"adresa": svet.jadro.meno}
+    assert "raz a 2 hodiny" in text and "továrenskom stave" in text and "heslo do kódu nepatrí" in text
+    assert not any("WIFI" in k for k in qr) and "aplikacia pozvi" in text
+    odtlacok = hashlib.sha256(kod.encode()).hexdigest()
+    assert svet.mozog.db.riadky("SELECT odtlacok, pouzita FROM aplikacia_priprava") == [{"odtlacok": odtlacok, "pouzita": None}]
+    sprievodca = Telefon(svet)                                          # bez prihlásenia, bez X-Obal
+    apk = "/app/redimo-domov.apk?" + urlencode({"priprava": kod})
+    assert sprievodca.get(apk).telo == obsah
+    o = sprievodca.get(apk)
+    assert o.kod == 404 and "priprav-tablet" in o.json["sprava"]       # platí raz
+    assert sprievodca.get("/app/redimo-domov.apk?priprava=" + "A" * 32).kod == 404
+    assert sprievodca.get("/app/redimo-domov.apk?ine=1").kod == 400
+    assert sprievodca.get("/app/redimo-domov.apk").telo == obsah        # prvá inštalácia z prehliadača ostáva, ako bola
+    videl.clear()
+    assert app.priprav_tablet(svet.jadro, DOMA, videl.append) == 0
+    _, druhy = vyber_pripravu(videl)
+    posun(monkeypatch, hours=2)
+    assert sprievodca.get("/app/redimo-domov.apk?" + urlencode({"priprava": druhy})).kod == 404         # po dvoch hodinách nie
+    posun(monkeypatch, seconds=1)
+    assert app.priprav_tablet(svet.jadro, DOMA, videl.append) == 0
+    assert len(svet.mozog.db.riadky("SELECT odtlacok FROM aplikacia_priprava")) == 1                   # vypršané sa zmazali
+
+
+def test_obal_ma_pat_pokusov_s_hodinovym_odstupom(tmp_path):
+    t = [900]
+    o = _obal_na_stole(tmp_path, t)
+    z = {"id": "a" * 32, "cislo": "3", "samy": "1"}
+    for i in range(5):
+        assert o.hlasenie("prve", z, False) == 4 and o.vydaj(z["id"])
+        t[0] += 3599
+        o = _obal_na_stole(tmp_path, t)
+        assert not o.vydaj(z["id"])
+        t[0] += 1
+    assert not o.vydaj(z["id"]) and not o.ponuka(z["id"])
+    assert not o.hlasenie("prve", {**z, "id": "b" * 32}, False)
+
+
+def test_pozastavenie_prerusi_rozbehnute_stahovanie(svet):
+    t = svet.telefon("Jana")
+    vydaj(svet, 4)
+    assert t.hlas(3) == 4
+    o = svet.jadro.obal
+    o.balik.write_bytes(bytes(300000))
+    kusy = []
+
+    def zapis(kus):
+        kusy.append(len(kus))
+        o._znacka.write_text(json.dumps({"cislo": 4, "do": None}))
+
+    r = SimpleNamespace(server=svet.server, headers={"X-Obal": t.ident}, _skusobna=lambda: False,
+                        send_response=lambda *a: None, send_header=lambda *a: None, end_headers=lambda: None,
+                        wfile=SimpleNamespace(write=zapis))
+    app.Rozhranie.balik(r, {})
+    assert r.close_connection and kusy == [256 * 1024]
+
+
+def test_karta_svetla_pocas_sceny_neukaze_staru_farbu(svet):
+    jana = svet.telefon("Jana")
+    meno = "Obývačka Strop"
+    assert "svetlo" not in jana.prvok(meno)[1]
+    a = dict(supported_color_modes=["hs"], color_mode="hs", hs_color=[235, 88],
+             effect_list=["Rainbow", "Music", "Rainbow", "Neznámy"])
+    svet.ha.stav(SVETLO, "on", **a, effect="Rainbow")
+    cakaj(lambda: svet.jadro.dom._stav(SVETLO)[1].get("effect") == "Rainbow")
+    d = jana.dom()
+    over_dom(d, "Jana")
+    ident, prvok, stav = jana.prvok(meno, d)
+    scena, = prvok["svetlo"]["rezimy"]
+    assert scena["nazov"] == "Rainbow" and scena["id"] == stav["rezim"] and stav["zalozka"] == "scena"
+    assert not stav.get("farba") and not stav["odtien"] and not stav["odtien_ide"]
+    assert jana.povel(meno, "rezim", scena["id"])["ciel"][ident] == {"zapnuty": True, "rezim": scena["id"]}
+    assert svet.ha.povely[-1][1:] == (SVETLO, "rezim", "Rainbow")
+    o = jana.povel(meno, "farba", "359,12")
+    assert o["ciel"][ident] == {"zapnuty": True, "farba": [359, 12]}
+    assert svet.ha.povely[-1][1:] == (SVETLO, "farba", [359, 12])
+    for x in ("-1,20", "360,0", "0,101", "1,-1", "3,4,5", "nan,12", "1,"):
+        assert not jana.povel(meno, "farba", x)["ok"]
+    assert not jana.povel(meno, "rezim", "Rainbow")["ok"]
+    svet.ha.stav(SVETLO, "on", **dict(a, effect_list=[]), effect="None")
+    cakaj(lambda: svet.jadro.dom._stav(SVETLO)[1].get("effect") == "None")
+    assert jana.prvok(meno)[2]["farba"] == [235, 88]
+    assert not jana.povel(meno, "rezim", scena["id"])["ok"] and len(svet.ha.povely) == 2
+
+
+def test_moznosti_len_pre_ovladany_prvok_a_jednu_volbu(svet):
+    ciel = "number.vzor_casovac"
+    svet.ha.zariadenia[SVETLO] = dict(ZARIADENIA[SVETLO], volby={ciel: "Časovač"})
+    svet.ha.stav(ciel, "2", min=0, max=10, step=2, unit_of_measurement="min")
+    svet.ha.spojenia[-1].close()
+    dom = svet.jadro.dom
+    cakaj(lambda: dom.spojene and "volby" in dom.zariadenia[SVETLO])
+    jana, hugo = svet.telefon("Jana"), svet.telefon("Hugo")
+    ident, p, _ = jana.prvok("Obývačka Strop")
+    assert p["moznosti"] is True
+    cesta = "/app/moznosti?prvok=" + ident
+    pole, = jana.get(cesta).json["moznosti"]
+    assert pole["typ"] == "posuvnik" and pole["hodnota"] == "2" and pole["jednotka"] == "min"
+    assert ciel not in json.dumps(pole) and hugo.get(cesta).kod == 403
+    data = dict(prvok=ident, akcia="nastav", entita=pole["id"], hodnota="6")
+    assert jana.post("/dom/povel", **data).json["ok"]
+    assert svet.ha.povely == [(svet.osoba("jana"), SVETLO, "nastav", {"entita": ciel, "hodnota": "6"})]
+    assert not hugo.post("/dom/povel", **data).json["ok"]
+    for zmena in (dict(prvok=jana.prvok("Záhrada")[0]), dict(entita=ciel), dict(hodnota="7"), dict(hodnota="12")):
+        assert not jana.post("/dom/povel", **dict(data, **zmena)).json["ok"]
+    svet.ha.stav(ciel, "unavailable")
+    cakaj(lambda: dom._stav(ciel)[0] == "unavailable")
+    assert not jana.post("/dom/povel", **data).json["ok"] and len(svet.ha.povely) == 1
+
+
+@pytest.mark.parametrize("domena,stav,a,typ,x,zle,prikaz", [
+    ("switch", "on", {}, "prepinac", "off", "toggle", ("turn_off", {})),
+    ("button", "unknown", {}, "tlacidlo", "stlac", "on", ("press", {})),
+    ("select", "unknown", {"options": ["A", "B"]}, "tlacidla", "B", "C", ("select_option", {"option": "B"})),
+    ("select", "A", {"options": ["A", "B"]}, "vyber", "B", "C", ("select_option", {"option": "B"})),
+    ("number", "1", dict(min=1, max=5, step=0.5), "posuvnik", "1.5", "1.2", ("set_value", {"value": 1.5})),
+    ("number", "1", dict(min=0, max=5, mode="box"), "cislo", "5", "nan", ("set_value", {"value": 5})),
+    ("text", "A", dict(min=1, max=2), "text", "Á", "ABC", ("set_value", {"value": "Á"})),
+])
+def test_sedem_typov_a_ich_hranice(domena, stav, a, typ, x, zle, prikaz):
+    pole = kd.app_volby.moznost(domena + ".vzor", "Voľba", stav, a)
+    assert pole["typ"] == typ and kd.app_volby.sluzba(pole, x) == prikaz
+    assert kd.app_volby.sluzba(pole, zle) is None
+
+
+def test_nebezpecne_a_neuplne_nastavenia_sa_neponuknu():
+    for domena, a in (("text", {"mode": "password"}), ("number", {"step": 0, "min": 0, "max": 10}),
+                      ("select", {"options": ["A", "Mikrofón"]}), ("select", {"options": ["A"] * 65})):
+        assert kd.app_volby.moznost(domena + ".vzor", "Voľba", "2", a) is None
+
+
+def test_domace_zariadenia_len_spravcovi_bez_zapisu(svet):
+    jana, peter, tablet = (svet.telefon(k) for k in ("Jana", "Peter", None))
+    cesta = "/app/zariadenia"
+    assert jana.dom()["zariadenia"] and "sprava" in jana.get(cesta).json
+    svet.ha.navyse = {"inventar": {"stol": {"nazov": "Lampa", "izba": "obyvacka", "entity": [SVETLO]}}}
+    svet.ha.spojenia[-1].close()
+    dom = svet.jadro.dom
+    cakaj(lambda: dom.spojene and dom.uplny and dom.ozvania.get(SVETLO))
+    o = jana.get(cesta).json
+    over(o, (cesta, "get"), "správca")
+    miesto, = o["miesta"]
+    vec, = miesto["veci"]
+    assert miesto["nazov"] == "Obývačka" and vec["nazov"] == "Lampa" and vec["dostupne"] and vec["kedy"]
+    assert "prepni" not in vec and "sprava" not in o and SVETLO not in json.dumps(vec)
+    detail = cesta + "?id=" + vec["id"]
+    for t in (peter, tablet):
+        assert not t.dom().get("zariadenia") and "miesta" not in t.get(cesta).json
+        assert t.get(detail).kod == 403
+    assert jana.get(cesta + "?id=nezname").kod == 404
+    svet.ha.stav(SVETLO, "unavailable")
+    cakaj(lambda: not dom._dostupny(SVETLO))
+    o = jana.get(detail).json
+    assert o["id"] == vec["id"] and not o["dostupne"] and vec["kedy"] in o["kedy"] and o["vety"]
+    assert "moznosti" not in o and jana.post("/zariadenia", id=vec["id"]).kod == 404 and not svet.ha.povely
+
+
+def test_suhlasy_aplikacie_su_oddelene():
+    from rd import suhlasy
+    otazky = suhlasy.otazky()
+    for vec in ("rozhovor_hlas", "obraz_kamery", "osoba_pri_dverach", "priebeh", "pozadie_spravy", "poloha", "tablet_zobudenie"):
+        assert not vzor().suhlas(vec)
+        assert suhlasy.rozbor(f"{vec}: {otazky[vec]}") == {vec: otazky[vec]}
+    assert "30 dní" in otazky["priebeh"]
+
+
+def test_snimka_overi_pravo_pred_aj_po_nacitani_a_nebudi_bateriu(svet, monkeypatch):
+    jana, peter, ema = (svet.telefon(m) for m in ("Jana", "Peter", "Ema"))
+    assert jana.get("/app/kamery").json["kamery"][0]["obraz"] is None
+    svet.profil(suhlasy={"obraz_kamery": True})
+    kamera, = peter.get("/app/kamery").json["kamery"]
+    cesta = kamera["obraz"]
+    assert cesta and KAMERA not in cesta and not kamera["bateria"]
+    volania = []
+
+    class Kamera:
+        status = 200
+        headers = SimpleNamespace(get_content_type=lambda: "image/jpeg")
+        data = b"\xff\xd8\xff\xd9"
+        odvolaj = False
+
+        def request(self, metoda, kam, headers):
+            volania.append((metoda, kam))
+
+        def getresponse(self):
+            return self
+
+        def read(self, n):
+            if self.odvolaj:
+                svet.profil(suhlasy={})
+            return self.data[:n]
+
+        def close(self):
+            pass
+
+    klient = SimpleNamespace(HTTPConnection=lambda *a, **k: Kamera(), HTTPException=http.client.HTTPException)
+    monkeypatch.setattr(spoj, "http", SimpleNamespace(client=klient))
+    assert ema.get(cesta).kod == 403 and jana.get(cesta + "x").kod == 403 and not volania
+    nahlad = {"X-Dlazdica": "1"}
+    o = peter.volaj("GET", cesta, **nahlad)
+    assert o.telo == Kamera.data and o.hlavicky["Cache-Control"] == "no-store"
+    assert volania == [("GET", "/api/camera_proxy/" + KAMERA)]
+    svet.zmen("uprav", osoba=svet.osoba("peter"), uloha="dospely", miestnosti=["kuchyna"], od=None, do=None, prava={})
+    assert peter.get(cesta).kod == 403
+    svet.profil(roly={**svet.jadro.dom.profil.roly, "kamery.bateriove": (KAMERA,)})
+    assert jana.get("/app/kamery").json["kamery"][0]["bateria"]
+    assert jana.get(cesta).kod == 403 and jana.volaj("GET", cesta + "?t=1", **nahlad).kod == 403
+    assert jana.volaj("GET", cesta + "?t=1", **{"Sec-Fetch-Site": "cross-site"}).kod == 403
+    assert len(volania) == 1 and jana.get(cesta + "?t=1").telo == Kamera.data
+    with app.SNIMKY, app.SNIMKY, app.SNIMKY, app.SNIMKY:
+        assert jana.get(cesta + "?t=2").kod == 429
+    Kamera.status = 302
+    assert jana.get(cesta + "?t=2").kod == 503
+    Kamera.status, Kamera.data = 200, b"\xff\xd8" + bytes(2097152) + b"\xff\xd9"
+    assert jana.get(cesta + "?t=3").kod == 503
+    Kamera.odvolaj, Kamera.data = True, b"\xff\xd8\xff\xd9"
+    assert jana.get(cesta + "?t=4").kod == 403 and jana.get(cesta + "?t=5").kod == 403
+    svet.profil(suhlasy={"obraz_kamery": True})
+    svet.jadro._snimky[KAMERA] = [time.monotonic()] * 60
+    assert jana.get(cesta + "?t=6").kod == 429
+
+
+def test_osoba_pri_dverach_len_s_pravom_bez_vlastneho_pohybu_a_do_90_sekund(svet, monkeypatch):
+    jana, ema = svet.telefon("Jana"), svet.telefon("Ema")
+    snimac = "binary_sensor.vzor_osoba"
+    roly = {**svet.jadro.dom.profil.roly, "kamery.osoby": (snimac,)}
+    svet.profil(roly=roly, suhlasy={"obraz_kamery": True})
+    posun(monkeypatch, seconds=100)
+    svet.ha.stav(snimac, "on")
+    cakaj(lambda: snimac in svet.jadro.dom.stavy)
+    assert "osoba" not in jana.dom()["stena"]
+    svet.profil(suhlasy={"osoba_pri_dverach": True})
+    assert "osoba" not in jana.dom()["stena"]
+    svet.profil(suhlasy={"osoba_pri_dverach": True, "obraz_kamery": True})
+    o = jana.dom()["stena"]["osoba"]
+    assert o["obraz"] == jana.get("/app/kamery").json["kamery"][0]["obraz"] and "osoba" not in ema.dom()["stena"]
+    svet.profil(roly={**roly, "kamery.bateriove": (KAMERA,)})
+    assert "osoba" not in jana.dom()["stena"]
+    svet.profil(roly=roly)
+    with jana.prud() as dalsia:
+        assert dalsia("zmena")[1]["stena"]["osoba"] == o
+        posun(monkeypatch, seconds=90)
+        svet.jadro.oznam_zmenu()
+        assert "osoba" in dalsia("zmena")[1]["prec"]["stena"]
+    for stav in ("not_home", "home"):
+        posun(monkeypatch, seconds=100)
+        svet.ha.stav(MOBIL_JANY, stav)
+        svet.ha.stav(snimac, "off")
+        svet.ha.stav(snimac, "on")
+        cakaj(lambda: svet.jadro.dom.stavy[snimac] == svet.ha.stavy[snimac])
+        assert "osoba" not in jana.dom()["stena"]
+
+
+def test_priebeh_prava_filtre_sukromie_a_mazanie(svet, monkeypatch):
+    j = svet.jadro
+    jana, peter, ema, hugo, tablet = (svet.telefon(m) for m in ("Jana", "Peter", "Ema", "Hugo", None))
+    cesta = "/app/dom.json?priebeh=1"
+    assert jana.get(cesta).kod == 403 and not jana.dom().get("priebeh")
+    assert jana.post("/app/rozhovor", otazka="Pred zapnutím").json["ok"]
+    svet.profil(suhlasy={"priebeh": True})
+    for t in (ema, hugo, tablet):
+        assert not t.dom().get("priebeh") and t.get(cesta).kod == 403
+    assert jana.dom()["priebeh"] and peter.dom()["priebeh"] and jana.get(cesta).json["zaznamy"] == []
+    assert jana.post("/app/rozhovor", otazka="Bez súhlasu", hlas="1").kod == 403
+    svet.profil(suhlasy={"priebeh": True, "rozhovor_hlas": True})
+    assert jana.post("/app/rozhovor", otazka="Iba hlasom", hlas="1").json["ok"]
+    assert "Iba hlasom" not in str(jana.get("/app/rozhovor").json)
+    for veta in ("O darčekoch", "Kúp darček, prosím.", "Darcek", "Prekvapenie"):
+        assert "zaznam" not in jana.post("/app/rozhovor", otazka=veta).json
+    odpoved = jana.post("/app/rozhovor", otazka="Čo je dnes?").json
+    p = peter.get(cesta).json
+    zaznam, = p["zaznamy"]
+    assert zaznam["id"] == odpoved["zaznam"] and zaznam["povedala"] == odpoved["odpoved"]
+    assert peter.get(cesta + "&podpis=" + p["podpis"]).json == {"ok": True, "cas": p["cas"], "rovnake": True}
+    assert peter.get(cesta + "&den=nie").kod == peter.get(cesta + "&izba=nie").kod == 400
+    assert jana.povel("Film", "spusti")["ok"]
+    assert any("Film" in str(z["urobila"]) for z in peter.get(cesta).json["zaznamy"])
+    j.z_jednotky({"oblast": "vzor_obyvacka", "pocula": "Pri návšteve", "povedala": "Áno."})
+    j.z_jednotky({"oblast": "vzor_kuchyna", "pocula": "V kuchyni", "povedala": "Nie."})
+    assert "Pri návšteve" in str(jana.get(cesta).json) and "Pri návšteve" not in str(peter.get(cesta).json)
+    kuchyna, = peter.get(cesta + "&izba=kuchyna").json["zaznamy"]
+    assert kuchyna["pocula"] == "V kuchyni"
+    posun(monkeypatch, days=29)
+    assert jana.get(cesta).json["zaznamy"] == []
+    den = cesta + "&den=" + p["dni"][0][0]
+    assert len(jana.get(den).json["zaznamy"]) == 4
+    posun(monkeypatch, days=1)
+    assert jana.get(den).json["zaznamy"] == []
+    j.uprac_priebeh()
+    assert not j.sklad(lambda db: db.riadky("SELECT * FROM aplikacia_priebeh"))
+    assert jana.post("/app/rozhovor", otazka="Po mesiaci").json["zaznam"]
+    svet.profil(suhlasy={})
+    j.uprac_priebeh()
+    assert jana.get(cesta).kod == 403 and not j.sklad(lambda db: db.riadky("SELECT * FROM aplikacia_priebeh"))
+
+
+def test_sukromny_priebeh_zo_spojenia_a_chyba_zapisu(svet, capsys):
+    j, jana = svet.jadro, svet.telefon("Jana")
+    svet.ha.navyse = {"priebeh": True}
+    svet.ha.spojenia[-1].close()
+    cakaj(lambda: len(svet.ha.spojenia) >= 2 and j.dom.spojene)
+    assert j.ha._odber is None
+    svet.profil(suhlasy={"priebeh": True})
+    svet.ha.spojenia[-1].close()
+    cakaj(lambda: len(svet.ha.spojenia) >= 3 and j.ha._odber and j.dom.spojene)
+    ws = svet.ha.spojenia[-1]
+    udalost = {"oblast": "vzor_obyvacka", "pocula": "Veta jednotky", "povedala": "Odpoveď"}
+    ws.von.put({"id": j.ha._odber, "type": "event", "event": udalost})
+    cesta = "/app/dom.json?priebeh=1"
+    z, = cakaj(lambda: jana.get(cesta).json["zaznamy"])
+    assert z["pocula"] == udalost["pocula"]
+    j.sklad(lambda db: db.zmen("DROP TABLE aplikacia_priebeh"))
+    assert jana.post("/app/rozhovor", otazka="Veta bez záznamu").json["ok"]
+    chyba = capsys.readouterr().err
+    assert "nepodarilo zapísať" in chyba and "Veta" not in chyba
+
+
+def test_potvrdenie_hlasu_neprepise_pisanu_vetu_ani_priebeh(svet):
+    t = svet.telefon("Jana")
+    svet.profil(suhlasy={"priebeh": True, "rozhovor_hlas": True, "rozhovor_plan": True})
+    cesta = "/app/rozhovor"
+    t.post(cesta, otazka="Písomne")
+    historia = t.get(cesta).json
+    def odpoved(m):
+        if "volba" in m:
+            return dict(ok=True, vysledok="vykonane", veta="Zapnuté.")
+        return dict(ok=True, veta="Zapnúť?", otazka="Zapnúť?", potvrdenie=secrets.token_urlsafe(16))
+    svet.ha.rozhovor = odpoved
+    for hlas in ("1", "0"):
+        o = t.post(cesta, otazka="Zapni", hlas=hlas).json
+        v = t.post(cesta, potvrdenie=o["potvrdenie"], volba="ano").json
+        assert v["ok"]
+        zaznamy = t.get("/app/dom.json?priebeh=1").json["zaznamy"]
+        if hlas == "1":
+            assert t.get(cesta).json == historia and len(zaznamy) == 1
+        else:
+            z, = [z for z in zaznamy if z["id"] == v["zaznam"]]
+            assert z["pocula"] == "Zapni" and z["urobila"] == ["Zapnuté."]
+
+
+# --- samostatné súhlasy na pozadí ---------------------------------------------------------------------
+
+POLOHA, BOD = "/app/poloha", "/app/pozadie/poloha"
+POZADIE, SPRAVY = "/app/pozadie", "/app/pozadie/prud"
+
+
+def odber(t, zapni=1):
+    return t.post(POZADIE, akcia="spravy", id=t.id, hodnota=zapni)
+
+
+def beh(t):
+    """Beh na pozadí zapnutý v aplikácii. Vráti kľúč, ktorý si uloží obal (Obal.pozadie)."""
+    o = t.post(POZADIE, akcia="zapni", id=t.id)
+    assert o.kod == 200, o.telo
+    return o.json["kluc"]
+
+
+def poloha_z_telefonu(t, kluc, obdobie="", body=None, **navyse):
+    """Poloha tak, ako ju pošle obal (Meranie.posli), bez sušienky. `body` sú [pred sekundami, šírka, dĺžka, presnosť], text ide,
+    ako je."""
+    polia = {"kluc": kluc, "obdobie": obdobie, "co": "rovnaka" if body is None else "body", **navyse}
+    if body is not None:
+        polia["body"] = body if isinstance(body, str) else json.dumps(body)
+    susienka, t.susienka = t.susienka, ""
+    try:
+        return t.volaj("POST", BOD, polia)
+    finally:
+        t.susienka = susienka
+
+
+def dalsie(monkeypatch):
+    """Hodiny domu o chvíľu ďalej, aby telefón smel poslať ďalšiu polohu."""
+    import kardea_app_pozadie as pozadie
+    posun(monkeypatch, milliseconds=pozadie.ROZOSTUP_MS + 1000)
+
+
+def na_pozadi(svet, t, kluc, hlavicky=None):
+    """Spojenie so správami vo vlastnom vlákne. Vráti (vlákno, výsledok) až vtedy, keď ho server prijal."""
+    vysledok, p = [], svet.jadro.pozadie
+    pred = dict(p.prudy)
+    vlakno = threading.Thread(target=lambda: vysledok.append(t.pozadie_prud(kluc, hlavicky, cas=60)), daemon=True)
+    vlakno.start()
+    cakaj(lambda: p.prudy != pred or vysledok)
+    return vlakno, vysledok
+
+
+def test_pozadie_bez_suhlasu_a_bez_osobneho_telefonu(svet):
+    t, host, tablet = (svet.telefon(m) for m in ("Jana", "Hugo", None))
+    assert "poloha" not in t.dom() and "pozadie_spravy" not in t.dom()
+    assert t.get(POLOHA).kod == odber(t).kod == t.post(POZADIE, akcia="zapni", id=t.id).kod == 403   # bez súhlasu nebeží nič
+    svet.profil(suhlasy={"poloha": True, "pozadie_spravy": True})
+    for iny in (host, tablet):
+        assert iny.get(POLOHA).kod == odber(iny).kod == iny.post(POZADIE, akcia="zapni", id=iny.id).kod == 403
+        assert "poloha" not in iny.dom() and "pozadie_spravy" not in iny.dom()
+    assert t.dom()["pozadie_spravy"] is False and t.dom()["poloha"]
+    assert t.get(POLOHA).json["ja"]["uchovat"] == 0
+    o = odber(t)                                                                   # správy prevezme kľúč behu na pozadí
+    assert (o.kod, o.json["spravy"], o.json["sprava"]) == (409, False, "Najprv, prosím, zapnite v tomto telefóne beh na pozadí.")
+    assert odber(t, 2).kod == 400
+    assert t.volaj("POST", POZADIE, b"hodnota=0&hodnota=1").kod == 400
+    assert t.volaj("POST", POZADIE, {"id": t.id, "akcia": "spravy", "hodnota": 1}).kod == 403
+    assert t.post(BOD).kod == 401 and t.post(SPRAVY).kod == 404                    # starý tvar prúdu server nepozná
+    assert t.pozadie_prud("")[0] == t.pozadie_prud(secrets.token_urlsafe(32))[0] == 401
+
+
+def test_spravy_idu_prudom_a_potvrdi_ich_dalsie_spojenie(svet, monkeypatch):
+    monkeypatch.setattr(app, "PRUD_POZADIA", 1)
+    t = svet.telefon("Jana")
+    svet.profil(suhlasy={"pozadie_spravy": True})
+    j, o = svet.jadro, svet.osoba("jana")
+    kluc = beh(t)
+    assert t.pozadie_prud(kluc)[0] == 403                                           # správy ešte nezapla, kľúč si telefón nechá
+    z = odber(t).json
+    assert (z["ok"], z["spravy"], "kluc" in z) == (True, True, False) and t.dom()["pozadie_spravy"]
+    r = poloha_z_telefonu(t, kluc)                                                  # polohu domácnosť nedovolila
+    assert (r.kod, r.hlavicky["X-Portal-Chyba"]) == (403, "poloha-vypnuta")
+    svet.ha.spravy.clear()
+    assert j._napis({o, svet.osoba("peter")}, "Prvá.", dorucit=True)
+    assert [s["osoby"] for s in svet.ha.spravy] == [["peter"]]                      # Jane ide do telefónu
+    assert j._napis({o}, "Druhá.") and len(svet.ha.spravy) == 1
+    kod, udalosti, _ = t.pozadie_prud(kluc)
+    assert kod == 200 and [(d, u["text"], c) for d, u, c in udalosti] == [("sprava", "Prvá.", 0), ("sprava", "Druhá.", 2)]
+    assert set(udalosti[0][1]) == {"nadpis", "text", "znacka", "cas"} and udalosti[0][1]["znacka"] != udalosti[1][1]["znacka"]
+    # nepotvrdená dávka príde znova, potvrdená už nie a z domu zmizne
+    assert [c for *_, c in t.pozadie_prud(kluc)[1]] == [0, 2]
+    assert t.pozadie_prud(kluc, {"Last-Event-ID": 2})[:2] == (200, [])
+    assert not svet.mozog.db.riadky("SELECT * FROM aplikacia_spravy") and svet.ha.spravy[1:] == []
+    # číslo, ktoré server nevydal, nič nepotvrdí, nečitateľné hlavičky žiadosť neodmietnu
+    assert j._napis({o}, "Tretia.")
+    o3 = t.pozadie_prud(kluc, {"Last-Event-ID": 99, "X-Vypnute": "x", "X-Nezobrazene": "-1"})
+    assert [(u["text"], c) for _, u, c in o3[1]] == [("Tretia.", 3)]
+    assert odber(t, 0).json["spravy"] is False and t.pozadie_prud(kluc)[0] == 403
+    assert j._napis({o}, "Ďalšia.") and svet.ha.spravy[-1]["osoby"] == ["jana"]
+
+
+def test_nezobrazene_a_pri_vypnutych_oznameniach_vsetky_idu_beznou_cestou(svet, monkeypatch):
+    monkeypatch.setattr(app, "PRUD_POZADIA", 1)
+    t = svet.telefon("Jana")
+    svet.profil(suhlasy={"pozadie_spravy": True})
+    j, o = svet.jadro, svet.osoba("jana")
+    kluc = beh(t)
+    assert odber(t).json["spravy"]
+    svet.ha.spravy.clear()
+    for text in ("Prvá.", "Druhá.", "Tretia."):
+        assert j._napis({o}, text)
+    assert svet.ha.spravy == [] and [c for *_, c in t.pozadie_prud(kluc)[1]] == [0, 0, 3]
+    # druhú telefón neukázal (Spravy.spracuj vráti 4 << poradie v dávke), ostatné áno
+    assert t.pozadie_prud(kluc, {"Last-Event-ID": 3, "X-Nezobrazene": 4 << 1})[:2] == (200, [])
+    cakaj(lambda: [(s["text"], s["osoby"]) for s in svet.ha.spravy] == [("Druhá.", ["jana"])])
+    cakaj(lambda: not svet.mozog.db.riadky("SELECT * FROM aplikacia_spravy"))
+    # bežný kanál vypnutý pri celej dávke (bit 1)
+    svet.ha.spravy.clear()
+    for text in ("Štvrtá.", "Piata."):
+        assert j._napis({o}, text)
+    assert [c for *_, c in t.pozadie_prud(kluc)[1]] == [0, 5]
+    assert t.pozadie_prud(kluc, {"Last-Event-ID": 5, "X-Nezobrazene": 1})[:2] == (200, [])
+    cakaj(lambda: sorted(s["text"] for s in svet.ha.spravy) == ["Piata.", "Štvrtá."])
+    # oznámenia v telefóne vypnuté: čo čaká, ide hneď bežnou cestou a nové správy telefónu už dom nedáva
+    svet.ha.spravy.clear()
+    assert j._napis({o}, "Šiesta.") and svet.ha.spravy == []
+    assert t.pozadie_prud(kluc, {"Last-Event-ID": 5, "X-Vypnute": 3})[:2] == (200, [])
+    cakaj(lambda: [s["text"] for s in svet.ha.spravy] == ["Šiesta."])
+    assert j._napis({o}, "Siedma.") and [s["text"] for s in svet.ha.spravy] == ["Šiesta.", "Siedma."]
+    # po zapnutí oznámení chodia znova do telefónu
+    assert t.pozadie_prud(kluc, {"Last-Event-ID": 6})[:2] == (200, [])
+    assert j._napis({o}, "Ôsma.") and [u["text"] for _, u, _ in t.pozadie_prud(kluc)[1]] == ["Ôsma."]
+
+
+def test_spojenie_skonci_hned_a_pocet_spojeni_ma_strop(svet, monkeypatch):
+    monkeypatch.setattr(app, "OZVENA_POZADIA", 0.5)
+    jana, peter = svet.telefon("Jana"), svet.telefon("Peter")
+    svet.profil(suhlasy={"pozadie_spravy": True})
+    kluc, iny = beh(jana), beh(peter)
+    assert odber(jana).json["spravy"] and odber(peter).json["spravy"]
+    p = svet.jadro.pozadie
+    # ozvena chodí, kým niet správ; vypnutý súhlas spojenie ukončí hneď
+    vlakno, vysledok = na_pozadi(svet, jana, kluc)
+    time.sleep(1.2)
+    svet.profil(suhlasy={})
+    vlakno.join(5)
+    assert not vlakno.is_alive() and vysledok[0][0] == 200 and vysledok[0][2] >= 1
+    svet.profil(suhlasy={"pozadie_spravy": True})
+    # nové spojenie toho istého telefónu ukončí staré, ktoré po výpadku siete ešte nemusí vedieť, že je mŕtve
+    prve, _ = na_pozadi(svet, jana, kluc)
+    druhe, _ = na_pozadi(svet, jana, kluc)
+    prve.join(5)
+    assert not prve.is_alive() and druhe.is_alive()
+    # vypnuté správy ho ukončia tiež
+    assert odber(jana, 0).kod == 200
+    druhe.join(5)
+    assert not druhe.is_alive()
+    assert odber(jana).json["spravy"]
+    # spojení je najviac toľko, koľko server dovolí; ďalší telefón to skúsi neskôr
+    monkeypatch.setattr(app, "PRUDOV", 1)
+    vlakno, _ = na_pozadi(svet, jana, kluc)
+    assert peter.pozadie_prud(iny)[0] == 429
+    # odhlásený telefón spojenie ukončí hneď a jeho kľúč už neplatí
+    svet.jadro._skonci(jana.id)
+    vlakno.join(5)
+    assert not vlakno.is_alive() and not p.prudy and jana.pozadie_prud(kluc)[0] == 401
+
+
+def test_spojenie_sa_rata_kym_naozaj_neskonci(svet, monkeypatch):
+    """Nové spojenie toho istého telefónu staré ukončí, no kým staré beží, počíta sa. Opakovaným otváraním strop neobíde."""
+    monkeypatch.setattr(app, "PRUD_POZADIA", 5)
+    monkeypatch.setattr(app, "PRUDOV", 1)
+    jana = svet.telefon("Jana")
+    svet.profil(suhlasy={"pozadie_spravy": True})
+    kluc = beh(jana)
+    assert odber(jana).json["spravy"]
+    p = svet.jadro.pozadie
+    prve, _ = na_pozadi(svet, jana, kluc)
+    assert jana.pozadie_prud(kluc)[0] == 429                                        # staré len ukončí, telefón to skúsi znova
+    prve.join(5)
+    assert not prve.is_alive() and p.otvorenych == 0
+    druhe, _ = na_pozadi(svet, jana, kluc)
+    assert druhe.is_alive() and p.otvorenych == 1
+    druhe.join(10)
+    assert not druhe.is_alive() and p.otvorenych == 0 and not p.prudy
+
+
+def test_sprava_z_modulu_caka_na_vyber_cesty_a_ide_prudom(svet, monkeypatch):
+    monkeypatch.setattr(app, "PRUD_POZADIA", 1)
+    t = svet.telefon("Peter")
+    svet.profil(suhlasy={"pozadie_spravy": True})
+    kluc = beh(t)
+    assert odber(t).json["spravy"]
+    p = svet.jadro.pozadie
+    data = {"text": "Hotovo.", "znacka": 5, "poziadavka": secrets.token_hex(16)}
+    assert p.zarad(data) == ["peter"]
+    assert t.pozadie_prud(kluc)[:2] == (200, [])                                   # kým odosielateľ nepotvrdí cestu, nič
+    p.zarad({"poziadavka": data["poziadavka"], "prevzate": False})
+    assert t.pozadie_prud(kluc)[:2] == (200, [])
+    ha = spoj.Spojenie(svet.jadro.dom, None, "", lambda: None, spravy=p.zarad)
+    von = []
+    ha._ws = SimpleNamespace(send=lambda text: von.append(json.loads(text)))
+    ha._sprava({**data, "poziadavka": secrets.token_hex(16)})
+    m, = von
+    assert m["prijali"] == ["peter"]
+    ha._cakaju.pop(m["id"])({"success": True, "result": {"ok": True}})
+    assert p.zarad(data) == ["peter"]                                               # opakovanie nič nepridá
+    (druh, u, cislo), = t.pozadie_prud(kluc)[1]
+    assert (druh, u["text"], cislo) == ("sprava", "Hotovo.", 2)
+    assert odber(t, 0).kod == 200
+
+
+def potvrd_polohu(t, divak, **polia):
+    """Potvrdenie tak, ako ho pošle kdesme.js: bez poľa potvrdene, súhlasom je text, ktorý obrazovka dostala."""
+    data = {"akcia": "potvrd", "divaci": divak, "suhlas": t.get(POLOHA).json["suhlas"]}
+    return t.post(POLOHA, **{**data, **polia})
+
+
+def test_poloha_len_vybranym_v_obdobi_a_bez_suradnic_v_zaznamoch(svet, monkeypatch, capsys):
+    t, divak, iny, host = (svet.telefon(m) for m in ("Peter", "Jana", "Ema", "Hugo"))
+    svet.profil(suhlasy={"poloha": True})
+    o, d = svet.osoba("peter"), svet.osoba("jana")
+    ja = t.get(POLOHA).json["ja"]
+    assert not ja["zapnute"] and ja["smie"] and ja["stali"] == ja["citaju"] == [] and [m["osoba"] for m in ja["mozni"]] == [d]
+    assert divak.get(POLOHA).json["ludia"] == [] and host.get(POLOHA).kod == 403    # bez výberu polohu nevidí ani správkyňa
+    assert potvrd_polohu(t, d, suhlas="staré").kod == 409
+    for zle in ({"uchovat": 31}, {"uchovat": "stale"}, {"divaci": ""}, {"divaci": svet.osoba("hugo")}, {"divaci": svet.osoba("ema")},
+                {"divaci": o}):
+        assert potvrd_polohu(t, d, **zle).kod == 400, zle                          # hosť, dieťa ani on sám divákom nie sú
+    assert potvrd_polohu(divak, d, osoba=o).kod == 403                              # za iného dospelého nerozhoduje nikto
+    stav = potvrd_polohu(t, d).json
+    assert stav["ja"]["divaci"] == [{"osoba": d, "meno": svet.jadro.kto(d).meno}] and stav["ja"]["stali"] == stav["ja"]["citaju"] == []
+    assert "mapa" not in stav and "kluc" not in stav and stav["ja"]["stav"] == "caka" and stav["ludia"] == []
+    kluc = beh(t)
+    s, dl = 10 + 1 / 7, 20 - 1 / 3
+    prva = poloha_z_telefonu(t, kluc, body=[[5, s, dl, 12]])                        # telefón obdobie ešte nepozná
+    assert prva.kod == 409 and set(prva.json) == {"ok", "obdobie"} and len(prva.telo) <= 200
+    obdobie = re.search(r'"obdobie": ?"([A-Za-z0-9_-]{1,32})"', prva.telo.decode("ascii"))[1]
+    assert poloha_z_telefonu(t, kluc, obdobie).kod == 429                           # skôr než o 20 sekúnd
+    dalsie(monkeypatch)
+    assert poloha_z_telefonu(t, kluc, obdobie, body=[[5, s, dl, 12]]).kod == 200
+    riadok, = divak.get(POLOHA).json["ludia"]
+    assert (riadok["osoba"], riadok["stav"], riadok["presnost"], riadok["trasa"]) == (o, "zive", 12, False)
+    assert abs(datetime.fromisoformat(riadok["od"]).timestamp() * 1000 - (svet.jadro._ms() - 5000)) < 1000
+    assert "divaci" not in riadok and "mozni" not in riadok and iny.get(POLOHA).json["ludia"] == []
+    assert not svet.mozog.db.riadky("SELECT * FROM aplikacia_trasa")                # len posledná poloha
+    assert t.get(POLOHA + "/trasa?osoba=" + o + "&den=2026-01-01").kod == 403
+    # nepoužiteľný bod sa vynechá, zlý tvar aj cudzia adresa skončia 400
+    dalsie(monkeypatch)
+    nepouzitelne = [[0, float("nan"), 0, 5], [0, 91, 0, 5], [0, 0, 0, 2001], [True, 0, 0, 5], [-1, 0, 0, 5]]
+    assert poloha_z_telefonu(t, kluc, obdobie, body=nepouzitelne).kod == 200
+    assert divak.get(POLOHA).json["ludia"][0]["presnost"] == 12
+    dalsie(monkeypatch)
+    for zle in ([], [[1, 2, 3]], [[0, 0, 0, 5]] * 61, "x", "[" * 5000, json.dumps({"a": 1})):
+        assert poloha_z_telefonu(t, kluc, obdobie, body=zle).kod == 400, str(zle)[:20]
+    assert poloha_z_telefonu(t, kluc, obdobie, co="ina").kod == 400
+    assert t.volaj("POST", BOD + "?co=rovnaka", {"kluc": kluc, "obdobie": obdobie, "co": "rovnaka"}).kod == 400
+    assert poloha_z_telefonu(Telefon(svet), kluc[:-1] + ("A" if kluc[-1] != "A" else "B"), obdobie).kod == 401
+    # vypnutie vymaže všetko a telefón sa to dozvie hlavičkou
+    vypnute = t.post(POLOHA, akcia="vypni").json
+    assert vypnute["ok"] and "vymazané" in vypnute["sprava"] and not vypnute["ja"]["zapnute"]
+    for tabulka in ("poloha", "divaci", "trasa"):
+        assert not svet.mozog.db.riadky(f"SELECT * FROM aplikacia_{tabulka}")
+    dalsie(monkeypatch)
+    r = poloha_z_telefonu(t, kluc, obdobie)
+    assert (r.kod, r.hlavicky["X-Portal-Chyba"]) == (403, "poloha-vypnuta") and divak.get(POLOHA).json["ludia"] == []
+    zaznam = str(capsys.readouterr())
+    assert all(str(x) not in zaznam for x in (s, dl, kluc, obdobie))
+
+
+def test_trasa_vymaz_zacina_nove_obdobie_a_koniec_suhlasu(svet, monkeypatch):
+    import kardea_app_pozadie as pozadie
+    t, divak, iny = (svet.telefon(m) for m in ("Peter", "Jana", "Ema"))
+    svet.profil(suhlasy={"poloha": True})
+    j = svet.jadro
+    assert potvrd_polohu(t, json.dumps([svet.osoba("jana")]), uchovat=1, trvanie=2).json["ja"]["koniec"] == j._ms() + 2 * pozadie.DEN
+    kluc = beh(t)
+    obdobie = poloha_z_telefonu(t, kluc).json["obdobie"]
+    dalsie(monkeypatch)
+    r = poloha_z_telefonu(t, kluc, obdobie)                                         # „nič sa nezmenilo“ nestačí, kým dom polohu nemá
+    assert (r.kod, r.json["obdobie"]) == (409, obdobie)
+    dalsie(monkeypatch)
+    s, d = 1 + 1 / 7, 2 + 1 / 3
+    zaciatok = j._ms() - 2 * (pozadie.ROZOSTUP_MS + 1000)
+    pred = (j._ms() - zaciatok) // 1000 + 5                                         # nameraný ešte pred súhlasom
+    assert poloha_z_telefonu(t, kluc, obdobie, body=[[pred, s, d, 8], [3, s, d, 8]]).kod == 200
+    den = teraz().astimezone(ZoneInfo(j.dom.profil.casove_pasmo)).date()
+    cesta = POLOHA + "/trasa?" + urlencode({"osoba": svet.osoba("peter"), "den": den})
+    bod = [j._ms() - 3000, s, d]
+    assert divak.get(cesta).json["body"] == [bod] == t.get(cesta).json["body"]
+    assert iny.get(cesta).kod == 403
+    dalsie(monkeypatch)
+    znova = (j._ms() - bod[0]) // 1000
+    assert poloha_z_telefonu(t, kluc, obdobie, body=[[znova, s, d, 8]]).kod == 200   # odpoveď sa stratila, telefón poslal to isté
+    assert t.get(cesta).json["body"] == [bod] and divak.get(POLOHA).json["ludia"][0]["trasa"]
+    # vymazanie čaká na potvrdenie človeka a začne nové obdobie
+    otazka = t.post(POLOHA, akcia="vymaz")
+    assert (otazka.kod, otazka.json["otazka"]) == (409, pozadie.VYMAZAT) and t.get(cesta).json["body"] == [bod]
+    assert t.post(POLOHA, akcia="vymaz", potvrdene="ano").json["sprava"] == "História polohy je vymazaná."
+    assert divak.get(cesta).json["body"] == [] and divak.get(POLOHA).json["ludia"][0]["stav"] == "caka"
+    dalsie(monkeypatch)
+    r = poloha_z_telefonu(t, kluc, obdobie, body=[[1, s, d, 8]])
+    assert r.kod == 409 and r.json["obdobie"] != obdobie and divak.get(cesta).json["body"] == []
+    # koniec zdieľania
+    posun(monkeypatch, days=2)
+    r = poloha_z_telefonu(t, kluc, r.json["obdobie"], body=[[1, s, d, 8]])
+    assert (r.kod, r.hlavicky["X-Portal-Chyba"]) == (403, "poloha-vypnuta") and divak.get(cesta).kod == 403
+    j.uprac_pozadie()
+    for tabulka in ("poloha", "divaci", "trasa"):
+        assert not svet.mozog.db.riadky(f"SELECT * FROM aplikacia_{tabulka}")
+
+
+def test_hodiny_domu_pred_zaciatkom_obdobia_nepotvrdia_nic(svet, monkeypatch):
+    t = svet.telefon("Peter")
+    svet.profil(suhlasy={"poloha": True})
+    assert potvrd_polohu(t, svet.osoba("jana")).kod == 200
+    kluc = beh(t)
+    obdobie = poloha_z_telefonu(t, kluc).json["obdobie"]
+    posun(monkeypatch, seconds=-60)
+    assert poloha_z_telefonu(t, kluc, obdobie, body=[[0, 0, 0, 5]]).kod == 503
+    assert not svet.mozog.db.riadky("SELECT * FROM aplikacia_poloha WHERE kedy IS NOT NULL")
+
+
+def test_za_dieta_len_spravca_do_dospelosti(svet, monkeypatch):
+    jana, peter, ema = (svet.telefon(m) for m in ("Jana", "Peter", "Ema"))
+    svet.profil(suhlasy={"poloha": True})
+    o, d = svet.osoba("ema"), svet.osoba("jana")
+    assert potvrd_polohu(ema, d).kod == potvrd_polohu(peter, d, osoba=o).kod == 403
+    assert potvrd_polohu(jana, d, osoba=o).kod == 200
+    ja = ema.get(POLOHA).json["ja"]
+    assert ja["zapnute"] and not ja["smie"] and [x["osoba"] for x in ja["divaci"]] == [d]
+    assert ema.post(POLOHA, akcia="vypni").kod == 403                              # vypína ju správca
+    kluc = beh(ema)
+    obdobie = poloha_z_telefonu(ema, kluc).json["obdobie"]
+    dalsie(monkeypatch)
+    assert poloha_z_telefonu(ema, kluc, obdobie, body=[[0, 0, 0, 5]]).kod == 200
+    dieta, = jana.get(POLOHA).json["deti"]
+    assert dieta["osoba"] == o and "stav" not in dieta and [x["osoba"] for x in jana.get(POLOHA).json["ludia"]] == [o]
+    assert peter.get(POLOHA).json["ludia"] == peter.get(POLOHA).json["deti"] == []
+    svet.zmen("uprav", osoba=o, uloha="dospely", miestnosti=["detska"], od=None, do=None, prava={})
+    assert not ema.get(POLOHA).json["ja"]["zapnute"] and jana.get(POLOHA).json["ludia"] == []
+    dalsie(monkeypatch)
+    assert poloha_z_telefonu(ema, kluc, obdobie).kod == 403
+    assert potvrd_polohu(jana, d, osoba=o).kod == 403
+
+
+def test_nove_znenie_a_odvolanie_domacnosti(svet, monkeypatch):
+    import kardea_app_pozadie as pozadie
+    t = svet.telefon("Jana")
+    svet.profil(suhlasy={"poloha": True, "pozadie_spravy": True})
+    kluc = beh(t)
+    assert odber(t).json["spravy"]
+    assert potvrd_polohu(t, svet.osoba("peter")).json["ja"]["zapnute"]
+    monkeypatch.setattr(pozadie, "SUHLAS", pozadie.SUHLAS + " Nové znenie.")
+    assert not t.get(POLOHA).json["ja"]["zapnute"]
+    svet.profil(suhlasy={})
+    assert t.get(POLOHA).kod == 403 and t.pozadie_prud(kluc)[0] == 401
+    svet.jadro.uprac_pozadie()
+    for tabulka in ("odbery", "spravy", "poloha", "divaci", "trasa"):
+        assert not svet.mozog.db.riadky(f"SELECT * FROM aplikacia_{tabulka}")
+
+
+def test_sprava_pre_beznu_cestu_sa_nestrati_kym_neodide(svet, monkeypatch):
+    import kardea_app_pozadie as pozadie
+    monkeypatch.setattr(app, "PRUD_POZADIA", 1)
+    t = svet.telefon("Jana")
+    svet.profil(suhlasy={"pozadie_spravy": True})
+    j, o = svet.jadro, svet.osoba("jana")
+    kluc = beh(t)
+    assert odber(t).json["spravy"]
+    povodna, pokusy = svet.ha.sluzba, []
+
+    def nejde(m):                                                                   # bežná cesta práve nedoručí
+        if m["domain"] != "script":
+            return povodna(m)
+        pokusy.append(m["service_data"]["text"])
+        return {"response": {"prijali": []}}
+
+    svet.ha.sluzba = nejde
+    assert j._napis({o}, "Prvá.") and j._napis({o}, "Druhá.")
+    assert [c for *_, c in t.pozadie_prud(kluc)[1]] == [0, 2]
+    assert j._napis({o}, "Tretia.")
+    # prvú telefón neukázal, potom vypol oznámenia; bežná cesta zlyhá, telefón ich ďalej nedostane, no ostanú v rade
+    assert t.pozadie_prud(kluc, {"Last-Event-ID": 2, "X-Nezobrazene": 4, "X-Vypnute": 1})[:2] == (200, [])
+    cakaj(lambda: sorted(pokusy) == ["Prvá.", "Tretia."])
+    riadky = svet.mozog.db.riadky("SELECT cislo,ponuknuta FROM aplikacia_spravy ORDER BY cislo")
+    assert riadky == [{"cislo": 1, "ponuknuta": pozadie.NAHRADA}, {"cislo": 3, "ponuknuta": pozadie.NAHRADA}]
+    assert t.pozadie_prud(kluc, {"Last-Event-ID": 3})[:2] == (200, [])
+    # zrušenie a obnovenie odberu ich nezmaže a nová správa dostane ďalšie číslo
+    assert odber(t, 0).json["spravy"] is False and odber(t).json["spravy"]
+    assert j._napis({o}, "Štvrtá.")
+    assert [(u["text"], c) for _, u, c in t.pozadie_prud(kluc)[1]] == [("Štvrtá.", 4)]
+    # bežná cesta znova ide: upratovanie ich pošle a zmaže len ich záznamy
+    svet.ha.sluzba = povodna
+    svet.ha.spravy.clear()
+    j.uprac_pozadie()
+    cakaj(lambda: sorted(s["text"] for s in svet.ha.spravy) == ["Prvá.", "Tretia."])
+    cakaj(lambda: [r["cislo"] for r in svet.mozog.db.riadky("SELECT cislo FROM aplikacia_spravy")] == [4])
+
+
+def test_nahradne_dorucenie_zmaze_len_svoj_zaznam(svet, monkeypatch):
+    monkeypatch.setattr(app, "PRUD_POZADIA", 1)
+    t = svet.telefon("Jana")
+    svet.profil(suhlasy={"pozadie_spravy": True})
+    j, o = svet.jadro, svet.osoba("jana")
+    kluc = beh(t)
+    assert odber(t).json["spravy"] and j._napis({o}, "Stará.")
+    stara = svet.mozog.db.jeden("SELECT cislo,znacka,kedy,obsah FROM aplikacia_spravy WHERE osoba=%s", o)
+    assert odber(t, 0).json["spravy"] is False and odber(t).json["spravy"]          # odber zrušený a obnovený počas doručovania
+    assert j._napis({o}, "Nová.")
+    assert svet.mozog.db.jeden("SELECT cislo FROM aplikacia_spravy WHERE osoba=%s", o)["cislo"] == stara["cislo"]
+    j.pozadie.nahrad(o, [stara])                                                    # staré doručovanie dobehne
+    assert [(u["text"], c) for _, u, c in t.pozadie_prud(kluc)[1]] == [("Nová.", stara["cislo"])]
+
+
+def test_nepouzitelne_ani_stare_body_polohu_neozivia(svet, monkeypatch):
+    import kardea_app_pozadie as pozadie
+    t, divak = svet.telefon("Peter"), svet.telefon("Jana")
+    svet.profil(suhlasy={"poloha": True})
+    d = svet.osoba("jana")
+    # súhlas je výslovný aktuálnym textom, ktorý posiela kdesme.js; bez neho sa nezapne nič
+    assert t.post(POLOHA, akcia="potvrd", divaci=d).kod == potvrd_polohu(t, d, suhlas="").kod == 409
+    assert not t.get(POLOHA).json["ja"]["zapnute"]
+    assert potvrd_polohu(t, d).kod == 200
+    kluc = beh(t)
+    obdobie = poloha_z_telefonu(t, kluc).json["obdobie"]
+    dalsie(monkeypatch)
+    assert poloha_z_telefonu(t, kluc, obdobie, body=[[5, 1.5, 2.5, 10]]).kod == 200
+    posun(monkeypatch, hours=2)
+    riadok, = divak.get(POLOHA).json["ludia"]
+    assert riadok["stav"] == "mlci"
+    naposledy = riadok["naposledy"]
+    assert poloha_z_telefonu(t, kluc, obdobie, body=[[0, 91, 0, 5], [0, 0, 0, 2001]]).kod == 200
+    riadok, = divak.get(POLOHA).json["ludia"]
+    assert (riadok["stav"], riadok["naposledy"]) == ("mlci", naposledy)            # nepoužiteľné body nič neoživia
+    dalsie(monkeypatch)
+    stary = pozadie.MLCI_MS // 1000 + 600                                          # nový bod, no nameraný dávno
+    assert poloha_z_telefonu(t, kluc, obdobie, body=[[stary, 1.75, 2.5, 10]]).kod == 200
+    riadok, = divak.get(POLOHA).json["ludia"]
+    assert (riadok["stav"], riadok["sirka"]) == ("mlci", 1.75) and riadok["naposledy"] != naposledy
+    dalsie(monkeypatch)
+    assert poloha_z_telefonu(t, kluc, obdobie).kod == 200                           # „nič sa nezmenilo“ platí teraz
+    assert divak.get(POLOHA).json["ludia"][0]["stav"] == "zive"
+
+
+def test_dlha_trasa_pride_cela(svet, monkeypatch):
+    import kardea_app_pozadie as pozadie
+    t, divak = svet.telefon("Peter"), svet.telefon("Jana")
+    svet.profil(suhlasy={"poloha": True})
+    o = svet.osoba("peter")
+    assert potvrd_polohu(t, svet.osoba("jana"), uchovat=pozadie.NAJVIAC_DNI).kod == 200
+    pasmo = ZoneInfo(svet.jadro.dom.profil.casove_pasmo)
+    vcera = (teraz().astimezone(pasmo) - timedelta(days=1)).date()
+    od = int(datetime(vcera.year, vcera.month, vcera.day, tzinfo=pasmo).timestamp() * 1000)
+    svet.mozog.db.zmen("UPDATE aplikacia_poloha SET zaciatok=%s WHERE osoba=%s", od - 1, o)
+    krok = 25000                                                                    # telefón v pohybe meria každých 25 sekúnd
+    pocet = pozadie.DEN // krok
+    for i in range(pocet):
+        svet.mozog.db.zmen("INSERT INTO aplikacia_trasa (osoba,kedy,sirka,dlzka,presnost) VALUES (%s,%s,%s,%s,%s)",
+                           o, od + i * krok, 1.5, 2.5, 10)
+    cesta = POLOHA + "/trasa?" + urlencode({"osoba": o, "den": vcera})
+    body = divak.get(cesta).json["body"]
+    assert len(body) == pocet > 2000 and body[-1][0] == od + (pocet - 1) * krok
+    monkeypatch.setattr(pozadie, "TRASA_BODOV", pocet - 1)                          # keby sa nezmestila, radšej chyba než kus
+    r = divak.get(cesta)
+    assert (r.kod, r.json["ok"]) == (503, False)

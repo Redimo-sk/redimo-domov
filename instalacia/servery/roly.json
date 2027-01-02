@@ -17,6 +17,8 @@
       "redimo-domov-kontrola.timer",
       "redimo-domov-skusobna.service",
       "redimo-domov-skusobna.timer",
+      "redimo-domov-straz.service",
+      "redimo-domov-straz.timer",
       "redimo-domov-zamky.service"
     ]
   },
@@ -77,8 +79,13 @@
         "redimo-domov-podpisovac.service",
         "redimo-domov-ponuka.service",
         "redimo-domov-ponuka.timer",
+        "redimo-domov-pozadie.socket",
+        "redimo-domov-pritomnost.service",
+        "redimo-domov-pritomnost.timer",
         "redimo-domov-siet-adresy.service",
         "redimo-domov-siet-adresy.timer",
+        "redimo-domov-siet-dovera.service",
+        "redimo-domov-siet-dovera.timer",
         "redimo-domov-siet-kolo.service",
         "redimo-domov-siet-kolo.timer",
         "redimo-domov-siet-ochrana.service",
@@ -91,6 +98,7 @@
         "redimo-domov-sluzby.service",
         "redimo-domov-strazca.service",
         "redimo-domov-strazca.timer",
+        "redimo-domov-ucenie.service",
         "redimo-domov-zariadenia.path",
         "redimo-domov-zariadenia.service",
         "trezor-kardea.service"

@@ -147,7 +147,11 @@ Súhlas: pocasie: Smie si dom raz za hodinu pýtať počasie z internetu?; kamer
 - `pocasie` je vypínač v kóde: šablóna modulu sa pýta `suhlas("pocasie")`, program `profil.suhlas("pocasie")`. `kamery` je nový
   modul s tým menom. Keď k otázke nie je ani jedno, vydanie sa nezostaví.
 - Nový modul s otázkou je po aktualizácii vypnutý, aj keď ho mal profil zapnutý vopred.
-- Po nasadení dostane človek jednu otázku. Ďalšiu, ak je, až po odpovedi na prvú. Odpoveď zapíše `bin/domov suhlas <vec>
+- Voliteľné možnosti z `jadro/kardea/bin/kardea_suhlasy.py` patria do `bin/domov suhlasy`. Ich kľúče nepridávajte
+  medzi jednotlivé otázky v riadku `Súhlas:`. Ak iné otázky nepribudli, uveďte `Súhlas: žiadny`.
+  Ako prvú odrážku vydania s ponukou dajte vetu „Pribudli možnosti pre telefón, hlas a domácnosť, ktoré sú predvolene
+  vypnuté a nájdete ich v `bin/domov suhlasy`.“ Tak ju oznámi aj starší aktualizátor. Ponuka nevstupuje do poľa `cakaju`.
+- Pri samostatných otázkach dostane človek po nasadení jednu otázku. Ďalšiu, ak je, až po odpovedi na prvú. Odpoveď zapíše `bin/domov suhlas <vec>
   ano|nie` do profilu, prejaví sa hneď a dá sa kedykoľvek zmeniť. Bez odpovede ostáva vec vypnutá a všetko ostatné funguje.
 - Otázky vydaní, ktoré domácnosť preskočila, sa nestratia. Patria aj k prvej inštalácii.
 - Keď vydanie prinesie sieť domácností alebo keď sieť začne posielať viac, pýta sa rovnako. Kým človek nesúhlasí s jej

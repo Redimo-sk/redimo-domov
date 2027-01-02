@@ -20,6 +20,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from . import sluzba_popis as sp
 from . import ziadosti as zi
 from .clenovia import ZIADATEL
+from .straz import LEN_PLAN, zastav_pri_plane
 from .triedenie import neutiseny_poplach
 from .vetva import DOHLAD
 
@@ -335,6 +336,8 @@ class Sluzby:
 
     async def _zo_skriptu(self, meno: str, povel: str, call) -> dict | None:
         try:
+            if zastav_pri_plane():                      # písaná veta sa ešte len plánuje, služba nedostane nič
+                raise zi.Odmietnutie(LEN_PLAN)
             ok, veta = await self.povel(meno, povel, dict(call.data), call.context)
         except zi.Odmietnutie as e:
             ok, veta = False, str(e)
@@ -367,6 +370,8 @@ class Sluzby:
         t = premenne.get("trigger") or {}
         ucet = ZIADATEL.get() or ((t.get("user_input") or {}).get("context") or {}).get("user_id")
         try:
+            if zastav_pri_plane():
+                raise zi.Odmietnutie(LEN_PLAN)
             povod = self._domov.vybavenie._povod(t.get("device_id"))
             _, veta = await self.povel(meno, povel, polia, Context(user_id=ucet), povod)
         except zi.Odmietnutie as e:

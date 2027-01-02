@@ -48,8 +48,22 @@ script:
         selector:
           text:
     variables:
-      zelanie: "{{ (text | default('', true) | string | trim)[:500] }}"
+      zelanie: "{{ text | default('', true) | string | trim }}"
     sequence:
+      - if: >-
+          {{ zelanie | string | length > 800
+             or zelanie | string | slugify | replace('_', ' ') | regex_search([[ ochrana ]])
+             or zelanie | string | slugify | replace('_', ' ') | regex_search('(^| )(kod|trezor|kombinaci)')
+             or zelanie | string | regex_search([[ nahodne ]])
+             or ('alarm' in zelanie | string | lower and zelanie | string | regex_replace('[^0-9]', '') | length >= 3)
+             or zelanie | string | regex_replace('[^0-9]', '') | length >= 9 }}
+        then:
+          - variables:
+              vysledok:
+                ok: false
+                veta: "Nič som nezapísala. Skúste želanie do 800 znakov bez hesla, kódu či osobného čísla."
+          - stop: "Želanie sa nedá uložiť."
+            response_variable: vysledok
       - if: "{{ zelanie | string == '' }}"
         then:
           - variables:
@@ -70,10 +84,12 @@ script:
               entity_id: [[ ZOZNAM ]]
             data:
               item: "{{ zelanie }}"
-              description: "{{ now().day }}. {{ now().month }}. {{ now().year }}"
+              description: >-
+                {{ now().day }}. {{ now().month }}. {{ now().year }}{{ ' Z-' ~ znacka if znacka | default('') | regex_match('^[a-f0-9]{20}$') else '' }}
       [[ nacitaj() | trim | indent(6) ]]
       - variables:
           vysledok:
+            nove: "{{ not uz_je and zelanie | string | lower in zapisane | map('lower') | list }}"
             ok: "{{ zelanie | string | lower in zapisane | map('lower') | list }}"
             veta: >-
               {%- if zelanie | string | lower not in zapisane | map('lower') | list -%}

@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from testy.test_kroky import zamok_kroku  # noqa: F401
+
 from rd import balik, navrhy
 from rd import kroky as K
 from rd.kroky import k06_domacnost as k06
@@ -32,6 +34,7 @@ class Mozog(Stroj):
     def __init__(self, koren: Path):
         self.meno, self.koren, self.vystup, self.volania, self.cas = "mozog", koren, DOBRE, [], "20260114-180000\n"
         self.satelity, self.stranka, self.zoznam = JEDNOTKY, STRANKA, ZOZNAM
+        self.jednotky = {}                                  # (otázka systemctl, jednotka) -> odpoveď
 
     def _c(self, cesta) -> Path:
         return self.koren / str(cesta).lstrip("/")
@@ -39,6 +42,9 @@ class Mozog(Stroj):
     def spusti(self, prikaz, *, vstup=None, cas=120, over=True, cita=False):
         p = [str(x) for x in prikaz]
         self.volania.append(p)
+        if p == ["mariadb", "kardea"]:
+            assert vstup.startswith("INSERT INTO portal_zmeny (kto,typ,ruka,ciel,polia) VALUES ")
+            return Vystup(0, "", "")
         if p[0] == k09.PROGRAM:
             return Vystup(0, self.vystup, "")
         if p[0] == k09.STRANKA:
@@ -69,6 +75,11 @@ class Mozog(Stroj):
         elif p[0] == "find":
             su = [c for x in p[1:-2] for c in sorted(self._c(x).rglob("*")) if c.is_file()]
             return Vystup(0, "".join(f"/{c.relative_to(self.koren).as_posix()}\n" for c in su), "")
+        elif p[0] == "systemctl":
+            zapni = {"enable": ("is-enabled", "enabled"), "restart": ("is-active", "active")}.get(p[1])
+            if zapni:
+                self.jednotky[zapni[0], p[2]] = zapni[1]
+            return Vystup(0, self.jednotky.get(tuple(p[1:]), "") + "\n", "")
         else:
             raise AssertionError(p)
         return Vystup(0, "", "")
@@ -126,7 +137,7 @@ def test_prenesie_programy_moduly_a_makra_a_druhy_raz_nic_nepise(k):
         assert s._c(f"{k09.KARDEA}/{cesta}").is_file(), cesta
     assert not [c for c in k09.subory_vydania() if c.endswith(".pyc")]
     assert s.volania[-3:] == [[k09.PROGRAM, "nastav"], [k09.STRANKA, "nastav"], [k09.SATELITY, "nastav"]]    # po moduloch
-    for cesta in ("bin/kardea_ha_stranka.py", "bin/kardea_ha_pomoc.py", "VERZIA", "NOTICE"):
+    for cesta in ("bin/kardea_ha_stranka.py", "bin/kardea_ha_pomoc.py", "VERZIA", "NOTICE", "povod.json", "bin/kardea_povod.py"):
         assert s._c(f"{k09.KARDEA}/{cesta}").is_file(), cesta
     assert [v for v in s.volania if v[0] == k09.SATELITY] == [[k09.SATELITY, "nastav"]]
     k.nastavenie["aktualizacia"] = True                       # opakovanie kroku potom nie je súhlas človeka
@@ -200,20 +211,24 @@ def test_zmaze_len_subor_ktory_z_modulu_vypadol(k):
 def test_neuspech_programu_je_chyba_aj_v_kontrole(k):
     s = k.stroje["mozog"]
     k09.KROK.prepni(k, "nakup", False)
-    assert [z.ok for z in K.over_krok(k09.KROK, k)] == [True, True]
+    profil = k06.nacitaj_profil(s)
+    assert not any(profil["suhlasy"].get(m) for m in ("ucenie", "pritomnost"))
+    ucenie, moduly, jednotky = K.over_krok(k09.KROK, k)
+    assert ucenie.ok and ucenie.co == "Učenie z viet zodpovedá súhlasu."
+    assert moduly.ok and jednotky.ok
     assert s.volania[-2:] == [[k09.PROGRAM, "over"], [k09.SATELITY, "over"]]
     s.satelity = ZLA_JEDNOTKA
-    assert [z.ok for z in K.over_krok(k09.KROK, k)] == [True, False]
+    assert [z.ok for z in K.over_krok(k09.KROK, k)] == [True, True, False]
     with pytest.raises(ChybaPrikazu, match="Jednotka je nedostupná. Zapojte ju.") as chyba:
         k09.KROK.sprav(k)
     assert [z.co for z in chyba.value.zistenia] == ["Jednotka je nedostupná."]         # návrh agenta z nich vyberie len nové
     s.satelity, s.vystup = JEDNOTKY, ZLE
-    assert [z.ok for z in K.over_krok(k09.KROK, k)] == [False, True]
+    assert [z.ok for z in K.over_krok(k09.KROK, k)] == [True, False, True]
     with pytest.raises(ChybaPrikazu, match="Niečo chýba. Doplňte to."):
         k09.KROK.sprav(k)
     s.vystup = "pád programu"
     s.satelity = ""
-    assert [z.co for z in K.over_krok(k09.KROK, k)] == ["Moduly ešte nie sú nasadené.",
+    assert [z.co for z in K.over_krok(k09.KROK, k)] == [ucenie.co, "Moduly ešte nie sú nasadené.",
                                                         "Hlasové jednotky ešte nie sú skontrolované."]
     with pytest.raises(ChybaPrikazu, match="nedokončil"):
         k09.KROK.sprav(k)
@@ -304,7 +319,7 @@ def test_cakajuci_navrh_a_chybajuci_profil(k):
     assert k09.KROK.prepni(k, "tv", True) == 1 and "06-domacnost" in k.hlasenia[-1]
 
 
-def test_prikaz_domov_modul(k, monkeypatch, capsys):
+def test_prikaz_domov_modul(k, monkeypatch, capsys, zamok_kroku):
     zdroj = SourceFileLoader("domov_prikaz", str(REPO / "bin" / "domov"))
     domov = module_from_spec(spec_from_loader("domov_prikaz", zdroj))
     zdroj.exec_module(domov)
@@ -322,3 +337,118 @@ def test_prikaz_domov_modul(k, monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         domov.main(["modul", "prepni", "tv"])
     assert e.value.code == 2
+
+
+def test_zapnuty_modul_bez_vlastneho_suhlasu_stale_caka(k, monkeypatch):
+    from rd import aktualizacia, suhlasy
+    from rd.kroky import k14_siet
+
+    # Otázky skúšobného vydania nezávisia od toho, ktoré už vyšli v hlavnej verzii.
+    otazky = ("ucenie", "pritomnost", "navsteva", "prosba", "odkazy", "filmy")
+    (k09.REPO / "ZMENY.md").write_text("Súhlas: " + "; ".join(f"{m}: {suhlasy.PONUKA[m].udaje}" for m in otazky),
+                                       encoding="utf-8")
+    monkeypatch.setattr(suhlasy, "REPO", k09.REPO)
+    monkeypatch.setattr(aktualizacia, "suhlas", lambda vec: False)
+    monkeypatch.setattr(k14_siet.KROK, "caka_na_suhlas", lambda k, s: None)
+    s = k.stroje["mozog"]
+    cesta = f"{k06.PROFIL}/domacnost.json"
+    profil = k06.nacitaj_profil(s)
+    profil["moduly"].update(dict.fromkeys(suhlasy.VLASTNY_SUHLAS, True))
+    profil["suhlasy"] = {"filmy": False}
+    s.zapis(cesta, json.dumps(profil))
+    otazky = suhlasy.cakaju(k)
+    assert {"ucenie", "pritomnost", "navsteva", "prosba", "odkazy"} <= otazky.keys()
+    assert "filmy" not in otazky
+    for meno in suhlasy.VLASTNY_SUHLAS:
+        assert k09.KROK.prepni(k, meno, True) == 1
+
+
+@pytest.mark.parametrize("stav", ["vlastné", "cudzie", "odmietnuté"])
+def test_navrat_odlozi_len_vlastny_balik_a_vety_a_vyzaduje_nacitanie(tmp_path, monkeypatch, stav):
+    import asyncio
+    import hashlib
+    from contextlib import nullcontext
+    from rd import odlozene
+
+    cesty = {"balik": "packages/redimo_domov_hudba.yaml", "vety": "custom_sentences/sk/redimo_domov_hudba.yaml"}
+    obsah = dict.fromkeys(cesty.values(), b"{}")
+    odtlacok = lambda data: hashlib.sha256(data).hexdigest()
+    odtlacky = {} if stav == "cudzie" else {c: odtlacok(o) for c, o in obsah.items()}
+    volania = []
+
+    async def prehlad(c):
+        assert set(c) == set(obsah)
+        return SimpleNamespace(obsah=obsah, udaje=lambda subor: odtlacky)
+
+    async def nastav(ha, subory, menit):
+        volania.append((subory, menit))
+        return [{"ok": stav != "odmietnuté"}]
+
+    monkeypatch.setattr(odlozene, "ULOZISKO", tmp_path / "odlozene")
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setitem(sys.modules, "kardea_ha_subory", SimpleNamespace(
+        Miesto=lambda adresa: SimpleNamespace(prehlad=prehlad), ODTLACKY="odtlacky", _odtlacok=odtlacok, nastav=nastav))
+    profil = SimpleNamespace(adresa=lambda stroj: "192.0.2.10")
+    (tmp_path / "ha_token").write_text("")
+    monkeypatch.setitem(sys.modules, "kardea_moduly", SimpleNamespace(
+        kardea_domacnost=SimpleNamespace(nacitaj=lambda: profil), cesty=lambda meno: cesty,
+        Ha=lambda *a: nullcontext(), ETC=tmp_path))
+    with pytest.raises(ValueError) if stav != "vlastné" else nullcontext():
+        asyncio.run(odlozene._ha({"hudba"}))
+    if stav == "cudzie":
+        assert not volania
+    else:
+        assert volania == [(dict.fromkeys(obsah), True)]
+        for cesta, data in obsah.items():
+            assert (odlozene.ULOZISKO / "ha" / cesta).read_bytes() == data
+
+
+@pytest.mark.parametrize("chyba", ["", "09-moduly", "15-aplikacia"])
+def test_pred_navratom_sa_zastavi_aj_aplikacia_a_zapamata_stav_casovaca(tmp_path, monkeypatch, chyba):
+    from rd import aktualizacia as a
+    from rd.kroky import k15_aplikacia as app
+    from rd.stroj import Lokalny
+
+    ciel = tmp_path / "2026.12.12"
+    zdroj = ciel / "jadro/kardea/bin/kardea_domacnost.py"
+    zdroj.parent.mkdir(parents=True)
+    zdroj.write_text("ZNAME_MODULY = ()")
+    (ciel / "rd").mkdir()
+    (ciel / "rd/__init__.py").touch()
+    (ciel / "rd/suhlasy.py").write_text("def otazky(): return {'kanal': True}")
+    (ciel / "ZMENY.md").write_text("")
+    monkeypatch.setattr(a, "KOREN", str(tmp_path))
+    monkeypatch.setattr(a, "STAV_SUBOR", str(tmp_path / "stav.json"))
+    timer = "redimo-domov-skusobna.timer"
+    cesta = f"{a.JEDNOTKY}/{timer}"
+    zasuvka = "redimo-domov-pozadie.socket"
+    zaznam = {"verzia": ciel.name, "jednotky": {cesta: "obsah"}}
+    volania = []
+
+    def spusti(prikaz, **volby):
+        volania.append(prikaz)
+        if prikaz[0] == "python3":
+            return Lokalny().spusti(prikaz)
+        if prikaz[0] == "test":
+            ma = (app.PROGRAM, k09.PROGRAM, f"{a.JEDNOTKY}/{zasuvka}")
+            return Vystup(int(prikaz[2] not in ma), "", "")
+        if prikaz[0] == "prlimit":
+            assert ["systemctl", "stop", app.SLUZBA] in volania
+            assert ["systemctl", "disable", "--now", zasuvka] in volania
+            assert "'jednotky': ['" + zasuvka + "']" in volby["vstup"]
+        if prikaz[1] == "disable" and timer in prikaz:
+            assert a.nacitaj_stav()["rozrobene"]["odlozene_jednotky"][timer]["prava"] == 0o640
+        return Vystup(0, {"is-active": "active", "is-enabled": "enabled", "-c": "640"}.get(prikaz[1], ""), "")
+
+    stroj = SimpleNamespace(spusti=spusti)
+    aktualizacia = a.Aktualizacia(K.Kontext({"hostitel": stroj, "mozog": stroj}, {}, None, lambda veta: None))
+    plan = [{"id": i, "musi": False} for i in (app.KROK.id, k09.KROK.id) if i != chyba]
+    if chyba:
+        with pytest.raises(a.ChybaAktualizacie, match=chyba):
+            aktualizacia._odloz_programy(zaznam, plan, None)
+        assert not any(p[0] == "prlimit" for p in volania)
+        return
+    assert aktualizacia._odloz_programy(zaznam, plan, None) == {}
+    assert all(krok["musi"] for krok in plan)
+    aktualizacia._obnov_jednotky(zaznam["odlozene_jednotky"])
+    assert volania[-3:] == [["chmod", "640", cesta], ["systemctl", "enable", timer], ["systemctl", "start", timer]]

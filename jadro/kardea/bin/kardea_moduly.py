@@ -55,7 +55,7 @@ from kardea_ha_priprava import CLOVEK, ETC, ChybaHa, Ha, zistenie
 from kardea_ha_subory import MENO_ZVUKU, ODMIETOL, ZVUK_NAJVIAC, ZVUKY, Miesto, chyba_zvuku
 # Cestu k triedeniu a sviatkom pripravil kardea_ha_poistky vyššie.
 from sviatky import PEVNE, velkonocna_nedela
-from triedenie import (CINNOSTI, DOMENY, NEVIDNO, OHREV, SPOLOCNE_VETVE, Dom, _akcie, _norm, _texty, odtlacok, povolene_skripty,
+from triedenie import (SKRYT_UDALOST, DAR, NUDZA, OSOBNE, TIESEN, CINNOSTI, DOMENY, NEVIDNO, OHREV, SPOLOCNE_VETVE, Dom, _akcie, _norm, _texty, odtlacok, povolene_skripty,
                        volane_skripty)
 
 # V repozitári sú moduly v jadro/moduly, na stroji mozog v /opt/kardea/moduly.
@@ -154,6 +154,7 @@ class Modul:
     chyba: str = ""                           # len mimo vydania: prečo sa nedá použiť
     nizsi: Modul | None = None                # úprava a modul z vetvy: modul o vrstvu nižšie, ktorý platí, keď sa použiť nedajú
     vyradene: tuple = ()                      # za čo tento modul zaskočil: dvojice "uprava" alebo "vetva" a dôvod
+    pozastavit: tuple = ()
     len_novy: frozenset = frozenset()         # voľby, ktoré sa samy nastavia len tam, kde modul ešte nebežal
 
     @property
@@ -258,9 +259,12 @@ def nacitaj_modul(cesta: Path, programy: Path | None = None, *, id_: str | None 
     except (OSError, ValueError) as e:
         raise ChybaModulu(f"{subor} sa nedá prečítať ({type(e).__name__}). {RADA_VYDANIE}") from None
     if isinstance(dane, dict):
-        dane.setdefault("zvuky", [])          # jediné nepovinné pole
+        dane.setdefault("zvuky", [])
+        dane.setdefault("pozastavit", [])
     _polia(dane, {"id": str, "nazov": str, "popis": str, "zavisi": list, "roly": list, "nastavenia": list, "pre_ai": list,
-                  "zvuky": list}, subor, "modul")
+                  "zvuky": list, "pozastavit": list}, subor, "modul")
+    _ziadaj(not dane["pozastavit"] or (dane["id"] == "svetla" and dane["pozastavit"] == ["svetla_pohyb"]),
+            subor, "nepovolené pozastavenie automatizácie")
     # Meno doplnku smie mať len doplnok, vydanie ani vetva si ho privlastniť nesmú.
     znamy = kardea_domacnost.je_modul(dane["id"]) if id_ else dane["id"] in kardea_domacnost.ZNAME_MODULY
     _ziadaj(dane["id"] == (id_ or cesta.name) and znamy, subor, "id nie je známy modul alebo nesedí s priečinkom")
@@ -277,6 +281,7 @@ def nacitaj_modul(cesta: Path, programy: Path | None = None, *, id_: str | None 
     _ziadaj(all(t.isprintable() for t in _texty(dane)), subor, "v texte je riadiaci znak")      # texty idú aj do terminálu
     return Modul(dane["id"], dane["nazov"], dane["popis"], tuple(dane["zavisi"]), roly, nastavenia,
                  tuple(dane["pre_ai"]), zvuky, cesta, programy,
+                 pozastavit=tuple(dane["pozastavit"]),
                  len_novy=frozenset(n["entita"] for n in dane["nastavenia"] if n["len_novy_dom"]))
 
 
@@ -654,10 +659,26 @@ def hodnoty(profil, modul: Modul, nasadene, hlas: Hlas) -> dict:
         if meno not in kardea_domacnost.ZNAME_MODULY:
             raise jinja2.TemplateRuntimeError(f"neznámy modul {meno}")
         return meno in nasadene
-    return {"profil": profil, "roly": roly, "rola": lambda meno: (roly(meno) or [None])[0], "modul": zapnuty, "hlas": hlas,
-            "suhlas": profil.suhlas,
+
+    ochrana = {}
+    if modul.id == "agenti":
+        from kardea_pamat import HESLO, RODNE, CISLO_KARTY, NAHODNE
+        ochrana = {"ochrana": Markup(json.dumps("|".join(r.pattern for r in (HESLO, RODNE, CISLO_KARTY)))),
+                   "nahodne": Markup(json.dumps(NAHODNE.pattern))}
+    return {**ochrana, "profil": profil, "roly": roly, "rola": lambda meno: (roly(meno) or [None])[0], "modul": zapnuty, "hlas": hlas,
+            "pozastavit": modul.pozastavit, "skryt_udalost": SKRYT_UDALOST, "suhlas": profil.suhlas, "tiesen": TIESEN, "nudza": NUDZA, "dar": DAR, "osobne": OSOBNE,
             **({"token_pamate": token_pamate()} if modul.id == "pamat" else {}),
-            **({"sviatky": SVIATKY, "velka_noc": VELKA_NOC} if modul.id == ZAKLAD else {})}      # pre spoločné makrá
+            **({"sviatky": SVIATKY, "velka_noc": VELKA_NOC, "povod": povod()} if modul.id == ZAKLAD else {})}      # pre spoločné makrá
+
+
+def povod() -> dict:
+    """Pevná odpoveď na „kto ťa vytvoril“ z jadro/povod.json. Profil domácnosti ani meno asistentky ju nemenia. Program sa
+    načíta až tu: kontrola doplnku v /opt/kardea/balik ho nepotrebuje."""
+    import kardea_povod
+    try:
+        return kardea_povod.odpovede()
+    except kardea_povod.ChybaPovodu as e:
+        raise ChybaModulu(str(e)) from None
 
 
 # --- balík -------------------------------------------------------------------------------------
@@ -740,6 +761,10 @@ def skontroluj_balik(modul: Modul, balik: dict) -> set:
             zle = [m for m in cast if not _zamery(modul.id).fullmatch(m)]
             if zle:
                 raise ChybaModulu(f"zámer {zle[0]} nemá meno podľa modulu")
+            continue
+        # Iba vlastný stav pozerania smie televízor vyňať z histórie.
+        if modul.id == "tv" and domena == "recorder" and cast == {
+                "exclude": {"entities": ["sensor.redimo_domov_tv_pozeranie"]}}:
             continue
         for meno, nazov in _polozky(domena, cast):
             if not isinstance(meno, str) or not patri(modul.id, meno):
@@ -984,6 +1009,50 @@ def _vypln_upravu(modul: Modul, profil, nasadene, hlas: Hlas) -> dict:
     return {**texty, "balicek": balicek}
 
 
+# Iba miestne povely s pevnými parametrami z vydania. Potvrdenia, súhlasy a citlivé zariadenia sem nepatria.
+BEZPECNE_ZAMERY = {
+    "nakup": {"Pridaj", "Zoznam", "Kupene"},
+    "casovac": {"Nastav", "Stav", "Posun", "Pozastav", "Zrus"},
+    "otazky": {"Cas", "Datum", "KtoSi", "CoVies", "Dakujem", "Slnko", "Sviatok", "Meniny", "Pocasie"},
+    "svetla": {"KtoreSvietia"}, "tv": {"Stav"}, "hudba": {"CoHra"}, "budik": {"Kedy"},
+    "vzduch": {"Stav"}, "spotrebice": {"Stav"}, "dohlad": {"Stav", "Baterie"}, "zavlaha": {"Kedy", "Preco"},
+    "samokontrola": {"Stav", "Naklady"}, "ucenie": {"Kolko"},
+}
+
+
+def katalog(moduly, nasadene):
+    """Jedna voľba na kombináciu zámeru a parametrov. Odtlačok zabráni zmene významu po aktualizácii."""
+    for meno, konce in BEZPECNE_ZAMERY.items():
+        if meno not in nasadene or moduly[meno].mimo_vydania:
+            continue
+        dovolene = {"RedimoDomov" + meno.capitalize() + koniec for koniec in konce}
+        videne = set()
+        for v in json.loads((MODULY / meno / "vzorky.json").read_text(encoding="utf-8")):
+            zamer, hodnoty = v.get("zamer"), v.get("hodnoty", {})
+            if zamer not in dovolene or (not hodnoty and zamer.endswith(("Pridaj", "Kupene", "Nastav", "Posun"))):
+                continue
+            kluc = hashlib.sha256(json.dumps([zamer, hodnoty], sort_keys=True).encode()).hexdigest()[:24]
+            if kluc not in videne:
+                videne.add(kluc)
+                yield kluc, {"nazov": f"{moduly[meno].nazov}: {v['veta']}", "zamer": zamer, "hodnoty": hodnoty}
+
+
+def naucene_vety(vety, moduly, nasadene):
+    """Po bežných kontrolách presmeruje presné vety na pôvodný zámer. Vypnutý modul nechá s náhradnou odpoveďou."""
+    vyznamy = dict(katalog(moduly, nasadene))
+    zamery = vety["intents"]
+    for z in list(zamery):
+        kluc = z.partition("X")[2]
+        if kluc not in vyznamy:
+            continue
+        vyznam = vyznamy[kluc]
+        ciel = zamery.setdefault(vyznam["zamer"], {"data": []})
+        for d in zamery.pop(z)["data"]:
+            if set(d) != {"sentences"} or any(not re.fullmatch(r"[\w ]+", veta) for veta in d["sentences"]):
+                raise ChybaModulu("Naučený povel musí byť presná veta.")
+            ciel["data"].append({"sentences": d["sentences"], "slots": vyznam["hodnoty"]})
+
+
 def vypln_modul(modul: Modul, profil, nasadene, hlas: Hlas = Hlas(), moduly=()) -> tuple[dict, set]:
     """Súbory jedného modulu a mená všetkého, čo v Home Assistante vytvoria. `moduly` sú všetky, ktoré sa s ním nasadia."""
     if modul.chyba:
@@ -1006,6 +1075,8 @@ def vypln_modul(modul: Modul, profil, nasadene, hlas: Hlas = Hlas(), moduly=()) 
         if texty["vety"] is not None:
             vety = dopln_vety(modul.id, nacitaj_yaml(texty["vety"], "vety.yaml.tpl"))
             zamery = set(vety["intents"])
+            if modul.id == "doplnok_naucene" and moduly:
+                naucene_vety(vety, moduly, nasadene)
             subory[kam["vety"]] = (f"# Vety modulu {modul.id}, vznikli z vydania Redimo Domov. Ručné zmeny sa prepíšu.\n"
                                    + yaml.safe_dump(vety, allow_unicode=True, sort_keys=False, width=1000))
         if zamery - Z_INTEGRACIE.get(modul.id, set()) != set(balik.get("intent_script", {})):

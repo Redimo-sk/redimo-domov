@@ -40,6 +40,8 @@ class FalosnyHa:
     async def zavolaj(self, typ, **p):
         if typ in self.pokazene:
             raise ChybaHa(self.pokazene[typ])
+        if typ == "config/auth/list":
+            return getattr(self, "ucty", [])
         if typ == "get_states":
             return [{"entity_id": e, "state": "on", "attributes": a} for e, a in self.stavy.items()]
         if typ == "config/entity_registry/list":
@@ -138,7 +140,9 @@ def test_vzorova_domacnost(tmp_path):
     assert [v["title"] for v in ha.obsah[s.STRANKA]["views"]] == ["Domov", "Nastavenia", "Pomoc"]
     domov = oddiely(ha, "domov")
     # Izby sú v poradí profilu, bez prázdnych.
-    assert list(domov) == ["Ako je doma", "Minútky", "Obývačka", "Kuchyňa", "Nákup", "Jedným ťuknutím"]
+    assert list(domov) == ["Ako je doma", "Rozsvecovanie pri pohybe", "Minútky", "Obývačka", "Kuchyňa", "Nákup",
+                           "Jedným ťuknutím"]
+    assert [k["tap_action"]["data"]["dokedy"] for k in domov["Rozsvecovanie pri pohybe"]] == ["1", "zajtra", "trvalo", "obnov"]
     assert entity(domov["Obývačka"]) == [("light.vzor_svetla_obyvacka", "Svetlo"), ("climate.vzor_obyvacka", "Teplota"),
                                          ("media_player.vzor_reproduktor_obyvacka", "Hrá")]
     assert entity(domov["Kuchyňa"]) == [("light.vzor_linka", None), ("light.vzor_strop", None),
@@ -179,12 +183,18 @@ def test_nastavenia_v_poradi_modulu_a_pomoc(tmp_path):
     beh(ha, tmp_path)
     nastavenia = oddiely(ha, "nastavenia")
     zapnute = [m for i, m in nacitane().items() if vzor().modul(i)]
-    assert set(nastavenia) == {m.nazov for m in zapnute}
+    skupiny = [n for n, _ in s.SKUPINY]
+    assert list(nastavenia)[:len(skupiny)] == skupiny                # najprv podľa toho, čo človek chce
+    assert set(nastavenia) == {m.nazov for m in zapnute} | set(skupiny)
     svetla = nacitane()["svetla"]
     popis, *karty = nastavenia["Svetlá"]
     assert popis["content"] == f"{svetla.popis}\n\nPri pohybe nerozsvecujem, nemám na to určený snímač."
-    assert [k["entity"] for k in karty] == [e for e, _ in svetla.nastavenia]
-    assert not any("name" in k for k in karty)                       # názov je z Home Assistanta, po ľudsky
+    farba = ["input_number.redimo_domov_svetla_vecer", "input_number.redimo_domov_svetla_den",
+             "input_boolean.redimo_domov_svetla_podla_dna"]
+    assert [k["entity"] for k in karty] == farba
+    svietenie = [k["entity"] for k in nastavenia["Svietenie"] if k["type"] == "tile"]
+    assert svietenie == [e for e, _ in svetla.nastavenia if e not in [*farba, "input_boolean.redimo_domov_svetla_prazdny_dom"]]
+    assert not any("name" in k for k in nastavenia["Svietenie"] if k["type"] == "tile")    # názov je z Home Assistanta
     pomocnik = oddiely(ha, "pomoc")
     povely = [k["content"] for k in pomocnik["Čo môžete povedať"]]
     assert povely and all(1 <= p.count("\n- ") <= 5 for p in povely)
@@ -228,9 +238,9 @@ def test_chudobna_domacnost(tmp_path):
     assert kod == 0, z
     assert list(oddiely(ha, "domov")) == ["Ako je doma", "Spálňa"]                           # bez tlačidiel
     nastavenia = oddiely(ha, "nastavenia")
-    assert list(nastavenia) == ["Hlásenia", "Svetlá"]
-    assert [k.get("entity") for k in nastavenia["Hlásenia"]] == [None, "input_boolean.redimo_domov_ticho"]
-    assert len(nastavenia["Svetlá"]) == 1                                                    # len popis
+    assert list(nastavenia) == ["Hlas", "Hlásenia", "Svetlá"]
+    assert [k.get("entity") for k in nastavenia["Hlas"]] == ["input_boolean.redimo_domov_ticho", None]    # voľba a veta o nej
+    assert len(nastavenia["Hlásenia"]) == len(nastavenia["Svetlá"]) == 1                     # len popis
     vsetko = json.dumps(ha.obsah, ensure_ascii=False)
     assert "Budík" not in vsetko and "media_player" not in vsetko
 
@@ -264,7 +274,7 @@ def test_chybna_uprava_modulu_stranku_nezastavi(tmp_path, monkeypatch, subor, te
     monkeypatch.setattr(s.km, "nacitaj_moduly", functools.partial(s.km.nacitaj_moduly, tmp_path / "moduly"))
     ha = falosny()
     kod, z = beh(ha, tmp_path, p)
-    assert kod == 0 and list(oddiely(ha, "nastavenia")) == ["Hlásenia", "Svetlá"], z
+    assert kod == 0 and list(oddiely(ha, "nastavenia"))[-2:] == ["Hlásenia", "Svetlá"], z
 
 
 def test_text_modulu_z_vetvy_sa_na_stranke_nevyhodnoti(tmp_path, monkeypatch):
@@ -276,7 +286,14 @@ def test_text_modulu_z_vetvy_sa_na_stranke_nevyhodnoti(tmp_path, monkeypatch):
         shutil.copytree(s.km.MODULY / m, tmp_path / "moduly" / m)
     modul = tmp_path / "moduly" / "svetla"
     opis = json.loads((modul / "modul.json").read_text(encoding="utf-8"))
-    vzorky = [{**v, "veta": f"{v['veta']} {pasca}\n\n# Pozor, v dome horí"} for v in json.loads((modul / "vzorky.json").read_text(encoding="utf-8"))]
+    # Malá vetva s vlastnou vetou, aby sa jej pomoc naozaj zobrazila aj po kontrole strážcom.
+    zamer = "RedimoDomovSvetlaSkuska"
+    veta = "ukáž skúšobné svietenie"
+    vzorky = [{"zamer": zamer, "veta": f"{veta} {pasca}\n\n# Pozor, v dome horí"}]
+    (modul / "vety.yaml.tpl").write_text(json.dumps({
+        "language": "sk", "intents": {zamer: {"data": [{"sentences": [veta]}]}}}), encoding="utf-8")
+    (modul / "balicek.yaml.tpl").write_text(json.dumps({
+        "intent_script": {zamer: {"speech": {"text": "Hotovo."}}}}), encoding="utf-8")
     (modul / "modul.json").write_text(json.dumps({**opis, "nazov": f"Svetlá {pasca}", "popis": pasca}), encoding="utf-8")
     (modul / "vzorky.json").write_text(json.dumps(vzorky), encoding="utf-8")
     nacitaj = functools.partial(s.km.nacitaj_moduly, tmp_path / "moduly")
@@ -288,7 +305,7 @@ def test_text_modulu_z_vetvy_sa_na_stranke_nevyhodnoti(tmp_path, monkeypatch):
     assert kod == 0, z
     karty = [k["content"] for v in ha.obsah[s.STRANKA]["views"] for o in v["sections"] for k in o["cards"]
              if "pasca" in k.get("content", "")]
-    assert len(karty) == 2                                           # opis v Nastaveniach a vety v Pomoci
+    assert len(karty) == 2 and f"{veta} pasca" in karty[1]
     assert not [k for k in karty if set(k) & set("{}[]<>#") or "://" in k or "vzor.invalid" in k or "@" in k]
     assert not any(r.startswith("Pozor") for k in karty for r in k.splitlines())
     assert karty[0].startswith("Z vetvy, ktorú ste si zapli, text nepísalo Redimo: pasca")
@@ -661,3 +678,23 @@ def test_karta_dennika_a_nocnej_kontroly():
     nalezy = [{"co": "Disk je plný.", "rada": "Uvoľnite miesto."}, {"co": "Zálohu ste odložili.", "rada": ""}]
     assert samokontrola(s.KONTROLA, kontrola={"cas": cas, "nalezy": nalezy}).endswith(
         "\n- Disk je plný. Uvoľnite miesto.\n- Zálohu ste odložili.")
+
+
+def test_prestavka_uctu_na_stranke():
+    n = {"den": "2026-01-14", "dnes": 0, "mesiac": 0, "strop": 1, "bez_ceny": 0, "druhy": [], "vynechane": ["Google"]}
+    stav = {"sensor.redimo_domov_samokontrola": {"stav": "x", "atributy": {"naklady": n}}}
+    assert "Dočasne vynechané účty AI: Google" in Dom(stavy=stav).sablona(s.NAKLADY, {})
+
+def test_suhlasy_len_pre_spravcov(tmp_path):
+    from rd.kroky import k09_moduly
+    assert "kardea_suhlasy.py" in k09_moduly.PROGRAMY
+    ha = falosny()
+    ha.ucty = [{"id": "spravca", "group_ids": ["system-admin"]}, {"id": "host", "group_ids": []}]
+    assert beh(ha, tmp_path, uprav(vzor(), suhlasy={"obraz_kamery": True}))[0] == 0
+    sekcia, = [o for o in pohlad(ha, "nastavenia")["sections"] if o["cards"][0]["heading"] == "Súhlasy"]
+    assert sekcia["visibility"] == [{"condition": "user", "users": ["spravca"]}]
+    assert len(sekcia["cards"]) == 9
+    text = str(sekcia)
+    assert "Snímky kamier – zapnuté" in text and "Niekto pri dverách – vypnuté" in text
+    ha.pokazene["config/auth/list"] = "Bez spojenia"
+    assert beh(ha, tmp_path)[0] == 0 and "Súhlasy" not in oddiely(ha, "nastavenia")

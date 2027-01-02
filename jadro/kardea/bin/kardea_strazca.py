@@ -4,6 +4,7 @@
   kardea_strazca.py raz    jedna kontrola; každých päť minút ju spustí redimo-domov-strazca.timer
   kardea_strazca.py stav   kedy bežala naposledy a čo teraz nejde; nič nemení
   kardea_strazca.py kontrola    prijme výsledok nočnej kontroly domu, aby ho modul samokontrola vedel povedať
+  kardea_strazca.py straz       prijme výsledok dennej stráže počítača (rd/straz.py), rovnako
 
 Vyskúša Home Assistant, slovenské povely a bránu modelov a jednu krátku vetu naozaj povie a prepíše. Nič z toho neopustí dom
 a nič nestojí. Po troch neúspechoch za sebou reštartuje len to, čo je v OPRAVY, najviac dvakrát za deň. Keď to nepomôže,
@@ -16,7 +17,7 @@ povely fungovali ďalej, a potom jej vráti pôvodný. Prenáša aj náklady na 
 Rozhovor s poskytovateľom AI stojí peniaze. Vyskúša ho najviac raz za hodinu a len vtedy, keď to človek na stránke Domov zapne.
 Neplatný kľúč a minutý kredit pozná aj bez toho, z rozhovorov, ktoré sa nepodarili.
 
-`raz` vypíše jednu vetu. `stav` vypíše JSON zoznam {"id", "ok", "co", "rada", "povedane"}. `kontrola` číta zo vstupu
+`raz` vypíše jednu vetu. `stav` vypíše JSON zoznam {"id", "ok", "co", "rada", "povedane"}. `kontrola` aj `straz` čítajú zo vstupu
 {"cas", "nalezy": [{"co", "rada"}]}. Kód 0 = prebehlo, 1 = kontrola nebeží alebo sa výsledok nedá uložiť, 2 = chybné použitie,
 3 = nedá sa použiť.
 """
@@ -39,6 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kardea_domacnost
+import kardea_limity
 import kardea_naklady as naklady
 from kardea_brana_config import CIEL, NEVIE_SA
 from kardea_ha_pokoj import je_noc
@@ -50,6 +52,7 @@ from kardea_ha_upozornenie import do_telefonu
 MODUL = "samokontrola"
 STAV = Path("/var/lib/kardea/strazca.json")
 KONTROLA = Path("/var/lib/kardea/kontrola.json")
+STRAZ_POCITACA = Path("/var/lib/kardea/straz-pocitaca.json")     # výsledok dennej stráže počítača, každú štvrťhodinu
 SIET = Path("/var/lib/redimo-siet/stav.json")       # píše ho služba siete, ktorá hovorí s cudzími domami
 VERZIA = Path("/opt/kardea/VERZIA")                # zapisuje ju krok 09-moduly
 UDRZBA = Path("/run/redimo-domov-udrzba")         # dokedy sa na dome pracuje; píše ho rd/kroky/__init__.py
@@ -67,6 +70,7 @@ MEDZI_OPRAVAMI = 900                               # po neúspešnej oprave dost
 NABEH, PAUZA = 120, 5                              # sekundy, za ktoré má reštartovaná služba odpovedať, a ako často sa pýtať
 CERSTVE = 1800                                     # staršia kontrola znamená, že strážca nebeží
 NADPIS, NADPIS_AI, ID = "Hlas domácnosti", "Náklady na AI", "redimo_domov_strazca"
+NADPIS_LIMITY = "Limity služieb"
 VOLBA, STROP_AI = "input_boolean.redimo_domov_samokontrola_", "input_number.redimo_domov_samokontrola_strop_ai"
 VYBER_HLASU = "input_select.redimo_domov_hlas"
 ZAPIS = "redimo_domov_samokontrola_zapis"          # udalosť, z ktorej si modul samokontrola pamätá stav
@@ -249,9 +253,10 @@ def _sam():
 
 def _prazdny() -> dict:
     """nahrada = pôvodný prepis asistentky, kým má miestny; naklady = čo o nich človek vie; poslane = posledná správa modulu;
-    verzia = [číslo, kedy ju dom dostal], bez času, kým ju strážca nevidel meniť."""
+    verzia = [číslo, kedy ju dom dostal], bez času, kým ju strážca nevidel meniť; limity = o čom už správca dostal správu."""
     return {"cas": 0, "sluzby": {}, "ai": 0, "bol": None, "urobene": [], "poslane": [0, None], "nahrada": None, "verzia": ["", 0],
-            "naklady": {"mesiac": "", "povedane": 0, "nepozna": [], "ulozene": 0}}
+            "naklady": {"mesiac": "", "povedane": 0, "nepozna": [], "ulozene": 0},
+            "limity": {"vycerpane": [], "bez_nahrady": []}}
 
 
 def zapis_stav(stav: dict, subor: Path | None = None) -> None:
@@ -262,16 +267,17 @@ def zapis_stav(stav: dict, subor: Path | None = None) -> None:
     os.replace(docasny, subor)
 
 
-def prijmi_kontrolu(text: str) -> None:
-    """Čo našla nočná kontrola domu (rd/kontrola.py). Do Home Assistanta to odnesie najbližší beh, výpadok mu preto neprekáža."""
+def prijmi_kontrolu(text: str, subor: Path | None = None) -> None:
+    """Čo našla nočná kontrola domu (rd/kontrola.py), alebo so `subor` denná stráž počítača (rd/straz.py). Do Home Assistanta
+    to odnesie najbližší beh, výpadok mu preto neprekáža."""
     d = json.loads(text)
     nalezy = [{pole: str(n[pole])[:250] for pole in ("co", "rada")} for n in d["nalezy"][:8]]
-    zapis_stav({"cas": int(d["cas"]), "nalezy": nalezy}, KONTROLA)
+    zapis_stav({"cas": int(d["cas"]), "nalezy": nalezy}, subor or KONTROLA)
 
 
-def nocna_kontrola() -> dict:
+def nocna_kontrola(subor: Path | None = None) -> dict:
     try:
-        return json.loads(KONTROLA.read_text(encoding="utf-8"))
+        return json.loads((subor or KONTROLA).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -287,6 +293,11 @@ def siet_domov(teraz: float) -> dict:
             for d in (x["dovera"][:3] if zapnuta else ()) if re.fullmatch(r"uzol-[a-z]{10}", d["uzol"])]}
     except (OSError, ValueError, KeyError, TypeError):
         return {}
+
+
+def _pripojene() -> dict:
+    """Služby, ktoré si domácnosť sama pripojila, podľa nastavenia brány (kardea_limity.py)."""
+    return kardea_limity.pripojene(kardea_limity.nacitaj_nastavenie(Path(CIEL)))
 
 
 def _nova() -> dict:
@@ -476,6 +487,11 @@ class Strazca:
             return
         self.prehlad = naklady.prehlad(self.napocitane["dni"], time.strftime("%Y-%m-%d", time.localtime(self.cas())),
                                        self.napocitane["modely"])
+        pauzy = self.napocitane.get("vynechane")
+        if isinstance(pauzy, dict):
+            self.prehlad["vynechane"] = [meno for meno, do in pauzy.items()
+                                          if meno in ("Mistral", "Google", "OpenAI", "Anthropic")
+                                          and type(do) in (float, int) and self.cas() < do]
         if 0 < self.strop < float("inf") and 0 <= self.prehlad["mesiac"] < float("inf"):
             self.stav["rozpocet"] = ("vycerpany" if self._minuta() else
                                      "neuplny" if self.prehlad["bez_ceny"] else "pod_stropom")
@@ -505,10 +521,20 @@ class Strazca:
             await do_telefonu(ha, NADPIS_AI, naklady.veta_bez_ceny(nove, self.tyka), ID + "_cena")
             n["nepozna"] += nove
 
+    async def _spravy_o_limitoch(self, ha) -> None:
+        """Raz, keď sa služba vyčerpá, a raz, keď práca nemá náhradu (kardea_limity.py). Nedoručené skúsi ďalšia kontrola."""
+        pamat = json.loads(json.dumps(self.stav.get("limity") or {}))
+        if vety := kardea_limity.oznamy(pamat, _pripojene(), teraz=self.cas()):
+            await do_telefonu(ha, NADPIS_LIMITY, " ".join(vety), ID + "_limity")
+        self.stav["limity"] = pamat
+
     def _preco_miestny(self) -> str:
         """Prečo má asistentka počúvať miestnym prepisom; prázdne, keď netreba. Späť sa ide, až keď spojenie chvíľu drží."""
         if self._minuta():
             return "strop"
+        poradie = [s for s, info in _pripojene().items() if "prepis" in info["na_co"]]
+        if poradie and kardea_limity.vyber("prepis", poradie, teraz=self.cas()) == kardea_limity.MIESTNA:
+            return "limit"                             # všetky účty prepisu sú vyčerpané, po obnove sa vráti sám
         for co, preco in (("brana", "brana"), ("ucet", "internet")):
             s = self.stav["sluzby"].get(co)
             if s and (s["zle"] >= 2 or self.stav["nahrada"] and (s["zle"] or self.cas() - s["dobre"] < 1)):
@@ -656,6 +682,7 @@ class Strazca:
                 "aktualizacia": {"cas": od, "verzia": verzia} if teraz - od < DEN else {}}
         obsah = {"hlas": hlas, **({"naklady": {**self.prehlad, "strop": self.strop}} if self.prehlad else {}),
                  **({"kontrola": nocna} if (nocna := nocna_kontrola()) else {}),
+                 **({"straz": straz} if (straz := nocna_kontrola(STRAZ_POCITACA)) else {}),
                  **({"siet": siet} if (siet := siet_domov(teraz)) else {})}
         kedy, naposledy = self.stav["poslane"]
         if obsah != naposledy or teraz - kedy >= HODINA:
@@ -703,6 +730,7 @@ class Strazca:
         if not je_noc(stavy):
             await self._spravy(ha)
             await self._spravy_o_nakladoch(ha)
+            await self._spravy_o_limitoch(ha)
         with contextlib.suppress(ChybaHa):             # bez práva posielať udalosti sa stráži ďalej
             await self._daj_vediet(ha)
 
@@ -907,15 +935,16 @@ def prehlad(profil, teraz: float) -> list:
 
 
 def main(argv: list) -> int:
-    if len(argv) != 1 or argv[0] not in ("raz", "stav", "kontrola"):
-        print("Použitie: kardea_strazca.py raz | stav | kontrola", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in ("raz", "stav", "kontrola", "straz"):
+        print("Použitie: kardea_strazca.py raz | stav | kontrola | straz", file=sys.stderr)
         return 2
-    if argv[0] == "kontrola":
+    if argv[0] in ("kontrola", "straz"):
         try:
-            prijmi_kontrolu(sys.stdin.read(65536))
+            prijmi_kontrolu(sys.stdin.read(65536), None if argv[0] == "kontrola" else STRAZ_POCITACA)
             return 0
         except (OSError, ValueError, KeyError, TypeError) as e:
-            print(f"Výsledok nočnej kontroly sa nedá uložiť ({type(e).__name__}).", file=sys.stderr)
+            co = "nočnej kontroly" if argv[0] == "kontrola" else "dennej stráže počítača"
+            print(f"Výsledok {co} sa nedá uložiť ({type(e).__name__}).", file=sys.stderr)
             return 1
     try:
         profil = kardea_domacnost.nacitaj()

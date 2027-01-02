@@ -29,6 +29,7 @@ niekto hore“ a „Nové zariadenie“.
 - Python 3.11 a novší, v `rd/`, `bin/` a `nastroje/` len štandardná knižnica.
 - Testy: `python3 -m pytest -q testy/<súbor>`. Bez siete, bez práv správcu, bez závislosti od dátumu.
 - Funkcie krátke, chybové hlásenia pre človeka: čo sa stalo a čo má urobiť.
+- Pôvod programu a kontakt na vývojára vypíše `bin/domov o-programe`. Údaje sa nikam neopisujú, jediný zdroj je `jadro/povod.json`.
 
 ## Rozhrania, ktoré musia sedieť
 ```python

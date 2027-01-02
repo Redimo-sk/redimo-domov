@@ -26,6 +26,7 @@ def test_program_povie_autora_licenciu_a_zaruku():
     text = out.stdout.decode("utf-8").replace("\r\n", "\n")
     assert out.returncode == 0 and text.startswith(_text("NOTICE") + "\n")
     autor = next(r[2:] for r in _text("ADDITIONAL-TERMS.md").splitlines() if r.startswith("> Powered by"))
+    assert "ZXing core, Apache-2.0. Autori ZXing" in text
     assert autor in text and "AGPL-3.0-only" in text and "bez akejkoľvek záruky" in text
 
 

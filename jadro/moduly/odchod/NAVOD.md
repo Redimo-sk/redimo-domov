@@ -50,3 +50,14 @@ Tieto veci povedzte svojmu agentovi, zapíše ich do `roly.json` v profile domá
 
 ## Ako to vypnúť
 `bin/domov modul vypni odchod` a potom `bin/domov sprav 09-moduly`.
+
+## Večerné svetlá počas dovolenky
+
+Ak chcete, aby dom vyzeral obývaný, povoľte použitie prítomnosti príkazom `bin/domov suhlas svetla_dovolenka ano`.
+Vyberte svetlá v roli `svetla.dovolenka` a zapnite „Večerné svetlá počas dovolenky“. Na začiatku sú vypnuté.
+V jednom večeri nastavte odstup aspoň 13 minút medzi najskorším rozsvietením a najneskorším zhasnutím.
+Predvolene je to od 18.00 do 22.30. Presné časy sa každý deň menia. Dom skúša povel najviac päť minút.
+
+Musí byť zapnutá dovolenka aj režim „Nikto nie je doma“ a dom musí vedieť, že všetci odišli.
+Pri návrate človeka, neistej prítomnosti alebo poplachu nechá svetlá tak. Súhlas odvoláte príkazom
+`bin/domov suhlas svetla_dovolenka nie`.

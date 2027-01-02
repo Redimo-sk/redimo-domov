@@ -1,0 +1,11 @@
+[Unit]
+Description=Samostatný vstup TLS pre hlásenie odchodu telefónu
+
+[Socket]
+ListenStream=0.0.0.0:8443
+Service=redimo-domov-aplikacia.service
+FileDescriptorName=pozadie
+Backlog=16
+
+[Install]
+WantedBy=sockets.target

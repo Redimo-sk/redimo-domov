@@ -428,7 +428,7 @@ def test_jednotky_pustia_len_odovzdavku():
     assert f"ListenStream={ko.ZASUVKA}" in zasuvka and {"SocketMode=0660", "SocketGroup=odovzdavka", "Accept=yes"} <= set(zasuvka)
     assert f"ExecStart=/usr/bin/python3 -I {N.PROGRAM} sluzba" in sluzba and "StandardInput=socket" in sluzba
     pisu = next(r for r in sluzba if r.startswith("ReadWritePaths=")).partition("=")[2].split()
-    assert pisu == ["/opt/kardea/doplnky", str(kn.KDE.as_posix()), "/run"] and "ProtectSystem=strict" in sluzba
+    assert pisu == ["/var/lib/kardea", "/opt/kardea/doplnky", str(kn.KDE.as_posix()), "/run"] and "ProtectSystem=strict" in sluzba
 
 
 # --- bin/domov schval, vrat a ostatné --------------------------------------------------------------------------------

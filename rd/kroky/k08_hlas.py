@@ -23,7 +23,8 @@ STRAZCA = "/opt/kardea/bin/kardea_strazca.py"
 INTEGRACIA = "/opt/kardea/homeassistant/custom_components/redimo_domov"
 PROGRAMY = ("kardea_ha_poistky.py", "kardea_ha_subory.py", "kardea_ha_povely.py", "kardea_ha_rozhovor.py",
             "kardea_ha_priprava.py", "kardea_brana_siet.py", "kardea_brana_config.py", "kardea_domacnost.py", "kardea_vetva.py",
-            "kardea_zariadenia.py", "kardea_meno.py", "kardea_strazca.py", "kardea_naklady.py", "kardea_ha_pokoj.py", "kardea_ha_upozornenie.py")
+            "kardea_zariadenia.py", "kardea_meno.py", "kardea_strazca.py", "kardea_naklady.py", "kardea_ha_pokoj.py", "kardea_ha_upozornenie.py",
+            "kardea_limity.py")
 # Tie isté kópie pre Home Assistant aj pre programy domu, ktoré ich hľadajú vedľa seba: meno na stroji -> súbor vo vydaní.
 SPOLOCNE = {m: REPO / "jadro" / "homeassistant" / "custom_components" / "redimo_domov" / m
             for m in ("sviatky.py", "triedenie.py")}

@@ -52,7 +52,7 @@ GOOGLE = "kardea_brana_google.google"
 CEZ_BRANU = {"openai/gemini-transcribe-1": {
     "api_base": "http://127.0.0.1:4000/kardea/google", "api_key": "os.environ/LITELLM_MASTER_KEY"}}
 # Úloha: (časový strop v sekundách, druh modelu).
-ULOHY = {"kardea-auto": (25, None), "kardea-hlbka": (60, None),
+ULOHY = {"kardea-auto": (12, None), "kardea-hlbka": (60, None),
          "kardea-stt": (15, "audio_transcription"), PAMAT: (30, "embedding")}
 # Horná cena jednej odpovede pre mesačný strop (kardea_brana_strop.py): dolárov, za koľko začatých znakov otázky, pri prepise
 # bajtov nahrávky (desať sekúnd), a najdlhšia odpoveď. Odloží sa pred otázkou a ostane zarátaná, keď LiteLLM cenu modelu nepozná.
@@ -63,7 +63,7 @@ BEZ_UCTU = "Rozhovor zatiaľ nie je zapnutý. Zariadenia ovládať môžete."
 # Posledná záloha rozhovoru: keď neodpovie žiadny účet, brána povie túto vetu a nič to nestojí. Pri jedinom účte ju
 # kardea_brana_strop.py spresní dôvodom, pri viacerých by sa dôvody miešali.
 VETA = "-veta"
-NEODPOVEDA = "Umelá inteligencia práve neodpovedá. Povely v dome fungujú ďalej."
+NEODPOVEDA = "Umelá inteligencia práve neodpovedá. Skúste to o chvíľu. Povely v dome fungujú ďalej."
 # Kód, ktorým brána odpovie na skúšku účtu: (prečo neodpovedal, čo s tým).
 KREDIT = ("lebo nemá kredit alebo dosiahol svoj limit", "Doplňte kredit alebo zvýšte limit na stránke poskytovateľa.")
 DOVODY = {401: ("lebo poskytovateľ neprijal jeho kľúč",
@@ -103,8 +103,10 @@ def vlozene() -> dict:
 def _model(meno: str, model: str, kluc: str, uloha: str) -> dict:
     cas, druh = ULOHY[uloha]
     zaznam = {"model_name": meno, "litellm_params": {
-        "model": model, "api_key": f"os.environ/{kluc}", "timeout": cas, "stream_timeout": cas, **CEZ_BRANU.get(model, {})},
+        "model": model, "api_key": f"os.environ/{kluc}", "timeout": cas, "stream_timeout": 6 if uloha == "kardea-auto" else cas, **CEZ_BRANU.get(model, {})},
         "model_info": dict(zip(("strop_dolarov", "strop_za", "strop_vystup"), HORNA_CENA[uloha]))}
+    if druh is None:
+        zaznam["model_info"]["ucet"] = POSKYTOVATELIA[kluc][0]
     if druh:
         zaznam["model_info"]["mode"] = druh
     return zaznam
@@ -139,6 +141,8 @@ def zostav(kluce, stare: dict | None = None) -> dict:
             # Čísla z rôznych modelov sa nedajú porovnať. Pamäť preto ostáva pri svojom modeli aj vtedy, keď jeho
             # účet zmizne: radšej nehľadá, než by hľadala zle. Zmena modelu znamená prepočítať celú pamäť.
             ponuka = [(k, m[PAMAT]) for k, (_, m) in POSKYTOVATELIA.items() if m.get(PAMAT) in model_pamate(stare)] or ponuka[:1]
+        if uloha == "kardea-stt":
+            ponuka = ponuka[:1]                         # zvuk ide len poskytovateľovi zo súhlasu prepis_uctom, zastúpi ho dom
         mena = [uloha if i == 0 else f"{uloha}-zaloha{i}" for i in range(len(ponuka))]
         modely += [_model(meno, model, kluc, uloha) for meno, (kluc, model) in zip(mena, ponuka)]
         if uloha in ("kardea-auto", "kardea-hlbka"):

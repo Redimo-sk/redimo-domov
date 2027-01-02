@@ -9,10 +9,17 @@ počítač u vás doma:
 | **Server mozog** | hlasová asistentka, ktorej dáte meno, pamäť, databáza, trezor na heslá, práva členov a napojenie na AI, ktorú si vyberiete |
 | **Server agentov** | oddelené miesto pre agentov AI, ktorí domácnosť vylepšujú |
 | **Moduly** | svetlá, budík, kúrenie, odchod z domu, dohľad nad vodou a oknami a ďalšie; zapnete si, čo chcete |
-| **Pripojené služby** | ďalšie servery a služby vo vašej sieti, dom ich vidí a stráži, či bežia; aplikáciu BOOBOO TV pre televízor ešte pripravujeme |
+| **Pripojené služby** | ďalšie servery a služby vo vašej sieti, dom ich vidí a stráži, či bežia; prepojenie s aplikáciou BOOBOO TV pre televízor plánujeme |
+
+**Ako dom postaviť.** Sú dve rovnocenné cesty s tými istými príkazmi: sami podľa [docs/NAVOD-SAM.md](docs/NAVOD-SAM.md), alebo s
+agentom AI podľa [PROMPT.md](PROMPT.md) a [docs/NAVOD-CLOVEK.md](docs/NAVOD-CLOVEK.md). Bez agenta zatiaľ celý dom ešte nikto
+nepostavil. Poradie prác od prázdneho počítača po hotový
+dom, s časom a kontrolou každej časti a s tabuľkou všetkých modulov a integrácií, je v
+[docs/POSTAVTE-SI-DOM.md](docs/POSTAVTE-SI-DOM.md).
 
 Voliteľne pribudnú podpora, aplikácia a sieť domácností. Ako časti spolupracujú, opisuje
 [docs/ARCHITEKTURA.md](docs/ARCHITEKTURA.md).
+[Zdrojový kód aplikácie pre Android a návod na zostavenie](jadro/android/README.md) nájdete v priečinku `jadro/android/`.
 
 **Rozhodujete vy.** Zmeny, ktoré agenti pripravia, sa majú nasadiť až po vašom schválení. Samotný hlasový povel neotvorí dvere ani bránu
 a nevypne alarm, takú žiadosť musí potvrdiť človek.
@@ -20,8 +27,8 @@ a nevypne alarm, takú žiadosť musí potvrdiť človek.
 > **Vývojová verzia.** Autor projektu potvrdil, že inštalácia prešla aj na skutočnom mieste mimo nášho servera. Zálohu, obnovu
 > a samočinné aktualizácie sme skúšali na virtuálnom počítači s ukážkovými zariadeniami. Podrobnosti sú v
 > [tabuľke nižšie](#v-akom-stave-sú-časti).
-> Vo vašej domácnosti ju treba nastaviť podľa vašich zariadení a zvykov. Odporúčame na to agenta AI, dá sa to aj bez neho, príkazy sú
-> v [návode na inštaláciu](docs/NAVOD-AGENT.md).
+> Vo vašej domácnosti ju treba nastaviť podľa vašich zariadení a zvykov, s agentom AI alebo sami podľa
+> [návodu na inštaláciu bez agenta](docs/NAVOD-SAM.md).
 > Použite samostatný počítač, na ktorom nič nepotrebujete: **inštalácia vymaže celý jeho disk.** Zámky, kúrenie a poplachy si najprv
 > vyskúšajte u seba, až potom sa na ne spoliehajte.
 
@@ -51,16 +58,21 @@ a nevypne alarm, takú žiadosť musí potvrdiť človek.
 | Podpora cez Redimo ID | napísané, ešte nebeží |
 | Sieť domácností | dva naše skúšobné domy si v nej 25. 12. 2026 vymenili správy, aj keď bol jej hlavný server vypnutý; zatiaľ sa do nej vstupuje len na pozvánku a požiadať o ňu sa ešte nedá |
 | Pripojené služby a servery | krok inštalácie prešiel, so skutočnou službou ešte nie |
-| Vlastná aplikácia Redimo Domov do telefónu a na tablet na stene | obrazovky sú hotové, telefón sa cez ňu k domu zatiaľ nepripojí, prihlásenie ešte preverujeme. Žiadosti na potvrdenie dverí a alarmu chodia do bežnej aplikácie Home Assistant |
+| Vlastná aplikácia Redimo Domov do telefónu a na tablet na stene | obrazovky, prihlásenie, zámok, PIN na tablete, správy a zdieľanie polohy sú vyskúšané s domom na virtuálnom počítači programom, ktorý telefón nahrádzal. Balík pre Android ešte nevydávame, čaká ho skúška na skutočnom telefóne. Funguje len v domácej sieti. Žiadosti na potvrdenie dverí a alarmu chodia do bežnej aplikácie Home Assistant |
+| Film, scény, pomalé zhasínanie, hudba vo viacerých izbách, tipy na filmy, režim hostí, volanie o pomoc, strop kúrenia, stráž počítača a prehľad limitov AI | overené skúškami kódu a aktualizáciou domu na virtuálnom počítači, so skutočnými zariadeniami ešte nie |
+| Návody na jednotlivé zapojenia a na stavbu domu bez agenta | napísané, celý dom podľa nich ešte nikto nepostavil |
 | Portál | pripravujeme |
 
 ## Čo si pozrieť
 | Chcem | Dokument |
 |---|---|
+| vedieť, v akom poradí dom postaviť a čo sa dá vynechať | [docs/POSTAVTE-SI-DOM.md](docs/POSTAVTE-SI-DOM.md) |
 | rozumieť, ako je to postavené | [docs/ARCHITEKTURA.md](docs/ARCHITEKTURA.md) |
 | vedieť, aký počítač a účty bude treba | [docs/POZIADAVKY.md](docs/POZIADAVKY.md) |
 | postaviť domácnosť s agentom AI; **vymaže sa pri tom celý disk počítača** | [PROMPT.md](PROMPT.md) a [docs/NAVOD-AGENT.md](docs/NAVOD-AGENT.md) |
 | vedieť, čo pri tom urobí človek | [docs/NAVOD-CLOVEK.md](docs/NAVOD-CLOVEK.md) |
+| postaviť domácnosť sám, bez agenta; **vymaže sa pri tom celý disk počítača** | [docs/NAVOD-SAM.md](docs/NAVOD-SAM.md) |
+| pripojiť zariadenia, účty a služby, s návodom ku každej | [docs/integracie/README.md](docs/integracie/README.md) |
 | vybrať servery, ich veľkosť a rozdelenie služieb | [Návod a dve zostavy](docs/SERVERY.md) |
 | pripraviť samostatný dom bez účtu AI a overiť jeho pripojenie | [docs/SAMOSTATNY-UZOL.md](docs/SAMOSTATNY-UZOL.md) |
 | poznať sieť domácností | [docs/SIET.md](docs/SIET.md) |

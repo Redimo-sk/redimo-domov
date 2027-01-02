@@ -4,9 +4,13 @@ Formulár zmenu len navrhne. Platí, až keď ju správca, ktorý ho vyplnil, po
 Home Assistante, nie v domácnosti, ten tu nič nespustí a nikoho nevyruší.
 
 Čo o mne dom vie: člen tu vidí, opraví a zmaže vety, ktoré dom pozná od neho. Týka sa to len jeho, preto bez potvrdenia v telefóne.
+
+Môj telefón v domácej sieti: člen si sám vyberie zariadenie, z ktorého formulár otvoril, a sám to zruší (pritomnost.py). Tiež len
+jeho, preto bez potvrdenia.
 """
 from __future__ import annotations
 
+import ipaddress
 from datetime import datetime, timezone
 
 import probatio
@@ -38,6 +42,21 @@ DOVODY_PAMATE = {
     "prazdne": "Nové znenie chýba, nič sa nezmenilo.", "dlhe": "Veta môže mať najviac 500 znakov, nič sa nezmenilo.",
     **dict.fromkeys(("heslo", "karta", "rodne"),
                     "Heslá, kódy, čísla kariet a rodné čísla sa do pamäte neukladajú, nič sa nezmenilo.")}
+
+
+MIMO_SIETE = ("Toto zariadenie teraz nie je v domácej sieti, alebo Home Assistant otvára cez adresu z internetu. Pripojte ho na "
+              "domácu Wi-Fi, v aplikácii otvorte Home Assistant cez domácu adresu a vyberte ho znova. Nič sa nezmenilo.")
+
+
+def adresa_zariadenia(ziadost) -> str | None:
+    """Adresa zariadenia, z ktorého človek formulár otvoril, len keď je v domácej sieti: súkromná IPv4. Inú stroj mozog nepýta."""
+    try:
+        ip = ipaddress.ip_address(getattr(ziadost, "remote", None) or "")
+    except ValueError:
+        return None
+    ip = getattr(ip, "ipv4_mapped", None) or ip            # dvojitý zásobník hlási IPv4 ako ::ffff:…
+    return str(ip) if ip.version == 4 and ip.is_private and not (
+        ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast) else None
 
 
 def _vyber(moznosti: dict, viac: bool = False):
@@ -143,10 +162,18 @@ class Nastavenia(OptionsFlow):
             return await (self.async_step_kod() if ja["spravca"] else self._prijmi(ja))
         if veta := self._prekazka():
             if self._prekazka_clena() is None:
-                return self.async_show_menu(step_id="init", menu_options=["pamat"])
+                return self.async_show_menu(step_id="init", menu_options=["pamat", *self._v_sieti()])
             return self._koniec(veta)
         return self.async_show_menu(step_id="init", menu_options=[
-            "clenovia", "telefon", "skupina", "pamat", *(["kod"] if self._ja()["zakladatel"] else [])])
+            "clenovia", "telefon", "skupina", "pamat", *self._v_sieti(), *(["kod"] if self._ja()["zakladatel"] else [])])
+
+    @property
+    def _pritomnost(self):
+        return getattr(self.hass.data.get(DOMAIN), "pritomnost", None)
+
+    def _v_sieti(self) -> list:
+        """Voľba je v menu, len kým je modul pritomnost zapnutý a jeho program na stroji mozog beží."""
+        return ["pritomnost"] if self._pritomnost is not None and self._pritomnost.bezi() else []
 
     async def _prijmi(self, ja: dict):
         """Nový správca ešte správou nie je, preto potvrdzuje len jej prijatie."""
@@ -469,6 +496,31 @@ class Nastavenia(OptionsFlow):
         if not udaje["naozaj"]:
             return self._koniec("Nič sa nezmazalo.")
         return await self._pamat_zmaz(kto, False, "vsetko")
+
+    # --- môj telefón v domácej sieti -------------------------------------------------------------------------------------
+
+    async def async_step_pritomnost(self, udaje=None):
+        """Zariadenie, podľa ktorého dom v domácej sieti spozná, že je člen doma. Vyberie ho a zruší len člen sám, za iného nikto,
+        ani správca. Vyberá sa to, z ktorého formulár práve otvoril, preto iné zariadenia siete nikde nevidno."""
+        if veta := self._prekazka_clena():
+            return self._koniec(veta)
+        p, ja = self._pritomnost, self._ja()
+        if p is None or not p.bezi():
+            return self._koniec("Dom teraz nesleduje telefóny v domácej sieti. Zapne to správca domácnosti: modul pritomnost.")
+        ma = ja["osoba"] in p.vyber
+        volby = {"tento": "Odteraz sledovať toto zariadenie" if ma else "Toto zariadenie je môj telefón, sledovať ho v sieti",
+                 **({"zrus": "Zrušiť, v domácej sieti ma nesledovať"} if ma else {})}
+        if udaje is not None and udaje.get("volba") in volby:
+            if udaje["volba"] == "zrus":
+                p.zrus(ja["osoba"])
+                return self._koniec("Hotovo. Dom vás v domácej sieti už nesleduje a adresu vášho zariadenia zabudol. Či ste doma, "
+                                    "zisťuje ako predtým.")
+            if (adresa := adresa_zariadenia(current_request.get())) is None:
+                return self._koniec(MIMO_SIETE)
+            p.vyber_telefon(ja["osoba"], ja["ucet"], adresa)
+            return self._koniec("Hotovo. Do dvoch minút sa dom pozrie, či toto zariadenie v domácej sieti vidí. Ako to dopadlo, "
+                                "uvidíte tu, v časti Môj telefón v domácej sieti.")
+        return self._formular("pritomnost", {probatio.Required("volba"): _vyber(volby)}, stav=p.veta(ja["osoba"]))
 
     async def async_step_kod(self, udaje=None):
         """Kód sa ukáže skôr, než začne platiť: kým ho človek neodpíše a nepotvrdí v telefóne, platí starý papierový."""

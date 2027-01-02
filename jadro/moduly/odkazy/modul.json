@@ -1,0 +1,12 @@
+{
+  "id": "odkazy",
+  "nazov": "Odkazy",
+  "popis": "Odloží odkaz len pre príjemcu. V spoločnej izbe oznámi iba to, že čaká.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {"rola": "odkazy.pohyb_{miestnost}", "domena": "binary_sensor", "povinna": false, "viac": true,
+     "otazka": "Ktorý snímač potvrdí prítomnosť v spoločnej miestnosti na upozornenie o odkaze?"}
+  ],
+  "nastavenia": [],
+  "pre_ai": []
+}

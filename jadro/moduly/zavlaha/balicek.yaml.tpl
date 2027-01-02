@@ -57,7 +57,7 @@ states('[[ e ]]') not in ['closed', 'off', 'unavailable', 'unknown']
           states['input_number.redimo_domov_zavlaha_zima_mesiac'].last_changed] | min).total_seconds() < 300
 [%- endmacro %]
 [# Celý stav závlahy v premennej z. Zoznamy zapnute, tecu, mlci, bezia a poruchy majú čísla okruhov, mena a minuty sú
-   podľa poradia, fronta má n a minuty, vysledok je [dátum, kód, hodnota]. brani a hodnota: zima, porucha alebo hlavny. #]
+   podľa poradia, fronta má n a minuty, vysledok je [dátum, kód, hodnota]. brani a hodnota: plyn, zima, porucha alebo hlavny. #]
 [% macro stav() %]
 {%- set z = namespace(mena=[], minuty=[], zapnute=[], tecu=[], mlci=[], bezia=[], poruchy=[], fronta=[], vysledok=[],
     brani='', hodnota='') -%}
@@ -81,7 +81,9 @@ states('[[ e ]]') not in ['closed', 'off', 'unavailable', 'unknown']
 {%- endif -%}
 {%- endfor -%}
 {%- set z.vysledok = (states('input_text.redimo_domov_zavlaha_vysledok') ~ '||').split('|') -%}
-{%- if is_state('input_boolean.redimo_domov_zavlaha_zima', 'on') -%}{%- set z.brani = 'zima' -%}
+{%- from 'redimo_domov.jinja' import poplach_svetiel -%}
+{%- if poplach_svetiel(true) -%}{%- set z.brani = 'plyn' -%}
+{%- elif is_state('input_boolean.redimo_domov_zavlaha_zima', 'on') -%}{%- set z.brani = 'zima' -%}
 {%- elif z.poruchy -%}{%- set z.brani = 'porucha' -%}{%- set z.hodnota = z.poruchy[0] -%}
 [% if hlavny %]
 {%- elif [[ zatvoreny(hlavny) ]] -%}{%- set z.brani = 'hlavny' -%}
@@ -116,6 +118,7 @@ states('[[ e ]]') not in ['closed', 'off', 'unavailable', 'unknown']
 {%- elif kod == 'nedokoncila' -%}Začala som, ale nestihla som všetko.
 {%- elif kod == 'zastavena' -%}Polievanie niekto zastavil.
 {%- elif kod == 'ziadny_okruh' -%}Nie je zapnutý žiadny okruh.
+{%- elif kod == 'plyn' -%}Pri úniku plynu závlahu nespínam.
 {%- elif kod == 'zima' -%}Je zapnutý zimný režim závlahy.
 {%- elif kod == 'porucha' -%}
 {%- set n = hodnota | int(0) -%}
@@ -179,6 +182,10 @@ Vonku {{ 'boli' if t.endswith('stupne') else ('bol' if t.endswith('stupeň') els
 [%- endmacro %]
 [# co je zatvor alebo otvor. Otvoriť okruh smie len automatizácia fronty. #]
 [% macro povel(e, co) %]
+[% if co == "zatvor" %]
+- condition: template
+  value_template: "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ not poplach_svetiel(true) }}"
+[% endif %]
 [% if e.split(".")[0] == "switch" %]
 - action: switch.[[ "turn_on" if co == "otvor" else "turn_off" ]]
 [% else %]

@@ -71,6 +71,10 @@ def test_ucet_google_ma_rozhovor_aj_prepis_a_doterajsi_hlavny_ucet_nezmeni():
     assert modely(sam)["kardea-auto"].startswith("gemini/") and b.BEZ_UCTU not in json.dumps(sam, ensure_ascii=False)
     for uloha in ("kardea-auto", "kardea-hlbka", "kardea-stt"):
         assert modely(spolu)[uloha].startswith("mistral/")                     # nový účet je na konci poradia
+    # Zvuk smie dostať jediný poskytovateľ, s ktorým domácnosť súhlasila. Pri jeho chybe ho brána nepošle inému.
+    assert not any(m.startswith("kardea-stt-") for m in modely(spolu))
+    assert not any("kardea-stt" in z for z in spolu["litellm_settings"]["fallbacks"])
+    assert any("kardea-auto" in z for z in spolu["litellm_settings"]["fallbacks"])
     # Prepis ide späť na bránu, kde ho pre Google preloží vlastná cesta. Kľúč Googlu tam pozná len ona.
     prepis = next(z["litellm_params"] for z in sam["model_list"] if z["model_name"] == "kardea-stt")
     zdroj = Path(b.__file__).parents[1] / "litellm" / "kardea_brana_google.py"

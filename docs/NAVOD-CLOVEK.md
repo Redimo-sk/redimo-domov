@@ -5,8 +5,12 @@ servera. Vo vašej domácnosti ju treba nastaviť podľa vašich zariadení a zv
 Použite samostatný počítač, na ktorom nič nepotrebujete: hneď na začiatku sa vymaže celý jeho disk. Zámky, kúrenie a poplachy si
 najprv vyskúšajte u seba, až potom sa na ne spoliehajte.
 
-Väčšinu práce urobí váš agent. Je to program s umelou inteligenciou, napríklad Claude Code alebo Codex. Vy pripravíte počítač,
-zadáte heslá a poviete, ako u vás doma žijete.
+Dom postavíte dvoma rovnocennými cestami, ktoré vedú k rovnakému domu: sami podľa [NAVOD-SAM.md](NAVOD-SAM.md), kde je aj to, čo
+tu robí agent, alebo s agentom podľa tohto návodu. Poradie prác, čas a kontrolu každej časti a tabuľku všetkých modulov a integrácií
+má [POSTAVTE-SI-DOM.md](POSTAVTE-SI-DOM.md).
+
+S agentom urobí väčšinu práce on. Je to program s umelou inteligenciou, napríklad Claude Code alebo Codex. Vy pripravíte počítač,
+zadáte heslá a poviete, ako u vás doma žijete. Návody k zariadeniam, účtom a službám sú v [integracie/README.md](integracie/README.md).
 
 **K čomu zatiaľ nemáme podrobný záznam skúšky:** skutočné zariadenia, potvrdzovanie na skutočnom telefóne, rozpoznávanie reči na bežnom počítači, prácu
 skutočného agenta AI v domácnosti a obnovu celého domu na inom počítači. Do siete domácností sa zatiaľ vstupuje len na pozvánku a
@@ -97,7 +101,8 @@ fungovať iba v tichej izbe.
 
 **Keď si účet AI pripojíte,** jeho poskytovateľ dostane vety, ktorým dom sám nerozumie, a celý ten rozhovor. K tomu názov domácnosti,
 oslovenia ľudí a názvy zariadení s miestnosťami. Stav zariadenia alebo zapamätanú vetu dostane, len keď ich AI potrebuje na odpoveď.
-Spracúva to podľa svojich podmienok a používanie si zvyčajne účtuje podľa spotreby. Všetko vymenúva [UDAJE.md](UDAJE.md).
+Ak pripojíte viac účtov, pri výpadku dostane ten istý rozhovor aj ďalší poskytovateľ. Mesačný strop je spoločný.
+Poskytovateľ údaje spracúva podľa svojich podmienok a používanie si zvyčajne účtuje podľa spotreby. Všetko vymenúva [UDAJE.md](UDAJE.md).
 
 **Zvuk povelov ostáva doma.** Prepisuje ho dom a pomýli si asi každé desiate slovo. Na konci inštalácie alebo po aktualizácii sa vás
 opýta, či smie povely prepisovať váš účet AI. Ten im rozumie spoľahlivejšie. K poskytovateľovi potom odíde zvuk každého povelu.
@@ -239,6 +244,12 @@ nastavený prístup z internetu. Kto telefón nemá, môže mať vnútri tlačid
 **Vypínače, pri ktorých z mena nevidno, čo ovládajú,** napríklad „Kanál 1“, dom hlasu sám nedá. Pri novom sa opýta, čo na ňom je.
 Ktoré mal už predtým, tie vám raz vymenuje: povedzte agentovi, čo na nich je, on to zapíše.
 
+**Kanály viacnásobného vypínača** s menom od výrobcu („Switch 1“, „Socket 2“, „Kanál 1“ či názov výrobku) ukáže aplikácia
+podľa miestnosti, napríklad „Kanál 1 – Obývačka“, bez miestnosti „Kanál 1“. Je to len názov v aplikácii, v Home
+Assistante sa nič nemení a hlas pozná vypínač ďalej pod menom z Home Assistantu. Lepšie meno mu dajte v Home Assistante na
+stránke zariadenia, dom ho nenahradí. Dom sám premenovať neponúka. O tom, či je vypínač citlivý, rozhoduje vždy jeho pôvodné
+meno a druh, nie názov v aplikácii.
+
 **Keď nejde internet,** upozornenie príde len do telefónu, ktorý je na domácej Wi-Fi a má v aplikácii Home Assistant zapnuté
 miestne doručovanie upozornení. Skúste si to vopred: odpojte internet a o niečo požiadajte. Tlačidlo vnútri funguje aj bez
 internetu.
@@ -337,6 +348,14 @@ Bežnú aktualizáciu dom ohlási deň vopred, bezpečnostnú hodinu vopred. Ak 
 Pri prvých dvoch voľbách sa dom raz za hodinu pýta GitHubu na nové vydanie. GitHub pritom vidí internetovú adresu vášho pripojenia.
 Výber zmeníte kedykoľvek príkazom, ktorý je v doklade o odovzdaní domu, alebo o to požiadajte svojho agenta.
 Aktualizácia disk nevymaže, ani keď ju spustíte sami. Disk sa maže len pri inštalácii od začiatku. Dom si pred aktualizáciou uloží snímku, ku ktorej sa vie vrátiť.
+
+## Voliteľné možnosti
+
+Príkaz `bin/domov suhlasy` ukáže osem tém a pri každej možnosti, či je zapnutá. Správca vidí prehľad aj na stránke
+Domov v Nastaveniach. Nové možnosti sú vypnuté a aktualizácia na vás nečaká.
+Vyberte si napríklad `bin/domov suhlasy kamery`. Pri každej možnosti sa dozviete, komu sa čo ukáže.
+Napíšte „áno“ na zapnutie alebo „nie“ na vypnutie. Enter ponechá voľbu bez zmeny a „koniec“ ukončí prechádzanie.
+Súhlas môžete odvolať aj priamo, napríklad `bin/domov suhlas obraz_kamery nie`. Vypne sa tým aj upozornenie pri dverách.
 
 ## Čo si odložiť
 Odložte si to mimo počítača, napríklad vytlačené:

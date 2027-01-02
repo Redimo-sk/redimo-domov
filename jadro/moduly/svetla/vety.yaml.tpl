@@ -32,6 +32,19 @@
 [% endfor %]
 language: sk
 intents:
+[% if pozastavit %]
+  RedimoDomovSvetlaPauza:
+    data:
+[% for dokedy, veta in [("1", "na hodinu"), ("4", "na (štyri|4) hodiny"), ("24", "na (dvadsaťštyri|24) hodín"),
+                        ("zajtra", "do zajtra"), ("trvalo", "kým (nezapnem|to nezapnem)")] %]
+      - sentences:
+          - [[ ("(nesvieť|nerozsvecuj) na pohyb " ~ veta) | y ]]
+        slots: {dokedy: [[ dokedy | y ]]}
+[% endfor %]
+      - sentences:
+          - "(obnov rozsvecovanie|zase svieť) na pohyb"
+        slots: {dokedy: "obnov"}
+[% endif %]
   RedimoDomovSvetlaJas:
     data:
       - sentences:
@@ -69,10 +82,42 @@ intents:
           - "(uber|uberte|stlm|stlmte) [trochu|trošku|ešte] {redimo_domov_svetla_svetlo:svetlo}"
 [% endif %]
         slots: {povel: menej}
+  RedimoDomovSvetlaPomaly:
+    data:
+      - sentences:
+          - "pomaly (zhasni|zhasnite) [<redimo_domov_svetla_ake>] [{redimo_domov_svetla_izba:izba}] [za {redimo_domov_svetla_minuty:minuty} (minútu|minúty|minút)]"
+          - "(zhasni|zhasnite) <redimo_domov_svetla_ake> [{redimo_domov_svetla_izba:izba}] pomaly [za {redimo_domov_svetla_minuty:minuty} (minútu|minúty|minút)]"
+      - sentences:
+          - "pomaly (zhasni|zhasnite) [<redimo_domov_svetla_ake>] [{redimo_domov_svetla_izba:izba}] za {redimo_domov_svetla_dlzka:minuty} minút"
+          - "(zhasni|zhasnite) <redimo_domov_svetla_ake> [{redimo_domov_svetla_izba:izba}] pomaly za {redimo_domov_svetla_dlzka:minuty} minút"
+      - sentences:
+          - "(zruš|zrušte) (to|[pomalé] zhasínanie)"
+        slots: {zrus: ano}
   RedimoDomovSvetlaFarba:
     data:
       - sentences:
-          - "<redimo_domov_svetla_rozsviet> [<redimo_domov_svetla_ake>] [{redimo_domov_svetla_izba:izba}] na {redimo_domov_svetla_farba:farba}"
+          - "(vráť|vráťte) (to|svetlo|svetlá) [ako to bolo]"
+        slots: {povel: spat}
+      - sentences:
+          - "teplejšie"
+        slots: {farba: teplejsie, kratko: ano}
+      - sentences:
+          - "studenšie"
+        slots: {farba: studensie, kratko: ano}
+      - sentences:
+          - "[daj|dajte] teplejšie svetlo [{redimo_domov_svetla_izba:izba}]"
+          - "nie takú studenú [bielu]"
+        slots: {farba: teplejsie}
+      - sentences:
+          - "[daj|dajte] studenšie svetlo [{redimo_domov_svetla_izba:izba}]"
+          - "nie takú teplú [bielu]"
+        slots: {farba: studensie}
+      - sentences:
+          - "na {redimo_domov_svetla_farba:farba}"
+          - "<redimo_domov_svetla_zmen> <redimo_domov_svetla_ake> [{redimo_domov_svetla_izba:izba}] na {redimo_domov_svetla_farba:farba} [a] <redimo_domov_svetla_na>"
+          - "<redimo_domov_svetla_zmen> <redimo_domov_svetla_ake> [{redimo_domov_svetla_izba:izba}] <redimo_domov_svetla_na> [a] na {redimo_domov_svetla_farba:farba}"
+      - sentences:
+          - "<redimo_domov_svetla_rozsviet> [<redimo_domov_svetla_ake>] [{redimo_domov_svetla_izba:izba}] na {redimo_domov_svetla_farba:farba} [a <redimo_domov_svetla_na>]"
           - "<redimo_domov_svetla_rozsviet> [{redimo_domov_svetla_izba:izba}] {redimo_domov_svetla_farba:farba} <redimo_domov_svetla_ake>"
           - "(<redimo_domov_svetla_rozsviet>|zapni|zapnite) {redimo_domov_svetla_farba:farba} <redimo_domov_svetla_ake> \
              [{redimo_domov_svetla_izba:izba}]"
@@ -138,7 +183,59 @@ intents:
           - "(je|ostalo|zostalo) [ešte] niekde [ešte] (zapnuté|rozsvietené) svetlo"
           - "(je|ostalo|zostalo) [ešte] niekde [ešte] svetlo (zapnuté|rozsvietené)"
           - "(sú|ostali|zostali) [ešte] niekde [ešte] (zapnuté|rozsvietené) svetlá"
+  RedimoDomovSvetlaFilm:
+    data:
+      - sentences:
+          - "(ideme|ideme si|poďme|poďme si|idem|idem si) (pozerať|pozrieť) film [{redimo_domov_svetla_izba:izba}]"
+          - "(pozeráme|pozerám|budeme pozerať) film [{redimo_domov_svetla_izba:izba}]"
+          - "[<redimo_domov_svetla_film_zapni>] <redimo_domov_svetla_film> [{redimo_domov_svetla_izba:izba}]"
+  RedimoDomovSvetlaFilmKoniec:
+    data:
+      - sentences:
+          - "koniec filmu"
+          - "film [sa] (skončil|dobehol)"
+          - "(dopozerali|dopozeral|dopozerala) (sme|som) [film]"
+          - "(vypni|vypnite|ukonči|ukončite|zruš|zrušte) <redimo_domov_svetla_film>"
+  # „Zapamätaj si …“ a „zabudni …“ patria aj pamäti a „zapni …“ každému zariadeniu. Veta o scéne preto vždy hovorí o svetlách
+  # alebo o scéne.
+  RedimoDomovSvetlaScenaUloz:
+    data:
+      - sentences:
+          - "(ulož|uložte|zapamätaj|zapamätajte) [si] [všetky|tieto|tie] (svetlá|svetlo) [{redimo_domov_svetla_izba:izba}] ako [scénu] {redimo_domov_svetla_scena:meno}"
+          - "(ulož|uložte) [si] [tieto] [svetlá] [{redimo_domov_svetla_izba:izba}] [ako] scénu {redimo_domov_svetla_scena:meno}"
+  RedimoDomovSvetlaScenaZapni:
+    data:
+      - sentences:
+          - "(zapni|zapnite|nastav|nastavte|spusti|spustite|daj|dajte) scénu {redimo_domov_svetla_scena:meno}"
+          - "(rozsvieť|rozsvieťte|nastav|nastavte|zapni|zapnite) svetlá ako {redimo_domov_svetla_scena:meno}"
+          - "scéna {redimo_domov_svetla_scena:meno}"
+  RedimoDomovSvetlaScenaZabudni:
+    data:
+      - sentences:
+          - "(zabudni|zabudnite|vymaž|vymažte|zmaž|zmažte|zruš|zrušte) scénu {redimo_domov_svetla_scena:meno}"
+  RedimoDomovSvetlaScenaZoznam:
+    data:
+      - sentences:
+          - "(aké|ktoré) (mám|máme|sú) [uložené] scény [svetiel]"
+          - "(aké|ktoré) scény (mám|máme|poznáš)"
+          - "(vymenuj|povedz) [mi|nám] [všetky] [moje|naše] scény"
+  RedimoDomovSvetlaOzdobneZapni:
+    data:
+      - sentences:
+          - "(zapni|zapnite|rozsvieť|rozsvieťte|zažni|zažnite|zasvieť|zasvieťte) <redimo_domov_svetla_ozdobne>"
+  RedimoDomovSvetlaOzdobneVypni:
+    data:
+      - sentences:
+          - "(vypni|vypnite|zhasni|zhasnite) <redimo_domov_svetla_ozdobne>"
+      - sentences:
+          - "(vypni|vypnite|zhasni|zhasnite) [mi|nám] <redimo_domov_svetla_ozdobne> [na] dnes"
+          - "(vypni|vypnite|zhasni|zhasnite) ich [na] dnes"
+          - "dnes [už] (nezapínaj|nezapínajte|nerozsvecuj|nerozsvecujte) <redimo_domov_svetla_ozdobne>"
+        slots: {dnes: ano}
 expansion_rules:
+  redimo_domov_svetla_film: "(režim film|filmový režim|režim kino)"
+  redimo_domov_svetla_film_zapni: "(zapni|zapnite|nastav|nastavte|spusti|spustite)"
+  redimo_domov_svetla_ozdobne: "((vianočné|ozdobné|sviatočné) (svetlá|svetielka|osvetlenie)|[vianočnú] výzdobu|[vianočný] stromček)"
   redimo_domov_svetla_rozsviet: "(rozsvieť|rozsvieťte|zasvieť|zasvieťte|zažni|zažnite)"
   redimo_domov_svetla_nastav: "(nastav|nastavte|daj|dajte|zmeň|zmeňte|stlm|stlmte|stiahni|stiahnite|zníž|znížte|zvýš|zvýšte)"
   redimo_domov_svetla_zmen: "(zmeň|zmeňte|nastav|nastavte|daj|dajte|prepni|prepnite)"
@@ -146,6 +243,20 @@ expansion_rules:
   redimo_domov_svetla_na: "(na {redimo_domov_svetla_jas:hodnota}( percent| percentá| percento| %|%)|{redimo_domov_svetla_medza:hodnota})"
   redimo_domov_svetla_dom: "(všade|v [celom] dome|v [celom] byte|doma|po celom (dome|byte))"
 lists:
+  redimo_domov_svetla_minuty:
+    values:
+      - {in: "jednu", out: 1}
+[% for polozka in cisla.jas %]
+      - [[ polozka | y ]]
+[% endfor %]
+[% for i in range(1, 21) %]
+      - {in: [[ ("sto" ~ (male[i] if i < 20 else "dvadsať")) | y ]], out: [[ 100 + i ]]}
+[% endfor %]
+[% for i in range(101, 121) %]
+      - {in: "[[ i ]]", out: [[ i ]]}
+[% endfor %]
+  redimo_domov_svetla_dlzka:
+    wildcard: true
   redimo_domov_svetla_poschodie:
     values:
 [% for veta, kluc in poschodia if veta not in ns.izby %]
@@ -172,6 +283,8 @@ lists:
       - {in: "(bielu|biele|biela|bielo|neutrálnu [bielu]|neutrálne [biele])", out: biela}
       - {in: "(teplú [bielu]|teplé [biele])", out: tepla}
       - {in: "(studenú [bielu]|studené [biele])", out: studena}
+  redimo_domov_svetla_scena:
+    wildcard: true
 [% if mena.z %]
   redimo_domov_svetla_svetlo:
     values: [[ mena.z | y ]]

@@ -14,6 +14,8 @@
 [% set P = "redimo_domov_vzduch" %]
 [% set cisticky = roly("vzduch.cisticky") %]
 [% set pocasie = rola("pocasie.domov") %]
+[% set prach = rola("vzduch.prach_vonku") or "" %]
+[% set internet = rola("vzduch.prach_internet") if suhlas("ovzdusie") else "" %]
 [% set chladenie = roly("chladenie.mraznicka") + roly("chladenie.chladnicka") %]
 [% set osoby = profil.osoby | rejectattr("rola", "eq", "host") | selectattr("pritomnost") | map(attribute="pritomnost") | list %]
 [% set hovori = profil.miestnosti | selectattr("hlasenia") | selectattr("satelit") | list
@@ -36,7 +38,7 @@
    suchsie_vonku(vlhkomer) povie, či vetranie vlhkosť naozaj zníži: rozhoduje voda vo vzduchu, nie percentá. #]
 [% macro meranie() %]
 {%- set izby = [[ ns.izby | y ]] -%}
-{%- set mimo = namespace(e=[[ roly("dom.nehlasit") | y ]]) -%}
+{%- set mimo = namespace(e=[[ (roly("dom.nehlasit") + [prach, internet or ""]) | y ]]) -%}
 {%- for e in [[ chladenie | y ]] -%}
 {%- set mimo.e = mimo.e + [e] + ((device_entities(device_id(e)) if device_id(e) else []) | list) -%}
 {%- endfor -%}
@@ -61,20 +63,37 @@
 {%- macro voda(t, h) -%}
 {{- 216.7 * h / 100 * 6.112 * 2.71828 ** (17.62 * t / (243.12 + t)) / (273.15 + t) -}}
 {%- endmacro -%}
+{%- from 'redimo_domov.jinja' import meranie, vonkajsia_teplota -%}
+{%- set pred = '[[ pocasie or "" ]]' -%}
+{%- set von = vonkajsia_teplota() | from_json -%}
+{%- set h_von = meranie(pred, 0, 100, 7200, 'humidity') | float(none) -%}
+{%- set naraz = meranie('[[ rola("pocasie.naraz") or "" ]]', 0, 400) | float(none) -%}
+{%- set naraz = naraz if naraz is not none else meranie(pred, 0, 400, 7200, 'wind_gust_speed') | float(none) -%}
+{%- set pm = meranie('[[ prach ]]', 0, 2000, 10800) | float(none) -%}
+[% if internet %]
+{%- if pm is none -%}{%- set pm = meranie('[[ internet ]]', 0, 2000, 10800) | float(none) -%}{%- endif -%}
+[% endif %]
+{%- set smog = pm is not none and pm > states('input_number.[[ P ]]_prach') | float(35) -%}
+{%- set dazd = namespace(prsi=false, vie=false) -%}
+{%- for e in [[ (roly("pocasie.dazd") + roly("pocasie.domov")) | unique | list | y ]] if states[e] is not none
+    and states(e) not in ['unknown', 'unavailable'] and now().timestamp() - (states[e].last_reported | default(states[e].last_updated)).timestamp() <= 7200 -%}
+{%- set dazd.vie = true -%}
+{%- set dazd.prsi = dazd.prsi or states(e) in ['on','rainy','pouring','lightning-rainy','snowy-rainy','hail'] -%}
+{%- endfor -%}
+{%- set vietor = naraz is not none and naraz >= states('input_number.[[ P ]]_naraz') | float(40) -%}
+{%- set prekazka = 'Vonku prší.' if dazd.prsi else 'Vonku silno fúka.' if vietor else
+    'Vonku je veľa jemného prachu.' if smog else 'Množstvo prachu vonku nepoznám.' if pm is none else
+    'Nemám aktuálne údaje o daždi a vetre.' if not dazd.vie or naraz is none else '' -%}
+{%- set rada_von = ' [[ vyvetrajte ]]' if not prekazka else ' ' ~ prekazka ~
+    (' Ak treba, vyvetrajte len krátko.' if smog and not dazd.prsi and not vietor else '') -%}
 {%- macro suchsie_vonku(e) -%}
-[% if pocasie %]
-{%- set t = state_attr('[[ pocasie ]]', 'temperature') | float(none) -%}
-{%- set h = state_attr('[[ pocasie ]]', 'humidity') | float(none) -%}
-{%- if t is not none and h is not none -%}
+{%- if von.t is not none and h_von is not none -%}
 {%- set z = namespace(t=21.0) -%}
 {%- for d in (device_entities(device_id(e)) if device_id(e) else []) if state_attr(d, 'device_class') == 'temperature' -%}
-{%- set z.t = states(d) | float(z.t) -%}
+{%- set z.t = meranie(d, -20, 60, 10800) | float(z.t) -%}
 {%- endfor -%}
-{{- 'true' if voda(z.t, states(e) | float(0)) | float - voda(t, h) | float >= 1 else '' -}}
-{%- else -%}true{%- endif -%}
-[% else %]
-true
-[%- endif %]
+{{- 'true' if voda(z.t, states(e) | float(0)) | float - voda(von.t, h_von) | float >= states('input_number.[[ P ]]_rozdiel') | float(3) else '' -}}
+{%- endif -%}
 {%- endmacro -%}
 [%- endmacro %]
 [# Najtichší vlastný režim čističky do premennej rezim, prázdny, keď taký nemá. #]
@@ -99,6 +118,18 @@ input_boolean:
 [% endif %]
 
 input_number:
+[% for id, nazov, dole, hore, krok, jednotka in [
+    ("vetrat_od", "Vetranie od vlhkosti", 50, 95, 1, "%"), ("rozdiel", "Rozdiel obsahu vody", 1, 10, 0.5, "g/m³"),
+    ("naraz", "Nevetrať pri nárazoch od", 10, 100, 1, "km/h"), ("prach", "Najviac prachu vonku", 5, 100, 1, "µg/m³"),
+    ("filter", "Zostávajúca životnosť filtra", 0, 50, 1, "%")] %]
+  redimo_domov_vzduch_[[ id ]]:
+    name: [[ nazov | y ]]
+    min: [[ dole ]]
+    max: [[ hore ]]
+    step: [[ krok ]]
+    unit_of_measurement: [[ jednotka | y ]]
+    mode: box
+[% endfor %]
   redimo_domov_vzduch_zapnut:
     name: "Vlhko je od"
     icon: mdi:water-percent-alert
@@ -139,9 +170,18 @@ template:
           ventilatory: "{{ dict(this.attributes.get('ventilatory') or {}, **trigger.event.data.get('ventilatory', {})) }}"
           cisticky: "{{ dict(this.attributes.get('cisticky') or {}, **trigger.event.data.get('cisticky', {})) }}"
           vlhko: "{{ trigger.event.data.get('vlhko', this.attributes.get('vlhko') or {}) }}"
+          obsluha: "{{ trigger.event.data.get('obsluha', this.attributes.get('obsluha') or {}) }}"
           vetranie: "{{ trigger.event.data.get('vetranie', this.attributes.get('vetranie') or '') }}"
 
 script:
+[% macro over_plyn() %]
+- if: "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ poplach_svetiel(true) == 'true' }}"
+  then:
+    - variables:
+        vysledok: {ok: false, veta: "Pri úniku plynu nič nezapínam ani nevypínam."}
+    - stop: "Únik plynu."
+      response_variable: vysledok
+[% endmacro %]
   redimo_domov_vzduch_stav:
     alias: "Aký je vzduch"
     description: >-
@@ -193,9 +233,12 @@ script:
                 + ([o_prachu ~ ako ~ '.'] if prach > 0 else []) -%}
             {%- endif -%}
             {%- endfor -%}
-            {%- set rada = (' Ventilátor už odsáva.' if ns.fuka else '') ~ (' [[ vyvetrajte ]]' if ns.vetrat
-                else (' Vonku je ešte vlhkejšie, vetranie teraz nepomôže.' if ns.darmo else '')) -%}
-            {%- if izba in izby and not ns.meria -%}{%- set veta = kde(izba) ~ ' nemám čím vzduch zmerať.' -%}
+            {%- set rada = (' Ventilátor už odsáva.' if ns.fuka else '') ~ (rada_von if ns.vetrat
+                else ((' Neviem, či je vonku suchšie.' if h_von is none or von.t is none else ' Vonku nie je dosť suchý vzduch na vyvetranie.') if ns.darmo else '')) -%}
+            {%- if miestnost | default('') == 'vonku' -%}
+            {%- set veta = 'Množstvo prachu vonku nepoznám.' if pm is none else
+                'Vonku je ' ~ ('veľa' if smog else 'málo') ~ ' jemného prachu, ' ~ pm | round(1) ~ ' mikrogramov na meter kubický.' -%}
+            {%- elif izba in izby and not ns.meria -%}{%- set veta = kde(izba) ~ ' nemám čím vzduch zmerať.' -%}
             {%- elif not ns.meria -%}
             {%- set veta = 'Vzduch nemám čím zmerať, v dome nie je vlhkomer ani snímač kvality vzduchu.' -%}
             {%- elif izba in izby -%}{%- set veta = ns.veta | join(' ') ~ rada -%}
@@ -242,6 +285,7 @@ script:
             {%- from 'redimo_domov.jinja' import miesto -%}
             {%- set i = miesto(miestnost | default('', true)) -%}
             {{ i if i in ventilatory else (ventilatory | first if not i and ventilatory | length == 1 else '') }}
+      [[ over_plyn() | trim | indent(6) ]]
       - if: "{{ izba != '' }}"
         then:
           - choose:
@@ -314,6 +358,7 @@ script:
       - repeat:
           for_each: "{{ ktore }}"
           sequence:
+            [[ over_plyn() | trim | indent(12) ]]
             - variables:
                 e: "{{ repeat.item }}"
                 tichy: >-
@@ -383,6 +428,44 @@ script:
 
 [% endif %]
 automation:
+[% if not modul("dohlad") and (roly("vzduch.nadrz") or roly("vzduch.filter")) %]
+  - id: redimo_domov_vzduch_obsluha
+    alias: "Vzduch: nádrž a filter"
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+    actions:
+      - variables:
+          bolo: "{{ state_attr('[[ PAMAT ]]', 'obsluha') or {} }}"
+          zmeny: >-
+            {%- set ns = namespace(z=[]) -%}
+            {%- set teraz = now().timestamp() | int -%}
+            {%- for e in [[ (roly("vzduch.nadrz") + roly("vzduch.filter")) | y ]] -%}
+            {%- set x = states(e) | float(none) -%}
+            {%- set nadrz = e in [[ roly("vzduch.nadrz") | y ]] -%}
+            {%- set platne = states(e) in ['on', 'off'] if e.startswith('binary_sensor.') else x is not none and 0 <= x <= 100 -%}
+            {%- set zle = is_state(e, 'on') if e.startswith('binary_sensor.') else platne and x <= states('input_number.[[ P ]]_filter') | float(10) -%}
+            {%- if platne and ((zle and 8 <= now().hour < 20 and teraz - bolo.get(e, 0) >= 86400) or (not zle and e in bolo)) -%}
+            {%- set text = 'Treba vyprázdniť nádrž odvlhčovača.' if nadrz else 'Treba vymeniť filter.' -%}
+            {%- set ns.z = ns.z + [{'e': e, 'cas': teraz if zle else none, 'text': text if zle else 'clear_notification'}] -%}
+            {%- endif -%}
+            {%- endfor -%}
+            {{ ns.z }}
+      - repeat:
+          for_each: "{{ zmeny }}"
+          sequence:
+            - action: script.redimo_domov_napis
+              data:
+                text: "{{ repeat.item.text }}"
+                stitok: "{{ 'vzduch_' ~ repeat.item.e | replace('.', '_') }}"
+      - condition: template
+        value_template: "{{ zmeny | length > 0 }}"
+      - event: redimo_domov_vzduch
+        event_data:
+          obsluha: >-
+            {{ dict(dict(bolo, **dict(zip(zmeny | map(attribute='e'), zmeny | map(attribute='cas')))).items() | rejectattr('1','none') | list) }}
+[% endif %]
 [% if ns.fukaju %]
   - id: redimo_domov_vzduch_odsavanie
     alias: "Vzduch: ventilátor podľa vlhkosti"
@@ -402,6 +485,8 @@ automation:
       - trigger: state
         entity_id: [[ ns.fukaju.values() | list | y ]]
         to: null
+    conditions:
+      - "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ not poplach_svetiel() }}"
     actions:
       - variables:
           r: >-
@@ -446,7 +531,7 @@ automation:
             {%- elif sam and h >= hore and (not m.strop or h >= m.strop + 8) -%}{%- set m.chce = 'on' -%}
             {%- endif -%}
             {%- if m.chce and not (m.ma == (m.chce == 'on') and t - m.povel < 300) -%}
-            {%- set von.povely = von.povely + [{'entita': e, 'stav': m.chce}] -%}
+            {%- set von.povely = von.povely + [{'entita': e, 'stav': m.chce, 'prvy': not m.ma, 'izba': id_}] -%}
             {%- set m.ma = m.chce == 'on' -%}{%- set m.povel = t -%}
             {%- set m.od = t if m.ma else 0 -%}{%- set m.koniec = m.koniec if m.ma else t -%}{%- set m.ticho = 0 -%}
             {%- endif -%}
@@ -468,6 +553,19 @@ automation:
       - event: redimo_domov_vzduch
         event_data:
           ventilatory: "{{ r.pamat }}"
+      - repeat:
+          for_each: "{{ r.povely | selectattr('prvy') | selectattr('stav', 'eq', 'on') | list }}"
+          sequence:
+            - wait_template: "{{ is_state(repeat.item.entita, 'on') }}"
+              timeout: 15
+              continue_on_timeout: true
+            - if: "{{ not wait.completed }}"
+              then:
+                - action: script.redimo_domov_napis
+                  data:
+                    text: >-
+                      {%- from 'redimo_domov.jinja' import kde -%}
+                      Ventilátor {{ kde(repeat.item.izba) }} sa nezapol. Treba skontrolovať napájanie a spojenie.
 
 [% endif %]
 [% if cisticky %]
@@ -485,6 +583,8 @@ automation:
         minutes: "/1"
       - trigger: state
         entity_id: [[ cisticky | y ]]
+    conditions:
+      - "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ not poplach_svetiel() }}"
     actions:
       - variables:
           r: >-
@@ -590,12 +690,12 @@ automation:
             [[ vonku() | trim | indent(12) ]]
             {%- set t = now().timestamp() | int -%}
             {%- set bolo = state_attr('[[ PAMAT ]]', 'vlhko') or {} -%}
-            {%- set hranica = states('input_number.[[ P ]]_zapnut') | float(65) -%}
+            {%- set hranica = states('input_number.[[ P ]]_vetrat_od') | float(70) -%}
             {%- set ns = namespace(od={}, vety=[]) -%}
             {%- for id_ in [[ ns.vetraju | y ]] -%}
             {%- set i = izby[id_] -%}
             {%- set h = zmer(i, 'humidity') | float -%}
-            {%- set vlhko = not i.ventilator and h >= hranica and suchsie_vonku(najviac(i, 'humidity')) == 'true' -%}
+            {%- set vlhko = not prekazka and not i.ventilator and h >= hranica and suchsie_vonku(najviac(i, 'humidity')) == 'true' -%}
             {%- set dusno = zmer(i, 'carbon_dioxide') | float >= 1500 -%}
             {%- set okno = namespace(je=false) -%}
             {%- for e in area_entities(i.oblast) if is_state(e, 'on') and state_attr(e, 'device_class') in ['window', 'opening'] -%}
@@ -611,18 +711,25 @@ automation:
             {%- endif -%}
             {%- endfor -%}
             {%- set veta = zoznam_slovom(ns.vety) if ns.vety else '' -%}
-            {{ {'vlhko': ns.od, 'text': veta[0] | upper ~ veta[1:] ~ '. [[ vyvetrajte ]]' if veta else ''} }}
+            {{ {'vlhko': ns.od, 'text': veta[0] | upper ~ veta[1:] ~ '.' ~ rada_von if veta else ''} }}
           zaciatok: "{{ now().timestamp() }}"
       - if: "{{ r.vlhko != (state_attr('[[ PAMAT ]]', 'vlhko') or {}) }}"
         then:
           - event: redimo_domov_vzduch
             event_data:
               vlhko: "{{ r.vlhko }}"
+          # Vlhko a dusno skončilo. Keď sa vráti až o hodinu a neskôr, stíšenie pripomienky už neplatí.
+          - if: "{{ r.vlhko | length == 0 }}"
+            then:
+              - event: redimo_domov_porucha
+                event_data:
+                  porucha: vzduch_vetranie
+                  trva: false
       - condition: template
         value_template: >-
           {%- from 'redimo_domov.jinja' import je_ticho, niekto_doma, niekto_hore -%}
           {{ r.text != '' and state_attr('[[ PAMAT ]]', 'vetranie') != now().strftime('%Y-%m-%d') and je_ticho() != 'true'
-             and niekto_doma() == 'true' and (now().hour >= 9 or niekto_hore() == 'true') }}
+             and niekto_doma() == 'true' and 9 <= now().hour < 20 }}
       # Kto práve vchádza do dverí, by v dome ešte nič nepočul.
       - condition: template
         value_template: >-
@@ -632,6 +739,13 @@ automation:
           {%- if (now() - states[o].last_changed).total_seconds() < 120 -%}{%- set ns.prave = ns.prave + 1 -%}{%- endif -%}
           {%- endfor -%}
           {{ ns.doma == 0 or ns.doma != ns.prave }}
+      # Pripomienku, ktorú dospelý stíšil, dom do konca stíšenia nehovorí ani nepíše. Deň ju ráta za vybavenú.
+      - if: "{% from 'redimo_domov.jinja' import porucha_stisena %}{{ porucha_stisena('vzduch_vetranie') == 'true' }}"
+        then:
+          - event: redimo_domov_vzduch
+            event_data:
+              vetranie: "{{ now().strftime('%Y-%m-%d') }}"
+          - stop: "Pripomienka je stíšená."
 [% if hovori %]
       - action: script.turn_on
         continue_on_error: true
@@ -640,6 +754,8 @@ automation:
         data:
           variables:
             text: "{{ r.text }}"
+            porucha: vzduch_vetranie
+            stisitelne: true
       - wait_template: "{{ not is_state('script.redimo_domov_povedz', 'on') }}"
         timeout: 90
         continue_on_timeout: true

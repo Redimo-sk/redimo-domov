@@ -1,0 +1,20 @@
+{
+  "id": "filmy",
+  "nazov": "Filmy",
+  "popis": "Vyberá filmy z domácej knižnice a prehráva ich na hlavnom televízore.",
+  "zavisi": ["tv"],
+  "roly": [
+    {"rola": "filmy.kniznica", "domena": "media_player", "povinna": false, "viac": false,
+     "otazka": "Ktorý prehrávač sprístupňuje spoločnú filmovú knižnicu?"},
+    {"rola": "tv.televizory", "domena": "media_player", "povinna": true, "viac": true,
+     "otazka": "Ktoré prehrávače sú televízory? Prvý je hlavný.", "nove": {"media_player": ["tv"]}},
+    {"rola": "filmy.udaje", "domena": "sensor", "povinna": false, "viac": false,
+     "otazka": "Ktorý snímač knižnice dopĺňa vek, žánre a obsadenie?"},
+    {"rola": "filmy.historia", "domena": "sensor", "povinna": false, "viac": true,
+     "otazka": "Ktoré snímače poskytujú priebeh pozerania jednotlivých profilov?"},
+    {"rola": "filmy.vyber", "domena": "ai_task", "povinna": false, "viac": false,
+     "otazka": "Ktorá služba AI smie po súhlase zoradiť večerné tipy?"}
+  ],
+  "nastavenia": [],
+  "pre_ai": []
+}

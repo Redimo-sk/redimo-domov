@@ -22,6 +22,9 @@
 - Keď izbu nepoviete, platí tá, v ktorej ste. Ak v nej nič nehrá, „stíš“ či „zastav hudbu“ platí pre izbu, kde hrá.
 - „Vypni to“, „zastav to“, „stíš to“ a „zosilni“ platia pre to, čo v izbe ide: hudbu, a keď nehrá, televízor.
 - „Ďalšia“ pustí pri rádiu nasledujúcu stanicu, pri vašej hudbe inú pesničku. Platí všade, kde hrá to isté.
+- „Pokračuj v hudbe“ do štyroch hodín od zastavenia hlasom pustí rovnakú stanicu alebo skladbu od začiatku v pôvodnej izbe.
+  Pri samotnom „pokračuj“ má prednosť pozastavený film.
+- Po súhlase s rozpoznaním pozerania hudbu pustíte v inej izbe. V izbe s filmom dom povie, prečo hudbu nepustil.
 - Stanice na začiatku: Rádio Slovensko, Regina, Devín, FM, Expres, Európa 2, Melody, Rock, Fun rádio a Vlna.
 
 ## Čo nastaviť
@@ -61,7 +64,9 @@ Tieto veci povedzte svojmu agentovi, zapíše ich do profilu domácnosti:
 - **Hudba sama skončila:** predĺžte čas v nastavení „Skončiť bez zásahu po“.
 - **„Toto som nepustila ja“:** hudbu pustil niekto z telefónu. Zastaviť, stíšiť aj zosilniť ju dom vie, ďalšiu pesničku
   vyberte v telefóne.
-- **V rôznych izbách hrá rádio s oneskorením:** každý reproduktor si ho sťahuje sám, presne naraz hrať nevedia.
+- **V rôznych izbách hrá rádio s oneskorením:** vytvorte u výrobcu skupinu reproduktorov pre celý dom a jej prehrávač
+  priraďte do roly `hudba.skupina`. Pri povele „všade“ bude hrať skupina. Hlasitosť mení dom každému členovi zvlášť.
+  Ak prehrávač členov nehlási, použijú sa reproduktory z miestností. Bez skupiny si každý sťahuje hudbu sám.
 
 ## Ako to vypnúť
 `bin/domov modul vypni hudba` a potom `bin/domov sprav 09-moduly`. Vaše súbory s hudbou aj zoznam staníc ostanú.

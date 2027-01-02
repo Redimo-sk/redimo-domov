@@ -23,10 +23,19 @@ Povel platí pre televízor v izbe, kde ste ho povedali. Keď v nej nie je, plat
   izbe snímač pohybu. Keď nikto nie je doma, napíše to do telefónov. V deň, keď modul zapnete, ešte nepripomína.
 - Odložené vypnutie platí aj po reštarte. Keď sa zmeškalo o viac než pol hodiny, už sa neurobí.
 - Odložené vypnutie zrušíte vetou „Zapni televízor“, alebo keď televízor aspoň na minútu vypnete sami.
+- „Ideme pozerať film“ stlmí svetlá v izbe s televízorom a hlásenia, ktoré neponáhľajú, len napíše. Keď televízor vypnete, dom
+  svetlá vráti. Robí to modul Svetlá, pozrite jeho návod.
+
+## Počas filmu
+Príkazom `bin/domov suhlas tv_pozeranie ano` dovolíte domu rozlíšiť aj prestávku a krátky výpadok.
+Stav ostáva doma bez názvu filmu a bez histórie pozerania. Bežné oznamy počkajú do konca filmu alebo do nastavenej lehoty.
+Potom prídu len písomne. Poplach, budík, časovač, pripomienka a odpoveď na otázku nečakajú.
+Súhlas odvoláte príkazom `bin/domov suhlas tv_pozeranie nie`.
 
 ## Čo nastaviť
 | Kde | Čo | Na začiatku |
 |---|---|---|
+| Ako dlho počkať na zapnutie | po 15 sekundách čaká ďalej na pozadí a výsledok napíše | 90 sekúnd |
 | Vypnúť televízor v prázdnej izbe | po pripomenutí dve minúty počká a televízor vypne; stačí sa pohnúť a nechá ho | vypnuté |
 
 Kto pri filme dlho sedí bez pohnutia, toho bežný snímač pohybu nevidí. Vypínanie preto zapnite, až keď uvidíte, ako často
@@ -37,6 +46,7 @@ Tieto veci povedzte svojmu agentovi, zapíše ich do `roly.json` v profile domá
 | Rola | Čo doň patrí |
 |---|---|
 | `tv.televizory` | televízory, prvý je hlavný; každý len raz, aj keď ho Home Assistant pozná z viacerých integrácií |
+| `tv.dostupnost` | sieťové snímače v poradí televízorov. Ovládač alebo skript sa použije len pri vypnutom televízore a potvrdení nedostupnosti z poslednej minúty |
 | `tv.zapnutie` | čím sa zapne televízor, ktorý sa po vypnutí odpojí od siete: vypínač, diaľkový ovládač alebo skript |
 | `svetla.pohyb_obyvacka` | snímač pohybu v izbe; za podčiarkovníkom je id izby |
 

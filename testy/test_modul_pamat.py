@@ -755,7 +755,8 @@ def test_ranny_prehlad_povie_domaci_termin_a_o_deviatej_sa_neopakuje():
     spi_do(h, cas(2, 5, 7))
     h.povedz("RedimoDomovPamatPripomienky")
     ranne = h.povedz("RedimoDomovRanoVecerRano")
-    assert ranne.count("mama má narodeniny.") == 1 and "plast" not in ranne                    # odpad zaznel večer
+    assert ranne.count("Na dnes máte pripomienky v telefóne.") == 1
+    assert "mama" not in ranne and "narodeniny" not in ranne and "plast" not in ranne
     spi_do(h, cas(2, 5, 8, 58))
     h.cakaj(10 * 60)
     assert not [v for v in h.povedal if "mama" in v]

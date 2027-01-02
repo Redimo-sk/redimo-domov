@@ -401,6 +401,15 @@ def _popis_balika(balik: dict, vety: dict | None, ovlada: dict, nazov) -> list:
         popis.append(f"  Snímače a pomocníci: {mena(ine)}.")
     if vety:
         prve = [z["data"][0]["sentences"][0] for z in vety["intents"].values()]
+        if any(z.startswith("RedimoDomovDoplnokNaucene") and "X" in z for z in vety["intents"]):
+            moduly = km.nacitaj_moduly()
+            vyznamy = dict(km.katalog(moduly, moduly))
+            for z, data in vety["intents"].items():
+                if z.startswith("RedimoDomovDoplnokNaucene") and "X" in z:
+                    vyznam = vyznamy.get(z.partition("X")[2])
+                    if not vyznam:
+                        raise ChybaNavrhu("Tento význam už dom nepozná. Vyberte iný povel.")
+                    popis.append(f"  „{cisty(data['data'][0]['sentences'][0], 200)}“ znamená „{vyznam['nazov']}“.")
         popis.append(f"  Bude rozumieť vetám: {', '.join(f'„{cisty(v, 80)}“' for v in prve[:8])}.")
     podla = {}
     for sluzba, entity in sorted(ovlada.items()):
@@ -758,17 +767,29 @@ def _pre_kardeu(cesta: Path, prava: int) -> None:
 
 # --- Home Assistant vie, koľko návrhov čaká --------------------------------------------------------
 
-async def _nastav_pocet(adresa: str, token: str, pocet: int, spojenie) -> None:
+def vysledok_zelania(navrhy, cislo):
+    n = next((n for n in navrhy.nacitaj() if n["cislo"] == cislo), None)
+    if n and n["stav"] in ("schvaleny", "zamietnuty"):
+        kluce = re.findall(r"\bZ-([0-9a-f]{20})\b", n["sprava"])
+        if len(kluce) == 1:
+            return {"cislo": cislo, "kluc": kluce[0], "stav": n["stav"]}
+
+
+async def _nastav_pocet(adresa: str, token: str, pocet: int, spojenie, vysledok=None) -> None:
     async with spojenie(adresa, {"token": token}) as ha:
+        if vysledok:
+            with contextlib.suppress(Exception):
+                await ha.zavolaj("redimo_domov/zelanie", **vysledok)
         await ha.zavolaj("call_service", domain="input_number", service="set_value", service_data={"value": pocet},
                          target={"entity_id": POCET})
 
 
-def povedz_pocet(navrhy: Navrhy, spojenie=Ha) -> None:
+def povedz_pocet(navrhy: Navrhy, spojenie=Ha, *, cislo=None) -> None:
     """Len aby dom vedel odpovedať na „čakajú nejaké návrhy“. Bez Home Assistanta sa nič nestane, doplní sa nabudúce."""
     with contextlib.suppress(Exception):
         token = (ETC / "ha_token").read_text(encoding="utf-8").strip()
-        asyncio.run(asyncio.wait_for(_nastav_pocet(navrhy._profil().adresa("ha"), token, navrhy.caka(), spojenie), 15))
+        vysledok = vysledok_zelania(navrhy, cislo) if cislo else None
+        asyncio.run(asyncio.wait_for(_nastav_pocet(navrhy._profil().adresa("ha"), token, navrhy.caka(), spojenie, vysledok), 15))
 
 
 # --- služba pre odovzdávku a príkazy ---------------------------------------------------------------
@@ -852,7 +873,7 @@ def main(argv: list, navrhy: Navrhy | None = None, vstup=None) -> int:
         return 2
     v = {"ok": True, **_bezpecne(praca)}
     if argv[0] in ("zaloz", "potvrd", "zamietni", "vrat"):
-        povedz_pocet(navrhy)
+        povedz_pocet(navrhy, cislo=cislo if v["ok"] and argv[0] in ("potvrd", "zamietni") else None)
     print(json.dumps(v, ensure_ascii=False))
     return 0 if v["ok"] else 1
 

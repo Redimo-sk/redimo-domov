@@ -9,7 +9,8 @@
 - Prestávka uprostred prania ani výpadok zásuvky koniec nie je. Keď dom práčku kus času nevidel, povie to.
 - **V noci, v tichom režime a do prázdneho domu nehovorí.** Povie to ráno, keď je už niekto hore, najneskôr o deviatej, alebo
   po návrate.
-- Po hodine raz pripomenie, že práčku ešte nikto neotvoril. Len keď má na dvierkach snímač.
+- Po hodine raz pripomenie, že práčku ešte nikto neotvoril. Len keď má na dvierkach snímač. Keď je zapnutá Prosba o pomoc,
+  poprosí o to jedného človeka namiesto celého domu, rovnako o plný kôš a poruchu vysávača.
 - **Spotrebič nikdy nevypne** ani nezapne, len číta.
 - **Pošle vysávač upratovať**, zastaví ho alebo ho vráti na nabíjačku. Raz povie, že má poruchu, plný kôš alebo sa nerozbehol.
 - Na otázku povie, prečo dnes neupratal.

@@ -24,6 +24,12 @@
   "dovod": "Meno autora v licencii. Platí len pre presné znenie súboru."
  },
  {
+  "subor": "jadro/povod.json",
+  "druh": "verejny_text",
+  "casti": ["Ing. Mgr. Mi", "lan Ple", "ško – REDIMO"],
+  "dovod": "Meno autora v pôvode programu, len v tomto presnom tvare. Rovnaké znenie je v NOTICE."
+ },
+ {
   "subor": "jadro/aplikacia/static/domov-180.png",
   "druh": "binarny",
   "sha256": "b5fa391ac128e8d1e4f3c570654faeaeb96e85998efdacf0cf0833e97fcd7dd8",

@@ -95,6 +95,9 @@ v dome funguje aj bez siete a bez internetu. Na začiatok je sieť len pre domá
 ### Čo odchádza dnes
 - **Texty, riešenia, hodnotenia a posudky len po schválení.** Agent ich pripraví, človek si vo svojom termináli prečíta presné znenie a pošle
   ho: `bin/domov siet odide`, `ukaz` a `posli` (kapitola Zápis domu). Potom ho majú všetky uzly aj Redimo a späť sa spoľahlivo vziať nedá.
+- **Vzor naučenej vety** pripraví dom sám ako `poznatok` s modulom `ucenie`: veta, ktorú domácnosť dom naučila, bez mien, izieb, prezývok a
+  čísel, a čo znamená, napríklad „nalej {spotrebič}“, zapnúť {spotrebič}. Perom ho odloží, až keď človek schválil naučenie vety a sieť
+  beží, inak čaká doma. Odíde ako každý iný text, až po `bin/domov siet posli` ([MODULY.md](MODULY.md), Učenie z viet).
 - **Samo a bez vlastného textu** ide preukaz uzla, odtlačky toho, čo uzol má, potvrdenky „mám“ a zápisy ostatných, ktoré preposiela. Uzol
   uznaný za spôsobilý do rady k tomu posiela `tep`, člen rady podpis uzávierky a hlas podľa pravidiel.
 - **Kontrola pred schválením** text zastaví, keď v ňom spozná meno človeka, miestnosti alebo zariadenia z profilu, telefón, e-mail, súradnice,
@@ -1264,9 +1267,9 @@ Postup pre agenta je v [NAVOD-AGENT.md](NAVOD-AGENT.md), časť Práca s ostatn�
 
   | Modul | Čo sa smie zmeniť |
   |---|---|
-  | `svetla` | čas a jas svetla zapísaný číslom |
   | `hudba`, `tv`, `budik` | nič ďalšie; hudba a televízor čakajú, kým dohovorí poplach, a podľa budíka začína kúriť kúrenie |
 
+- Zmeny svetiel, filmov, odkazov aj učenia vždy čakajú na správcu. Platí to aj pre čas a jas svetiel.
 - **Čo dom povie alebo napíše,** cudzia oprava bez správcu nikdy nezmení, ani jedno slovo. Aj svetlá by vedeli povedať „Poplach je vypnutý“.
   Platí to pre každý modul a akýkoľvek zápis: vetu pod iným kľúčom, s kotvou, z premennej aj poskladanú zo šablóny. Ani správa o prevzatej
   oprave neopakuje jej názov, povie len to, čo oprava podľa tohto domu mení.

@@ -30,7 +30,7 @@ PREMENNA_CESTA = "KARDEA_DOMACNOST"
 ZNAME_MODULY = (
     "hlas", "svetla", "hudba", "budik", "rano_vecer", "kurenie", "portal",
     "pamat", "kamery", "tv", "zavlaha", "agenti", "kanal", "odchod", "dohlad", "siet", "samokontrola",
-    "nakup", "casovac", "spotrebice", "vzduch", "otazky",
+    "nakup", "casovac", "spotrebice", "vzduch", "otazky", "pritomnost", "ucenie", "prosba", "pocasie", "odkazy", "filmy",
 )
 ZNAME_ROLY_OSOB = ("vlastnik", "dospely", "dieta", "host")
 ZNAME_OSLOVENIA = ("vykanie", "tykanie")
@@ -62,9 +62,9 @@ SLOVA_POVELOV = frozenset((
     "ako inak hocijako asistentka asistent agent robot redimo spravca pamat pripomienka pripomienky nakup kalendar pocasie").split())
 # Názvy modulov, ako ich pozná človek; s id modulov tvoria slová, ktoré už niečo znamenajú. Zhodu s modul.json stráži test.
 NAZVY_MODULOV = (
-    "Agent domácnosti", "Budík", "Minútky", "Dohľad", "Hlásenia", "Hudba", "Kamery", "Kúrenie", "Nákupný zoznam",
-    "Odchod a príchod", "Otázky", "Pamäť a pripomienky", "Ráno a večer", "Samokontrola", "Spotrebiče a vysávač", "Svetlá",
-    "Televízor", "Vzduch a vlhkosť", "Závlaha")
+    "Agent domácnosti", "Budík", "Minútky", "Dohľad", "Filmy", "Hlásenia", "Hudba", "Kamery", "Kúrenie", "Nákupný zoznam",
+    "Odchod a príchod", "Odkazy", "Otázky", "Pamäť a pripomienky", "Počasie", "Prosba o pomoc", "Ráno a večer", "Samokontrola",
+    "Spotrebiče a vysávač", "Svetlá", "Televízor", "Učenie z viet", "Vzduch a vlhkosť", "Závlaha")
 
 RE_ID_DOMACNOSTI = re.compile(r"^[a-z0-9][a-z0-9-]{2,31}$")
 RE_ID = re.compile(r"^[a-z0-9_]{2,24}$")
@@ -108,6 +108,7 @@ class Osoba:
     oslovenie: str
     rola: str
     pritomnost: str | None
+    kalendar: str | None = None
 
 
 @dataclass(frozen=True)
@@ -202,9 +203,17 @@ class Domacnost:
         hodnota = self.roly.get(kluc)
         if hodnota is None:
             return ()
-        return hodnota if isinstance(hodnota, tuple) else (hodnota,)
+        hodnoty = hodnota if isinstance(hodnota, tuple) else (hodnota,)
+        if kluc in ("kalendar.rodina", "kalendar.osobne"):
+            skryte = {o.kalendar for o in self.osoby}
+            if kluc == "kalendar.rodina":
+                skryte.update(self.roly_zoznam("kalendar.osobne"))
+            return tuple(e for e in hodnoty if e not in skryte)
+        return hodnoty
 
     def modul(self, meno: str) -> bool:
+        if meno in ("ucenie", "prosba", "odkazy", "filmy") and not self.suhlas(meno):
+            return False
         return bool(self.moduly.get(_znamy_modul(meno), False))
 
     def suhlas(self, id_: str) -> bool:
@@ -632,7 +641,11 @@ def _over_domacnost(dane, h: _Hlasenia) -> tuple | None:
             if not _je_objekt(o, h, "domacnost.json", pole):
                 continue
             _skontroluj_pola(o, {"id", "meno", "oslovenie", "rola", "pritomnost"},
-                             h, "domacnost.json", pole)
+                             h, "domacnost.json", pole, ("kalendar",))
+            kalendar = _entity(o.get("kalendar"), h, "domacnost.json", f"{pole}.kalendar")
+            if kalendar and (not kalendar.startswith("calendar.") or any(x.kalendar == kalendar for x in osoby)):
+                h.chyba("domacnost.json", f"{pole}.kalendar", "neplatný alebo spoločný osobný kalendár",
+                        "Vyberte entitu calendar, ktorú má iba táto osoba.")
             oid = o.get("id")
             if not isinstance(oid, str) or not RE_ID.fullmatch(oid):
                 h.chyba("domacnost.json", f"{pole}.id",
@@ -655,7 +668,7 @@ def _over_domacnost(dane, h: _Hlasenia) -> tuple | None:
                                  f"{pole}.pritomnost")
             if isinstance(oid, str) and RE_ID.fullmatch(oid) and rola in ZNAME_ROLY_OSOB \
                     and meno and oslovenie:
-                osoby.append(Osoba(oid, meno, oslovenie, rola, pritomnost))
+                osoby.append(Osoba(oid, meno, oslovenie, rola, pritomnost, kalendar))
         if not any(o.rola == "vlastnik" for o in osoby):
             h.chyba("domacnost.json", "osoby",
                     "žiadna osoba nemá rolu \"vlastnik\"",

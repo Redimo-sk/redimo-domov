@@ -10,8 +10,7 @@
      plne          v ktorý deň mal kalendár naposledy nejakú udalosť; podľa toho dom vie, či jeho výpadok stojí za reč
    Nový pomocník s dátumom má v Home Assistante dnešný deň o polnoci, preto „dnes“ platí len s časom po polnoci. #]
 [% from "meniny.tpl" import MENINY %]
-[% set rodinne = roly("kalendar.rodina") %]
-[% set osobne = roly("kalendar.osobne") %]
+[% set rodinne = roly("kalendar.rodina") | reject("in", roly("kalendar.osobne")) | list %]
 [% set pocasie = rola("pocasie.domov") %]
 [% set media = roly("media.vypnut_v_noci") %]
 [% set nechat = roly("svetla.nocne") + roly("svetla.nezhasinat") %]
@@ -19,7 +18,11 @@
 [% set budik = modul("budik") %]
 [% set izby_s_hlasom = profil.miestnosti | selectattr("hlasenia") | selectattr("satelit") | map(attribute="id") | list
      + profil.miestnosti | selectattr("hlasenia") | selectattr("reproduktor") | map(attribute="id") | list %]
-[% set kalendare = [] + rodinne + osobne %]
+[% set kalendare = rodinne %]
+[# Smie dom sám ráno po budíku a večer pred zajtrajškom hovoriť? Jediné miesto tých podmienok: používa ich rutina aj skúška
+   nanečisto. Vstup cas je chvíľa vo tvare 2026-01-15T06:00, prázdny text je teraz. #]
+[% macro rano_smie(cas="''") %]{% from 'redimo_domov.jinja' import vypnute_dnes %}{{ vypnute_dnes('rano', [[ cas | safe ]]) != 'true' }}[% endmacro %]
+[% macro vecer_smie(cas="''") %]{% from 'redimo_domov.jinja' import vypnute_dnes %}{{ is_state('input_boolean.redimo_domov_rano_vecer_pripomienka', 'on') and vypnute_dnes('vecer', [[ cas | safe ]]) != 'true' }}[% endmacro %]
 [# Čo je v dome otvorené. Vráti mená, počet snímačov a koľko z nich neodpovedá. #]
 [% macro otvorene() %]
 {%- set ns = namespace(mena=[], vsetky=0, mlci=0) -%}
@@ -138,15 +141,18 @@
         data:
           value: "{{ pokazene | join(' ') }}"
       - variables:
+          polozky: >-
+            {{ odpoved[zdroj].get('[[ co ]]') if odpoved is defined and odpoved is mapping and odpoved.get(zdroj) is mapping else none }}
+          platne: "{{ polozky is sequence and polozky is not string and polozky is not mapping }}"
           vysledok:
-            udaje: "{{ odpoved[zdroj].[[ co ]] if odpoved is defined and odpoved is mapping and zdroj in odpoved else [] }}"
-            zle: "{{ not (odpoved is defined and odpoved is mapping and zdroj in odpoved) }}"
+            udaje: "{{ polozky if platne else [] }}"
+            zle: "{{ not platne }}"
       - stop: "Hotovo."
         response_variable: vysledok
 [% endmacro %]
 [# Hlásenie na pozadí. Prehľad odišiel, až keď sa naozaj začalo: skript, ktorý niekto premenoval alebo má priveľa behov, sa
    potichu nespustí. Premenná zaciatok je čas tesne pred hlásením a odislo() sa pýta až po ňom. #]
-[% macro hlasenie(skript, premenne) %]
+[% macro hlasenie(skript, premenne, automaticky=false) %]
 - action: script.turn_on
   continue_on_error: true
   target:
@@ -156,6 +162,9 @@
 [% for meno, vyraz in premenne.items() %]
       [[ meno ]]: "{{ [[ vyraz | safe ]] }}"
 [% endfor %]
+[% if skript == "povedz" and not automaticky %]
+      bez_hlasenia: "{{ bez_hlasenia | default(false) }}"
+[% endif %]
 [% endmacro %]
 [% macro odislo(skript) %]
 as_timestamp(state_attr('script.redimo_domov_[[ skript ]]', 'last_triggered'), 0) >= zaciatok
@@ -190,22 +199,26 @@ zaciatok <= states('input_datetime.redimo_domov_rano_vecer_[[ hotove ]]') < '3'
 [% endmacro %]
 # Modul rano_vecer, vznikol z profilu domácnosti. Ručné zmeny sa prepíšu.
 input_boolean:
+[% for id, meno in [("bez_budika", "Bez budíka povedať prehľad o desiatej"), ("suhrn", "Večer zhrnúť dom"), ("kratko", "Krátke večerné zhrnutie"),
+    ("pocasie", "Zhrnúť počasie"), ("ulohy", "Pripomenúť úlohy bez obsahu"), ("dom", "Zhrnúť stav domu")] %]
+  redimo_domov_rano_vecer_[[ id ]]:
+    name: [[ meno | y ]]
+[% endfor %]
   redimo_domov_rano_vecer_pripomienka:
     name: "Večer pripomenúť zajtrajšok"
     icon: mdi:calendar-clock
   redimo_domov_rano_vecer_volno:
     name: "Cez víkend, sviatok a voľno povedať ráno menej"
     icon: mdi:beach
-[% if osobne %]
-  redimo_domov_rano_vecer_osobne:
-    name: "Čítať aj osobné kalendáre"
-    icon: mdi:calendar-account
-[% endif %]
   redimo_domov_rano_vecer_ticho:
     name: "Ráno a večer: nočné ticho zapol dom"
     icon: mdi:weather-night
 
 input_datetime:
+  redimo_domov_rano_vecer_suhrn_cas:
+    name: "Večer zhrnúť dom o"
+    has_date: false
+    has_time: true
   redimo_domov_rano_vecer_pripomienka_cas:
     name: "Zajtrajšok pripomenúť o"
     icon: mdi:clock-outline
@@ -233,6 +246,14 @@ input_datetime:
     has_time: true
 
 input_text:
+[% if suhlas("bateria_telefonu") and roly("telefon.bateria") %]
+  redimo_domov_rano_vecer_bateria:
+    name: "Posledná pripomienka nabíjania"
+    max: 10
+[% endif %]
+  redimo_domov_rano_vecer_otazky:
+    name: "Večer posledná otázka na budík"
+    max: 20
   redimo_domov_rano_vecer_cita:
     name: "Ráno a večer: čo sa práve číta"
     icon: mdi:calendar-sync
@@ -259,12 +280,16 @@ script:
           boolean:
     # Po budíku príde ešte od_budika a miestnost, kde zvonil.
     variables:
-      sam: "{{ od_budika | default(false) | bool(false) }}"
+      sam: "{{ od_budika | default(false) | bool(false) or bez_budika | default(false) | bool(false) }}"
       znova: "{{ zopakovat | default(false) | bool(false) }}"
       dnes: "{{ now().strftime('%Y-%m-%d') }}"
       je_rano: "{{ 3 <= now().hour < 12 }}"
+      # „Dnes ráno mi nič nehovor“ platí len pre to, čo dom povie sám. Kto pozdraví, dostane odpoveď.
+      smie: "[[ rano_smie() ]]"
       povedane: "{{ states('input_datetime.redimo_domov_rano_vecer_povedane') }}"
       poslane: "{{ states('input_datetime.redimo_domov_rano_vecer_poslane') }}"
+      nedavno: >-
+        {{ povedane[11:] > '00:00:00' and 0 <= now().timestamp() - as_timestamp(povedane, 0) < 5400 }}
       uz_povedane: "{{ povedane[:10] == dnes and povedane[11:] > '00:00:00' }}"
       uz_poslane: "{{ poslane[:10] == dnes and poslane[11:] > '00:00:00' }}"
       # Po budíku práve hovorí sám; „dobré ráno“ v tej minúte ho nezopakuje. V tichu len píše, vtedy odpovie celý.
@@ -273,14 +298,20 @@ script:
         {{ uz_poslane and je_ticho() != 'true' and (now().strftime('%Y-%m-%d %H:%M:%S') <=
            (strptime(poslane, '%Y-%m-%d %H:%M:%S') + timedelta(seconds=60)).strftime('%Y-%m-%d %H:%M:%S')) }}
     sequence:
+      - if: "{{ sam and not (od_budika | default(false) | bool(false)) and now().hour < 10 }}"
+        then:
+          - stop: "Bez budíka je do desiatej ticho."
+      - if: "{{ sam and (nedavno or now().strftime('%H:%M') > '11:30' or not je_rano) }}"
+        then:
+          - stop: "Čas ranného prehľadu už prešiel alebo práve zaznel."
       # Ráno sa skončí nočné ticho, ktoré zapla dobrá noc.
       - if: "{{ je_rano and is_state('input_boolean.redimo_domov_rano_vecer_ticho', 'on') }}"
         then:
           - action: script.redimo_domov_rano_vecer_koniec_noci
-      - if: "{{ sam and (not je_rano or uz_povedane or uz_poslane) }}"
+      - if: "{{ sam and (not smie or not je_rano or uz_povedane or uz_poslane) }}"
         then:
           - stop: "Dnes už netreba."
-      - if: "{{ not sam and not znova and (uz_povedane or prave_hovori) }}"
+      - if: "{{ not sam and not znova and (uz_povedane or nedavno or prave_hovori) }}"
         then:
           - variables:
               vysledok:
@@ -323,12 +354,9 @@ script:
                  else ['Meniny má dnes ', 'Dnes má meniny ', 'Dnes oslavuje meniny '])[d % 3] ~ ludia ~ '.' -%}
             {%- set vonku = ['Počasie na dnes: ', 'Predpoveď na dnes: ', 'Vonku nás dnes čaká: '][(d + 1) % 3] ~ udaje.pocasie ~ '.'
                 if udaje.pocasie else '' -%}
-            {%- set program = ['V kalendári na dnes: ', 'Dnešný program: ', 'Dnes máte v pláne: '][(d + 2) % 3] ~ udaje.udalosti ~ '.'
-                if udaje.udalosti else '' -%}
-            {%- set dvere = ['Otvorené ostalo: ', 'Ešte je otvorené: ', 'Stále otvorené: '][d % 3] ~ otvorene_mena ~ '.'
-                if otvorene_mena else '' -%}
-            {%- set nezabudnut = ['Pripomínam na dnes: ', 'Na dnes mám poznačené: ', 'Dnes netreba zabudnúť: '][(d + 1) % 3]
-                ~ doma_dnes.co | join('; ') ~ '.' if doma_dnes.co else '' -%}
+            {%- set program = 'Dnešný program nájdete v kalendári.' if udaje.udalosti else '' -%}
+            {%- set dvere = 'Niečo zostalo otvorené.' if otvorene_mena else '' -%}
+            {%- set nezabudnut = 'Na dnes máte pripomienky v telefóne.' if doma_dnes.co else '' -%}
             {#- Každé ráno iné poradie: z čísla dňa sa vyberá jedna z možných postupností. -#}
             {%- set ns = namespace(zost=[meniny, vonku, program, nezabudnut, dvere] | select | list, k=d,
                 von=[pozdrav] + (['Dnes je sviatok, ' ~ dnes_je ~ '.'] if dnes_je else [])) -%}
@@ -340,14 +368,14 @@ script:
             {%- set ns.zost = ns.zost[:j] + ns.zost[j + 1:] -%}
             {%- set ns.k = ns.k // n -%}
             {%- endfor -%}
-            {{ (ns.von + ([udaje.neprecitane] if udaje.neprecitane else [])) | join(' ') }}
+            {{ (ns.von + (['Niektoré údaje sa nepodarilo overiť.'] if udaje.neprecitane else [])) | join(' ') }}
       - if: "{{ sam }}"
         then:
           - variables:
               zaciatok: "{{ now().timestamp() }}"
               kam: >-
                 {{ miestnost if miestnost | default('') in [[ izby_s_hlasom | y ]] else 'dom' }}
-          [[ hlasenie("povedz", {"text": "veta", "miestnost": "kam"}) | trim | indent(10) ]]
+          [[ hlasenie("povedz", {"text": "veta", "miestnost": "kam", "sukromne": "true", "suhrn": "true"}) | trim | indent(10) ]]
           # Zapíše sa hneď, aby „dobré ráno“ nezopakovalo, čo dom práve hovorí.
           - condition: template
             value_template: "{{ [[ odislo("povedz") ]] }}"
@@ -373,6 +401,11 @@ script:
                   datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
               [[ zazneli() | trim | indent(14) ]]
         else:
+          # Prehľad, ktorý si človek prečítal v aplikácii, nezaznel. „Dobré ráno“ ho potom povie celý a pripomienky zopakuje.
+          - condition: template
+            value_template: >-
+              {%- from 'redimo_domov.jinja' import z_aplikacie -%}
+              {{ not (bez_hlasenia | default(false) | bool(false) or z_aplikacie(context) == 'true') }}
           [[ zazneli() | trim | indent(10) ]]
           # Pozdrav uprostred noci dnešné ráno neminie.
           - if: "{{ now().hour >= 3 }}"
@@ -402,16 +435,12 @@ script:
       koniec: "{{ (now() + timedelta(days=posun | int(0) + 1)).strftime('%Y-%m-%d 00:00:00') }}"
     sequence:
 [% for e in kalendare %]
-      # Jeden kalendár po druhom, aby pokazený nezobral ostatné. Osobný sa bez zapnutia ani neprečíta.
+      # Jeden kalendár po druhom, aby pokazený nezobral ostatné.
       - action: script.redimo_domov_rano_vecer_kalendar
         continue_on_error: true
         data:
           znacka: k[[ loop.index ]]
-[% if e in rodinne %]
           zdroj: [[ e ]]
-[% else %]
-          zdroj: "{{ '[[ e ]]' if is_state('input_boolean.redimo_domov_rano_vecer_osobne', 'on') else '' }}"
-[% endif %]
           od: "{{ od }}"
           koniec: "{{ koniec }}"
         response_variable: kal[[ loop.index ]]
@@ -457,9 +486,9 @@ script:
             volno: >-
               {%- from 'redimo_domov.jinja' import volno_komu -%}
               {%- set ns = namespace(volno=false) -%}
-[% for e in kalendare if e in rodinne %]
+[% for e in kalendare %]
               {%- set k = kal[[ loop.index ]] if kal[[ loop.index ]] is defined and kal[[ loop.index ]] is mapping else {} -%}
-              {%- for u in k.get('udaje', []) if u.get('start', '') | string | length <= 10
+              {%- for u in k.get('udaje', [])[:500] if u.get('visibility', '') | lower != 'private' and not (u.get('summary', '') | string | regex_search([[ skryt_udalost | y ]])) and u.get('start', '') | string | length <= 10
                   and volno_komu(u.get('summary', '')) | trim == 'vsetci' -%}
               {%- set ns.volno = true -%}
               {%- endfor -%}
@@ -497,7 +526,7 @@ script:
               {%- set ns = namespace(u=[], texty=[]) -%}
 [% for e in kalendare %]
               {%- if kal[[ loop.index ]] is defined and kal[[ loop.index ]] is mapping -%}
-              {%- for u in kal[[ loop.index ]].get('udaje', []) -%}
+              {%- for u in kal[[ loop.index ]].get('udaje', [])[:500] if not is_state('input_boolean.redimo_domov_hostia', 'on') and u.get('visibility', '') | lower != 'private' and not (u.get('summary', '') | string | regex_search([[ skryt_udalost | y ]])) -%}
               {%- set nazov = u.get('summary', '') | string | regex_replace('\\s+', ' ') | trim | regex_replace('[.!?;:, ]+$', '') -%}
               {%- set nazov = nazov[:60] | trim or 'udalosť bez názvu' -%}
               {%- set zac = u.get('start', '') | string -%}
@@ -526,7 +555,10 @@ script:
               {%- for f in zoznam if as_local(as_datetime(f.datetime)).strftime('%Y-%m-%d') == den -%}
               {%- set ns.d = ns.d or f -%}
               {%- endfor -%}
-              {%- if ns.d -%}
+              {%- if zoznam and (not ns.d or (states['[[ pocasie ]]'] is not none
+                  and now().timestamp() - states['[[ pocasie ]]'].last_updated.timestamp() > 43200)) -%}
+              Predpoveď je zastaraná
+              {%- elif ns.d -%}
               {%- set hore, dole = ns.d.get('temperature') | float(none), ns.d.get('templow') | float(none) -%}
               {{ [slovom.get(ns.d.get('condition'), ''),
                   'najviac ' ~ teplota_slovom(hore | round(0)) if hore is not none else '',
@@ -577,9 +609,13 @@ type: daily
             {%- set je_co = udaje.udalosti or zvoni in budik or budik.startswith('Neviem') or navyse or udaje.chyba_plny -%}
             {%- set meno = sviatok((now() + timedelta(days=posun)).strftime('%Y-%m-%d')) | trim -%}
             {%- set v = [('Je sviatok, ' ~ meno ~ '.') if meno and 'sviatok' not in navyse else '',
-                         'V kalendári: ' ~ udaje.udalosti ~ '.' if udaje.udalosti else '',
-                         'Počasie: ' ~ udaje.pocasie ~ '.' if udaje.pocasie else '', udaje.neprecitane,
+                         'Pozrite si, prosím, program v kalendári.' if udaje.udalosti else '',
+                         'Počasie: ' ~ udaje.pocasie ~ '.' if udaje.pocasie else '',
+                         'Niektoré údaje sa nepodarilo overiť.' if udaje.neprecitane else '',
                          '' if navyse and budik.startswith('Budík nie je') else budik, navyse] | select | list -%}
+            {%- if is_state('input_boolean.redimo_domov_hostia', 'on') -%}
+            {%- set v = ['Program a budík si skontrolujte v telefóne.'] -%}
+            {%- endif -%}
             {{ (['Pripomienka na zajtra.' if posun else 'Pripomienka na dnes.'] + v) | join(' ') if je_co else '' }}
       # Do prázdneho domu sa nehovorí, príde to do telefónu.
       - variables:
@@ -587,7 +623,7 @@ type: daily
           doma: "{% from 'redimo_domov.jinja' import niekto_doma %}{{ niekto_doma() == 'true' }}"
       - if: "{{ text != '' and doma }}"
         then:
-          [[ hlasenie("povedz", {"text": "text"}) | trim | indent(10) ]]
+          [[ hlasenie("povedz", {"text": "text", "sukromne": "true", "suhrn": "true"}) | trim | indent(10) ]]
       - if: "{{ text != '' and not doma }}"
         then:
           [[ hlasenie("napis", {"text": "text"}) | trim | indent(10) ]]
@@ -653,10 +689,12 @@ type: daily
               {{ zhasnut | select('is_state', 'on') | list | length == 0 and ostava | trim == '[]' }}
             timeout: 8
             continue_on_timeout: true
-      # Ticho, ktoré zapol človek, ostáva jeho; ráno ho dom nevypne.
+      # Ticho, ktoré zapol človek, ostáva jeho; ráno ho dom nevypne. Ticho, ktoré zapol film, noc prevezme, inak by ho koniec
+      # filmu vypol uprostred noci.
       - if: >-
           {{ is_state('input_boolean.redimo_domov_ticho', 'off')
-             or is_state('input_boolean.redimo_domov_rano_vecer_ticho', 'on') }}
+             or is_state('input_boolean.redimo_domov_rano_vecer_ticho', 'on')
+             or state_attr('sensor.redimo_domov_svetla_film', 'ticho') == true }}
         then:
           - action: input_boolean.turn_on
             continue_on_error: true
@@ -687,6 +725,23 @@ type: daily
             [[ bezi("hraju") | trim | indent(12) ]]
           budik: >-
             [[ budik_veta() | trim | indent(12) ]]
+          den_otazky: "{{ (now() - timedelta(hours=4)).strftime('%Y-%m-%d') }}"
+          pred: "{{ states('input_text.redimo_domov_rano_vecer_otazky') }}"
+          kolko: "{{ pred[11:] | int(0) if pred[:10] == den_otazky else 0 }}"
+          opytat: >-
+[% if budik %]
+            {{ budik == 'Budík nie je nastavený.' and is_state('input_boolean.redimo_domov_budik_otazka', 'on') and kolko < 2 }}
+[% else %]
+            {{ false }}
+[% endif %]
+      - if: "{{ opytat }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.redimo_domov_rano_vecer_otazky
+            data:
+              value: "{{ den_otazky ~ ' ' ~ (kolko + 1) }}"
+      - variables:
           vysledok:
             ok: true
             veta: >-
@@ -711,7 +766,8 @@ type: daily
               {%- if 'disarmed' in poplach -%}{%- set v = v + ['Alarm nie je zapnutý.'] -%}
               {%- elif poplach and poplach | reject('in', ['unavailable', 'unknown']) | list | length == 0 -%}
               {%- set v = v + ['Neviem zistiť, či je alarm zapnutý.'] -%}{%- endif -%}
-              {{ (v + [budik]) | select | join(' ') }}
+              {{ 'Dobrú noc. Podrobnosti si skontrolujte v telefóne.' if is_state('input_boolean.redimo_domov_hostia', 'on')
+                 else (v + ['Na koľkú mám nastaviť budík?' if opytat else budik]) | select | join(' ') }}
       - stop: "Hotovo."
         response_variable: vysledok
 
@@ -768,7 +824,141 @@ type: daily
         target:
           entity_id: input_boolean.redimo_domov_rano_vecer_ticho
 
+  # Skúška nanečisto (redimo_domov_nanecisto): čo modul povie sám zajtra ráno (kedy rano) a dnes večer (kedy noc). Nič nemení,
+  # podmienky sú tie isté makrá ako v automatizáciách.
+  redimo_domov_rano_vecer_nanecisto:
+    alias: "Redimo Domov: ráno a večer nanečisto"
+    mode: parallel
+    max: 5
+    variables:
+      # Ráno, na ktoré sa človek pýta: po polnoci to, ktoré ešte len príde. Ráno začína koncom noci.
+      rano_cas: >-
+        {%- set po = states('input_datetime.redimo_domov_noc_do') -%}
+        {%- set den = now() if now().hour < 4 else now() + timedelta(days=1) -%}
+        {{ den.strftime('%Y-%m-%d') ~ 'T' ~ (po[:5] if po[2:3] == ':' else '06:00') }}
+      # Večerné pripomenutie, len keď ešte len príde.
+      vecer_cas: >-
+        {%- set cas = states('input_datetime.redimo_domov_rano_vecer_pripomienka_cas') -%}
+        {{ now().strftime('%Y-%m-%d') ~ 'T' ~ cas[:5] if cas[2:3] == ':' and cas[:5] > now().strftime('%H:%M') else '' }}
+      rano_smie: "[[ rano_smie("rano_cas") ]]"
+      vecer_smie: "[[ vecer_smie("vecer_cas") ]]"
+    sequence:
+      - variables:
+[% if budik %]
+          budik: >-
+            [[ budik_veta() | trim | indent(12) ]]
+[% endif %]
+          vysledok:
+            veta: >-
+              {%- from 'redimo_domov.jinja' import cas_slovom -%}
+              {%- set v = [] -%}
+              {%- if kedy == 'rano' -%}
+[% if budik %]
+              {%- set zvoni = 'zazvoní' in budik -%}
+              {%- set v = [budik, ('Po budíku poviem ranný prehľad.' if rano_smie
+                  else 'Ranný prehľad po budíku nepoviem, je na dnes vypnutý.') if zvoni else ''] -%}
+[% else %]
+              {%- set v = ['Ranný prehľad poviem na vetu dobré ráno.'] -%}
+[% endif %]
+              {%- elif kedy == 'noc' and vecer_cas != '' and vecer_smie -%}
+              {%- set v = ['Večer ' ~ cas_slovom(vecer_cas, 'o') ~ ' pripomeniem zajtrajšok, ak na zajtra niečo je.'] -%}
+              {%- endif -%}
+              {{ v | select | join(' ') }}
+      - stop: "Hotovo."
+        response_variable: vysledok
+
 automation:
+[% if suhlas("bateria_telefonu") and roly("telefon.bateria") %]
+  - id: redimo_domov_rano_vecer_bateria
+    alias: "Ráno a večer: slabá batéria telefónu"
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+    variables:
+      dnes: "{{ now().strftime('%Y-%m-%d') }}"
+      slabe: >-
+        {%- set ns = namespace(z=[]) -%}
+        {%- for e in [[ roly("telefon.bateria") | y ]] if 0 <= states(e) | float(-1) <= 20 -%}
+        {%- set ns.z = ns.z + [e] -%}
+        {%- endfor -%}
+        {{ ns.z }}
+    conditions:
+      - "{{ 20 <= now().hour < 22 and slabe and states('input_text.redimo_domov_rano_vecer_bateria') != dnes }}"
+    actions:
+      - action: script.redimo_domov_napis
+        data:
+          text: "Telefón má slabú batériu. Nezabudnite ho na noc nabiť."
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.redimo_domov_rano_vecer_bateria
+        data:
+          value: "{{ dnes }}"
+[% endif %]
+  - id: redimo_domov_rano_vecer_bez_budika
+    alias: "Ráno bez budíka po desiatej"
+    triggers:
+      - trigger: time
+        at: "10:00:00"
+    conditions:
+      - "{{ is_state('input_boolean.redimo_domov_rano_vecer_bez_budika', 'on') }}"
+      - >-
+        {{ not states.input_select | selectattr('entity_id', 'search', '^input_select.redimo_domov_budik_opakovanie_')
+           | rejectattr('state', 'eq', 'vypnutý') | list }}
+    actions:
+      - action: script.redimo_domov_rano_vecer_rano
+        data:
+          bez_budika: true
+
+  - id: redimo_domov_rano_vecer_suhrn
+    alias: "Večer zhrnúť dom"
+    triggers:
+      - trigger: time
+        at: input_datetime.redimo_domov_rano_vecer_suhrn_cas
+    conditions:
+      - "{{ is_state('input_boolean.redimo_domov_rano_vecer_suhrn', 'on') }}"
+      - "{% from 'redimo_domov.jinja' import vypnute_dnes %}{{ vypnute_dnes('vecer') != 'true' }}"
+    actions:
+      - variables:
+          zajtra: "{{ dict() }}"
+      - if: "{{ is_state('input_boolean.redimo_domov_rano_vecer_pocasie', 'on') }}"
+        then:
+          - action: script.redimo_domov_rano_vecer_udaje
+            data:
+              posun: 1
+            continue_on_error: true
+            response_variable: zajtra
+      - variables:
+          stav: >-
+            [[ otvorene() | indent(12) ]]
+          text: >-
+            {%- set kratko = is_state('input_boolean.redimo_domov_rano_vecer_kratko', 'on') -%}
+            {%- set v = [] -%}
+            {%- if is_state('input_boolean.redimo_domov_rano_vecer_dom', 'on') -%}
+            {%- set dom = state_attr('sensor.redimo_domov_samokontrola', 'dom') or {} -%}
+            {%- set od = today_at('04:00') - timedelta(days=1 if now().hour < 4 else 0) -%}
+            {%- set zaznamy = (dom.get('riadky') or []) | selectattr('cas', 'ge', od.timestamp()) | list -%}
+            {%- set v = v + ['Niečo ostalo otvorené.' if stav.mena else 'Stav okien a dverí neviem overiť.'
+                if stav.mlci or not stav.vsetky else 'Snímače nehlásia nič otvorené.'] -%}
+            {%- if not kratko -%}
+            {%- set v = v + ['Dnešný denník neviem overiť.' if not dom else
+                'Dnes dom automaticky upravil osvetlenie.' if zaznamy | selectattr('co', 'in', ['light on', 'light off']) | list
+                else 'V denníku sú dnes automatické zmeny.' if zaznamy else 'V denníku dnes nevidím zmeny.'] -%}
+            {%- endif -%}
+            {%- endif -%}
+            {%- if is_state('input_boolean.redimo_domov_rano_vecer_ulohy', 'on') -%}
+            {%- set n = states('todo.redimo_domov_pamat_pripomienky') | int(none) -%}
+            {%- set v = v + (['Úlohy neviem overiť.'] if n is none else ['V telefóne čakajú úlohy.'] if n else []) -%}
+            {%- endif -%}
+            {%- if is_state('input_boolean.redimo_domov_rano_vecer_pocasie', 'on') -%}
+            {%- set p = (zajtra | default({}, true)).get('pocasie') -%}
+            {%- set v = v + ['Predpoveď na zajtra: ' ~ p ~ '.' if p else 'Počasie na zajtra neviem overiť.'] -%}
+            {%- endif -%}
+            {{ (v[:2] if kratko else v) | join(' ') }}
+      - condition: template
+        value_template: "{{ text != '' }}"
+      [[ hlasenie("povedz", {"text": "text", "sukromne": "true", "suhrn": "true"}, automaticky=true) | trim | indent(6) ]]
+
 [% if budik %]
   - id: redimo_domov_rano_vecer_po_budiku
     alias: "Ráno: prehľad po budíku"
@@ -791,6 +981,7 @@ automation:
         {%- endif -%}
         {%- endfor -%}
         {{ not ns.este_spi }}
+      - "[[ rano_smie() ]]"
     actions:
       [[ pokusy("rano", "poslane", {"od_budika": "true", "miestnost": "trigger.event.data.get('miestnost', '')"})
          | trim | indent(6) ]]
@@ -850,6 +1041,7 @@ automation:
         {{ now().timestamp() - t.timestamp() < 7200
            and (bolo[4:5] != '-' or bolo < t.strftime('%Y-%m-%d %H:%M:%S')) }}
         {%- else -%}false{%- endif -%}
+      - "[[ vecer_smie() ]]"
     variables:
       # Po polnoci je „zajtra“ ešte ráno, ktoré príde po tejto noci.
       posun: "{{ 1 if now().hour >= 4 else 0 }}"

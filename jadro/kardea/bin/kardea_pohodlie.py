@@ -68,7 +68,9 @@ MODULY = {
     "kanal": "Podpora", "odchod": "Odchod z domu", "dohlad": "Dohľad", "siet": "Sieť domácností",
     "samokontrola": "Samokontrola", "dom": "Dom",
     "nakup": "Nákupný zoznam", "casovac": "Minútky", "spotrebice": "Spotrebiče", "vzduch": "Vzduch",
-    "otazky": "Otázky",
+    "otazky": "Otázky", "pritomnost": "Kto je doma podľa siete", "ucenie": "Učenie z viet",
+    "prosba": "Prosba o pomoc", "pocasie": "Počasie",
+    "odkazy": "Odkazy", "filmy": "Filmy",
 }
 
 

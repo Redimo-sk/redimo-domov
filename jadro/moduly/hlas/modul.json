@@ -5,6 +5,20 @@
   "zavisi": [],
   "roly": [
     {
+      "rola": "nudza.upozornit",
+      "domena": "notify",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Ktoré telefóny blízkych smie dom po súhlase upozorniť na volanie o pomoc?"
+    },
+    {
+      "rola": "media.film",
+      "domena": "media_player",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Pri ktorých prehrávačoch majú hlásenia počkať?"
+    },
+    {
       "rola": "oznamenia.telefony",
       "domena": "notify",
       "povinna": false,
@@ -20,6 +34,14 @@
     }
   ],
   "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_mlcat", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_ina_izba", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_prisne", "predvolene": true},
+    {"entita": "input_boolean.redimo_domov_hostia", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_praca", "predvolene": false},
+    {"entita": "input_boolean.redimo_domov_odlozit_film", "predvolene": true},
+    {"entita": "input_datetime.redimo_domov_hlasit_do", "predvolene": "21:55:00"},
+    {"entita": "input_datetime.redimo_domov_suhrn_do", "predvolene": "22:45:00"},
     {"entita": "input_boolean.redimo_domov_ticho", "predvolene": false},
     {"entita": "input_datetime.redimo_domov_noc_od", "predvolene": "22:00:00"},
     {"entita": "input_datetime.redimo_domov_noc_do", "predvolene": "06:00:00"},

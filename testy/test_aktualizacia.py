@@ -18,6 +18,7 @@ import pytest
 
 from testy.test_kroky import zamok_kroku  # noqa: F401
 
+from test_krok_aplikacia import mariadb  # noqa: F401
 from test_siet_vetva import HLAVNY, Skupina, ve
 from test_vydanie import vydaj
 
@@ -487,7 +488,8 @@ def test_na_suhlas_sa_spyta_jednou_otazkou(dom, monkeypatch, tmp_path):
     assert dom.a().prehlad().udaje["suhlas"] == {}
     dom.mozog.citaj = lambda cesta: b'{"moduly": {}}'
     p = dom.a().prehlad()
-    assert p.kod == 0 and list(p.udaje["suhlas"]) == ["pocasie", "kanal"] and "Na vašu odpoveď čaká: Smie si dom" in p.text
+    assert p.kod == 0 and list(p.udaje["suhlas"])[0] == "pocasie" and "Na vašu odpoveď čaká: Smie si dom" in p.text
+    assert set(p.udaje["suhlas"]) == {"pocasie", "kanal"}
     # Bez odpovede novej verzie sa nasadenie nevráti, len sa nespýta.
     dom.h.otazky = None
     dom.vydaj("2027.3.0")
@@ -1545,7 +1547,7 @@ def domov():
     return modul
 
 
-def test_prikazy_nastavenia(dom, domov, capsys):
+def test_prikazy_nastavenia(dom, domov, capsys, zamok_kroku):
     assert domov.main(["aktualizacie", "funkcne", "vypnut"]) == 0
     assert domov.main(["aktualizacie", "odlozit", "14", "--json"]) == 0
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["ok"] is True
@@ -1662,7 +1664,7 @@ def test_oznam_staremu_aktualizatoru_prida_vetu_k_prvej_otazke(monkeypatch):
     k = SimpleNamespace(stroje={"mozog": s})
     monkeypatch.setattr("rd.kroky.k14_siet.KROK.caka_na_suhlas", lambda *a: "")
     monkeypatch.setattr(A, "suhlas", lambda _: None)
-    monkeypatch.setattr(A.suhlasy, "otazky", lambda: {"kanal": "Podpora?", "aktualizacie": "Aktualizovať?"})
+    monkeypatch.setattr(A.suhlasy, "povinne_otazky", lambda: {"kanal": "Podpora?", "aktualizacie": "Aktualizovať?"})
     caka = A.suhlasy.cakaju(k, pre_oznam=True)
     assert list(caka) == ["aktualizacie", "kanal"]
     prva = next(iter(caka.values()))
@@ -1731,3 +1733,181 @@ def test_dalsi_pokus_sa_spotrebuje_pred_zasahom_aj_pri_preruseni(monkeypatch):
         A.Aktualizacia._nasad(dom, v, n, samo=True)
     assert A.Aktualizacia._nasad(dom, v, n, samo=True).kod == 1
     assert stav["zlyhane"] == [v.verzia]
+
+def test_ponuka_sa_oznami_raz_a_na_nic_necaka(tmp_path):
+    a = SimpleNamespace(_strom=lambda v: tmp_path / v, _otazka=lambda _: "", _kanal_pozastaveny=lambda: False)
+    r = {"verzia": "nova", "z_verzie": "stara", "zmeny": ["Novinka."], "ostalo": {"cakaju": [], "pokazene": []}}
+    cesta = Path("jadro/kardea/bin/kardea_suhlasy.py")
+    for v in ("nova", "stara"):
+        subor = a._strom(v) / cesta
+        subor.parent.mkdir(parents=True)
+        subor.touch()
+        text = A.Aktualizacia._novinky(a, r)
+        assert text.count("bin/domov suhlasy") == int(v == "nova")
+        assert "?" not in text and "Nemusíte robiť nič." in text
+        if v == "nova":
+            assert "vypnuté" in text
+            zmeny = ["Nové možnosti sú vypnuté, pozrite bin/domov suhlasy."]
+            assert A.Aktualizacia._novinky(a, dict(r, zmeny=zmeny)).count("bin/domov suhlasy") == 1
+
+
+# Čítač cieľa odmietne aj nový kľúč osoby, aj údaje modulu mimo hlavného súboru.
+STARY_CITATEL = """
+import json
+ZNAME_MODULY = ("hlas", "kanal")
+_Hlasenia = list
+
+def _skontroluj_pola(objekt, povinne, h, subor, pole, nepovinne=()):
+    if objekt.keys() - povinne - set(nepovinne):
+        raise ValueError
+
+def _over_domacnost(d, h):
+    _skontroluj_pola(d, {"osoby", "moduly", "suhlasy"}, h, "", "")
+    for o in d["osoby"]:
+        _skontroluj_pola(o, {"id"}, h, "", "")
+
+def nacitaj(p):
+    d = json.loads((p / "domacnost.json").read_bytes())
+    _over_domacnost(d, [])
+    if d["moduly"].keys() - set(ZNAME_MODULY) or list((p / "moduly").glob("*.json")):
+        raise ValueError
+"""
+
+
+@pytest.mark.parametrize("stav", ["úspech", "chyba", "výpadok", "zmena"])
+def test_len_programy_odlozi_pred_krokmi_a_obnovi_po_vypadku_aj_aktualizacii(dom, tmp_path, monkeypatch, stav):
+    from rd import odlozene
+    from rd.kroky import k06_domacnost as k06
+
+    dom.vydaj("2027.2.0")
+    assert dom.a().aktualizuj().kod == 0
+    citatel = dom.koren / "jadro/kardea/bin/kardea_domacnost.py"
+    citatel.parent.mkdir(parents=True)
+    citatel.write_text(STARY_CITATEL)
+    systemd = dom.koren / "instalacia/hostitel/systemd"
+    systemd.mkdir(parents=True)
+    (systemd / "redimo-domov-kontrola.timer").touch()
+    (dom.koren / "ZMENY.md").write_text("Súhlas: kanal: Chcete pripojiť podporu?")
+    mozog = tmp_path / "mozog"
+    (mozog / "var/lib/kardea").mkdir(parents=True)
+    modul = mozog / "opt/kardea/moduly/hudba"
+    modul.mkdir(parents=True)
+    (modul / "modul.json").write_text('{"id":"hudba"}')
+    profil = mozog / "etc/kardea/domacnost"
+    (profil / "moduly").mkdir(parents=True)
+    (profil / "moduly/hudba.json").write_text("{}")
+    roly = profil / "roly.json"
+    roly.write_text('{"hudba.zdroj":"sensor.vzor", "kalendar.rodina":["calendar.vzor"]}')
+    subor = profil / "domacnost.json"
+    povodne = json.dumps({"moduly": {"hlas": True, "hudba": True}, "suhlasy": {"kanal": True, "tablet_pin": True},
+                          "osoby": [{"id": "aa", "kalendar": "calendar.vzor"}, {"id": "bb"}], "novinka": 1})
+    subor.write_text(povodne)
+    subor.chmod(0o640)
+    shutil.copytree(profil, profil.with_name("domacnost-navrh"))
+    timer = mozog / "etc/systemd/system/redimo-domov-pritomnost.timer"
+    timer.parent.mkdir(parents=True)
+    timer.write_text("časovač")
+    timer.chmod(0o644)
+    snimka = tmp_path / "snimka"
+    shutil.copytree(mozog, snimka)
+    povodny, vrat = dom.mozog.spusti, A.zaloha.vrat_snimku
+    volania = []
+
+    def vrat_snimku(k, meno):
+        vrat(k, meno)
+        mozog.rename(tmp_path / "prerusene")
+        shutil.copytree(snimka, mozog)
+
+    def spusti(prikaz, **volby):
+        if prikaz[:2] == ["test", "-f"]:
+            return Vystup(int(not (mozog / prikaz[-1][1:]).is_file()), "", "")
+        if prikaz[0] == "systemctl":
+            volania.append(prikaz)
+            return Vystup(0, "", "")
+        if prikaz[0] == "prlimit":
+            vstup = volby["vstup"].replace('Path("/', 'Path("' + str(mozog) + '/').replace("os.sync()", "pass")
+            return Lokalny().spusti(prikaz, vstup=vstup)
+        return povodny(prikaz, **volby)
+
+    monkeypatch.setattr(A.zaloha, "vrat_snimku", vrat_snimku)
+    monkeypatch.setattr(dom.mozog, "spusti", spusti)
+    overene = []
+
+    def stary_krok():
+        assert not modul.exists() and not timer.exists()
+        assert ["systemctl", "disable", "--now", timer.name] in volania
+        assert json.loads(subor.read_bytes()) == {"moduly": {"hlas": True}, "suhlasy": {"kanal": True},
+                                                 "osoby": [{"id": "aa"}, {"id": "bb"}]}
+        assert json.loads(roly.read_bytes()) == {}
+        assert (profil.with_name("domacnost-navrh") / subor.name).read_bytes() == subor.read_bytes()
+        overene.append(True)
+        if stav == "výpadok":
+            raise Vypadok
+
+    dom.h.po["01-a"] = stary_krok
+    spravy = []
+    a = dom.a()
+    a.k.zapis = spravy.append
+    if stav == "chyba":
+        dom.h.kody["2027.1.0", "01-a"] = 1
+    if stav == "výpadok":
+        with pytest.raises(Vypadok):
+            a.vrat(len_programy=True)
+        assert A.nacitaj_stav()["rozrobene"]["faza"] == "nasadzuje"
+        dom.beh(HOD)
+    else:
+        v = a.vrat(len_programy=True)
+        assert v.kod == int(stav == "chyba"), spravy
+    assert overene and "rozrobene" not in A.nacitaj_stav()
+    if stav in ("úspech", "zmena"):
+        assert dom.verzia() == "2027.1.0" and "odložené" in v.text
+        if stav == "zmena":
+            data = json.loads(subor.read_bytes())
+            data["osoby"].reverse()
+            data["suhlasy"]["kanal"] = False
+            subor.write_text(json.dumps(data))
+        # Starší aktualizátor volá sprav zo stromu novej verzie.
+        k = dom.a().k
+        k.nastavenie["aktualizacia"] = True
+        monkeypatch.setattr(k06.KROK, "_programy", lambda s: None)
+        monkeypatch.setattr(k06.KROK, "_skutocne_adresy", lambda k: (_ for _ in ()).throw(Vypadok()))
+        with pytest.raises(Vypadok):
+            k06.KROK.sprav(k)
+        odlozene.spusti(dom.mozog)  # opakovanie už nič neprepisuje
+        assert volania[-1] == ["systemctl", "daemon-reload"]
+    else:
+        assert dom.verzia() == "2027.2.0"
+    if stav == "zmena":
+        data = json.loads(subor.read_bytes())
+        assert data["osoby"] == [{"id": "bb"}, {"id": "aa", "kalendar": "calendar.vzor"}]
+        assert data["suhlasy"] == {"kanal": False, "tablet_pin": True}
+    else:
+        assert subor.read_text() == povodne
+    assert subor.stat().st_mode & 0o777 == 0o640 and timer.stat().st_mode & 0o777 == 0o644
+    assert (modul / "modul.json").is_file() and (profil / "moduly/hudba.json").is_file()
+    assert roly.read_bytes() == (snimka / roly.relative_to(mozog)).read_bytes()
+
+
+
+def test_vypis_starej_verzie_neprecita_pin_a_aplikacia_ma_svoje_prava(mariadb):
+    from rd.kroky import k15_aplikacia as app
+
+    def spusti(prikaz, *, vstup=None, **volby):
+        r = mariadb(vstup, argumenty=prikaz[1:])
+        assert r.returncode == 0, r.stderr
+        return Vystup(0, r.stdout, "")
+
+    s = SimpleNamespace(spusti=spusti)
+    app.KROK._databaza(s)
+    prava = "\n".join(app.prikazy_databazy()).replace("redimo-app", "skuska").replace("IDENTIFIED VIA unix_socket", "")
+    assert mariadb(prava).returncode == 0
+    assert mariadb("INSERT INTO aplikacia_zariadenia (id,nazov,kluc,pridane,naposledy,pin) "
+                   "VALUES ('a','Tablet','k','','','vzor');", "skuska").returncode == 0
+    A._ochran_vypis(s)
+    A._ochran_vypis(s)
+    assert "vzor" not in mariadb("SELECT * FROM aplikacia_zariadenia").stdout
+    assert mariadb("SELECT pin FROM aplikacia_zariadenia WHERE id='a'", "skuska").stdout.strip() == "vzor"
+    assert mariadb("SELECT osoba FROM aplikacia_ludia", "skuska").returncode == 0
+    assert mariadb("SELECT ucet FROM clenovia_ucty", "skuska").returncode != 0
+    assert mariadb("SELECT id FROM aplikacia_zariadenia", "skuska-cert").returncode != 0
+    assert set(range(15, 23)) <= A.schema_verzie(mariadb("SELECT verzia FROM rd_schema").stdout)

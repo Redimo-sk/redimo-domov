@@ -1,0 +1,19 @@
+{
+  "id": "prosba",
+  "nazov": "Prosba o pomoc",
+  "popis": "Keď dom potrebuje ruky, poprosí jedného človeka, ktorý je doma: povie čo, kde a prečo, a overí, či je hotovo.",
+  "zavisi": ["hlas"],
+  "roly": [
+    {
+      "rola": "oznamenia.telefony",
+      "domena": "notify",
+      "povinna": false,
+      "viac": true,
+      "otazka": "Do ktorých telefónov mám písať?"
+    }
+  ],
+  "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_prosba_deti", "predvolene": false}
+  ],
+  "pre_ai": ["script.redimo_domov_prosba_dnes"]
+}

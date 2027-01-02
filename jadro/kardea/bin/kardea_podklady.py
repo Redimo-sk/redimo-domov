@@ -1,14 +1,17 @@
 """Podklady pre agenta domácnosti: čo o dome vie, keď pripravuje zmenu.
 
 Čo agent prečíta, odíde do účtu AI, v ktorom beží. Preto sa sem dostane len to, čo je tu vymenované, a čo filter nepozná, sa
-vynechá. Nikdy tu nie sú tajomstvá, adresy, mená a prítomnosť ľudí z profilu, rozhovory, zvuk ani obraz. Meno tu môže byť, len
-keď ho človek sám napísal do želania alebo do vlastného doplnku.
+vynechá. Nikdy tu nie sú tajomstvá, adresy, mená a prítomnosť ľudí z profilu, rozhovory, zvuk ani obraz. Jedinou výnimkou sú
+samotné vety, ktorým dom nerozumel, keď to človek dovolil. Meno tu môže byť, len keď ho človek sám napísal do želania alebo do
+vlastného doplnku.
 
   zariadenia.json   entita, názov, miestnosť, druh a deň poslednej zmeny; stav nie
   profil/           profil domácnosti v rovnakom tvare, ľudia sú osoba_1, osoba_2 a adresy sú dokumentačné
   chyby.json        chyby zariadení a služieb za tri dni
   zelania.json      čo ľudia od agenta chcú
+  nerozumene.json   vety, ktorým dom nerozumel, bez izby a času; len so zapnutým modulom ucenie a súhlasom ucenie_agent
   navrhy.json       ako dopadli jeho návrhy
+  limity.json       stav limitov služieb, ktoré si domácnosť pripojila, bez kľúčov a účtov (kardea_limity.py)
   Git doplnkov      `git bundle` vetvy domov
 
 Doplnok beží v dome a vidí, kto je doma. Preto sa odtiaľto nevracia nič, čo by vedel sám napísať: jeho entity, ani záznamy
@@ -27,7 +30,10 @@ import time
 from pathlib import Path
 
 import kardea_doplnok
+import kardea_limity
+from kardea_pamat import zakazane
 import kardea_moduly as km
+import kardea_ucenie
 from kardea_doplnok import SUKROMNE, ma_meno
 from kardea_ha_priprava import ETC, Ha
 from kardea_navrhy import _cas, _kontrola, _text, cisty, pre_agenta, udaje
@@ -158,11 +164,25 @@ def zelania(polozky: list) -> list:
     von = []
     for p in polozky:
         if isinstance(p, dict) and p.get("status") == "needs_action":
-            text = cisty(p.get("summary") or "", 500)
-            cisto = not udaje("zelanie", text.encode("utf-8"))
+            text = cisty(p.get("summary") or "", 801)
+            cisto = len(text) <= 800 and not zakazane(text) and not udaje("zelanie", text.encode("utf-8"))
             von.append({"zelanie": text if cisto else None, "zapisane": nazov(p.get("description")),
                         **({} if cisto else {"vynechane": "Je v ňom osobný údaj alebo heslo, spýtajte sa človeka."})})
     return von
+
+
+def nerozumene(profil, mena, ulozisko, teraz=time.time) -> tuple[dict | None, list]:
+    """(vety, ktorým dom nerozumel, vety o tom, čo chýba). Rozhovor je súkromný, preto len so súhlasom ucenie_agent; veta
+    s osobným údajom, heslom alebo menom človeka sa vynechá."""
+    if not profil.modul(kardea_ucenie.MODUL) or not profil.suhlas("ucenie_agent"):
+        return None, []
+
+    def zle(text: str) -> bool:
+        return bool(udaje("veta", text.encode("utf-8"))) or ma_meno(text, mena)
+    try:
+        return kardea_ucenie.pre_agenta(ulozisko.cerstve(teraz()), zle), []
+    except kardea_ucenie.ChybaUcenia:
+        return None, ["Vety, ktorým dom nerozumel, sa nepodarilo prečítať. Spýtajte sa človeka."]
 
 
 # --- profil ----------------------------------------------------------------------------------------
@@ -217,7 +237,14 @@ async def _z_ha(adresa: str, token: str, spojenie) -> dict:
                 "zaznamy": await alebo("system_log/list"), "zelania": None if ulohy is None else ulohy.get("items", [])}
 
 
-def zostav(navrhy, spojenie=Ha, sluzby=zaznamy_sluzieb, teraz=time.time) -> dict:
+def limity() -> dict:
+    """Tie isté vymenované polia, aké vidí správca: služba, na čo je, stav, okná, čas a zdroj merania. `stav` je súbor limitov
+    po filtri polí, z neho si kardea_limity.stav prečíta aj spúšťač agenta na stroji agenti."""
+    udaje = kardea_limity.nacitaj()
+    return {"sluzby": kardea_limity.prehlad(kardea_limity.pripojene(), udaje), "stav": udaje}
+
+
+def zostav(navrhy, spojenie=Ha, sluzby=zaznamy_sluzieb, teraz=time.time, ucenie=None) -> dict:
     """Všetko naraz ako texty súborov. Čo sa nepodarilo zistiť, povie veta v poli "vynechane"."""
     _kontrola()                               # bez kontroly údajov neodíde nič
     profil = navrhy._profil()
@@ -243,6 +270,11 @@ def zostav(navrhy, spojenie=Ha, sluzby=zaznamy_sluzieb, teraz=time.time) -> dict
         zo_sluzieb = []
         vynechane.append("Chyby služieb sa nepodarilo prečítať.")
     subory["chyby.json"] = _text(chyby(h["zaznamy"] or [], zo_sluzieb, mena, teraz()))
+    vety, preco = nerozumene(profil, mena, ucenie or kardea_ucenie.Ulozisko(), teraz)
+    if vety is not None:
+        subory["nerozumene.json"] = _text(vety)
+    vynechane += preco
     subory["navrhy.json"] = _text(pre_agenta(navrhy))
+    subory["limity.json"] = _text(limity())
     doplnky, preco = git_doplnkov(navrhy)
     return {"vytvorene": _cas(int(teraz())), "subory": subory, "doplnky": doplnky, "vynechane": [*vynechane, *preco]}

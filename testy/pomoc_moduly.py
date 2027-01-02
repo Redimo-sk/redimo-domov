@@ -452,10 +452,14 @@ class Dom:
         if stary and stary["stav"] != str(stav):
             zo, na = stary["stav"], str(stav)
             self._pamate(lambda t: t["trigger"] == "state" and t["entity_id"] == entita and t.get("from", zo) == zo
-                         and t.get("to", na) == na, SimpleNamespace(id="0", platform="state"))
+                         and t.get("to", na) == na, SimpleNamespace(id="0", platform="state", entity_id=entita,
+                         from_state=SimpleNamespace(state=zo), to_state=self.states[entita]))
             for a in self.automatizacie:
                 for t in a["triggers"]:
                     self._stav_spustac(a, t, entita, stary["stav"], str(stav))
+            udalost = SimpleNamespace(event_type="state_changed", data={
+                "entity_id": entita, "old_state": SimpleNamespace(state=zo), "new_state": self.states[entita]})
+            self._udalost_spustaca("event", lambda t: t["event_type"] == "state_changed", {"event": udalost})
 
     def _stav_spustac(self, a, t, entita, zo, na):
         if t["trigger"] != "state" or entita not in (t["entity_id"] if isinstance(t["entity_id"], list) else [t["entity_id"]]):

@@ -1,4 +1,5 @@
 [
+  {"veta": "čo vieš so svetlami", "zamer": "RedimoDomovOtazkyCoVies", "hodnoty": {"tema": "svetla"}},
   {"veta": "je v detskej zima", "zamer": "RedimoDomovOtazkyTeplota", "hodnoty": {"kde": "detska", "pocit": "zima"}},
   {"veta": "koľko je stupňov v detskej", "zamer": "RedimoDomovOtazkyTeplota", "hodnoty": {"kde": "detska"}},
   {"veta": "ako je v kuchyni teplo", "zamer": "RedimoDomovOtazkyTeplota", "hodnoty": {"kde": "kuchyna"}},
@@ -40,7 +41,7 @@
   {"veta": "aký je dnes deň", "zamer": "RedimoDomovOtazkyDatum"},
   {"veta": "predstav sa", "zamer": "RedimoDomovOtazkyKtoSi"},
   {"veta": "čo vieš", "zamer": "RedimoDomovOtazkyCoVies"},
-  {"veta": "pomoc", "zamer": "RedimoDomovOtazkyCoVies", "hodnoty": {"co": "pomoc"}},
+  {"veta": "pomoc", "zamer": "RedimoDomovOtazkyNudza"},
   {"veta": "ďakujem", "zamer": "RedimoDomovOtazkyDakujem"},
   {"veta": "ahoj", "zamer": null},
   {"veta": "dobrý deň", "zamer": null},

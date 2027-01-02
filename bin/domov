@@ -5,10 +5,13 @@ Použitie:
   domov kroky                     zoznam krokov a ich stav
   domov over [krok]               overenie (všetkých alebo jedného kroku)
   domov over --samo               nočná kontrola z časovača: človeku povie len nový problém, ktorý trvá dve noci
+  domov over --straz              denná stráž z časovača každých päť minút: disky, teplota, pamäť, stroje, adresy a so
+                                  súhlasom internet; čo naposledy našla, vypíše aj samotné bin/domov over
   domov sprav <krok> [--nasucho]  vykonanie kroku
   domov plan                      čo by zmenilo zopakovanie všetkých hotových krokov, v poradí a bez zmeny; aktualizácia ním
                                   vyskúša novú verziu skôr, než niečo zmení
   domov dalsi                     čo presne teraz: ktorý krok spustiť, čo opraviť, alebo na čo sa čaká u človeka
+  domov zmeny                     posledné zmeny nastavení, členov a telefónov tohto domu
   domov prijmi-profil             človek potvrdil návrh profilu (krok 06-domacnost)
   domov navrh-profilu             nový návrh, keď v Home Assistante pribudla izba alebo zariadenie
   domov navrh-profilu --uprav     návrh z platného profilu, keď v ňom človek chce niečo zmeniť; potvrdí ho prijmi-profil
@@ -33,6 +36,7 @@ Použitie:
   domov aktualizuj [verzia]       nasadí nové vydanie hneď (--samo: podľa nastavenia, spúšťa časovač)
   domov vrat                      späť na predošlú verziu, návrat zo snímky po potvrdení zmaže novšie údaje
   domov vrat --len-programy       vráti len programy a zachová dnešné údaje
+  domov suhlasy [téma]            ukáže stav možností, vo vybranej téme ich prejde po jednej
   domov suhlas                    na čo sa nová verzia pýta; kým človek neodpovie, je to vypnuté
   domov suhlas aktualizacie vsetky|bezpecnostne|ziadne
   domov suhlas <vec> ano|nie      zapíše odpoveď človeka a hneď ju prejaví; odvolať sa dá rovnako
@@ -87,6 +91,7 @@ Použitie:
   domov skupina napis <číslo>|nova|navrh|verejne    zapíše správu alebo JSON zo štandardného vstupu
   domov skupina hotovo <číslo>    uzavrie úlohu; na vstupe je JSON s výsledkom a dôkazom, voliteľne doplnok na ponúknutie
   domov aplikacia pozvi           QR kód, ktorým sa do aplikácie pridá telefón alebo spoločný tablet; len v termináli človeka
+  domov aplikacia priprav-tablet  QR kód pre sprievodcu Androidu na novom tablete v továrenskom stave, platí raz a 2 hodiny
   domov aplikacia zariadenia      pridané telefóny a tablety s ich číslami (krok 15-aplikacia)
   domov aplikacia odhlas <číslo>  stratený telefón hneď skončí a bez novej pozvánky sa už nevráti
   domov git stav                  Git domu a jeho kópie u hostiteľov (krok 16-git)
@@ -99,7 +104,10 @@ Použitie:
   domov sluzba stav               pripojené služby v domácej sieti a čo smú o dome vedieť (krok 17-sluzby)
   domov sluzba pridaj <adresa>    pripojí službu kódom z jej obrazovky, potvrdí to správca v telefóne; len človek v termináli
   domov sluzba odober <meno>      dom službe už nič nepovie a zabudne jej kľúč
+  domov limity                    limity služieb, ktoré si domácnosť pripojila: stav, okná, čas a zdroj merania; nič nemení
   domov licencia                  autor, licencia a záruka, autori súčastí (--vsetko: súpis všetkých súčastí a licencií)
+  domov o-programe                názov, verzia, vývojár, web, kontakt a licencia Redimo Domov
+  domov navod [kľúč]              zoznam integrácií, s kľúčom celý návod k jednej; ide aj pred inštaláciou (docs/integracie)
   každý príkaz aj s --json: na štandardný výstup ide len JSON, vety pre človeka na chybový výstup
 
 Návratové kódy: 0 v poriadku, 1 kontrola neprešla a treba niečo opraviť, 2 chybné použitie alebo práve beží iný krok,
@@ -212,9 +220,12 @@ def prikaz_kroky(args) -> int:
 
 
 def prikaz_over(args) -> int:
-    if args.samo and args.krok:
-        print("S --samo sa krok nezadáva, kontroluje sa celá domácnosť.", file=sys.stderr)
+    if (args.samo or args.straz) and args.krok or args.samo and args.straz:
+        print("S --samo ani --straz sa krok nezadáva a spolu sa nedávajú, kontroluje sa celá domácnosť.", file=sys.stderr)
         return 2
+    if args.straz:
+        from rd import straz
+        return _ukaz(args, straz.beh(vytvor_kontext()))
     if args.samo:
         from rd import udaje
         udaje.uprac(time.time())                 # prvé, aby sa starý výpis zmazal, aj keď stroje domácnosti nejdú
@@ -245,8 +256,14 @@ def prikaz_over(args) -> int:
         vypis_zistenia(zistenia, args.json, zoznam)
         kody.append(K.kod(zistenia))
         json_vystup.append({"id": kluc, "ok": kody[-1] == 0, "zistenia": zoznam})
+    straz_zoznam = []
+    if not args.krok:                            # disk, teplota, pamäť a adresy z dennej stráže, krokom nepatria
+        from rd import straz
+        if zistenia := straz.zistenia(time.time()):
+            vypis_zistenia(zistenia, args.json, straz_zoznam)
+            kody.append(K.kod(zistenia))
     if args.json:
-        vypis_json({"ok": not any(kody), "kroky": json_vystup})
+        vypis_json({"ok": not any(kody), "kroky": json_vystup, **({"straz": straz_zoznam} if straz_zoznam else {})})
     return 1 if 1 in kody else max(kody)
 
 
@@ -348,6 +365,22 @@ def prikaz_dalsi(args) -> int:
         print(f"{SYMBOL[stavy[kluc]]} {kluc} {nazov}. {'Čaká sa na človeka.' if na_cloveka else 'Treba to opraviť.'}")
         vypis_zistenia(zle, False, [])
         print(f"Potom spustite: {prikaz}")
+    return 0
+
+
+def prikaz_zmeny(args) -> int:
+    if os.geteuid() != 0:
+        print("Zmeny môže čítať len správca domáceho počítača.", file=sys.stderr)
+        return 3
+    s = vytvor_kontext().stroje["mozog"]
+    polia = "kedy,kto,typ,ciel,polia"
+    out = s.spusti(["mariadb", "kardea", "-N", "-B", "-e", f"SELECT {polia} FROM dom_zmeny"], cita=True)
+    riadky = [dict(zip(polia.split(","), r.split("\t"))) for r in out.text.splitlines()]
+    if args.json:
+        vypis_json(riadky)
+    else:
+        for r in riadky:
+            print("  ".join(r.values()))
     return 0
 
 
@@ -756,6 +789,64 @@ def prikaz_agent(args) -> int:
     return kod
 
 
+def _zapis_suhlas(kontext, vec, odpoved, hlasenia):
+    from rd import suhlasy
+    zle = []
+    with A.jediny_beh():                    # aktualizácia nasadzuje tie isté moduly
+        krok = suhlasy.odpovedz(kontext, vec, odpoved == "ano", K.nacitaj_kroky(extra_cesta()))
+        hlasenia.append(f"Odpoveď {'áno' if odpoved == 'ano' else 'nie'} je zapísaná.")
+        try:
+            zle = [f"{z.co} {z.rada}" for z in K.sprav(krok, kontext, extra_cesta()) if not z.ok]
+        except (ChybaPrikazu, K.NesplneneZavislosti) as e:
+            zle = [f"{e} Keď to opravíte, spustite bin/domov sprav {krok}."]
+    hlasenia += [f"V dome sa to ešte neprejavilo: {veta}" for veta in zle]
+    return zle
+
+
+def prikaz_suhlasy(args) -> int:
+    from rd import suhlasy
+    if args.tema is not None and args.tema not in suhlasy.TEMY:
+        print("Neznáma téma. Vyberte si z možností " + ", ".join(suhlasy.TEMY) + ".", file=sys.stderr)
+        return 2
+    k = vytvor_kontext()
+    temy = suhlasy.prehlad(k, args.tema)
+    if args.json:
+        vypis_json({"ok": True, "temy": temy})
+        return 0
+    for id_, tema in temy.items():
+        print(f"{tema['nazov']} (bin/domov suhlasy {id_})")
+        for vec, m in tema["moznosti"].items():
+            if args.tema:
+                m = suhlasy.prehlad(k, id_)[id_]["moznosti"][vec]
+            stav = "zapnuté" if m["zapnute"] else "vypnuté"
+            print(f"  {m['nazov']} ({vec}) – {stav}")
+            if not args.tema:
+                continue
+            print(m["prinos"], m["udaje"])
+            if najprv := m["najprv"]:
+                print(f"Najprv treba povoliť možnosť {suhlasy.PONUKA[najprv].nazov} ({najprv}).")
+            if m["vymazanie"]:
+                print(m["vymazanie"])
+            try:
+                odpoved = input("Zapnúť (áno), vypnúť (nie), preskočiť (Enter) alebo skončiť (koniec)? ").strip().lower()
+            except EOFError:
+                return 0
+            if odpoved == "koniec":
+                return 0
+            if odpoved not in ("áno", "ano", "nie"):
+                if odpoved:
+                    print("Odpoveď som nerozpoznal, voľba ostáva bez zmeny.")
+                continue
+            hlasenia = []
+            k.zapis = hlasenia.append
+            with K.jeden_krok():
+                zle = _zapis_suhlas(k, vec, "nie" if odpoved == "nie" else "ano", hlasenia)
+            print("\n".join(hlasenia))
+            if zle:
+                return 1
+    return 0
+
+
 def prikaz_suhlas(args) -> int:
     """Nový tok údajov, poskytovateľ AI alebo citlivá funkcia. Odpovedá vždy človek, agent jeho odpoveď len zapíše."""
     from rd import suhlasy
@@ -769,20 +860,13 @@ def prikaz_suhlas(args) -> int:
         return _ukaz(args, vysledok)
     znama = args.vec in (*suhlasy.otazky(), suhlasy.SIET) and args.odpoved in ("ano", "nie")
     if (args.vec is None) != (args.odpoved is None) or args.vec is not None and not znama:
-        print("Použitie: bin/domov suhlas, alebo bin/domov suhlas <vec> ano|nie. Veci a otázky vypíše prvý príkaz.",
+        print("Použitie: bin/domov suhlas, alebo bin/domov suhlas <vec> ano|nie. Možnosti ukáže bin/domov suhlasy.",
               file=sys.stderr)
         return 2
     kontext, hlasenia, zle = vytvor_kontext(), [], []
     kontext.zapis = hlasenia.append
     if args.vec is not None:
-        with A.jediny_beh():                    # aktualizácia nasadzuje tie isté moduly
-            krok = suhlasy.odpovedz(kontext, args.vec, args.odpoved == "ano", K.nacitaj_kroky(extra_cesta()))
-            hlasenia.append(f"Odpoveď {'áno' if args.odpoved == 'ano' else 'nie'} je zapísaná.")
-            try:
-                zle = [f"{z.co} {z.rada}" for z in K.sprav(krok, kontext, extra_cesta()) if not z.ok]
-            except (ChybaPrikazu, K.NesplneneZavislosti) as e:
-                zle = [f"{e} Keď to opravíte, spustite bin/domov sprav {krok}."]
-        hlasenia += [f"V dome sa to ešte neprejavilo: {veta}" for veta in zle]
+        zle = _zapis_suhlas(kontext, args.vec, args.odpoved, hlasenia)
     caka = suhlasy.cakaju(kontext, pre_oznam=args.vec is None)
     if caka:
         vec, otazka = next(iter(caka.items()))
@@ -1163,13 +1247,17 @@ def prikaz_siet(args) -> int:
         udaj = "<výzva>" if args.co == "preukaz" else "<číslo>"
         print(f"Toto smie len človek. Nech vo svojom termináli spustí: bin/domov siet {args.co} {udaj}", file=sys.stderr)
         return 3
-    krok, kontext, hlasenia, text = K.nacitaj_kroky(extra_cesta())["14-siet"], vytvor_kontext(), [], ""
+    krok, kontext, hlasenia, text, opis = K.nacitaj_kroky(extra_cesta())["14-siet"], vytvor_kontext(), [], "", {}
     if args.json:
         kontext.zapis = hlasenia.append
     if args.co == "suhlasim":
         kod = krok.suhlas(kontext, _potvrdi_hodnotenia)
     elif args.co == "uzol":
+        from rd import licencie
         kod, text = krok.samostatny_uzol(kontext)
+        povod = licencie.povod()
+        with contextlib.suppress(povod.ChybaPovodu):       # verejný opis uzla: len produkt a pôvod, nikam sa neposiela
+            opis = {"opis": povod.opis_uzla()}
     elif args.co == "stav":
         kod = krok.stav(kontext)
     elif args.co == "pripoj":
@@ -1203,7 +1291,7 @@ def prikaz_siet(args) -> int:
         kod, text = krok.pero(kontext, args.co, *([args.hodnota] if args.hodnota else []),
                               *([args.stav] if args.stav else []))
     if args.json:
-        vypis_json({"id": "14-siet", "siet": kod, "hlasenia": hlasenia + text.splitlines()})
+        vypis_json({"id": "14-siet", "siet": kod, "hlasenia": hlasenia + text.splitlines(), **opis})
     elif text:
         print(text, file=sys.stderr if kod else sys.stdout)
     return kod
@@ -1261,13 +1349,14 @@ def prikaz_skupina(args) -> int:
 
 def prikaz_aplikacia(args) -> int:
     """Telefóny a tablety v aplikácii. Pozvánku vidí len človek: kto ju má, vystupuje v aplikácii ako ten, komu patrí."""
-    from rd.kroky.k15_aplikacia import je_cislo_zariadenia
+    from rd.kroky.k15_aplikacia import TERMINAL, je_cislo_zariadenia
     if (args.co == "odhlas") != (args.cislo is not None) or args.cislo and not je_cislo_zariadenia(args.cislo):
-        print("Použitie: bin/domov aplikacia pozvi | zariadenia | odhlas <číslo>. Čísla vypíše bin/domov aplikacia zariadenia.",
-              file=sys.stderr)
+        print("Použitie: bin/domov aplikacia pozvi | priprav-tablet | zariadenia | odhlas <číslo>. Čísla vypíše bin/domov "
+              "aplikacia zariadenia.", file=sys.stderr)
         return 2
-    if args.co == "pozvi" and not (sys.stdin.isatty() and (VYSTUP or sys.stdout).isatty()):
-        print("Pozvánku smie vidieť len človek. Nech vo svojom termináli spustí: bin/domov aplikacia pozvi", file=sys.stderr)
+    if args.co in TERMINAL and not (sys.stdin.isatty() and (VYSTUP or sys.stdout).isatty()):
+        co = "Pozvánku" if args.co == "pozvi" else "Kód na prípravu tabletu"
+        print(f"{co} smie vidieť len človek. Nech vo svojom termináli spustí: bin/domov aplikacia {args.co}", file=sys.stderr)
         return 3
     kod, text = K.nacitaj_kroky(extra_cesta())["15-aplikacia"].program(vytvor_kontext(), args.co, args.cislo)
     if args.json:
@@ -1353,6 +1442,49 @@ def prikaz_sluzba(args) -> int:
     return kod
 
 
+LIMITY = "/opt/kardea/bin/kardea_limity.py"
+AGENT_NASTROJ = "/etc/redimo-domov/agent.json"          # zapisuje ho krok 10-agenti, prihlásenie v ňom nie je
+POLIA_LIMITOV = {"nazov", "stav", "okna", "kedy", "zdroj"}
+
+
+def _limity_agenta(k, kl) -> list:
+    """Nástroj agenta na stroji agenti. Jeho limit poskytovateľ verejne neudáva, preto je nemeraný."""
+    a = k.stroje.get("agenti")
+    try:
+        n = json.loads(a.citaj(AGENT_NASTROJ)) if a is not None else None
+        sluzby = {f"agent_{n['program']}": {"nazov": str(n["nazov"])[:40], "na_co": ["agent"]}} if n else {}
+    except (ChybaPrikazu, OSError, ValueError, KeyError, TypeError):
+        return []
+    return kl.prehlad({s: info for s, info in sluzby.items() if kl.RE_ID.fullmatch(s)}, {})
+
+
+def prikaz_limity(args) -> int:
+    """Limity služieb domácnosti. Len čítanie: kľúč, token, e-mail účtu ani rozhovor vo výpise nie sú."""
+    from jadro.kardea.bin import kardea_limity as kl
+    k = vytvor_kontext()
+    s = k.stroje.get("mozog")
+    if s is None:
+        print("Stroj mozog nie je zapojený. Najprv dokončite krok 01-stroje.", file=sys.stderr)
+        return 1
+    try:
+        sluzby = json.loads(s.spusti([LIMITY, "prehlad"], over=False, cita=True).text)["sluzby"]
+        if not isinstance(sluzby, list) or not all(isinstance(x, dict) and POLIA_LIMITOV <= x.keys() for x in sluzby):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        print("Prehľad limitov sa nedá prečítať. Spustite bin/domov sprav 08-hlas a skúste to znova.", file=sys.stderr)
+        return 1
+    sluzby += _limity_agenta(k, kl)
+    if args.json:
+        vypis_json({"id": "limity", "sluzby": sluzby})
+    elif not sluzby:
+        print("Domácnosť nemá pripojenú žiadnu službu s limitmi. Povely v dome fungujú aj bez nich.")
+    else:
+        teraz = time.time()
+        print("\n".join(kl.riadok(x, teraz) for x in sluzby))
+        print("Čo je nemerané, poskytovateľ neudáva. Platený režim ani vyšší strop dom sám nezapne.")
+    return 0
+
+
 def prikaz_licencia(args) -> int:
     """Autor, licencia a záruka. AGPL-3.0 žiada, aby sa k nim človek dostal priamo z programu."""
     from rd import licencie
@@ -1363,6 +1495,44 @@ def prikaz_licencia(args) -> int:
         vypis_json({"id": "licencia", "text": text})
     else:
         print(text, end="")
+    return 0
+
+
+def prikaz_o_programe(args) -> int:
+    """Pôvod programu a kontakt na vývojára z jadro/povod.json. To isté ukáže aplikácia aj záver inštalácie."""
+    from rd import licencie
+    povod = licencie.povod()
+    try:
+        udaje, text = povod.pre_aplikaciu(), povod.text()
+    except povod.ChybaPovodu as e:
+        print(e, file=sys.stderr)
+        return 1
+    if args.json:
+        vypis_json({"id": "o-programe", **udaje})
+    else:
+        print(text, end="")
+    return 0
+
+
+def prikaz_navod(args) -> int:
+    """Návody integrácií. Číta len súbory tohto stromu, stroje domácnosti netreba."""
+    from rd import navody
+    if args.kluc is None:
+        zoznam = navody.zoznam()
+        if args.json:
+            vypis_json({"id": "navod", "integracie": zoznam})
+        else:
+            print("\n".join(map(navody.riadok, zoznam)))
+            print("Celý návod: bin/domov navod <kľúč>")
+        return 0
+    p = navody.polozka(args.kluc)
+    if p is None:
+        print(f"Neznáma integrácia '{args.kluc}'. Známe: {', '.join(x['kluc'] for x in navody.zoznam())}.", file=sys.stderr)
+        return 2
+    if args.json:
+        vypis_json({"id": "navod", **p, "text": navody.navod(p)})
+    else:
+        print(navody.navod(p), end="")
     return 0
 
 
@@ -1387,7 +1557,8 @@ PO_SLOVENSKY = {
 def _meni_dom(args) -> bool:
     """Čítanie a skúšku nasucho môžeme nechať bežať aj počas inštalácie."""
     prikaz = args.prikaz
-    if prikaz in ("kroky", "plan", "dalsi", "aktualizacia", "navrhy", "ukaz", "kanal-registracia", "licencia"):
+    if prikaz in ("kroky", "plan", "dalsi", "aktualizacia", "navrhy", "ukaz", "kanal-registracia", "licencia", "o-programe",
+                  "suhlasy", "limity", "navod"):
         return False
     # Tieto príkazy zamknú až zápis po odpovedi. Kanál potvrdzuje odtlačok v transakcii na stroji mozog.
     if prikaz in ("schval", "udaje", "pristup") or prikaz == "vrat" and args.cislo is None:
@@ -1417,10 +1588,11 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="domov", usage="bin/domov <príkaz> [voľby]", epilog=_opis(),
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     pod = parser.add_subparsers(dest="prikaz", required=True, prog="bin/domov", metavar="<príkaz>", help=argparse.SUPPRESS)
-    for meno in ("kroky", "over", "sprav", "plan", "dalsi", "prijmi-profil", "navrh-profilu", "modul", "pamat", "udaje",
-                 "skus-obnovu", "zalohy", "skus-s-clovekom", "pristup", "aktualizacia", "aktualizuj", "vrat", "suhlas",
+    for meno in ("zmeny", "kroky", "over", "sprav", "plan", "dalsi", "prijmi-profil", "navrh-profilu", "modul", "pamat", "udaje",
+                 "skus-obnovu", "zalohy", "skus-s-clovekom", "pristup", "aktualizacia", "aktualizuj", "vrat", "suhlas", "suhlasy",
                  "aktualizacie", "vetva", "kanal-registracia", "kanal-kod", "kanal", "podpora", "balik", "siet", "skupina", "agent",
-                 "navrhy", "ukaz", "schval", "zamietni", "skusobna", "aplikacia", "git", "sluzba", "licencia"):
+                 "navrhy", "ukaz", "schval", "zamietni", "skusobna", "aplikacia", "git", "sluzba", "licencia", "o-programe",
+                 "limity", "navod"):
         p = pod.add_parser(meno, epilog=_opis(meno), formatter_class=argparse.RawDescriptionHelpFormatter)
         p.add_argument("--json", action="store_true", help="výpis ako JSON")
         p.add_argument("--tento-strom", action="store_true", help=argparse.SUPPRESS)
@@ -1428,6 +1600,8 @@ def main(argv=None) -> int:
                                      help="id kroku (bez neho sa overia všetky)")
     pod.choices["over"].add_argument("--samo", action="store_true",
                                      help="beh z časovača: človeku povie len problém, ktorý trvá dve noci")
+    pod.choices["over"].add_argument("--straz", action="store_true",
+                                     help="denná stráž z časovača: disky, teplota, pamäť, stroje, adresy a so súhlasom internet")
     pod.choices["skus-s-clovekom"].add_argument("vec", nargs="?", help="čo človek vyskúšal, napríklad povel")
     pod.choices["skus-s-clovekom"].add_argument("vysledok", nargs="?", choices=("ano", "nie"))
     pod.choices["skus-s-clovekom"].add_argument("poznamka", nargs="*", help="čo sa stalo")
@@ -1454,6 +1628,7 @@ def main(argv=None) -> int:
     pod.choices["aktualizuj"].add_argument("verzia", nargs="?", help="číslo vydania (bez neho najnovšie možné)")
     pod.choices["aktualizuj"].add_argument("--samo", action="store_true",
                                           help="beh z časovača: podľa nastavenia, okna a upozornenia")
+    pod.choices["suhlasy"].add_argument("tema", nargs="?", help="označenie témy z prehľadu")
     pod.choices["suhlas"].add_argument("vec", nargs="?", help="na čo sa verzia pýta, vypíše to bin/domov suhlas")
     pod.choices["suhlas"].add_argument("odpoved", nargs="?", choices=("ano", "nie", *A.VOLBY))
     pod.choices["aktualizacie"].add_argument("co", choices=("bezpecnostne", "funkcne", "odlozit"))
@@ -1481,7 +1656,7 @@ def main(argv=None) -> int:
                                                        "vydaj-zalohu", "obnov", "ulohy", "vezmi", "napis", "hotovo"))
     pod.choices["skupina"].add_argument("hodnota", nargs="?", help="dom, položka alebo číslo úlohy")
     pod.choices["skupina"].add_argument("--kod", action="store_true", help="zadať kód, ktorý vydal druhý dom")
-    pod.choices["aplikacia"].add_argument("co", choices=("pozvi", "zariadenia", "odhlas"))
+    pod.choices["aplikacia"].add_argument("co", choices=("pozvi", "priprav-tablet", "zariadenia", "odhlas"))
     pod.choices["aplikacia"].add_argument("cislo", nargs="?", help="číslo zariadenia pri odhlas")
     pod.choices["agent"].add_argument("nastroj", choices=("claude", "codex", "mistral"))
     for meno in ("ukaz", "schval", "zamietni"):
@@ -1498,12 +1673,14 @@ def main(argv=None) -> int:
     pod.choices["sluzba"].add_argument("co", choices=("stav", "pridaj", "odober"))
     pod.choices["sluzba"].add_argument("hodnota", nargs="?", help="adresa z obrazovky služby, pri odober jej meno")
     pod.choices["licencia"].add_argument("--vsetko", action="store_true", help="všetky súčasti iných autorov a texty licencií")
+    pod.choices["navod"].add_argument("kluc", nargs="?", metavar="kľúč", help="kľúč integrácie zo zoznamu, bez neho zoznam")
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:2] == ["siet", "preukaz"] and re.fullmatch(r"-[\w-]{21}", "".join(argv[2:])):
         argv.insert(2, "--")            # výzva je náhodná, pomlčka na začiatku z nej voľbu nerobí
     args = parser.parse_args(argv)
     handler = {"kroky": prikaz_kroky, "over": prikaz_over,
                "sprav": prikaz_sprav, "plan": prikaz_plan, "dalsi": prikaz_dalsi,
+               "zmeny": prikaz_zmeny,
                "prijmi-profil": prikaz_prijmi_profil,
                "navrh-profilu": prikaz_navrh_profilu,
                "modul": prikaz_modul,
@@ -1512,13 +1689,14 @@ def main(argv=None) -> int:
                "skus-obnovu": prikaz_skus_obnovu, "zalohy": prikaz_zalohy,
                "skus-s-clovekom": prikaz_skus_s_clovekom, "pristup": prikaz_pristup,
                "aktualizacia": prikaz_aktualizacia, "aktualizuj": prikaz_aktualizuj,
-               "vrat": prikaz_vrat, "suhlas": prikaz_suhlas, "aktualizacie": prikaz_aktualizacie, "vetva": prikaz_vetva,
+               "vrat": prikaz_vrat, "suhlas": prikaz_suhlas, "suhlasy": prikaz_suhlasy, "aktualizacie": prikaz_aktualizacie, "vetva": prikaz_vetva,
                "kanal-registracia": prikaz_kanal_registracia,
                "kanal-kod": prikaz_kanal_kod,
                "kanal": prikaz_kanal, "podpora": prikaz_podpora, "balik": prikaz_balik, "siet": prikaz_siet, "skupina": prikaz_skupina,
                "agent": prikaz_agent, "navrhy": prikaz_navrhy, "ukaz": prikaz_ukaz, "schval": prikaz_schval,
                "zamietni": prikaz_zamietni, "skusobna": prikaz_skusobna, "aplikacia": prikaz_aplikacia,
-               "git": prikaz_git, "sluzba": prikaz_sluzba, "licencia": prikaz_licencia}[args.prikaz]
+               "git": prikaz_git, "sluzba": prikaz_sluzba, "licencia": prikaz_licencia,
+               "o-programe": prikaz_o_programe, "limity": prikaz_limity, "navod": prikaz_navod}[args.prikaz]
     global VYSTUP
     VYSTUP = sys.stdout if args.json else None
     try:

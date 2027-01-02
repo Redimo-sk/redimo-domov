@@ -22,11 +22,13 @@ import json
 import os
 import re
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kardea_domacnost
+import kardea_ucenie_udaje
 import kardea_trezor_domov as trezor
 from kardea_ha_priprava import Ha
 from kardea_kanal import _bez_diakritiky
@@ -36,6 +38,7 @@ PROFIL = "/etc/kardea/domacnost"
 NAVRHY = "/var/lib/redimo-navrhy"
 DOPLNKY = "/opt/kardea/doplnky"
 UZOL = "/var/lib/redimo-siet/stav.json"
+PRITOMNOST = "/var/lib/redimo-app/pritomnost.json"     # príchod a odchod z telefónu, zapisuje ho server aplikácie
 NAJVIAC_RIADKOV = 100_000                     # z jednej tabuľky
 NAJVIAC_SUBOR, NAJVIAC_SPOLU = 2 * 1024 ** 2, 64 * 1024 ** 2          # vlastné moduly a návrhy
 NAJVIAC_PAMAT = 1536 * 1024 ** 2              # radšej nech vo výpise časť chýba, než aby vzal pamäť službám domu
@@ -94,7 +97,9 @@ TABULKY = {
     "aplikacia_odpocty": T("Odpočty a ich opravy", "moduly", "id",
                             dotaz="SELECT id,ciselnik,merane,hodnota,zapisane,opravuje "
                             "FROM aplikacia_odpocty WHERE dom=%(dom)s"),
-    "aplikacia_zariadenia": T("Telefóny a tablety v aplikácii", "clenovia", "id", ("kluc",)),
+    "aplikacia_zariadenia": T("Telefóny a tablety v aplikácii", "clenovia", "id",
+                              ("kluc", "zamok", "pin", "pin_komu", "pin_oznam", "pin_pokusy", "pozval", "prijali", "oznamit",
+                               "pozadie")),
     "portal_ucty": T("Účty portálu", "clenovia", "text", ("sol", "odtlacok", "totp", "krok", "pozvanka")),
     "portal_zariadenia": T("Zariadenia prihlásené v portáli", "clenovia", bez=("id", "dovera", "relacia")),
     "skupina_nastavenie": T("Nastavenie skupiny", "skupina",
@@ -138,6 +143,8 @@ TABULKY = {
     "llm_model_log": T("Ktorý model odpovedal", "dennik"),
     "spotreba_sluzieb": T("Spotreba účtov AI", "dennik"),
     "naklady_ai": T("Odhad nákladov na AI", "dennik"),
+    "dom_dennik": T("Čo dom urobil a prečo", "dennik", bez=("beh",)),
+    "aplikacia_kalendar": T("Súhlasy s osobným kalendárom", "clenovia", "id"),
     "portal_zmeny": T("Zmeny cez portál", "dennik"),
     "kardea_zamery": T("Zámery na zlepšenie", "dennik", bez=("hash_zamery",)),
     "kardea_novinky": T("Sledované novinky", "dennik", bez=("hash_novinky",)),
@@ -158,7 +165,13 @@ MIMO = {
     "rd_schema": "číslo verzie databázy",
     "ha_file_locks": "technický zámok na niekoľko minút",
     "portal_stare_tokeny": "odtlačky starých prihlásení",
-    "aplikacia_pozvanky": "odtlačky pozvánok do aplikácie, ktoré platia štvrť hodiny",
+    "aplikacia_odbery": "odtlačky kľúčov telefónov a počítadlá správ",
+    "aplikacia_spravy": "dočasný rad osobných správ do telefónov",
+    **dict.fromkeys(("aplikacia_poloha", "aplikacia_divaci", "aplikacia_trasa"), "osobné zdieľanie polohy v aplikácii"),
+    "aplikacia_priebeh": "dočasný priebeh domu s vetami viacerých ľudí, prístupný v aplikácii",
+    "aplikacia_tiche": "dočasné stíšenia hlásení dohľadu",
+    "aplikacia_pozvanky": "odtlačky pozvánok do aplikácie, ktoré platia najviac štvrť hodiny",
+    "aplikacia_priprava": "odtlačky kódov na prípravu tabletu, ktoré platia najviac dve hodiny",
     **dict.fromkeys(("filo_osobnost", "filo_dielo", "filo_mapa", "filo_myslienka", "filo_vyrok"), _TEXTY),
     **dict.fromkeys(("kanal_prud", "kanal_pokusy", "kanal_zneplatnene_kluce"), _SPOJENIE),
     "siet_tela": "vlastné sú pri siet_zapisy, cudzie nie sú údaj domácnosti",
@@ -199,6 +212,8 @@ SUBORY = (
     (UZOL, lambda d: {"uzol": d["kto_som"]} if d["kto_som"] else None, "siet", "uzol", "Kód vášho uzla"),
     ("/var/lib/kardea/pohodlie.json", lambda d: {k: d[k] for k in ("zapnute", "dni", "znacky")}, "nastavenia", "pohodlie",
      "Čo vám dom robí zle"),
+    ("/var/lib/kardea/ucenie.json", lambda d: {k: d[k] for k in ("vety", "pre_siet")}, "nastavenia", "ucenie",
+     "Vety, ktorým dom nerozumel"),
     ("/var/lib/redimo-vetva/zapnuta/vetva.json", None, "nastavenia", "vetva", "Zapnutá vetva"),
 )
 
@@ -210,6 +225,8 @@ def _cesta(cesta: str) -> Path:
 
 
 def _json(cesta: str):
+    if cesta == str(kardea_ucenie_udaje.SUBOR) and _cesta(cesta).is_file():
+        return kardea_ucenie_udaje.Ulozisko(_cesta(cesta)).cerstve(time.time())
     return json.loads(_cesta(cesta).read_text(encoding="utf-8"))
 
 
@@ -370,7 +387,7 @@ class Vypis:
             self.mimo["starsich_nastaveni"] = sum(1 for _ in _cesta(f"{PROFIL}-zalohy").glob("*"))
 
     def _osobny(self, tabulka: str, r: dict) -> bool:
-        return (tabulka == "znalosti_clenov" or tabulka == "znalosti" and r.get("osoba") is not None
+        return (tabulka in ("znalosti_clenov", "aplikacia_kalendar") or tabulka == "znalosti" and r.get("osoba") is not None
                 or tabulka == "skupina_suhlasy" or tabulka == "skupina_vlastne" and r["polozka"] in OSOBNE
                 or tabulka == "poznatky" and (self.osoby is None or r["osoba"] in self.osoby))
 
@@ -443,6 +460,13 @@ class Vypis:
         if preco:
             self.vynechane.append({"cesta": cesta, "preco": preco})
 
+    def pritomnost_z_telefonu(self) -> None:
+        """Kedy človek naposledy prišiel a odišiel podľa telefónu, len keď si to zapol. Patrí len jemu, spoločný výpis to spočíta.
+        Verejný hlásiaci kľúč a poradie hlásení nie sú údaj o človeku."""
+        ludia = self.skus("clenovia", "Príchod a odchod z telefónu", lambda: _json(PRITOMNOST), povinne=False) or {}
+        riadky = [{"osoba": o, **cisto(z, ("kluc", "poradie"))} for o, z in ludia.items() if isinstance(z, dict)]
+        self.riadky("clenovia", "pritomnost_telefon", "Príchod a odchod z telefónu", riadky, "id", lambda r: True)
+
     def vlastne_moduly(self) -> None:
         """Súbory modulov, ktoré si domácnosť pridala. Odkaz sa nečíta, viedol by hocikam, aj k trezoru."""
         koren, cast = _cesta(DOPLNKY), "vlastne-moduly"
@@ -470,10 +494,15 @@ class Vypis:
                 self._subor(f"navrhy/{cislo}/{cesta}", data)
 
     async def _z_ha(self) -> None:
-        """Len dve otázky, obe na čítanie: stavy a obsah zoznamov."""
+        """Stavy, obsah zoznamov a súkromné odkazy príjemcu."""
         token = _cesta("/etc/kardea/ha_token").read_text(encoding="utf-8").strip()
         async with self._spojenie(_json(f"{PROFIL}/stroje.json")["ha"]["adresa"], {"token": token}) as ha:
             stavy = [s for s in await ha.zavolaj("get_states") if ".redimo_domov_" in s["entity_id"]]
+            if self.clovek and any(s["entity_id"] == "sensor.redimo_domov_odkazy" for s in stavy):
+                odkazy = []
+                for osoba in self.clovek.clenovia:
+                    odkazy.extend(await ha.zavolaj("redimo_domov/odkazy", osoba=osoba))
+                self.pridaj("pamat", "odkazy", "Neodovzdané odkazy", odkazy)
             for s in (s for s in stavy if s["entity_id"].startswith("todo.")):
                 nazov = (s.get("attributes") or {}).get("friendly_name") or s["entity_id"]
                 try:
@@ -547,6 +576,7 @@ def vyber(osoba: str | None = None, spojenie=Ha) -> tuple[int, dict]:
         v.skus("", "Nastavenie domácnosti", v.zo_suborov)
         if db is not None:
             v.skus("", "Databáza domácnosti", lambda: v.z_databazy(db))
+        v.skus("clenovia", "Príchod a odchod z telefónu", v.pritomnost_z_telefonu)
     finally:
         if db is not None:
             db.close()

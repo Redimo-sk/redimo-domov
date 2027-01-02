@@ -525,7 +525,7 @@ def test_novy_dom_ma_od_prveho_dna_zapnute_co_vie_a_vie_na_to_zariadenia(tmp_pat
     assert {m for m, v in n["domacnost"]["moduly"].items() if v} == {
         "hlas", "svetla", "kurenie", "siet", "dohlad", "rano_vecer", "odchod", "pamat", "samokontrola", "budik", "hudba", "tv",
         "nakup", "casovac", "spotrebice", "vzduch", "otazky"}
-    izby = {"svetla.spalna", "svetla.obyvacia_izba", "svetla.horna_chodba", "svetla.predsien"}
+    izby ={"svetla.spalna", "svetla.obyvacia_izba", "svetla.horna_chodba", "svetla.predsien"}
     assert {k: v for k, v in n["roly"].items() if k not in izby and not k.startswith("termostat.")} == {
         "oznamenia.telefony": ["notify.vzor_mobil"], "tv.televizory": ["media_player.vzor_tv"],
         "svetla.pohyb_horna_chodba": ["binary_sensor.vzor_pohyb_chodba"], "svetla.jas_horna_chodba": "sensor.vzor_jas",
@@ -616,6 +616,26 @@ def test_odpovede_na_otazky_sa_beziacemu_domu_len_ponuknu(tmp_path):
     assert not kd.nacitaj(tmp_path).modul("otazky")
     n = navrh(dom({"Spálňa": []}), existujuci=tmp_path)
     assert idcka(n) == {"novinky"} and "odpovede na bežné otázky" in n["otazky"][0]["otazka"]
+
+
+@pytest.mark.parametrize("suhlas", [None, False, True])
+def test_prosba_o_pomoc_az_po_suhlase(tmp_path, suhlas):
+    from rd import suhlasy
+
+    n = navrh(dom({"Spálňa": []}))
+    assert n["domacnost"]["moduly"]["prosba"] is False
+    assert "prítomnosti" in suhlasy.otazky()["prosba"]
+    prijmi(tmp_path, n)
+    subor = tmp_path / "domacnost.json"
+    dom_json = json.loads(subor.read_text(encoding="utf-8"))
+    del dom_json["moduly"]["prosba"]
+    subor.write_text(json.dumps(dom_json), encoding="utf-8")
+    n = navrh(dom({"Spálňa": []}), existujuci=tmp_path)
+    assert not n["domacnost"]["moduly"]["prosba"] and not n["otazky"]
+    dom_json["moduly"]["prosba"] = True
+    dom_json["suhlasy"] = {"prosba": suhlas}
+    subor.write_text(json.dumps(dom_json), encoding="utf-8")
+    assert kd.nacitaj(tmp_path).modul("prosba") is (suhlas is True)
 
 
 def test_prvy_reproduktor_a_televizor_po_prijati_profilu_ponuknu_budik_hudbu_a_tv(tmp_path):

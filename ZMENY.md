@@ -2,6 +2,32 @@
 
 Čo sa vo verzii zmení pre ľudí. Ako sa píšu, je v [docs/VYDAVANIE.md](docs/VYDAVANIE.md).
 
+## 2026.12.13
+Súhlas: žiadny
+
+Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V akom stave sú časti.
+
+- Pribudlo veľa nových možností pre telefón, hlas a domácnosť. Čo pracuje s údajmi ľudí, je vypnuté, kým to sami nezapnete.
+  Pozriete si ich po témach príkazom `bin/domov suhlasy`.
+- Aplikácia domu má nové obrazovky pre telefón aj tablet: hudbu, televízor, kúrenie, svetlá, budík a hodiny. Telefón sa dá
+  zamknúť odtlačkom alebo tvárou a na spoločnom tablete môžu dospelí použiť vlastný PIN.
+- Opravili sme pridanie telefónu pozvánkou a čas domu na obrazovke. Zariadenie, ktoré z domu zmizlo, z nej zmizne hneď.
+  V nastaveniach nájdete kontakt na vývojára.
+- Dom vie film, vlastné scény, farbu a odtieň svetla hlasom, pomalé zhasínanie, hudbu vo viacerých izbách a tipy na filmy
+  z knižnice, ktorú si pripojíte.
+- Na volanie o pomoc dom odpovie aj počas filmu a v tichom režime a poradí zavolať 112, sám nikomu nevolá. Keď mu poviete, že
+  máte hostí, súkromné veci nepovie nahlas.
+- Kúrenie má strop, pri mraze a mlčiacich teplomeroch drží bezpečnú teplotu a o neodpovedajúcom kotle pošle naliehavú správu.
+  Pri úniku plynu dom sám nič nespína.
+- Dom sleduje batérie, časté výpadky a nezvyčajnú spotrebu. Počítač stráži aj cez deň. Známu poruchu môžete stíšiť, poplach nie.
+- Keď poplach skončí, príde jedna správa o tom, čo sa skončilo a čo dom nevie potvrdiť. Všeobecne pomenované vypínače dostanú
+  mená podľa miestnosti, mená od vás sa nemenia.
+- Správca vidí limity služieb AI, ktoré si domácnosť pripojila, a dom pri ich vyčerpaní použije povolenú náhradu. Pribudli návody
+  na stavbu domu bez agenta aj na jednotlivé zapojenia, vypíše ich `bin/domov navod`.
+- Známe obmedzenie: aplikácia funguje len v domácej sieti. Heslá a čísla, ktoré asistentke poviete, dom pred umelou
+  inteligenciou zatiaľ neskrýva.
+
+
 ## 2026.12.12
 Súhlas: žiadny
 

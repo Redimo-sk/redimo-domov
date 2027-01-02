@@ -239,6 +239,12 @@ script:
       zastav: >-
         {{ 'vacuum.stop' if state_attr('[[ vysavac ]]', 'supported_features') | int(0) | bitwise_and(8) else 'vacuum.pause' }}
     sequence:
+      - if: "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ poplach_svetiel(true) == 'true' }}"
+        then:
+          - variables:
+              vysledok: {ok: false, veta: "Pri úniku plynu vysávač neovládam."}
+          - stop: "Únik plynu."
+            response_variable: vysledok
       - choose:
           - conditions: "{{ chcem == 'vysavaj' and predtym not in ['cleaning', 'unavailable', 'unknown'] }}"
             sequence:
@@ -434,6 +440,7 @@ automation:
 [% endif %]
     conditions:
       - "{{ is_state('input_boolean.[[ P ]]_vysavac_sam', 'on') }}"
+      - "{% from 'redimo_domov.jinja' import poplach_svetiel %}{{ not poplach_svetiel(true) }}"
     actions:
       - variables:
           v: "{{ [[ v() ]] }}"
@@ -516,7 +523,7 @@ automation:
             {%- set bolo = state_attr('[[ PAMAT ]]', 'povedane') or {} -%}
             {%- set stroje = state_attr('[[ PAMAT ]]', 'stroje') or {} -%}
             {%- set v = [[ v() ]] -%}
-            {%- set ns = namespace(k={}, mlcky={}, spolu=[], vety=[]) -%}
+            {%- set ns = namespace(k={}, mlcky={}, spolu=[], vety=[], prosby=[], prosene={}) -%}
 [% if ns.stroje %]
             {#- Kto hlásenia vypol, toho starý koniec neprekvapí ani po ich zapnutí. -#}
             {%- set hlasit = is_state('input_boolean.[[ P ]]_hlasit', 'on') -%}
@@ -539,8 +546,17 @@ automation:
             {%- endif -%}
             {%- elif s.dvere and kluc ~ ' dvere' not in bolo and not m.otvorena and t - koniec >= 3600 and t - bolo[kluc] >= 3000
                 and is_state(s.dvere, 'off') and states[s.dvere].last_changed.timestamp() <= koniec + 60 -%}
+[% if modul("prosba") %]
+            {#- Bielizeň z práčky vyberie človek, o ktorého požiada modul Prosba. Celému domu sa to preto nehovorí. -#}
+            {%- set ns.prosene = dict(ns.prosene, **{kluc ~ ' dvere': t}) -%}
+            {%- set ns.prosby = ns.prosby + [{'vec': 'spotrebice ' ~ kluc ~ ' dvere', 'deti': true,
+                'miesto': area_id(s.dvere) or area_id(s.snimac) or '', 'hotovo': {'entita': s.dvere, 'stav': ['on']},
+                'co': {'pracka': 'vybrať bielizeň z práčky', 'susicka': 'vybrať bielizeň zo sušičky',
+                    'umyvacka': 'vyložiť umývačku'}[id_], 'preco': s.nazov ~ ' je hotová a ešte ju nikto neotvoril.'}] -%}
+[% else %]
             {%- set ns.k = dict(ns.k, **{kluc ~ ' dvere': t}) -%}
             {%- set ns.vety = ns.vety + [s.nazov ~ ' je hotová a ešte ju nikto neotvoril.'] -%}
+[% endif %]
             {%- endif -%}
             {%- endif -%}
             {%- endfor -%}
@@ -548,24 +564,63 @@ automation:
 [% if vysavac %]
             {%- for druh, veta in [('chyba', 'Vysávač sa zastavil a hlási poruchu, [[ pozrite ]] sa naň.'),
                 ('kos', 'Vysávač má plný kôš.'), ('nerozbehol', 'Vysávač som poslala upratovať, ale nerozbehol sa.')]
-                if v.get(druh) and t - v[druh] >= 60 -%}
+                if v.get(druh) and t - v[druh] >= 60[% if modul("dohlad") %] and druh != 'kos'[% endif %] -%}
             {%- set kluc = 'vysavac ' ~ druh ~ ' ' ~ v[druh] -%}
             {%- if kluc in bolo -%}
             {%- elif is_state('input_boolean.[[ P ]]_vysavac_hlasit', 'on') -%}
+[% if modul("prosba") %]
+            {#- Plný kôš a poruchu rieši človek, o ktorého požiada modul Prosba. -#}
+            {%- if druh in ['chyba', 'kos'] -%}
+            {%- set ns.prosene = dict(ns.prosene, **{kluc: t}) -%}
+            {%- set ns.prosby = ns.prosby + [{'vec': 'spotrebice ' ~ kluc, 'deti': druh == 'kos', 'miesto': area_id('[[ vysavac ]]') or '',
+                'co': 'vyprázdniť kôš vysávača' if druh == 'kos' else 'pozrieť sa na vysávač',
+                'preco': 'Vysávač má plný kôš.' if druh == 'kos' else 'Zastavil sa a hlási poruchu.',
+                'hotovo': {'entita': [[ (kos or "") | y ]], 'stav': ['off']} if druh == 'kos'
+                    else {'entita': '[[ vysavac ]]', 'stav': ['docked', 'cleaning', 'returning', 'idle']}}] -%}
+            {%- else -%}
             {%- set ns.k = dict(ns.k, **{kluc: t}) -%}{%- set ns.vety = ns.vety + [veta] -%}
+            {%- endif -%}
+[% else %]
+            {%- set ns.k = dict(ns.k, **{kluc: t}) -%}{%- set ns.vety = ns.vety + [veta] -%}
+[% endif %]
             {%- else -%}{%- set ns.mlcky = dict(ns.mlcky, **{kluc: t}) -%}
             {%- endif -%}
             {%- endfor -%}
 [% endif %]
             {%- set prva = [zoznam_slovom([ns.spolu[0]] + ns.spolu[1:] | map('lower') | list)
                 ~ (' skončili.' if ns.spolu | length > 1 else ' skončila.')] if ns.spolu else [] -%}
-            {{ {'k': ns.k, 'mlcky': ns.mlcky, 'text': (prva + ns.vety) | join(' ')} }}
+            {{ {'k': ns.k, 'mlcky': ns.mlcky, 'text': (prva + ns.vety) | join(' '), 'prosby': ns.prosby,
+                'prosene': ns.prosene} }}
           zaciatok: "{{ now().timestamp() }}"
       - if: "{{ sprava.mlcky | length > 0 }}"
         then:
           - event: redimo_domov_spotrebice
             event_data:
               povedane: "{{ sprava.mlcky }}"
+[% if modul("prosba") %]
+      # Vec pre modul Prosba v pevnom tvare (docs/MODULY.md, Prosba o pomoc). Za ohlásenú platí, až keď ju Prosba prijala. Pri
+      # plnom rade ju neprijme a o minútu sa skúsi znova.
+      - if: "{{ sprava.prosby | length > 0 }}"
+        then:
+          - repeat:
+              for_each: "{{ sprava.prosby }}"
+              sequence:
+                - event: redimo_domov_prosba
+                  event_data:
+[% for pole in ["vec", "co", "miesto", "preco", "hotovo", "deti"] %]
+                    [[ pole ]]: "{{ repeat.item.[[ pole ]] }}"
+[% endfor %]
+          - delay: 1
+          - action: redimo_domov.prosby
+            response_variable: prijem
+            continue_on_error: true
+          - event: redimo_domov_spotrebice
+            event_data:
+              povedane: >-
+                {%- set a = prijem | default({}, true) -%}
+                {%- set prijate = (a.get('rad') or {}) | list + (a.get('bolo') or {}) | list -%}
+                {{ dict(sprava.prosene.items() | selectattr('0', 'in', prijate | map('regex_replace', '^spotrebice ', '') | list)) }}
+[% endif %]
       - condition: template
         value_template: "{{ sprava.k | length > 0 }}"
 [% if hovori %]

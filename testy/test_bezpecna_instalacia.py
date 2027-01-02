@@ -195,7 +195,7 @@ def test_len_programy_urobi_novu_snimku_aj_v_prvy_den(domov, navrat, monkeypatch
     a, stav, zmeny = navrat
     monkeypatch.setattr(K, "stav", lambda *args: {"01-stroje": "hotovy"})
     monkeypatch.setattr(a, "_plan", lambda *args: [])
-    monkeypatch.setattr(a, "_priprav", lambda verzia, kroky: (verzia, "nova"))
+    monkeypatch.setattr(a, "_priprav", lambda verzia, kroky, **_: (verzia, "nova"))
     monkeypatch.setattr(a, "_vymen", lambda r, *args: zmeny.append(r) or A.Vysledok(0, "Hotovo."))
     assert domov.main(["vrat", "--len-programy"]) == 0
     assert zmeny == [60, ("1", "nova"), 0]

@@ -112,7 +112,7 @@ Pýtaj sa po jednej a vlastnými slovami, za človeka nerozhoduj. Keď nevie, po
 |---|---|---|
 | po `01-stroje` | „Rezervujete strojom v routeri tieto adresy?“ | adresy a MAC vypíše kontrola kroku; pokračovať sa dá aj bez toho |
 | po `04-ha` | „Nainštalujete si do telefónu aplikáciu Home Assistant a prihlásite sa v nej?“ | bez nej správca nemá čím potvrdzovať zmeny a dom mu nemá kam písať |
-| pred `05-ucty` | „Chcete sa s asistentkou aj voľne rozprávať? Treba na to kľúč API od Googlu, Mistralu, OpenAI alebo Anthropicu, platí sa podľa spotreby. Pôjdu tam vety, ktorým dom sám nerozumie. Zvuk povelov len vtedy, keď to neskôr zvlášť povolíte.“ | áno: kľúč si vytvorí u poskytovateľa a v konzole zadá `domov-trezor vloz MISTRAL_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` alebo `ANTHROPIC_API_KEY`; nie: povely fungujú ďalej a kľúč sa dá pridať neskôr; čo všetko účet dostane, je v [UDAJE.md](UDAJE.md) |
+| pred `05-ucty` | „Chcete sa s asistentkou aj voľne rozprávať? Treba na to kľúč API od Googlu, Mistralu, OpenAI alebo Anthropicu, platí sa podľa spotreby. Pôjdu tam vety, ktorým dom sám nerozumie. Ak pripojíte viac účtov, pri výpadku dostane rozhovor aj ďalší poskytovateľ. Zvuk povelov len vtedy, keď to neskôr zvlášť povolíte.“ | áno: kľúč si vytvorí u poskytovateľa a v konzole zadá `domov-trezor vloz MISTRAL_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` alebo `ANTHROPIC_API_KEY`; nie: povely fungujú ďalej a kľúč sa dá pridať neskôr; čo všetko účet dostane, je v [UDAJE.md](UDAJE.md) |
 | pred `06-domacnost` | „Sú vaše zariadenia v Home Assistante a každé vo svojej izbe?“ | kým nie, počkaj; ísť sa dá aj bez nich a doplniť ich neskôr |
 | `06-domacnost` | „Kto u vás býva? Kto je správca domácnosti, kto dospelý a kto dieťa?“ | `osoby` v `domacnost.json`; správca má rolu `vlastnik` |
 | | „Ako sa má domácnosť volať?“ | `nazov` a `id` |
@@ -216,19 +216,25 @@ aplikácii Home Assistant.
 | Modul | Čo robí | Bez čoho nepôjde | V Home Assistante s vymyslenými zariadeniami |
 |---|---|---|---|
 | `hlas` | hlásenia, miestny prepis a hlas | nič | vyskúšaný |
-| `svetla` | vety o všetkých svetlách, zabudnuté svetlá, pohyb | svetlá v izbách | vyskúšaný |
+| `svetla` | vety o všetkých svetlách, zabudnuté svetlá, pohyb, režim film, vlastné scény, ozdobné svetlá z roly `svetla.ozdobne` | svetlá v izbách; na film televízor | vyskúšaný; film, scény a ozdobné svetlá ešte nie |
 | `budik` | zobudí svetlom a zvukom | reproduktor | vyskúšaný |
 | `kurenie` | teplota podľa času, kotol podľa izieb | termostaty v izbách | vyskúšaný |
 | `rano_vecer` | ranný prehľad a dobrá noc | nič, počasie a kalendár sa hodia | vyskúšaný |
 | `odchod` | pri odchode zhasne a pripomenie otvorené | nič, samočinne potrebuje telefóny ľudí | vyskúšaný |
-| `dohlad` | voda, dym, mraznička, okná, batérie | snímače | vyskúšaný |
+| `dohlad` | voda, dym, mraznička, okná, batérie; kedy sa batéria minie, čo často vypadáva, voda tečúca v prázdnom dome a nočná spotreba elektriny | snímače; na spotrebu vodomer alebo elektromer (`spotreba.vodomer`, `spotreba.elektromer`) | vyskúšaný; batérie dopredu, výpadky a spotreba ešte nie |
 | `pamat` | zapamätá si a pripomenie, člen v nastaveniach vidí a maže, čo si pamätá od neho; so súhlasom `pamat_vyznam` hľadá aj podľa významu | nič, na hľadanie podľa významu účet AI s modelom na pamäť | vyskúšaný; Čo o mne dom vie a hľadanie podľa významu ešte nie |
 | `samokontrola` | skúša, či hlas funguje, opraví ho, povie, čo je v neporiadku a čo dom urobil sám, a stráži náklady na AI | nič | ešte nie |
 | `nakup` | nákupný zoznam hlasom, na stránke Domov a v aplikácii | nič | vyskúšaný |
 | `casovac` | minútky, ktoré sa ozvú tam, kde vznikli, a prežijú reštart | nič | vyskúšaný |
 | `spotrebice` | povie, že práčka skončila, a pošle vysávač upratovať | zásuvka s meraním, pripojený spotrebič alebo vysávač | ešte nie |
 | `vzduch` | povie, aký je vzduch, odsaje vlhkosť, na noc stíši čističku | vlhkomer, na odsávanie ventilátor | vyskúšaný |
+| `ucenie` | správca v Nastaveniach stránky Domov vyberie význam nepochopenej vety alebo ju zahodí. Naučenie potvrdí schválením návrhu doplnku `naucene` | súhlas `ucenie`, služba z kroku `09-moduly`, miesto na návrhy z kroku `10-agenti`. Na odovzdanie viet agentovi treba osobitný súhlas `ucenie_agent` | ešte nie |
+| `pritomnost` | kto je doma aj podľa domácej siete: telefón, ktorý si člen sám vybral v nastaveniach integrácie, je `device_tracker` pri jeho osobe; preč až po 15 minútach ticha, pri reštarte routera sieti neverí | súhlas človeka, v profile `pritomnost` ako `person.…` s účtom člena, časovač z kroku `09-moduly` | ešte nie |
 | `otazky` | odpovie na bežné otázky aj bez účtu AI a bez internetu, nič nemení | nič, snímače, predpoveď počasia a kalendár sa hodia | ešte nie |
+| `pocasie` | výstrahy pred vetrom, mrazom a poľadovicou, včerajšie merania | predpoveď, pre minulé merania vonkajšia stanica | ešte nie |
+| `prosba` | keď dom potrebuje ruky, poprosí jedného človeka doma a overí, či je hotovo | súhlas a osobný telefón alebo údaj o izbe | ešte nie |
+| `odkazy` | súkromné odkazy pre členov domácnosti | súhlas a vlastný účet príjemcu | ešte nie |
+| `filmy` | výber a prehrávanie filmov z domácej knižnice | súhlas, knižnica a modul Televízor | ešte nie |
 | `tv` | televízor hlasom | televízor | vyskúšaný |
 | `hudba` | rádio a vlastná hudba | reproduktor | vyskúšaný |
 | `zavlaha` | polievanie po okruhoch | ventily alebo vypínače okruhov | vyskúšaný |
@@ -320,6 +326,11 @@ Ty domácnosť len inštaluješ. Agent, ktorý ju bude neskôr zlepšovať, bež
 
 ## Na čo sa verzia pýta
 Vec, ktorá potrebuje osobitný súhlas domácnosti (nové údaje von, poskytovateľ AI, kamera, mikrofón, zámok), prichádza vypnutá.
+Voliteľné možnosti ponúkni až na požiadanie. `bin/domov suhlasy --json` vráti témy, kľúče, stav, prínos,
+údaje, podmienku a spôsob vymazania. Na jednu tému použi napríklad `bin/domov suhlasy hlas --json`.
+Človeku vysvetli prínos aj údaje. Každú voľbu zapíš zvlášť až po jeho odpovedi cez `bin/domov suhlas <vec> ano|nie`.
+Ak chýba podmienka, aj na ňu potrebuješ osobitné áno. Ponuka nebráni odovzdaniu.
+
 1. Po poslednom kroku inštalácie a po každej aktualizácii spusti `bin/domov suhlas`. Ukáže najviac jednu otázku.
 2. Prečítaj ju človeku presne tak, ako je. Nerozhoduj zaň ani mu odpoveď nenavrhuj.
 3. Pri aktualizáciách zapíš jednu z troch možností podľa tabuľky otázok a znova spusti `bin/domov suhlas`. Ostatné odpovede
@@ -348,7 +359,11 @@ Vec, ktorá potrebuje osobitný súhlas domácnosti (nové údaje von, poskytova
    poskytovatelia účtov alebo miesto či čas záloh, spusti krok 13 znova. Aj vtedy skončí kódom 3, kým ti človek
    prístup neodoberie.
 
-`/opt/redimo-domov` po inštalácii nemaž. Spúšťajú sa odtiaľ aktualizácie aj nočná kontrola (`bin/domov over --samo`).
+`/opt/redimo-domov` po inštalácii nemaž. Spúšťajú sa odtiaľ aktualizácie, nočná kontrola (`bin/domov over --samo`) aj denná
+stráž počítača (časovač `redimo-domov-straz` každých päť minút, celá kontrola raz za štvrťhodinu). Čo stráž naposledy našla,
+napríklad plný disk, horúci disk, stojaci stroj alebo časť, ktorú nevedela skontrolovať, vypíše na konci aj `bin/domov over`.
+Zmenenú adresu stroja `ha` alebo `mozog` zapíše do profilu sama cez návrh a prijatie ako v kroku `06-domacnost`; návrh, ktorý
+práve rozpracúvaš s človekom, nechá tak. Či ide internet, skúša len so súhlasom `straz_internet`.
 
 ## Domáca skupina
 Človek, ktorý má viac domov, ich môže spojiť. Dom, ktorý je sám, ju nepotrebuje a nič navyše v ňom nebeží,

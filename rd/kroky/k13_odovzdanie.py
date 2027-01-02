@@ -1,7 +1,7 @@
 """Krok 13-odovzdanie: domácnosť preberá človek.
 
-Ide celkom posledný, aj po krokoch s vyšším číslom. Overí celok, zapne to, čo sa má diať samo (aktualizácie a nočnú kontrolu),
-a pripraví doklad, v ktorom je po slovensky, čo dom vie a ako s ním žiť. Potom človek s agentom vyskúša tri veci. Hotové je
+Ide celkom posledný, aj po krokoch s vyšším číslom. Overí celok, zapne to, čo sa má diať samo (aktualizácie, nočnú kontrolu a
+dennú stráž počítača), a pripraví doklad, v ktorom je po slovensky, čo dom vie a ako s ním žiť. Potom človek s agentom vyskúša tri veci. Hotové je
 to, až keď človek agentovi odoberie prístup (rd/pristup.py), záverečnú kontrolu preto robí po agentovi on alebo noc.
 Kanál (11), záloha (12) a kroky s vyšším číslom odovzdanie nezdržia, krok len povie, čo v nich chýba. Výpadok internetu nie
 je porucha domu a krok to tak aj povie.
@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from rd import aktualizacia as A
 from rd import kroky as K
 from rd import odovzdanie as O
-from rd import pristup, vydanie, zaloha
+from rd import licencie, pristup, vydanie, zaloha
 from rd.kontext import ChybaNastavenia
 from rd.kroky import CLOVEK, INTERNET, Krok, Zistenie
 from rd.kroky import k12_zalohy as k12
@@ -52,7 +52,8 @@ VYSLEDKY = "/var/lib/redimo-domov/odovzdanie.json"
 POMOC = "/opt/kardea/bin/kardea_ha_pomoc.py"
 PROGRAMY = ("kardea_ha_pomoc.py", "kardea_ha_priprava.py", "kardea_domacnost.py")
 JEDNOTKY_V_REPO = REPO / "instalacia" / "hostitel" / "systemd"
-CASOVACE = {"redimo-domov-aktualizacia": "Časovač aktualizácií", "redimo-domov-kontrola": "Časovač nočnej kontroly"}
+CASOVACE = {"redimo-domov-aktualizacia": "Časovač aktualizácií", "redimo-domov-kontrola": "Časovač nočnej kontroly",
+            "redimo-domov-straz": "Časovač dennej stráže počítača"}
 DRUHY = ("service", "timer")
 NEBLOKUJU = ("11-kanal", "12-zalohy")
 NEDOKONCENE = "Nedokončené, odovzdanie to nezdrží: "
@@ -359,6 +360,11 @@ class Odovzdanie(Krok):
                 f"{KARTICKA_PRIKAZ}")
         k.zapis("Keď agent skončí, človek mu odoberie prístup:\n" + "\n".join(
             f"{i}. {x.replace('`', '')}" for i, x in enumerate(O.ODOBRATIE, 1)))
+        povod = licencie.povod()
+        try:                                     # pôvod a kontakt na vývojára, ten istý ako bin/domov o-programe
+            k.zapis(povod.text().rstrip("\n"))
+        except povod.ChybaPovodu as e:
+            k.zapis(str(e))
 
     def obnov_doklad(self, k) -> None:
         """Pred nočnou kontrolou obnoví len doklad, v ktorom sa zmenili premenlivé údaje."""

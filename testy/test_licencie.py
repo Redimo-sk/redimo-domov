@@ -92,7 +92,7 @@ def test_co_sa_stahuje_je_v_supise(zisti, priklad):
 
 
 def test_v_supise_nie_je_co_uz_dom_nestahuje():
-    treba = {*_pip(), *_stiahnutia(), *_apt(), *_doplnky_a_modely(), *_sablony(), "subor:pismo"}
+    treba = {*_pip(), *_stiahnutia(), *_apt(), *_doplnky_a_modely(), *_sablony(), "subor:pismo", "android:zxing"}
     assert set(PODLA_ID) == treba and len(PODLA_ID) == sum(len(s["id"]) for s in SUCASTI)
 
 
@@ -116,7 +116,16 @@ def test_kazda_adresa_suboru_v_kode_je_v_zozname_stiahnuti():
 def test_cudzi_subor_v_strome_je_v_supise():
     out = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=True, check=True, timeout=60)
     v_strome = {c for c in out.stdout.decode("utf-8").split("\0") if Path(c).suffix.lower() in CUDZI_SUBOR}
-    assert v_strome == {s["kde"] for s in SUCASTI if s["sirime"]}
+    assert v_strome == {s["kde"] for s in SUCASTI if s["sirime"] and "android:zxing" not in s["id"]}
+
+
+def test_zxing_je_v_aplikacii_a_v_strome_je_len_zdroj():
+    s = PODLA_ID["android:zxing"]
+    zostav = (REPO / s["kde"]).read_text(encoding="utf-8")
+    assert s["sirime"] and s["licencia"] == "Apache-2.0" and s["autor"] == "Autori ZXing"
+    assert s["zdroj"] == "https://github.com/zxing/zxing"
+    assert f'zxing-core-{s["verzia"]}.jar' in zostav and Path(s["text"]).name in zostav
+    assert not list((REPO / "jadro/android").rglob("*.apk"))
 
 
 def test_kazda_polozka_je_uplna_a_licencia_ma_skratku():

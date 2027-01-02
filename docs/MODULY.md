@@ -48,7 +48,8 @@ Priečinok `jadro/moduly/<id>/`, `<id>` je zo zoznamu modulov v [PROFIL.md](PROF
   (`packages/redimo_domov_straz_skripty.yaml`). Povolí len skript zo zoznamu, ktorého skutočný obsah odtlačku zodpovedá.
   Zmenený, premenovaný alebo cudzí skript posúdi ako každý iný. Premennú, ktorá nie je medzi poliami skriptu, od AI neprijme.
 - Tú istú rolu môže mať viac modulov, človek ju vyplní raz. Otázka a domény sú potom všade rovnaké, napríklad
-  `dom.nehlasit`: čo smie ostať otvorené alebo zapnuté a človek o tom nechce počuť.
+  `dom.nehlasit`: čo smie ostať otvorené alebo zapnuté a človek o tom nechce počuť. Dohľad také zariadenie vynechá všade, aj pri
+  batériách, výpadkoch a spotrebe.
 - `zvuky`: vlastné zvuky modulu, nepovinné pole. Zvuk sa do repozitára nedáva, `program` z priečinka modulu ho vyrobí na
   stroji `mozog` pri každej kontrole aj nasadení. Spustí sa ako `python3 -I <program> <cieľ.wav>`, smie použiť len
   štandardnú knižnicu, má na to minútu a musí dať vždy rovnaký súbor, inak by sa zvuk stále prepisoval. `subor` má tvar
@@ -90,13 +91,17 @@ Vypĺňajú sa z profilu, keď sa modul nasadzuje. Oddeľovače sú `[[ ]]`, `[%
 | Vec | Načo |
 |---|---|
 | `script.redimo_domov_povedz` | povie text: `text`, `miestnost` (id, alebo `dom`), `naliehave` (áno len pri nebezpečenstve; pre `dom` je to poplach a bežné hlásenie preruší); s `naliehave` aj `vsade`: dym, plyn a voda zaznejú aj v izbe s vypnutými hláseniami; s `plati_kym` (prepínač) a `plati_od` (čas v sekundách) zaznie, len kým je prepínač od toho času bez prerušenia zapnutý, napríklad kým zvoní ten istý budík; po vypnutí stíchne aj uprostred vety |
-| `script.redimo_domov_napis` | pošle text do telefónov z roly `oznamenia.telefony`; bez nich, alebo keď sa do pol minúty nedá poslať ani do jedného, ako upozornenie v aplikácii; `obrazok` (cesta `/media/local/…`) dostanú len telefóny osôb zo zoznamu `osoby` (id z profilu), so `sukromne` nedostane nikto iný ani text; s `potichu` telefón nezazvoní ani sa nerozsvieti |
+| `script.redimo_domov_napis` | pošle text do telefónov z roly `oznamenia.telefony`; bez nich, alebo keď sa do pol minúty nedá poslať ani do jedného, ako upozornenie v aplikácii; `obrazok` (cesta `/media/local/…`) dostanú len telefóny osôb zo zoznamu `osoby` (id z profilu), so `sukromne` nedostane nikto iný ani text; s `potichu` telefón nezazvoní ani sa nerozsvieti; `{poslane}` počíta vybrané telefóny. Pri súkromnej správe s `potvrdit` vráti namiesto počtu zoznam `prijali` s osobami, ktorým služba potvrdila odoslanie aspoň na jeden telefón. Prečítanie správy sa nezisťuje |
 | `input_boolean.redimo_domov_ticho` | tichý režim: nič nenaliehavé sa nepovie, len napíše |
 | `input_datetime.redimo_domov_noc_od`, `…_noc_do` | noc: platí rovnaké ako pri tichom režime |
 | `input_boolean.redimo_domov_dovolenka` | domácnosť je dlhšie preč |
 | `sensor.redimo_domov_bdenie` | `hore`, kým je v dome niekto hore, inak `pokoj`; pozri Kým je niekto hore |
-| `redimo_domov.jinja` | makrá: `niekto_doma()`, `cas_slovom()`, `teplota_slovom()`, `zoznam_slovom()`, `pocet_slovom()`, `dlzka_slovom()`, `kde()`, a ešte `cislo_slovom()`, `je_noc()`, `je_ticho()`, `miesto()`, `svetla_domu()`, `poschodia_domu()`, `telefony_osob()`, `niekto_hore()`, `upokojil_sa()`, `dom_spi()`, `termin_od()` (najbližší termín opakovania), `sviatok()`, `volno_komu()`, `clen()` a `clen_uctu()` (člen podľa mena alebo účtu) |
+| `input_text.redimo_domov_vypnute_dnes` | čo človek vypol len na dnes; čítať len cez makro `vypnute_dnes()`, pozri Vypnuté na dnes a skúška nanečisto |
+| `script.redimo_domov_predvolene` | vráti pomocníkom Redimo Domov hodnoty z `nastavenia` (`{entita: hodnota}`); volá ho tlačidlo na stránke Domov po otázke, dieťa a hosť z vlastného účtu nie |
+| `redimo_domov.jinja` | makrá: `niekto_doma()`, `cas_slovom()`, `teplota_slovom()`, `zoznam_slovom()`, `pocet_slovom()`, `dlzka_slovom()`, `kde()`, a ešte `cislo_slovom()`, `je_noc()`, `je_ticho()`, `miesto()`, `svetla_domu()`, `poschodia_domu()`, `telefony_osob()`, `niekto_hore()`, `upokojil_sa()`, `dom_spi()`, `termin_od()` (najbližší termín opakovania), `sviatok()`, `volno_komu()`, `clen()` a `clen_uctu()` (člen podľa mena alebo účtu), `vypnute_dnes()` a `vypnute_na_dnes()` |
 
+- Povel z aplikácie (makro `z_aplikacie(context)`, alebo `bez_hlasenia`, ktoré skript dostal a odovzdá aj skriptu, čo volá)
+  `povedz` nepovie ani nenapíše, odpoveď je len v aplikácii, naliehavé zaznie aj tak a prehľad spustený z aplikácie sa neráta za vypočutý.
 - `povedz` vráti `povedane` a `napisane`. Skript je zapnutý, kým hlásenie naozaj znie. Kto niečo púšťa, zastavuje alebo
   vypína, počká na jeho koniec, inak ho pretne. Hlásenie, ktoré by čakalo viac než minútu, sa len napíše. Poplach nečaká:
   bežné hlásenie preruší a do pár sekúnd zaznie, prerušené sa už nezopakuje, len napíše. Viac poplachov ide po poradí. Pri
@@ -116,6 +121,104 @@ nárok len jeden. Jediný smie mať vo vetách `responses`, teda vlastné znenie
 Meniny číta z `rano_vecer/meniny.tpl`, iný cudzí súbor si modul načítať nemôže.
 
 Modul nikdy nehovorí ani neposiela správy inak.
+
+## Kto je doma podľa domácej siete
+Modul `pritomnost` pridá k telefónom v Home Assistante druhý zdroj: či je telefón člena v domácej sieti. Nie je to balík v Home
+Assistante, ale program `jadro/kardea/bin/kardea_pritomnost.py` na stroji `mozog`. Spúšťa ho každú minútu časovač
+`redimo-domov-pritomnost.timer`, ktorý nasadí krok `09-moduly`. Pri vypnutom module program len upratá, čo po ňom ostalo.
+- **Výber robí člen sám** v nastaveniach integrácie, voľba Môj telefón v domácej sieti. Dom si zapamätá adresu zariadenia, z
+  ktorého formulár otvoril, a len keď je to súkromná adresa IPv4. Zoznam zariadení siete nikde neukazuje, za iného člena to
+  nevyberie nikto, ani správca. Zrušiť to môže kedykoľvek, adresa sa zabudne hneď. Voľba je v menu, len kým modul beží.
+- **Ako sa pozerá:** telefónu pošle prázdny datagram UDP, jadro sa ho spýta na MAC (ARP) a z tabuľky ARP si program vezme len
+  hľadané adresy a MAC. MAC sa naučí od adresy z formulára, potom hľadá podľa nej. Keď sa telefón na svojej adrese neozve, prezrie
+  podsieť, najviac raz za päť minút a najviac /22. Bez práv správcu a bez internetu.
+- **Výsledok** je `device_tracker.redimo_domov_pritomnost_…` s druhom `router`, ktorý program pridá k osobe člena v Home Assistante.
+  Moduly sa preto nemenia, v profile má mať člen v poli `pritomnost` svoju osobu (`person.…`). Osoba je doma, keď ju vidí aspoň
+  jeden zdroj: „doma“ zo siete má Home Assistant prednostne pred polohou z telefónu.
+- **Preč** (`not_home`) je člen až po 15 minútach ticha v sieti, lebo spiaci iPhone sieť na chvíľu opúšťa. Vtedy o osobe rozhoduje
+  poloha z telefónu ako doteraz.
+- **Keď si program neverí**, hlási `unavailable` a osoba sa riadi len ostatnými zdrojmi: keď neodpovedá router, keď zmiznú všetky
+  sledované telefóny naraz (do piatich minút, napríklad reštart routera alebo výpadok Wi-Fi) a keď je na adrese telefónu iné
+  zariadenie, lebo si telefón zmenil súkromnú adresu. Nikoho to z domu nepošle.
+- **Po reštarte Home Assistanta** má osoba posledný stav hneď, uložený v `.storage/redimo_domov_pritomnost`. Ukladá sa len
+  posledný stav, na stroji `mozog` v `/var/lib/kardea/pritomnost.json`. Program nič nehlási nahlas ani do telefónu.
+- **Router cez integráciu Home Assistanta:** ak ho domácnosť má, jeho `device_tracker` telefónu sa dá pridať k osobe priamo v
+  časti Nastavenia, Ľudia. Home Assistant ho spojí s ostatnými zdrojmi rovnako, program ho na to nepotrebuje.
+- Ako to dopadlo, vidí člen v tej istej voľbe: či ho dom v sieti vidí, kedy sa telefón ozval naposledy a prečo dom sieti práve
+  neverí. `kardea_pritomnost.py stav` na stroji `mozog` vypíše len počty, bez mien a adries.
+
+### Návod pre človeka
+1. Správca zapne modul: `bin/domov suhlas pritomnost ano`. Do minúty sa v Home Assistante v
+   časti Nastavenia, Zariadenia a služby, Redimo Domov, Nastaviť objaví voľba Môj telefón v domácej sieti.
+2. Každý člen, ktorý chce, ju otvorí **na svojom telefóne pripojenom na domácu Wi-Fi** a vyberie Toto zariadenie je môj telefón.
+   V aplikácii má byť Home Assistant otvorený cez domácu adresu, nie cez adresu z internetu.
+3. Na iPhone a Androide nastavte pre domácu Wi-Fi pevnú súkromnú adresu, nie meniacu sa. Inak dom telefón po zmene stratí a
+   treba ho vybrať znova.
+
+**Čo dom vidí:** len či je vybrané zariadenie práve v domácej sieti a kedy sa ozvalo naposledy. **Čo nevidí:** polohu, čo na
+telefóne robíte, ani iné zariadenia v sieti; tie neukladá ani nevypisuje. Nič z toho neodchádza z domu. **Ako to vypnúť:** člen v
+tej istej voľbe vyberie Zrušiť, v domácej sieti ma nesledovať. Celý modul vypne správca: `bin/domov suhlas pritomnost nie`, do
+minúty zmizne stav z Home Assistanta aj z osôb a súbor na stroji `mozog`.
+
+## Učenie z viet
+
+Modul `ucenie` je vypnutý, kým človek nedá súhlas cez `bin/domov suhlas ucenie ano`. Krok `09-moduly` zapne a kontroluje
+službu `redimo-domov-ucenie.service`. Po odvolaní súhlasu služba prestane čítať rozhovory a zmaže čakajúce vety aj vzory.
+
+- Dom si zapíše text, čas, izbu a počet opakovaní pri chybách `no_intent_match` a `no_valid_targets`. Zvuk neukladá.
+  Vynechá podozrivé kódy, heslá, čísla, hosťovské izby aj rozhovory, keď je doma hosť z profilu alebo jeho stav nepozná.
+  Uchová najviac 200 viet, každú najviac 30 dní od posledného výskytu.
+- Pri aspoň piatich vetách a novej vete od poslednej ponuky sa ozve najviac raz za týždeň cez deň mimo tichého režimu.
+  Do snímača v Home Assistante ide iba počet. V Nastaveniach stránky Domov si správca vyžiada najnovších 50 viet.
+  Pri čítaní i rozhodnutí dom overí účet. Každý správca odosiela číslo vety a vybraný význam naraz.
+- Ponuka obsahuje bezpečné povely hlasom ovládaných zariadení, prezývky izieb a zariadení a vybrané povely zapnutých
+  modulov s pevnými hodnotami z ich vzoriek, napríklad pridanie mlieka na nákup či spustenie päťminútovej minútky.
+  Vetu možno aj zahodiť. Výber povel nevykoná.
+- Návrh doplnku `naucene` potrebuje miesto na návrhy z kroku `10-agenti`. Kontroluje sa ako ostatné doplnky.
+  Citlivé zariadenia neovláda. Človek si pozrie návrh cez `bin/domov ukaz`, schváli ho cez `bin/domov schval`
+  a môže ho vrátiť cez `bin/domov vrat`. Vždy uvedie číslo návrhu. Schválené vety zostávajú v doplnku aj po vypnutí učenia.
+- Podklady `nerozumene.json` dostane agent domácnosti iba po ďalšom súhlase `ucenie_agent`. Vzor pre ostatné domy
+  sa pripraví po schválení povelu a cez [sieť domácností](SIET.md) odíde až po osobitnom schválení znenia.
+
+## Vypnuté na dnes a skúška nanečisto
+Človek vypne rutinu len na dnes vetou modulu `hlas`: „dnes ráno mi nič nehovor“ (`rano`), „dnes večer mi nič nepripomínaj“
+(`vecer`), „dnes nezhasínaj“ (`zhasinanie`), „dnes nekontroluj okná“ (`okna`). Zapíše sa to do `input_text.redimo_domov_vypnute_dnes`
+ako `vec@koniec`, koniec je najbližšia štvrtá ráno; ráno a večer vypnuté po polnoci platia pre to, ktoré ešte len príde. Pamäť
+prežije reštart a skončí sama, nikto ju nemaže. Nová vec patrí do zoznamu `na_dnes` v balíku modulu `hlas`, do jeho viet a sem.
+
+- Rutina sa pýta len makrom: `{% from 'redimo_domov.jinja' import vypnute_dnes %}{{ vypnute_dnes('zhasinanie') != 'true' }}`.
+  Vlastnú kópiu pravidiel nemá. Druhý parameter je chvíľa vo tvare `2026-01-15T06:00`, na ktorú sa pýta skúška nanečisto.
+- Vypnúť sa dá len to, čo dom robí sám. Na povel človeka („odchádzame“, „dobré ráno“) odpovedá ako vždy.
+- Voda, dym, plyn a mráz sa nevypínajú nikdy. Okno v mraze dohľad hlási aj po „dnes nekontroluj okná“.
+- Dieťa a hosť z vlastného účtu nevypnú nič a predvolené nastavenia nevrátia; hlasová jednotka účet nemá.
+
+Na „čo by sa stalo, keby som teraz odišiel?“, „čo spravíš zajtra ráno?“ a „čo spravíš v noci?“ zavolá `script.redimo_domov_nanecisto`
+s `kedy` (`odchod`, `rano`, `noc`) skript `redimo_domov_<modul>_nanecisto` každého nasadeného modulu, ktorý ho má (zoznam je
+v balíku modulu `hlas`). Ten vráti `{veta}`, prázdnu, keď sa ho to netýka, a nič nezmení ani nezapíše: žiadna služba okrem
+čítania, žiadna udalosť. Podmienky má z toho istého miesta ako rutina, buď ako makro šablóny (`[% macro rano_smie() %]`), alebo
+je to rovno skript rutiny s premennou, ktorá ho zastaví pred prvou zmenou (`odchadzame` s `nanecisto: true`).
+
+## Prosba o pomoc
+Keď dom potrebuje ruky, modul o to nepožiada celý dom, ale pošle udalosť `redimo_domov_prosba`. Modul `prosba` potom poprosí
+jedného človeka, ktorý je doma, overí výsledok a dodrží, čo platí pre všetkých: jedna prosba naraz, tri prosby za deň, nie v noci,
+počas filmu ani rozhovoru, hosťa nikdy a dieťa len s povolením. Nebezpečenstvo (voda, dym, plyn) sem nepatrí, to sa hlási hneď.
+
+| Pole | Čo je |
+|---|---|
+| `vec` | označenie do 160 znakov, ktoré sa nemení, kým trvá tá istá vec, so začiatkom `<id modulu> `; tú istú vec dom prijme raz a do týždňa po jej konci znova nie |
+| `co` | čo treba urobiť, neurčitkom, do 160 znakov: „vymeniť batériu v zariadení Okno“; dom povie „V kuchyni treba …“ |
+| `miesto` | id miestnosti z profilu alebo oblasti Home Assistanta, alebo prázdny text |
+| `preco` | jedna veta do 200 znakov: „Batéria je slabá.“ |
+| `hotovo` | podľa čoho sa pozná, že je hotovo: `{"entita": …, "stav": [stavy]}`, `{"entita": …, "nad": číslo}`, alebo `{}`, keď sa to overiť nedá |
+| `deti` | `true`, keď o to smie poprosiť aj dieťa, ktorému to rodič povolil |
+
+- Modul pošle prosbu, len keď je `modul("prosba")`, a namiesto doterajšieho hlásenia, nie popri ňom, ani hovoreného, ani
+  písaného. Za ohlásené si ju zapíše, až keď je jej `vec` v `rad` alebo `bolo` odpovede internej služby `redimo_domov.prosby`.
+  Pri plnom rade ju prosba neprijme a modul ju o chvíľu pošle znova.
+- Čo nikto neurobil, vráti prosba do správy o údržbe modulu `dohlad`. Batériu a zariadenie, ktoré sa neozýva (`dohlad bateria `,
+  `dohlad ticho `, `dohlad tyzden `, `dohlad nikdy `), tam dohľad nájde sám, ostatné zapíše prosba.
+- Prosbu, ktorá išla len do telefónu, uzavrie len ten, koho dom prosil: tlačidlom alebo zo svojho účtu v aplikácii. Kto, o čo
+  a ako to dopadlo, povie dom len prosenému, keď ho pozná podľa účtu. Hlasová jednotka účet nemá.
 
 ## Kým je niekto hore
 Dom nikdy nič nezhasne, nevypne, nestíši ani neuberie z tepla len preto, že je toľko a toľko hodín. **Každý čas, po ktorom modul

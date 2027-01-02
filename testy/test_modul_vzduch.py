@@ -12,7 +12,8 @@ VLHKO, VLHKO2, CO2, PRACH = "sensor.vzor_vlhkost", "sensor.vzor_vlhkost_spalna",
 CISTICKA, OKNO, POCASIE = "fan.vzor_cisticka", "binary_sensor.vzor_okno", "weather.vzor_domov"
 JANA, PETER = "person.vzor_jana", "person.vzor_peter"
 MIN, HOD = 60, 3600
-ROLY = {"vzduch.ventilator_kupelna": VETRAK, "vzduch.cisticky": (CISTICKA,), "pocasie.domov": POCASIE}
+VON = "sensor.vzor_vonkajsi_prach"
+ROLY = {"vzduch.prach_vonku": VON, "vzduch.ventilator_kupelna": VETRAK, "vzduch.cisticky": (CISTICKA,), "pocasie.domov": POCASIE}
 
 
 def profil(*bez, **roly):
@@ -47,7 +48,9 @@ class Dom(p.Dom):
                   VETRAK: {"stav": "off", "oblast": "vzor_kupelna"}, VLHKO: snimac(50, "humidity", "kupelna"),
                   CISTICKA: {"stav": "off", "oblast": "vzor_spalna", "atributy": {
                       "percentage": 100, "percentage_step": 25, "preset_mode": None, "preset_modes": []}},
-                  POCASIE: {"stav": "cloudy", "atributy": {"temperature": 3, "humidity": 80}},
+                  VON: snimac(12, "pm25", "zahrada"),
+                  POCASIE: {"stav": "cloudy", "zmenene": k.get("teraz", p.TERAZ),
+                            "atributy": {"temperature": 3, "humidity": 80, "wind_gust_speed": 12}},
                   "input_datetime.redimo_domov_noc_od": "22:00:00", "input_datetime.redimo_domov_noc_do": "06:00:00"}
         super().__init__(d, {**zaklad, **(stavy or {})}, moduly=("hlas", "vzduch"),
                          sluzby={"assist_satellite.announce": hovori(), "tts.speak": hovori(), "fan.set_percentage": vykon,
@@ -182,6 +185,7 @@ def test_neposlusny_ventilator_skusa_po_piatich_minutach():
     dom = Dom(sluzby={"homeassistant.turn_on": lambda *_: None})
     dom.vlhkost(80, krok=12 * MIN)
     assert dom.povely() == [(1, "on"), (6, "on"), (11, "on")]
+    assert len(dom.napisane) == 1 and "nezapol" in dom.napisane[0]
 
 
 def test_zasuvky_s_neznamym_spotrebicom_sa_nedotkne():
@@ -300,8 +304,8 @@ def test_cisticka_hlasom():
      "V kúpeľni je vlhkosť sedemdesiatjeden percent, to je veľa. Ventilátor už odsáva."),
     ({VLHKO2: snimac(71, "humidity", "spalna")}, "spalna",
      "V spálni je vlhkosť sedemdesiatjeden percent, to je veľa. Vyvetrajte, prosím, na desať minút."),
-    ({VLHKO2: snimac(71, "humidity", "spalna"), POCASIE: {"stav": "rainy", "atributy": {"temperature": 22, "humidity": 90}}},
-     "spalna", "V spálni je vlhkosť sedemdesiatjeden percent, to je veľa. Vonku je ešte vlhkejšie, vetranie teraz nepomôže."),
+    ({VLHKO2: snimac(71, "humidity", "spalna"), POCASIE: {"stav": "rainy", "zmenene": p.TERAZ, "atributy": {"temperature": 22, "humidity": 90}}},
+     "spalna", "V spálni je vlhkosť sedemdesiatjeden percent, to je veľa. Vonku nie je dosť suchý vzduch na vyvetranie."),
     ({CO2: snimac(1650, "carbon_dioxide", "spalna"), PRACH: snimac(20, "pm25", "spalna")}, "spalna",
      "V spálni je vzduch vydýchaný. Jemného prachu je viac, než je dobré. Vyvetrajte, prosím, na desať minút."),
     ({VLHKO2: snimac(28, "humidity", "spalna"), CO2: snimac(600, "carbon_dioxide", "spalna")}, "spalna",
@@ -366,6 +370,9 @@ def test_v_noci_nenavrhuje_a_rano_az_ked_je_niekto_hore():
     assert dom.povedane == dom.napisane == []
     dom.zmen(BDENIE, "hore")
     dom.cakaj(6 * MIN)
+    assert dom.povedane == []
+    dom.zmen(POCASIE, "sunny")
+    dom.cakaj(2 * HOD)
     assert dom.povedane == [VETA]
 
 
@@ -387,3 +394,48 @@ def test_navrh_vyvetrat_sa_nestrati_nech_skonci_chybou_hociktory_povel():
     mlci = vlhka(sluzby={"assist_satellite.announce": pokazene, "tts.speak": pokazene})
     mlci.cakaj(HOD)
     assert mlci.napisane == [VETA]
+
+
+def test_pocasie_a_prach_pri_vetrani():
+    dom = vlhka()
+    assert "Vyvetrajte" in dom.stav("spalna")
+    dom.zmen(POCASIE, "rainy")
+    assert "Vyvetrajte" not in dom.stav("spalna")
+    dom.zmen(POCASIE, "sunny", wind_gust_speed=40)
+    assert "fúka" in dom.stav("spalna")
+    dom.zmen(POCASIE, "sunny", wind_gust_speed=12, humidity=None)
+    assert "Neviem" in dom.stav("spalna")
+    dom.stavy[CO2] = dom._stav(snimac(1700, "carbon_dioxide", "spalna"))
+    assert "Vyvetrajte" in dom.stav("spalna")
+    dom.zmen(VON, "36")
+    assert "krátko" in dom.stav("spalna") and "veľa" in dom.stav("vonku")
+    dom.stavy[VON] = dom._stav({"stav": "0", "zmenene": p.TERAZ - timedelta(hours=4)})
+    assert "nepoznám" in dom.stav("vonku") and "Vyvetrajte" not in dom.stav("spalna")
+
+
+def test_prach_internet_len_so_suhlasom():
+    d = profil("vzduch.prach_vonku", **{"vzduch.prach_internet": VON})
+    assert "nepoznám" in Dom(d).stav("vonku")
+    assert "málo" in Dom(p.uprav(d, suhlasy={"ovzdusie": True})).stav("vonku")
+
+
+def test_nadrz_a_filter_nezmiznu_pri_vypadku():
+    n, f = "binary_sensor.vzor_nadrz", "sensor.vzor_filter"
+    dom = Dom(profil(**{"vzduch.nadrz": (n,), "vzduch.filter": (f,)}), {n: "on", f: "10"})
+    dom.cakaj(600)
+    assert len(dom.napisane) == 2
+    dom.zmen(n, "unavailable")
+    dom.zmen(f, "unknown")
+    dom.cakaj(300)
+    assert not dom.sluzby_volane("persistent_notification.dismiss")
+    dom.zmen(n, "off")
+    dom.zmen(f, "100")
+    dom.cakaj(300)
+    assert {d["notification_id"] for _, d in dom.sluzby_volane("persistent_notification.dismiss")} == {
+        "vzduch_binary_sensor_vzor_nadrz", "vzduch_sensor_vzor_filter"}
+
+
+def test_poplach_pozastavi_odsavanie():
+    dom = Dom(stavy={"binary_sensor.vzor_plyn": {"stav": "on", "atributy": {"device_class": "gas"}}})
+    dom.vlhkost(80)
+    assert not dom.povely()

@@ -324,3 +324,32 @@ def test_spolocna_odpoved_z_dohladu_hlasu_a_nocnej_kontroly():
     assert odpoved(d).endswith("Nočná kontrola domu už vyše dvoch dní nebežala.")
     d.spadne = {("script.redimo_domov_dohlad_stav", None)}
     assert odpoved(d) == "Neviem, stav domu sa mi nepodarilo zistiť."              # radšej nič než „všetko je v poriadku“
+
+
+def test_povie_aj_co_trapi_pocitac_kym_je_to_cerstve():
+    d = dom()
+
+    def straz(*nalezy, pred=10):
+        d._udalost("redimo_domov_samokontrola_zapis", {"straz": {"cas": int(d.teraz.timestamp()) - pred * 60, "nalezy": [
+            {"co": co, "rada": "Rada."} for co in nalezy]}})
+        d._bez()
+    hlasenie(d)
+    assert odpoved(d) == "Hlas aj povely fungujú."                                  # stráž ešte nebežala, nie je čo povedať
+    straz("Na disku počítača je voľných už len 3 % (3,0 GB).")
+    assert d.spusti("redimo_domov_samokontrola_stav") == {
+        "ok": False, "veta": "Na disku počítača je voľných už len 3 % (3,0 GB). Hlas aj povely fungujú."}
+    straz("Prvá vec.", "Druhá vec.", "Tretia vec.")
+    assert odpoved(d) == "Prvá vec. Druhá vec. Na počítači je toho viac, povedzte to agentovi. Hlas aj povely fungujú."
+    straz()
+    assert d.spusti("redimo_domov_samokontrola_stav") == {"ok": True, "veta": "Hlas aj povely fungujú."}
+
+
+def test_ked_sa_straz_pocitaca_dlho_neozve_prizna_ze_nevie():
+    """Stojí stroj mozog alebo sa výsledok nedá odovzdať: stará veta stráže už nič nehovorí, ani „v poriadku“."""
+    d = dom()
+    hlasenie(d)
+    d._udalost("redimo_domov_samokontrola_zapis", {"straz": {"cas": int(d.teraz.timestamp()) - 4 * 3600, "nalezy": [
+        {"co": "Stará vec.", "rada": "Rada."}]}})
+    d._bez()
+    assert d.spusti("redimo_domov_samokontrola_stav") == {
+        "ok": False, "veta": "Neviem, či je počítač v poriadku, jeho stráž sa vyše troch hodín neozvala."}

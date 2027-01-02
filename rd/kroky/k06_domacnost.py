@@ -127,6 +127,21 @@ def nacitaj_profil(s) -> dict:
     raise ChybaPrikazu("Profil domácnosti chýba alebo sa nedá prečítať. Spustite krok 06-domacnost.")
 
 
+def zaznamenaj(k, s, pred, profil, prijatie=False):
+    """Iba identifikátory volieb a ich zapnutie. Obsah profilu sa do denníka nedostane."""
+    riadky = [("prijatie", "profil", "")] if prijatie else []
+    for pole in ("moduly", "suhlasy"):
+        stare, nove = pred.get(pole, {}), profil.get(pole, {})
+        for kluc in sorted(stare.keys() | nove.keys()):
+            if stare.get(kluc) != nove.get(kluc) and re.fullmatch("[a-z][a-z0-9_]{0,63}", kluc):
+                riadky.append((pole, kluc, {True: "áno", False: "nie"}.get(nove.get(kluc), "bez voľby")))
+    if riadky:
+        hodnoty = ",".join(f"('spravca','{typ}','profil','{ciel}','{stav}')" for typ, ciel, stav in riadky)
+        sql = "INSERT INTO portal_zmeny (kto,typ,ruka,ciel,polia) VALUES " + hodnoty
+        if s.spusti(["mariadb", "kardea"], vstup=sql, over=False).kod:
+            k.zapis("Profil sa uložil, zápis do prehľadu zlyhal. Skontrolujte databázu domácnosti.")
+
+
 def zapis_profil(k, s, profil: dict) -> int:
     """Zmena domacnost.json sa skontroluje na kópii, doterajší profil sa odloží a až potom sa zapíše. Vráti 0, 1, alebo 2 pri
     neznámom module."""
@@ -146,7 +161,9 @@ def zapis_profil(k, s, profil: dict) -> int:
         raise ChybaPrikazu(f"Stroj {s.meno} nepovedal čas, záloha profilu nevznikla a profil sa nezmenil. Zopakujte to.")
     s.spusti(["mkdir", "-p", ZALOHY])
     s.spusti(["cp", "-a", PROFIL, f"{ZALOHY}/{cas}"])
+    pred = nacitaj_profil(s)
     s.zapis(f"{PROFIL}/domacnost.json", obsah, prava=0o640, vlastnik="root:kardea")
+    zaznamenaj(k, s, pred, profil)
     return 0
 
 
@@ -246,6 +263,10 @@ class Domacnost(Krok):
     def sprav(self, k) -> None:
         s = k.stroje["mozog"]
         self._programy(s)
+        if k.nastavenie.get("aktualizacia") and not isinstance(s, Nasucho):
+            # Aktualizáciu vedie ešte staré vydanie. Prvýkrát už máme čítač nového profilu.
+            from rd import odlozene
+            odlozene.spusti(s)
         adresy = self._skutocne_adresy(k)
         plati = s.spusti(["python3", "-I", KARDEA_BIN, "over", PROFIL], over=False, cita=True).kod == 0
         if plati:
@@ -377,6 +398,10 @@ class Domacnost(Krok):
             s.spusti(["mkdir", "-p", ZALOHY])
             s.spusti(["cp", "-a", PROFIL, f"{ZALOHY}/{cas}"])
             k.zapis(f"Predošlý profil odložený do {ZALOHY}/{cas}.")
+        try:
+            pred = nacitaj_profil(s)
+        except ChybaPrikazu:
+            pred = {}
         s.spusti(["install", "-d", "-m", "750", "-o", "root", "-g", "kardea", PROFIL])
         for nazov in SUBORY_PROFILU:
             obsah = s.citaj(f"{NAVRH}/{nazov}")
@@ -402,6 +427,7 @@ class Domacnost(Krok):
             s.spusti(["chmod", "-R", "u=rwX,g=rX,o=", f"{PROFIL}/moduly"])
         # Prijatý návrh zaniká, inak by nabudúce prekryl neskoršie úpravy profilu.
         s.spusti(["rm", "-rf", NAVRH])
+        zaznamenaj(k, s, pred, nacitaj_profil(s), True)
         k.zapis(f"Profil domácnosti prijatý z {NAVRH} do {PROFIL}.")
         if type(odpoved) is not bool:
             k.zapis(suhlasy.otazky()["kanal"] + " Bez odpovede zostane vypnutý. "

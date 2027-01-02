@@ -1,0 +1,16 @@
+# Redimo Domov: denná stráž počítača. Spúšťa ju časovač každých päť minút, celá kontrola beží raz za štvrťhodinu. Číta, čo
+# počítač a disky už vedia, a uprace len vlastné zvyšky staršie ako deň. Kód 1 znamená, že niečo našla, nie že zlyhala.
+[Unit]
+Description=Redimo Domov: denná stráž počítača
+After=pve-guests.service
+
+[Service]
+Type=oneshot
+# Cez python3, aby spustenie nezáviselo od práva súboru, ktoré sa pri kopírovaní ľahko stratí.
+ExecStart=/usr/bin/python3 -I -B /opt/redimo-domov/bin/domov over --straz
+SuccessExitStatus=1
+# Ľahká: ustúpi všetkému ostatnému a má pevný strop pamäte aj času. Dlhšie trvá, len keď po zmene adresy obnovuje nastavenie domu.
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=512M
+TimeoutStartSec=45min

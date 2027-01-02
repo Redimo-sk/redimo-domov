@@ -33,7 +33,7 @@ KDE = "/var/lib/redimo-domov/udaje"
 ZAZNAM = "/var/lib/redimo-domov/vypisy.jsonl"
 KAM = "/opt/kardea/udaje"
 PROGRAM = f"{KAM}/kardea_udaje.py"
-PROGRAMY = ("kardea_udaje.py", "kardea_domacnost.py", "kardea_kanal.py", "kardea_kanal_protokol.py", "kardea_trezor_domov.py",
+PROGRAMY = ("kardea_ucenie_udaje.py", "kardea_udaje.py", "kardea_domacnost.py", "kardea_kanal.py", "kardea_kanal_protokol.py", "kardea_trezor_domov.py",
             "kardea_ha_priprava.py")
 POZNAMKY = "/home/agent/domov/POZNAMKY.md"
 CASOVAC = "redimo-domov-kontrola.timer"
@@ -328,6 +328,9 @@ VETY = {
     "aplikacia_zariadenia": lambda r: _spolu(
         r["nazov"], r["osoba"] or "spoločný tablet", f"pridané {_slovom(r['pridane'])}", f"naposledy {_slovom(r['naposledy'])}",
         r["odhlasene"] and f"odhlásené {_slovom(r['odhlasene'])}"),
+    "pritomnost_telefon": lambda r: _spolu(
+        f"hlási telefón {r['zariadenie']} od {_slovom(r['zapnute'])}", r["prisiel"] and f"naposledy prišiel {_slovom(r['prisiel'])}",
+        r["odisiel"] and f"naposledy odišiel {_slovom(r['odisiel'])}"),
     "znalosti": lambda r: f"{r['hodnota']} ({_slovom(r['updated_at'][:10])})",
     "poznatky": lambda r: _spolu(r["potreba"], r["sprav"], r["nerob"] and f"nerobiť: {r['nerob']}"),
     "tajomstva": lambda r: r["meno"] + ("" if r["pouziva_sa"] else " (už sa nepoužíva)"),

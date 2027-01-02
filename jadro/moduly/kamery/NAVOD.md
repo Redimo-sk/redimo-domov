@@ -1,18 +1,19 @@
 # Kamery
 
-## Čo je v tejto verzii vypnuté
-Upozornenia a snímky z kamier sú v tejto verzii vypnuté pre všetkých, aj pre správcu. Dom nehlási osobu vonku, nič nehovorí
-nahlas, neposiela snímky a neodpovedá, kto bol vonku. Ani si nezapisuje, kedy kto pri dome bol.
+## Čo si môžete zapnúť v aplikácii
+Obraz aj upozornenie na osobu sú na začiatku vypnuté. Súhlas `obraz_kamery` dovolí aplikácii ukázať snímku tomu,
+kto má právo na danú kameru. Batériovú kameru označte v profile, aby si aplikácia snímku vypýtala až po ťuknutí.
 
-Prečo: o tom, kto bol pri dome a kedy, sa dom vedel prezradiť aj inému človeku, než komu to patrilo. Telefóny s rovnakým názvom
-sa dali zameniť a pomocný snímač modulu niesol časy osôb. Kým to nebude bezpečné pre každého, je to vypnuté. Upozornenia a snímky
-sa vrátia v niektorej z ďalších verzií, dátum zatiaľ nepoznáme.
+Ak dovolíte aj `osoba_pri_dverach`, pri zistení osoby môže aplikácia ukázať obraz najviac na 90 sekúnd.
+Použije kameru toho istého zariadenia alebo jedinú zodpovedajúcu kameru v mieste snímača. Pri nejasnom priradení
+ani pri batériovej kamere obraz sama neotvorí. Nedávny príchod alebo odchod člena podľa údajov domu upozornenie potlačí.
+Dom nerozpoznáva tváre. Ak sa telefón ozve neskoro, môže sa ukázať aj vlastný príchod.
 
 Obraz z kamier sa dá ďalej pozerať priamo v Home Assistante. Kto tam má účet, vidí ho, preto účet nedávajte hosťom ani na
 spoločný tablet pri dverách.
 
 ## Čo to robí
-- **Vypnuté:** upozornenia, snímky a odpovede o ľuďoch sú v tejto verzii vypnuté pre všetkých, aj pre správcu.
+- Hlasové odpovede o ľuďoch a posielanie snímok správou zostávajú vypnuté.
 - **Kamera bez obrazu:** keď je kamera v Home Assistante nedostupná viac než hodinu, raz to napíše do všetkých telefónov,
   pri kamere, ktorá vypadáva stále dokola, najviac raz denne. Ktorá kamera to je, správa nepovie, lebo ju môže dostať aj hosť.
   Uvidí to správca v Home Assistante.
@@ -29,8 +30,9 @@ Tieto veci povedzte svojmu agentovi, zapíše ich do `roly.json` v profile domá
 | Rola | Čo doň patrí |
 |---|---|
 | `kamery.zoznam` | kamery, ktoré má modul sledovať; bez nich sa nezapne |
+| `kamery.bateriove` | kamery, ktoré aplikácia smie prebudiť iba po ťuknutí |
 | `kamery.nehlasit` | kamery, ktorých výpadok nechcete hlásiť |
-| `kamery.osoba_dvor`, `kamery.osoby` | snímače osôb; modul ich teraz nepoužíva, ale hlas ani AI ich preto nedostanú |
+| `kamery.osoba_dvor`, `kamery.osoby` | snímače osôb chránené pred hlasom a AI. Pre upozornenie v aplikácii použite `kamery.osoby` |
 
 Ostatné roly a voľby z predošlej verzie môžu v profile ostať, nič nepokazia. Výpadok kamery bez telefónov ukáže aplikácia Home
 Assistant.

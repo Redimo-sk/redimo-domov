@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 
@@ -494,10 +495,13 @@ def test_novy_modul_s_otazkou_sa_sam_nezapne(nova_verzia):
     # Čo človek rozhodol, na to sa už nikto nepýta, aj keď sa modul ešte len bude nasadzovať.
     s.subory[f"{k06.PROFIL}/domacnost.json"] = json.dumps({**profil(s), "moduly": vsetky, "suhlasy": {"kamery": True}}).encode()
     k06.KROK.sprav(kontext(mozog=s))
-    assert profil(s)["moduly"] == vsetky and list(suhlasy.cakaju(kontext(mozog=s))) == ["pocasie", "kanal"]
+    cakaju = suhlasy.cakaju(kontext(mozog=s))
+    assert profil(s)["moduly"] == vsetky and set(cakaju) == {"pocasie", "kanal"}
+    assert next(iter(cakaju)) == "pocasie"
 
 
-def test_odpoved_cloveka_na_otazky_novej_verzie(nova_verzia, monkeypatch, capsys):
+@pytest.fixture
+def prikaz_suhlasu(nova_verzia, monkeypatch):
     s, k = nova_verzia, kontext(mozog=nova_verzia)
     k06.KROK.sprav(k)
     zdroj = SourceFileLoader("domov_suhlas", os.path.join(REPO, "bin", "domov"))
@@ -506,17 +510,29 @@ def test_odpoved_cloveka_na_otazky_novej_verzie(nova_verzia, monkeypatch, capsys
     spustene, vysledok = [], [K.Zistenie(True, "Dobre.")]
     monkeypatch.setattr(domov, "vytvor_kontext", lambda: k)
     monkeypatch.setattr(domov.A, "jediny_beh", contextlib.nullcontext)
+    monkeypatch.setattr(domov.K, "ZAMOK_KROKU", str(suhlasy.REPO / "krok.lock"))
     monkeypatch.setattr(domov.K, "sprav", lambda krok, *a: spustene.append(krok) or vysledok)
+
+    return domov, s, spustene, vysledok
+
+
+def test_odpoved_cloveka_na_otazky_novej_verzie(prikaz_suhlasu, capsys):
+    domov, s, spustene, vysledok = prikaz_suhlasu
 
     def suhlas(*volby):
         kod = domov.main(["suhlas", *volby, "--json"])
-        von = capsys.readouterr().out
-        return kod, json.loads(von) if von else {}
+        vystup = capsys.readouterr()
+        assert kod != 1 or vystup.out, vystup.err
+        return kod, json.loads(vystup.out) if vystup.out else {}
+
+    # Aj keď čaká veľa rozhodnutí, človek dostane vždy len jednu otázku.
     kod, von = suhlas()
-    assert kod == 0 and list(von["cakaju"]) == ["kamery", "pocasie", "kanal"]                                 # hlas už beží
+    assert kod == 0 and list(von["cakaju"]) == ["kamery", "pocasie", "kanal"]
+    assert len(von["hlasenia"]) == 1 and von["hlasenia"][0].count("?") == 1
     assert "Otázka pre človeka: Chcete zapnúť kamery? Kým neodpovie, ostáva to vypnuté." in von["hlasenia"][0]
     kod, von = suhlas("kamery", "nie")
-    assert kod == 0 and list(von["cakaju"]) == ["pocasie", "kanal"] and "počasie z internetu?" in von["hlasenia"][-1]
+    assert kod == 0 and list(von["cakaju"]) == ["pocasie", "kanal"]
+    assert "počasie z internetu?" in von["hlasenia"][-1] and sum(h.count("?") for h in von["hlasenia"]) == 1
     assert profil(s)["suhlasy"] == {"kamery": False} and profil(s)["moduly"]["kamery"] is False and spustene == ["09-moduly"]
     assert suhlas("pocasie", "ano")[0] == 0 and list(suhlas()[1]["cakaju"]) == ["kanal"]
     assert profil(s)["suhlasy"] == {"kamery": False, "pocasie": True} and "pocasie" not in profil(s)["moduly"]
@@ -529,6 +545,62 @@ def test_odpoved_cloveka_na_otazky_novej_verzie(nova_verzia, monkeypatch, capsys
     kod, von = suhlas("pocasie", "nie")
     assert kod == 1 and "ešte neprejavilo: Kamera neodpovedá. Zapnite ju." in von["hlasenia"][-1]
     assert profil(s)["suhlasy"]["pocasie"] is False
+
+
+def test_ponuka_je_len_na_citanie(prikaz_suhlasu, capsys):
+    domov, s, spustene, _ = prikaz_suhlasu
+    pred = profil(s)
+    assert domov.main(["suhlasy", "--json"]) == 0
+    temy = json.loads(capsys.readouterr().out)["temy"]
+    volby = [m for t in temy.values() for m in t["moznosti"].values()]
+    assert len(temy) == 8 and len(volby) == len(suhlasy.PONUKA) == 35
+    assert all(not m["zapnute"] and m["nazov"] and m["prinos"] and m["udaje"] for m in volby)
+    assert domov.main(["suhlasy"]) == 0
+    text = capsys.readouterr().out
+    assert text.count("vypnuté") == 35 and all(t["nazov"] in text for t in temy.values())
+    assert domov.main(["suhlasy", "vsetky"]) == 2
+    assert profil(s) == pred and not spustene
+
+
+def test_prejdenie_temy_a_odvolanie(prikaz_suhlasu, monkeypatch, capsys):
+    domov, s, spustene, _ = prikaz_suhlasu
+    odpovede = iter(["áno", "ano", "nie", ""])
+    monkeypatch.setattr("builtins.input", lambda _: next(odpovede))
+    assert domov.main(["suhlasy", "kamery"]) == 0
+    assert "Najprv" in capsys.readouterr().out
+    assert domov.main(["suhlasy", "kamery", "--json"]) == 0
+    temy = json.loads(capsys.readouterr().out)["temy"]
+    assert list(temy) == ["kamery"] and all(m["zapnute"] for m in temy["kamery"]["moznosti"].values())
+    assert domov.main(["suhlasy", "kamery"]) == 0
+    assert "Vypnuté aj" in capsys.readouterr().out and spustene == ["09-moduly"] * 3
+    assert profil(s)["suhlasy"] == {"kamery": None, "obraz_kamery": False, "osoba_pri_dverach": False}
+    assert domov.main(["suhlas", "osoba_pri_dverach", "ano"]) == 1
+    assert "obraz_kamery" in capsys.readouterr().err and not profil(s)["suhlasy"]["osoba_pri_dverach"]
+
+
+def test_odvolanie_a_neuspesne_nasadenie(prikaz_suhlasu, monkeypatch, capsys):
+    domov, s, _, vysledok = prikaz_suhlasu
+    assert domov.main(["suhlas", "priebeh", "ano"]) == 0
+    vysledok[:] = [K.Zistenie(False, "Bez spojenia.")]
+    monkeypatch.setattr("builtins.input", lambda _: "nie")
+    assert domov.main(["suhlasy", "denniky"]) == 1
+    text = capsys.readouterr().out
+    assert "vymaže" in text and "ešte neprejavilo" in text and profil(s)["suhlasy"]["priebeh"] is False
+
+
+@pytest.mark.parametrize("koniec", ["koniec", None])
+def test_nejasna_odpoved_a_koniec_nic_nezapnu(prikaz_suhlasu, monkeypatch, koniec):
+    domov, s, spustene, _ = prikaz_suhlasu
+    pred = profil(s)
+    odpovede = iter(["všetko", koniec])
+
+    def odpoved(_):
+        if (v := next(odpovede)) is None:
+            raise EOFError
+        return v
+
+    monkeypatch.setattr("builtins.input", odpoved)
+    assert domov.main(["suhlasy", "hlas"]) == 0 and not spustene and profil(s) == pred
 
 
 # --- členovia domácnosti ----------------------------------------------------------
@@ -609,8 +681,11 @@ def spusti_domov(args, scenar):
     env = dict(os.environ)
     env["REDIMO_DOMOV_STROJE"] = "testy.test_krok_domacnost"
     env["TEST_K06_SCENAR"] = scenar
-    return subprocess.run([sys.executable, os.path.join(REPO, "bin", "domov"), *args],
-                          capture_output=True, text=True, cwd=REPO, env=env, timeout=60)
+    program = ("import runpy, sys; from rd import kroky; kroky.ZAMOK_KROKU = sys.argv.pop(1); "
+               "runpy.run_path('bin/domov', run_name='__main__')")
+    with tempfile.TemporaryDirectory() as priecinok:
+        return subprocess.run([sys.executable, "-c", program, os.path.join(priecinok, "krok.lock"), *args],
+                              capture_output=True, text=True, cwd=REPO, env=env, timeout=60)
 
 
 def test_domov_prijmi_profil_prijme_navrh_kod_0():

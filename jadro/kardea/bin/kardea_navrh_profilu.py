@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from kardea_domacnost import PREDVOLENE_MENO, izbove_kurenie, meno_asistentky, spoj_roly
+from kardea_domacnost import PREDVOLENE_MENO, ZNAME_MODULY, izbove_kurenie, meno_asistentky, spoj_roly
 
 CESTA_TOKEN = Path("/etc/kardea/ha_token")
 TVARY = Path(__file__).resolve().parents[1] / "data" / "miestnosti_tvary.json"
@@ -30,12 +30,6 @@ MAX_SPRAVA = 64 * 1024 * 1024      # stavy stoviek zariadení majú aj viac než
 CAS_ODPOVEDE_S = 30
 SLOVO_Z_VYROBY = "Okay Nabu"       # na čo počúva jednotka, ktorá o sebe nič nepovedala
 SLOVO_BEZ_JEDNOTKY = "hej kardea"  # v profile, kým v dome nie je jednotka a nikto žiadne nevybral
-
-ZNAME_MODULY = (
-    "hlas", "svetla", "hudba", "budik", "rano_vecer", "kurenie", "portal",
-    "pamat", "kamery", "tv", "zavlaha", "agenti", "kanal", "odchod", "dohlad", "siet", "samokontrola",
-    "nakup", "casovac", "spotrebice", "vzduch", "otazky",
-)
 
 # Citlivé zariadenia pre otázku človeku: (doména, trieda) -> ako ich pomenovať a ktorým zámenom.
 CITLIVE = {

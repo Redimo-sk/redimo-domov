@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from rd import kroky as K
+from rd import licencie
 from rd import skupina as S
 from rd import suhlasy
 from rd import zaloha as Z
@@ -229,6 +230,7 @@ def k(tmp_path, monkeypatch):
     monkeypatch.setattr(k14, "ZAMOK_V_REPO", tmp_path / "iroh.lock")
     monkeypatch.setattr(k14.KROK, "cakaj", lambda sekund: None)
     monkeypatch.setattr(suhlasy, "otazky", dict)            # otázky ostatných častí vydania sem nepatria
+    monkeypatch.setattr(suhlasy, "povinne_otazky", dict)    # z nich berie cakaju()
     kontext = K.Kontext({"mozog": Mozog()}, {}, None, hlasenia.append)
     kontext.hlasenia, kontext.zamok = hlasenia, tmp_path / "iroh.lock"
 
@@ -1312,6 +1314,8 @@ def test_samostatny_uzol_bez_vypisu_identity_a_bez_zapisu(k, domov, capsys, monk
     assert domov(["siet", "uzol", "--json"]) == 0
     vysledok = json.loads(capsys.readouterr().out)
     assert vysledok["siet"] == 0 and "uzol-" not in str(vysledok)
+    povod = licencie.povod().udaje()                           # verejný opis uzla: produkt a pôvod, nič o domácnosti
+    assert vysledok["opis"] == {"produkt": povod["nazov"], "povod": povod["web"]}
     assert S.JEDNOTKA not in s.subory                          # dom mimo skupiny súbor jej služby nemá
     s.subory[S.JEDNOTKA] = b""                                 # a keby ostal vypnutý, platí to isté
     assert k14.KROK.samostatny_uzol(k)[0] == 0

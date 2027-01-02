@@ -1,9 +1,13 @@
 {
   "id": "dohlad",
   "nazov": "Dohľad",
-  "popis": "Upozorní na vodu, dym a plyn, na teplú mrazničku, slabé batérie a na okná a dvere otvorené dlho alebo na noc.",
+  "popis": "Upozorní na vodu, dym a plyn, na teplú mrazničku, slabé batérie a na okná a dvere otvorené dlho alebo na noc. Odhadne, kedy sa batéria minie, a povie, čo často vypadáva a kedy dom míňa nezvyčajne veľa vody alebo elektriny.",
   "zavisi": ["hlas"],
   "roly": [
+    {"rola": "dohlad.alarm", "domena": "alarm_control_panel", "povinna": false, "viac": false,
+     "otazka": "Ktorá ústredňa hlási poplach? Dom ju iba číta."},
+    {"rola": "svetla.poplach", "domena": "light", "povinna": false, "viac": true,
+     "otazka": "Ktoré svetlá majú svietiť naplno pri vode, dyme alebo oxide uhoľnatom?"},
     {"rola": "voda.uzaver", "domena": "valve", "povinna": false, "viac": false,
      "otazka": "Ktorým uzáverom sa dá zatvoriť voda pre celý dom?"},
     {"rola": "chladenie.mraznicka", "domena": "sensor", "povinna": false, "viac": true,
@@ -19,12 +23,17 @@
      "otazka": "Podľa čoho sa pozná, že prší? Dažďový snímač alebo predpoveď počasia."},
     {"rola": "pocasie.teplota", "domena": ["sensor", "weather"], "povinna": false, "viac": true,
      "otazka": "Ktorý teplomer alebo predpoveď ukazuje teplotu vonku?"},
+    {"rola": "spotreba.vodomer", "domena": "sensor", "povinna": false, "viac": true,
+     "otazka": "Ktorý vodomer alebo prietokomer meria vodu pre celý dom? Vodomer s druhom voda nájdem sám."},
+    {"rola": "spotreba.elektromer", "domena": "sensor", "povinna": false, "viac": false,
+     "otazka": "Ktorý elektromer meria v kWh spotrebu celého domu?"},
     {"rola": "dom.nehlasit",
      "domena": ["binary_sensor", "sensor", "cover", "lock", "valve", "switch", "alarm_control_panel"],
      "povinna": false, "viac": true,
      "otazka": "Čo smie ostať otvorené alebo zapnuté a nechcete o tom počuť?"}
   ],
   "nastavenia": [
+    {"entita": "input_boolean.redimo_domov_dohlad_svetla", "predvolene": false, "len_novy_dom": true},
     {"entita": "input_boolean.redimo_domov_dohlad_noc", "predvolene": true, "len_novy_dom": true},
     {"entita": "input_datetime.redimo_domov_dohlad_noc_cas", "predvolene": "22:00:00"},
     {"entita": "input_datetime.redimo_domov_dohlad_udrzba", "predvolene": "17:00:00"},

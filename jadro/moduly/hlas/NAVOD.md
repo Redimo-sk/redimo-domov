@@ -1,57 +1,43 @@
 # Hlásenia
 
 ## Čo to robí
-Dom vám povie, čo treba vedieť: v jednej izbe alebo všade. Keď má byť ticho, správu len napíše. Hlásenia používajú aj
-ostatné moduly, preto tento modul nechajte zapnutý.
+Dom hlási v izbe alebo všade. V tichu bežné správy len píše. Hlásenia potrebujú aj ďalšie moduly.
+- Po prvom rozhovore asistentka vysvetlí, že je umelá inteligencia (AI) a môže sa mýliť. Povie, čo si pamätá a kto to vypne. V ďalšej izbe sa raz predstaví ako AI. Novému členovi to napíše do telefónu.
+- Keď hlasová jednotka chýba alebo nefunguje, ozve sa reproduktor izby. Bez internetu znie miestny hlas trochu inak.
+- Ak jednotka počúva alebo odpovedá vyše dvoch minút, dom ju načíta znova najviac dvakrát za hodinu. Ak to nepomôže, napíše vám.
+- Druhá správa počká najviac minútu, potom ju dom len napíše. Ak správa nikde nezaznie, napíše ju a v tichej izbe skúsi ešte raz (snímač Redimo Domov nezaznelo). Či ju niekto počul, nevie.
+- Nebezpečenstvo hlási hneď aj v noci. Prerušenú správu napíše. Dospelý môže skriptom Stíšiť známu poruchu stíšiť len označenú poruchu. Nebezpečenstvo zaznie vždy.
+- Podľa pohybu, vypínačov, televízora, hudby, hlasu a dverí dom odhaduje, či ešte niekto bdie. Kým ste hore, len podľa hodín nezhasne, nestíši ani neuberie teplo. Údaj sa neukladá ani neopúšťa dom.
+- Meno vyberiete vy alebo asistentka. Budiace slovo závisí od jednotky a zmenou mena sa nemení. Na „Ako sa voláš?“ vám povie aj to, ako ju osloviť.
 
-- Po prvom rozhovore sa asistentka raz predstaví: je umelá inteligencia, môže sa mýliť, čo si pamätá a kto to vypne. V ďalšej izbe
-  povie raz len to prvé. Novému členovi domácnosti to raz napíše do telefónu.
-- V izbe sa ozve hlasová jednotka, a keď ju izba nemá alebo nefunguje, jej reproduktor.
-- Keď hlasová jednotka ostane visieť v počúvaní alebo odpovedi dlhšie než dve minúty, dom ju znovu načíta, najviac
-  dvakrát za hodinu. Keď to nepomôže, napíše vám to.
-- Keď nejde internet, hovorí miestny hlas. Znie trochu inak.
-- Dve správy naraz sa neprekrikujú, druhá počká. Keby čakala viac než minútu, len sa napíše.
-- Pri nebezpečenstve, napríklad pri úniku vody, sa dom ozve hneď a aj v noci. Správu, ktorú práve hovorí, preruší a napíše
-  vám ju.
-- Keď sa správa nikde neozve, dom ju napíše. Či ju niekto naozaj počul, vedieť nemôže.
-- Sleduje, či je ešte niekto hore: podľa pohybu, vypínačov, televízora, hudby, hlasu a dverí. Kým je, dom nič nezhasne,
-  nestíši ani neuberie z tepla len preto, že je veľa hodín. Tento údaj z domu neodchádza a nikde sa nezbiera.
+**Pred každým povelom ju oslovte**, aj keď sa po „Nastav budík“ spýta „Na koľkú?“.
+Počúvanie po odpovedi je vypnuté. Po súhlase ho zapnete na stránke Domov pre každú izbu s overenou jednotkou a miestnym prepisom zvlášť. [Čo overiť a kam idú slová](../../../docs/UDAJE.md#čo-dostane-účet-ai).
+Bez oslovenia môžete nadviazať otázkou. Povel sa nevykoná. Pri hudbe, televízore, práci či zvonení budíka treba nové oslovenie.
+„Ticho“, „nič“ alebo „to je všetko“ ukončí rozhovor alebo vypne zvoniaci budík.
 
-- Meno asistentky si zvolíte vy alebo si ho vyberie sama. Hlasová jednotka počúva na budiace slovo, pre ktoré má model.
-  Zmena mena toto slovo nezmení. Na otázku „Ako sa voláš?“ vám asistentka povie aj to, ako ju osloviť.
+**Prirodzený hlas.** S účtom Google alebo Mistral povedzte po povolení „Predstav hlasy“ a vyberte si z troch hlasov. Dovtedy hovorí miestny. Google má prednosť, Mistral má v slovenčine prízvuk.
+- Po `bin/domov suhlas prirodzeny_hlas ano` dostáva poskytovateľ text odpovedí a hlásení, najviac 30 000 znakov denne. Súhlas odvoláte slovom `nie`.
+- Tisíc viet stojí dolár až dva. Po vyčerpaní mesačnej sumy na AI, bez internetu alebo po dvoch sekundách čakania vetu povie miestny hlas.
+- Nebezpečenstvo hlási miestny hlas. Prirodzený ho zastúpi, len ak miestny nezaznie nikde v izbe.
 
-**Pred každou odpoveďou ju oslovte.** Hlasová jednotka po každej vete domu prestane počúvať, aj keď sa vás asistentka niečo opýta.
-Veta z televízora alebo hudby sa tak nestane povelom. Keď asistentka nerozumie, raz to povie a pripomenie nové oslovenie.
-- Počúvanie bez oslovenia je v tejto verzii úplne vypnuté. Vráti sa v niektorej z ďalších verzií, keď bude bezpečne fungovať
-  iba v tichej izbe.
-- Rozhovor skončíte slovom „ticho“, „nič“ alebo „to je všetko“. Kým zvoní budík, vypnete ním budík.
-
-**Prirodzený hlas.** Keď máte účet Google alebo Mistral a dovolíte to, asistentka môže hovoriť prirodzenejšie. Povedzte „predstav
-hlasy“ a z troch si jeden vyberte. Kým nevyberiete, hovorí miestny. Google má prednosť, hlasy Mistralu majú po slovensky prízvuk.
-- Dovolíte to príkazom `bin/domov suhlas prirodzeny_hlas ano`, slovom `nie` to odvoláte. K účtu potom ide text každej odpovede
-  a každého hlásenia. Tisíc viet stojí dolár až dva. Ráta sa to do mesačnej sumy na AI, a keď sa minie, hovorí miestny. Za
-  deň odíde najviac 30 000 znakov.
-- Keď sa hlas do dvoch sekúnd neozve alebo nejde internet, tú istú vetu povie miestny.
-- Nebezpečenstvo hlási miestny hlas. Prirodzený sa skúsi, len keby sa miestny neozval na žiadnom zariadení v izbe.
-
-**Rozhovor, ktorý vie o dnešku.** Keď máte účet AI a dovolíte to, na „mám si vziať dáždnik?“ alebo „čo ma dnes čaká?“ dostanete
-odpoveď hneď. Dom k otázke pridá krátky súhrn: deň a sviatok, počasie, spoločný kalendár na dnes a zajtra a čo je otvorené. Čo dom
-nevie, to asistentka prizná.
-- Bez vášho súhlasu nič z toho k AI nejde. Dáte ho príkazom `bin/domov suhlas rozhovor_dnes ano`, slovom `nie` ho odvoláte.
-- Kto je doma a najviac päť zapamätaných viet k otázke pridá, len keď sa pýtate zo svojho telefónu. Hlasová jednotka nevie, kto
-  hovorí, preto ich nepridá, a hosťovi nikdy. Osobné kalendáre ani opis a miesto udalosti k AI nejdú nikdy.
+**Rozhovor o dnešku.** Na „Mám si vziať dáždnik?“ či „Čo ma dnes čaká?“ asistentka odpovie podľa toho, čo vie. Čo nevie, prizná.
+- Až po `bin/domov suhlas rozhovor_dnes ano` dostane AI s otázkou deň, sviatok, počasie, spoločný kalendár na dnes a zajtra a čo je otvorené. Súhlas odvoláte slovom `nie`.
+- Len pri otázke z vlastného telefónu pridá dom aj to, kto je doma, a najviac päť zapamätaných viet. Pri hosťoch a hlasových jednotkách ich vynechá. Osobné kalendáre, opis a miesto udalosti neposiela nikdy.
 
 ## Čo povedať
 „Ešte som hore.“ „Nechaj svietiť.“ Dom tri hodiny nič sám nezhasne ani nestíši. „Dobrú noc.“ Dom odvtedy vie, že sa spí.
+
+„Dnes nezhasínaj.“ „Dnes ráno mi nič nehovor.“ „Dnes nekontroluj okná.“ „Čo máš dnes vypnuté?“ Rutiny sa vrátia o štvrtej
+ráno. Vodu, dym, plyn a mráz dom stráži ďalej. „Čo spravíš v noci?“ „Čo spravíš zajtra ráno?“ „Čo by sa stalo, keby sme teraz
+odišli?“ Pri skúške dom nič nezmení.
 
 „Nové svetlo je v kuchyni.“ „Zaraď novú zásuvku do spálne.“ „Nové zariadenie nepoužívaj.“
 
 „Zapni tichý režim.“ „Už hovor zase nahlas.“ „Ideme na dovolenku.“ „Vrátili sme sa z dovolenky.“
 „Kto si?“ „Si človek?“ „Nahrávaš ma?“ „Kde sú moje slová?“ Odpovie aj bez internetu a podľa toho, čo dom naozaj používa.
-„Ako sa voláš?“ „Odteraz sa voláš Iris.“ „Vyber si meno sama.“ Nové meno potvrdí správca v telefóne.
+„Odteraz sa voláš Iris.“ „Vyber si meno sama.“ Nové meno potvrdí správca v telefóne.
 „Zopakuj to.“ „Čo si povedala?“ Povie znova, čo v tej izbe naposledy zaznelo, najviac desať minút staré.
-„Počúvaj aj po odpovedi.“ povie, že je to v tejto verzii vypnuté. „Nepočúvaj bez oslovenia.“ potvrdí súčasný stav.
-„Ticho.“ „To je všetko.“
+„Nepočúvaj bez oslovenia“ vypne počúvanie po odpovedi vo všetkých izbách.
 „Predstav hlasy.“ „Druhý hlas.“ „Hovor miestnym hlasom.“
 „Vypni súhrn dňa.“ „Zapni súhrn dňa.“ Platí to pre rozhovor s AI, keď ste ho povolili.
 
@@ -64,18 +50,31 @@ Oboje funguje, len keď to správca povolil v profile domácnosti (`citlive` v `
 ## Čo nastaviť
 | Kde | Čo |
 |---|---|
-| Tichý režim | nič sa nepovie nahlas, len napíše |
+| Tichý režim | bežné správy dom len napíše, poplach hlási aj nahlas |
 | Noc od, Noc do | v noci platí to isté; na začiatku je to od desiatej večer do šiestej ráno |
 | Dovolenka | dom vie, že ste dlhšie preč; využívajú to ďalšie moduly |
 | Hlas asistentky | miestny alebo jeden z troch prirodzených; vidíte to, až keď ste ich povolili |
-| Rozhovor vie o dnešku | súhrn dňa pre AI; vidíte ho, až keď ste ho povolili |
+| Rozhovor vie o dnešku | súhrn dňa pre AI sa ukáže až po povolení |
 
-Tieto veci povedzte svojmu agentovi, zapíše ich do profilu domácnosti:
-- do ktorých telefónov má dom písať (`oznamenia.telefony` v `roly.json`); bez toho, alebo keď sa nedá poslať ani do jedného, sa
-  správa ukáže v aplikácii Home Assistant,
-- v ktorých izbách má znieť správa pre celý dom (`hlasenia` v `miestnosti.json`); poplach pri vode, dyme a plyne zaznie všade,
-- ktorým tlačidlom vnútri sa dá žiadosť potvrdiť bez telefónu (`potvrdenie.tlacidlo` v `roly.json`). Tlačidlo musí byť
-  skutočné, také, čo sa stláča prstom, a v izbe s hlasovou jednotkou alebo reproduktorom: dom pri ňom najprv povie, čo sa otvorí a odkiaľ žiadosť prišla.
+- Telefóny pre správy (`oznamenia.telefony` v `roly.json`). Ak chýbajú alebo správu neprijme žiadny, nájdete ju v aplikácii Home Assistant.
+- Izby pre spoločné hlásenia (`hlasenia` v `miestnosti.json`). Poplach pri vode, dyme a plyne zaznie všade.
+- Skutočné tlačidlo vnútri na potvrdenie bez telefónu (`potvrdenie.tlacidlo` v `roly.json`). V izbe musí byť hlasová jednotka alebo reproduktor, aby dom najprv povedal, čo sa otvorí a odkiaľ žiadosť prišla.
 
 ## Ako to vypnúť
 `bin/domov modul vypni hlas` a potom `bin/domov sprav 09-moduly`. Moduly, ktoré hlásenia potrebujú, sa vypnú tiež.
+
+## Pomoc a súkromie
+
+- Pri ohrození volajte 112. Dom sám nikomu nevolá. Keď dostane prepis „horí“, „spadla som“ či „dedko nedýcha“,
+  poradí zavolať aj bez internetu. Bez oslovenia nezačne počúvať. Na rozpoznanie sa pri núdzi nespoliehajte.
+- Ak si želáte upozorniť blízkych, do roly `nudza.upozornit` vyberte ich telefóny a povoľte
+  `bin/domov suhlas nudza_blizki ano`. Dostanú iba upozornenie bez prepisu. Doručenie nie je zaručené.
+- „Máme hostí“ presmeruje súkromné hlásenia do nastavených telefónov domácnosti. Režim ukončíte vetou
+  „hostia odišli“, sám skončí o štvrtej ráno. Dom rozpoznáva témy podľa slov, pri citlivej správe označte aj pole Súkromná správa.
+- Pri filme počkajú bežné hlásenia do 21.55, zhrnutia do 22.45. Potom dom píše. Časy a prepínač odkladu nájdete
+  v nastaveniach hlásení. Použijú sa prehrávače v role `media.film`, inak televízory. Prepínač Pracujem platí najviac osem hodín.
+- Pre telefonát povoľte `bin/domov suhlas odklad_hovor ano`, do `roly.json` dajte snímač hovoru do roly
+  `hovor.<id osoby>` a so súhlasom danej osoby zapnite jej prepínač v Home Assistante. Po dvoch hodinách dom prestane čakať.
+  Oba súhlasy odvoláte rovnakým príkazom so slovom `nie`.
+- Keď dve jednotky zachytia rovnakú vetu, dom sa ju pokúsi vybaviť raz. Do desiatich minút po povele povedzte
+  v tej istej izbe „stále to nesvieti“ alebo „nefunguje to“. Dom znova prečíta stav zariadenia bez opakovania povelu.

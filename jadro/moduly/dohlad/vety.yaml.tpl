@@ -19,6 +19,17 @@ intents:
           - "[áno|dobre|ok] [už] o tom [už] viem [ďakujem]"
           - "[áno|dobre|ok] beriem [to] na vedomie"
           - "[áno|dobre|ok] už to riešim"
+  RedimoDomovDohladBaterie:
+    data:
+      - sentences:
+          - "(ktoré|aké) batérie sa [už] (čoskoro|skoro|onedlho|najskôr) minú"
+          - "(ktoré|aké) batérie sa [už] minú (čoskoro|skoro|onedlho|najskôr)"
+          - "(ktorá|aká) batéria sa [už] (čoskoro|skoro|onedlho|najskôr) minie"
+          - "(ktorá|aká) batéria sa [už] minie (čoskoro|skoro|onedlho|najskôr|ako prvá)"
+          - "minie sa [už] (čoskoro|skoro|onedlho) [niekde] [nejaká] batéria"
+          - "kedy sa [nám|mi] minú batérie"
+          - "dokedy vydržia batérie"
+          - "(ktoré|aké) batérie (treba|budem musieť|budeme musieť) (čoskoro|onedlho) vymeniť"
   RedimoDomovDohladNocZapni:
     data:
       - sentences:

@@ -305,3 +305,18 @@ def test_iny_home_assistant_jednotku_nezastavi(monkeypatch):
         assert domov.vybavenie is not None
     beh(monkeypatch, premenovana, zmeny={"components__assist_satellite__entity": {"AssistSatelliteEntity": type("X", (), {})}})
     assert ph.HODINY["teraz"][11:16] == "03:04"
+
+
+def test_priebeh_len_pocas_toho_isteho_odberu_bez_zbernice(monkeypatch):
+    async def praca(ha, izba):
+        prijate = []
+        izba.povie("Bez súhlasu", AI)
+        ha.data["redimo_domov_priebeh"] = prijate.append
+        izba.povie("Rozsvieť", AI)
+        assert prijate == [{"oblast": "vzor_obyvacka", "pocula": "Rozsvieť", "povedala": AI}]
+        izba.udalost("stt-end", stt_output={"text": "Neposlať"})
+        ha.data["redimo_domov_priebeh"] = prijate.append
+        izba.udalost("intent-end", intent_output={"response": {}})
+        izba.povie("x" * 2001, AI)
+        assert len(prijate) == 1 and "Rozsvieť" not in str(ha.vyslane)
+    skus(monkeypatch, praca)

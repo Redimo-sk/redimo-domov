@@ -135,6 +135,19 @@ class Dennik:
         hovori = self.hass.states.get(HOVORI)
         if co.startswith("media_player") and hovori is not None and hovori.state == "on":
             return                              # reproduktor len povedal správu
+        senzor = self.hass.states.get(SENZOR)
+        if senzor and senzor.attributes.get("archiv") is True:
+            kluc, meno = self._behy[cislo]
+            k = kluc.removeprefix(JADRO)
+            dovody = senzor.attributes.get("dovody") or {}
+            prefix = max((p for p in dovody if k == p or k.startswith(p + "_")), key=len, default="")
+            dovod = dovody.get(prefix, "")
+            if isinstance(dovod, list):
+                dovod = dovod[0 if co.endswith("on") else 1]
+            slova = (senzor.attributes.get("slova") or {}).get(co)
+            self.hass.bus.async_fire("redimo_domov_dennik_zmena", {
+                "beh": cislo, "cas": int(self._teraz().timestamp()), "druh": " ".join(slova[:2]) if slova else co,
+                "entita": eid, "automatizacia": meno, "preco": dovod})
         self._zapis(co, eid, cislo)
 
     def _zapis(self, co: str, eid: str, cislo: str) -> None:

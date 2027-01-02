@@ -1,10 +1,10 @@
 # Ráno a večer
 
 ## Čo to robí
-- **Ráno** po vypnutí budíka alebo na „dobré ráno“ povie pozdrav, meniny, počasie, dnešné udalosti a čo ostalo
-  otvorené. S modulom Pamäť a pripomienky aj dnešné narodeniny a iné domáce termíny. Raz za deň, každé ráno trochu inak. Cez
-  víkend, sviatok a voľno povie najviac tri veci. Kalendár alebo počasie, ktoré sa nepodarilo prečítať, pomenuje. Keď v tej istej
-  izbe zvoní ešte niekomu neskôr, počká na jeho budík.
+- **Ráno** po vypnutí budíka alebo na „dobré ráno“ povie pozdrav, meniny, počasie a upozorní na program,
+  pripomienky aj otvorené okná a dvere. Názvy udalostí a obsah pripomienok nečíta nahlas.
+  Cez víkend, sviatok a voľno povie najviac tri veci. V izbe počká na posledný budík, po 11:30 už sám nezačne.
+- **Večerné zhrnutie** môžete zapnúť na stránke Domov. Vyberte si počasie, úlohy, stav domu alebo krátku verziu.
 - **Na dobrú noc** zhasne svetlá okrem nočných, zastaví hudbu a televízor, povie, čo je otvorené a kedy zazvoní budík,
   a zapne tichý režim do rána. Dom odvtedy vie, že sa spí, a nočné kúrenie nečaká.
 - **Večer vopred** pripomenie zajtrajší program, počasie a budík a povie, že je sviatok a budík nezazvoní. Keď na zajtra nič
@@ -20,17 +20,19 @@ Dobrá noc platí pre celý dom, nech ju povie ktokoľvek a kdekoľvek.
 ## Čo nastaviť
 | Kde | Čo | Na začiatku |
 |---|---|---|
+| Bez budíka povedať prehľad o desiatej | ranný prehľad aj bez budíka | vypnuté |
+| Večer zhrnúť dom | čas a časti zhrnutia | vypnuté, čas 21:00 |
 | Večer pripomenúť zajtrajšok | zapne večerné pripomenutie | zapnuté |
 | Zajtrajšok pripomenúť o | kedy ho povie | 19:00 |
 | Cez víkend, sviatok a voľno povedať ráno menej | voľno je celodenná udalosť „Voľno“ alebo „Dovolenka“ | zapnuté |
-| Čítať aj osobné kalendáre | nahlas číta aj udalosti jednotlivcov; počuje ich každý, kto je nablízku | vypnuté |
 
 Tieto veci povedzte svojmu agentovi, zapíše ich do `roly.json` v profile domácnosti:
 
 | Rola | Čo doň patrí |
 |---|---|
 | `kalendar.rodina` | spoločné kalendáre domácnosti |
-| `kalendar.osobne` | osobné kalendáre; čítajú sa len po zapnutí |
+| `kalendar.osobne` | kalendáre vylúčené zo spoločného programu |
+| `telefon.bateria` | batérie telefónov, ktoré po súhlase dom kontroluje medzi 20.00 a 22.00 |
 | `pocasie.domov` | predpoveď počasia pre váš dom |
 | `svetla.nocne` | čo má po dobrej noci ostať svietiť |
 | `svetla.nezhasinat` | čo sa nemá zhasínať nikdy, napríklad akvárium |

@@ -1,0 +1,22 @@
+[Unit]
+Description=Učenie z viet po súhlase domácnosti
+Wants=trezor-kardea.service
+After=network-online.target trezor-kardea.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/kardea/bin/kardea_ucenie.py sluzba
+Restart=on-failure
+RestartSec=30
+MemoryMax=512M
+TasksMax=64
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kardea /run -/var/lib/redimo-navrhy -/opt/kardea/doplnky
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

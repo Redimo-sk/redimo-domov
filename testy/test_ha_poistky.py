@@ -227,7 +227,8 @@ def test_strazca_sa_nahra_pred_nastavenim_a_over_nic_nezapise():
     assert udaje["osoby"] == [
         {"id": "jana", "meno": "Jana", "entita": "device_tracker.vzor_telefon_jana", "vlastnik": True},
         {"id": "peter", "meno": "Peter", "entita": "device_tracker.vzor_telefon_peter", "vlastnik": False}]
-    assert udaje["miestnosti"]["vzor_obyvacka"] == {"id": "obyvacka", "nazov": "Obývačka", "hovori": True}
+    assert udaje["miestnosti"]["vzor_obyvacka"] == {"id": "obyvacka", "nazov": "Obývačka", "hovori": True,
+                                                  "satelit": "assist_satellite.vzor_obyvacka"}
     assert udaje["miestnosti"]["vzor_spalna"]["hovori"] is False
     ha.zapisy.clear()
     beh(ha, False)

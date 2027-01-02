@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from testy.test_kroky import zamok_kroku  # noqa: F401
+
 REPO = Path(__file__).resolve().parents[1]
 for _cesta in (REPO / "jadro", REPO / "jadro" / "kardea" / "bin"):
     sys.path.insert(0, str(_cesta))
@@ -267,7 +269,7 @@ def dom(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def domov(dom, monkeypatch):
+def domov(dom, monkeypatch, zamok_kroku):
     """bin/domov s človekom, ktorý napíše „áno“ a odpíše si heslo."""
     zavadzac = importlib.machinery.SourceFileLoader("domov_udaje", str(REPO / "bin" / "domov"))
     modul = importlib.util.module_from_spec(importlib.util.spec_from_loader("domov_udaje", zavadzac))
@@ -443,10 +445,11 @@ def test_kazda_tabulka_s_riadkom_je_vo_vypise(dom):
         dom.db.vloz(meno, **{next(s for s in dom.db.tabulky[meno] if s not in t.bez): f"zrno {meno}."})
     kod, v, a = dom.vyrob()
     assert kod == 0
-    assert {m for m, t in obycajne.items() if f"zrno {m}." not in a[f"{t.cast}.json"]} == {"znalosti_clenov"}
+    assert {m for m, t in obycajne.items() if f"zrno {m}." not in a[f"{t.cast}.json"]} == {"znalosti_clenov", "aplikacia_kalendar"}
     assert "Osobné vety: 0 z 1." in a["PRECITAJTE.html"]
     assert json.loads(a["pamat.json"])["znalosti_clenov"] == []
     assert all("zrno znalosti_clenov." not in subor for subor in a.values())
+    assert all("zrno aplikacia_kalendar." not in subor for subor in a.values())
     assert "program nevie" not in a["PRECITAJTE.html"]
 
 

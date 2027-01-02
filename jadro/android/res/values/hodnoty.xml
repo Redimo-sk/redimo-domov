@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nazov">Redimo Domov</string>
+    <color name="noc">#050B12</color>
+    <style name="Stena" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/noc</item>
+        <item name="android:colorPrimary">@color/noc</item>
+        <item name="android:colorAccent">#12B0C4</item>
+        <item name="android:statusBarColor">@color/noc</item>
+        <item name="android:navigationBarColor">@color/noc</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

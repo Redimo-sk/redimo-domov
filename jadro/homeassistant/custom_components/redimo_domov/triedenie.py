@@ -69,12 +69,29 @@ SPOTREBIC = re.compile(r"\b(?:zasuvk|socket|plug|ventilator|nabija|charger|kuren
                        r"|chladnick|mraznick|vysavac|pocitac|monitor\b|reproduktor|(?:od|z)vlhcovac|cistick\w* vzduch)")
 ROLETA = re.compile(r"\b(?:rolet|zaluz|zaves|markiz|tienen|screen|okn|okien|window|blind|shutter|curtain|shade|awning)")
 
+# Mená, ktoré kanálom viacnásobného vypínača dáva výrobca alebo integrácia: po slovensky, česky a anglicky. Čo kanál spína, z
+# nich nevidno. Bez čísla sú všeobecné, len keď sú súčasťou názvu výrobku.
+VSEOBECNE_SLOVA = {"switch", "socket", "outlet", "plug", "channel", "relay", "output", "out", "port", "gang", "button", "ch",
+                   "kanal", "zasuvka", "vypinac", "spinac", "rele", "vystup", "okruh", "tlacidlo", "tlacitko", "no", "nr", "c"}
+KANAL = re.compile(r"(?:ch|l|k|out|sw)?(\d{1,2})")             # 1, CH1, L1, K1: kanál s číslom
+KOD = re.compile(r"(?=.*\d)(?=.*[a-z])[a-z0-9]{2,10}")         # označenie modelu: 4ch, s26, r3
+NAJVIAC_MENA = 60                                               # meno vypínača, ktoré vytvorí dom
+BEZ_MENA = "zariadenie bez mena"
+SPOJOVNIK = "\u200d"
+
 
 def izbove_kurenie(atributy: dict) -> bool:
     """Izbové kúrenie stráži poistka teploty; všetko ostatné, čo hreje, je citlivé."""
     strop = atributy.get("max_temp")
     return (type(strop) in (int, float) and IZBOVY_STROP[0] <= strop <= IZBOVY_STROP[1]
             and atributy.get("temperature_unit") == "°C")
+
+
+SKRYT_UDALOST = r"(?i)(s[úu]kromn|private|(?:zme[šs]kan|odmietnut|neprijat)[ýyéeáa]? (?:hovor|volanie)|(?:missed|declined) call)"
+
+
+def skryt_udalost(u):
+    return str(u.get("visibility", "")).lower() == "private" or re.search(SKRYT_UDALOST, str(u.get("summary", "")))
 
 
 def _norm(text) -> str:
@@ -96,6 +113,96 @@ def podla_nazvu(domena: str, text: str) -> set:
     if OTVOR.search(text) and not druhy and not ROLETA.search(text):
         druhy |= {"zamky", "brany"}                  # „Otvor“ bez toho, čo: môže to byť aj dom
     return druhy
+
+
+# --- mená vypínačov pre človeka ----------------------------------------------------------------------
+# Len zobrazenie. Zaradenie, ponuka pre hlas aj práva sa počítajú vždy z pôvodného mena (Dom.meno), nie z tohto.
+
+def ocisti_meno(meno) -> str:
+    """Meno z cudzieho zariadenia je údaj: bez neviditeľných a riadiacich znakov. Inak sa nemení ani neskracuje. Spojovník ostáva,
+    skladajú sa ním emoji."""
+    text = "".join(" " if c.isspace() else "" if unicodedata.category(c)[0] == "C" and c != SPOJOVNIK else c
+                   for c in str(meno or "")).strip()
+    return text if text.strip(SPOJOVNIK + " ") else ""
+
+
+def _rozbor_mena(meno, vyrobca=()) -> tuple[bool, int | None]:
+    """(je meno všeobecné, číslo kanála v ňom). `vyrobca` sú výrobca a model zariadenia z registra."""
+    znacka = {s for v in vyrobca if v for s in re.findall(r"[a-z0-9]+", _norm(v))}
+    cisla, slovo, model = [], False, False
+    for s in re.findall(r"[a-z0-9]+", _norm(meno)):
+        kanal = KANAL.fullmatch(s)
+        if kanal:
+            cisla.append(int(kanal[1]))
+            slovo = slovo or not s.isdecimal()
+        elif s in VSEOBECNE_SLOVA:
+            slovo = True
+        elif s in znacka:
+            model = True
+        elif not (s.isdecimal() or KOD.fullmatch(s)):   # slovo, ktoré niečo hovorí: lampa, kotol, Janina
+            return False, None
+    return model or slovo and bool(cisla), cisla[-1] if cisla else None
+
+
+def vseobecne_meno(meno, vyrobca=(), od_cloveka=None) -> bool:
+    """„Switch 1“, „Kanál 2“, „Zásuvka 3“ alebo názov výrobcu či modelu s číslom alebo bez neho. Meno, ktoré dal človek
+    (`name` v registri entít, meno zariadenia od človeka), všeobecné nie je nikdy. Ani meno, ktoré naznačuje citlivé zariadenie:
+    to má človek vidieť."""
+    if od_cloveka or podla_nazvu("switch", str(meno or "")):
+        return False
+    return _rozbor_mena(meno, vyrobca)[0]
+
+
+def zobrazene_mena(kusy: list) -> dict:
+    """{entita: meno pre človeka}. Kus je {"eid", "meno", "od_cloveka", "vyrobca", "izba", "zariadenie", "poradie"}; `poradie` je
+    poradie kanála na zariadení, keď ho meno nepovie.
+
+    Všeobecné meno nahradí „Kanál N – Miestnosť“, bez miestnosti „Kanál N“. Miestnosť je na konci zámerne: dlaždica vynecháva jej
+    názov len zo začiatku, meno od domu preto ukáže celé a vždy jedinečné. Keď sa zíde rovnaké meno z viacerých zariadení, pribudne
+    poradie vypínača, a čo by sa ešte zhodovalo, dostane poradie za menom. Meno od človeka sa nemení nikdy."""
+    von, nahradit = {}, []
+    for k in kusy:
+        if vseobecne_meno(k["meno"], k.get("vyrobca") or (), k.get("od_cloveka")):
+            nahradit.append(k)
+        else:
+            von[k["eid"]] = ocisti_meno(k["meno"]) or BEZ_MENA
+
+    def izba(k) -> str:
+        return " ".join(ocisti_meno(k.get("izba")).split())
+
+    def meno(k, ktore: int | None = None) -> str:
+        """Meno, ktoré vytvorí dom. Len to sa skracuje, a to na úkor miestnosti na konci."""
+        if (kanal := _rozbor_mena(k["meno"], k.get("vyrobca") or ())[1]) is None:    # aj kanál 0 je číslo z mena
+            kanal = k.get("poradie") or 1
+        zaciatok = f"Kanál {kanal}" if ktore is None else f"Vypínač {ktore}, kanál {kanal}"
+        return f"{zaciatok} – {izba(k)}"[:NAJVIAC_MENA].rstrip() if izba(k) else zaciatok
+
+    def tvary(cele: str, kde: str) -> set:
+        """Meno a to, čo z neho ostane na dlaždici: názov miestnosti na začiatku dlaždica vynechá."""
+        cele = _norm(cele)
+        return {cele, cele[len(kde):].lstrip(" -–—:,.")} - {""} if kde and cele.startswith(kde) else {cele}
+
+    videne: dict = {}
+    for k in kusy:
+        if k["eid"] in von:
+            kde = _norm(izba(k))
+            videne.setdefault(kde, set()).update(tvary(von[k["eid"]], kde))
+    v_izbe: dict = {}
+    for k in nahradit:
+        v_izbe.setdefault(_norm(izba(k)), []).append(k)
+    for kde, ich in v_izbe.items():
+        zariadenia = sorted({k.get("zariadenie") or k["eid"] for k in ich})
+        zakladne = [_norm(meno(k)) for k in ich]
+        for k, zaklad in zip(ich, zakladne):
+            zhoda = len(zariadenia) > 1 and (zakladne.count(zaklad) > 1 or zaklad in videne.get(kde, ()))
+            von[k["eid"]] = meno(k, zariadenia.index(k.get("zariadenie") or k["eid"]) + 1 if zhoda else None)
+        for k in sorted(ich, key=lambda k: k["eid"]):
+            zaklad, n = von[k["eid"]], 2
+            while tvary(von[k["eid"]], kde) & videne.setdefault(kde, set()):
+                pripona = f" ({n})"
+                von[k["eid"]], n = zaklad[:NAJVIAC_MENA - len(pripona)].rstrip() + pripona, n + 1
+            videne[kde] |= tvary(von[k["eid"]], kde)
+    return von
 
 
 def _sablona(hodnota) -> bool:
@@ -213,11 +320,16 @@ def vlastny_pomocnik(modul: str, eid: str) -> bool:
     return eid in SPOLOCNE_VETVE or meno == f"{JADRO}{modul}" or meno.startswith(f"{JADRO}{modul}_")
 
 
-def _over_rec(skript: str, udaje, sablony: bool) -> None:
+def _over_rec(modul: str, skript: str, udaje, sablony: bool) -> None:
     if sablony and _sablona(udaje):
         return
-    if not isinstance(udaje, dict) or set(udaje) - REC_VETVY[skript]:
-        raise ValueError(f"{skript} smie od vetvy dostať len {', '.join(sorted(REC_VETVY[skript]))}")
+    polia = REC_VETVY[skript]
+    if skript == "script.redimo_domov_povedz" and modul in ("budik", "rano_vecer"):
+        polia = polia | {"bez_hlasenia"}
+        if modul == "rano_vecer":
+            polia |= {"sukromne", "suhrn"}
+    if not isinstance(udaje, dict) or set(udaje) - polia:
+        raise ValueError(f"{skript} smie od vetvy dostať len {', '.join(sorted(polia))}")
     if any(len(t) > NAJVIAC_TEXTU for t in _texty(udaje) if not (sablony and _sablona(t))):
         raise ValueError(f"správa vetvy smie mať najviac {NAJVIAC_TEXTU} znakov")
 
@@ -237,6 +349,11 @@ def povel_vetvy(modul: str, sluzba, ciel, udaje, *, sablony: bool = False) -> tu
     if sablony and _sablona(sluzba):
         return "", "", []
     domena, _, nazov = sluzba.partition(".") if isinstance(sluzba, str) else ("", "", "")
+    if modul == "svetla" and sluzba == "redimo_domov.pozastav" and ciel == {} and isinstance(udaje, dict):
+        if (set(udaje) == {"co", "dokedy"} and udaje["co"] == "svetla_pohyb"
+                and (sablony and udaje["dokedy"] == "{{ dokedy }}" or udaje["dokedy"] in
+                     ("obnov", "trvalo", "zajtra", "1", "4", "24", 1, 4, 24))):
+            return domena, nazov, None
     if nazov not in (SLUZBY_DOPLNKU if str(modul).startswith(DOPLNOK) else SLUZBY_VETVY).get(domena, ()):
         raise ValueError(f"službu {sluzba} vetva volať nesmie")
     if not isinstance(udaje, dict) or not isinstance(ciel, dict) or set(udaje) & set(CIELE) or set(ciel) != (
@@ -247,7 +364,7 @@ def povel_vetvy(modul: str, sluzba, ciel, udaje, *, sablony: bool = False) -> tu
         if ADRESA.search(text) and not zvuk and not (sablony and _sablona(text)):
             raise ValueError(f"{sluzba}: vetva nesmie použiť adresu, odkaz ani obrázok")
     if sluzba in REC_VETVY:
-        _over_rec(sluzba, udaje, sablony)
+        _over_rec(modul, sluzba, udaje, sablony)
         return domena, nazov, None
     entity = [e for e in _hodnoty(ciel["entity_id"]) if not (sablony and _sablona(e))]
     for eid in entity:
@@ -257,7 +374,7 @@ def povel_vetvy(modul: str, sluzba, ciel, udaje, *, sablony: bool = False) -> tu
         if druh in POMOCNICI_VETVY and not vlastny_pomocnik(modul, eid) or druh == "script" and eid not in REC_VETVY:
             raise ValueError(f"{eid} smie meniť len jeho modul")
         if druh == "script":
-            _over_rec(eid, udaje.get("variables") or {}, sablony)
+            _over_rec(modul, eid, udaje.get("variables") or {}, sablony)
     if domena == "script" and set(udaje) - {"variables"}:
         raise ValueError("script.turn_on z vetvy smie mať len premenné skriptu")
     if nazov == "play_media":
@@ -586,3 +703,31 @@ class Dom:
         domena = eid.partition(".")[0]
         trieda = self.atributy.get(eid, {}).get("device_class")
         return self.bezna(eid) and (domena in PREDVOLENE or trieda in PREDVOLENE_TRIEDY.get(domena, ()))
+
+
+# Krátke vety pozná aj miestny zámer, keď sa obal rozhovoru nedal nasadiť.
+TIESEN = ("pomoc", "pomôž", "pomôž mi", "pomôžte mi", "potrebujem pomoc", "horí", "nedýcha",
+          "spadol som", "spadla som", "nemôžem dýchať", "dusím sa", "volaj záchranku")
+NUDZA = "Volajte hneď stodvanásť, sama nikomu nevolám. Ak mi chcete niečo povedať, najprv ma oslovte."
+_KRATKE = frozenset(_norm(v) for v in TIESEN)
+_BLIZKY = (r"(?:babk[aeu]|dedk[oa]|dedovi|star[ay] (?:mama|otec)|mam[aeu]|otec|otcovi|ocko|syn(?:ovi)?|"
+           r"dcer[aeu]|diet[aou]|manzel(?:ka|ovi|ke)?|brat(?:ovi)?|sestr[aeu]|niekto|clovek|mu|jej|mi)")
+_OHROZENIE = re.compile(
+    r"(?:(?:tu|doma|u nas) )?(?:hori(?! svetlo| sviecka)|poziar|citim plyn|unika nam plyn|nedycham|nedycha|"
+    r"neviem dychat|nemozem dychat|dusim sa|krvacam|(?:spadol|spadla|odpadol|odpadla) som|"
+    r"(?:za)?volaj(?:te)? (?:mi |nam )?(?:112|155|zachranku|hasicov|policiu)|"
+    rf"{_BLIZKY} (?:je (?:velmi )?zle|(?:mi )?(?:nedycha|odpadol|odpadla|spadol|spadla|krvaca|sa dusi|nereaguje|je v bezvedomi))|"
+    rf"(?:odpadol|odpadla|spadol|spadla|nedycha) (?:mi |nam )?{_BLIZKY}|je (?:mi|mu|jej) velmi zle)\b")
+
+
+def vola_o_pomoc(text: str) -> bool:
+    slova = " ".join(re.findall(r"\w+", _norm(text[:4096])))
+    veta = re.sub(r"^(?:(?:prosim|rychlo|pomoc|halo)\s+)+", "", slova)
+    if re.fullmatch(r"(?:pomoc|pomoz(?:te)?(?: mi)?|potrebujem pomoc) (?:prosim|rychlo)", slova):
+        return True
+    return (veta in _KRATKE or bool(_OHROZENIE.match(veta))
+            or bool(re.match(r"^(?:pomoc|pomoz(?:te)? mi|potrebujem pomoc)\s*[,!.]", _norm(text).strip())))
+
+
+DAR = r"\b(?:darcek|darcekov|daruj|prekvapen|darom|dar pre)"
+OSOBNE = r"\b(?:ulo[hz]|plan(?:y|ov|ujem|om|och|ovane| na)|kalendar|termin|stretnut|pripomien|zdrav|diagnoz|lek[aá]r|lie[kc]|vysetren|operaci|nemocnic|recept|hesl|platba|ucet|pamatam|narodenin)"

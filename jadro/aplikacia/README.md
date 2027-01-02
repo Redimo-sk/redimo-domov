@@ -1,8 +1,8 @@
 # Aplikácia Redimo Domov
 
 Sem patria súbory aplikácie pre telefón a tablet na stene. Prinesie ich podpísané vydanie Redimo Domov, krok `15-aplikacia` ich
-nahrá na stroj `mozog` a server `jadro/kardea/bin/kardea_app.py` ich podá zariadeniam. Obrazovky
-už tu sú. Prihlásenie kľúčom zariadenia a balík pre Android prídu neskôr, dovtedy sa k nim telefón nepripojí. Keby súbory
+nahrá na stroj `mozog` a server `jadro/kardea/bin/kardea_app.py` ich podá zariadeniam. Zariadenie sa pridá pozvánkou a potom sa prihlasuje vlastným kľúčom.
+Podpísaný balík pre Android sa dodáva samostatne. Keby súbory
 chýbali, server beží aj bez nich a povie to.
 
 Čo si aplikácia a server hovoria, je v [zmluve](../../docs/ROZHRANIE-APP.yaml). Tento popis dopĺňa len to, čo v nej nie je.
@@ -83,12 +83,22 @@ Podpis je ECDSA P-256 so SHA-256, zapísaný v base64url. Server prijme dva tvar
     <odtlačok kľúča servera>
     <kód z pozvánky>            (pri prihlásení výzva)
 
+Pozvánka vydaná v aplikácii platí raz a desať minút. Pri jej potvrdení zariadenie podpisuje výzvu s účelom
+`potvrdenie`. Ak pozývate iného člena, za výzvou nasleduje šiesty riadok s jeho číslom.
+
 Odpoveď 401 znamená prihlásiť sa znova, trvá to jednu výzvu. Keď 401 vráti už `/zariadenie/vyzva`, zariadenie je odhlásené
 a treba novú pozvánku s novým kľúčom. Zoznam zariadení ukáže `bin/domov aplikacia zariadenia`, stratené odhlási `bin/domov
 aplikacia odhlas <číslo>` a platí to hneď.
 
 Prihlásené zariadenie sa odhlási aj samo: `POST /zariadenie/odhlas` s poľom `csrf` vráti `{ok}` a platí to isté, ako keď ho
 odhlási správca. Kľúč si zariadenie zmaže až po tejto odpovedi.
+
+## Zámok aplikácie a PIN tabletu
+
+Zámok aplikácie potvrdí obal telefónu odtlačkom a výzvu podpíše samostatným kľúčom zámku.
+Ak domácnosť povolí `tablet_pin`, dospelý člen si v telefóne nastaví vlastný PIN so 6 až 8 číslicami.
+Obal najprv miestne overí odtlačok. Potom kľúč zariadenia podpíše výzvu z `/zariadenie/vyzva` s účelom
+`pin`. Na `/app/pin/moj` sa odošle PIN, výzva a tento podpis. Overenie nepredĺži odomknutie aplikácie.
 
 ## Kto čo smie
 

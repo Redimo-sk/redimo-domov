@@ -59,6 +59,7 @@ def test_modul_sa_vyplni_aj_sam_aj_so_vsetkymi(modul, domacnost):
 
 def test_moduly_sa_medzi_sebou_nebiju():
     for profil in DOMACNOSTI.values():
+        profil = p.uprav(profil, suhlasy={m: True for m in ("ucenie", "prosba", "odkazy", "filmy")})
         plan = km.rozvrh(profil, MODULY)
         assert set(plan.nasadit) == set(MODULY)
         subory, mena = km.subory_domacnosti(profil, MODULY, plan, p.HLAS)
@@ -197,3 +198,18 @@ def test_hlasenie_sa_v_dome_bez_reproduktora_aspon_napise():
     d = p.Dom(p.chudobna(), moduly=("hlas",))
     odpoved = d.spusti("redimo_domov_povedz", text="Hlavný ventil sa nezatvoril.", naliehave=True)
     assert odpoved["napisane"] and not odpoved["povedane"]
+
+
+def test_dohlad_stisenu_bateriu_neodovzda_prosbe_a_stanicu_hlasi_raz():
+    stanica, ticha, ina = "sensor.vzor_stanica", "sensor.vzor_ticha", "sensor.vzor_ina"
+    profil = p.uprav(p.vzor(), roly={"pocasie.bateria": stanica}, suhlasy={"prosba": True})
+    balik = p.vypln(profil, "dohlad", ("hlas", "prosba", "dohlad", "pocasie"))[0]
+    kontrola = next(a for a in balik["automation"] if a["id"] == "redimo_domov_dohlad_udrzba")
+    sablona = next(a["variables"]["p"] for a in kontrola["actions"] if "p" in a.get("variables", {}))
+    stavy = {e: {"stav": "10", "atributy": {"device_class": "battery"}} for e in (stanica, ticha, ina)}
+    stavy["sensor.redimo_domov_dohlad"] = {"stav": "on", "atributy": {"tiche": ["bateria " + ticha]}}
+    vysledok = p.vyhodnot(sablona, stavy, profil=profil, baterie=[stanica, ticha, ina], strazene=[], merace=[],
+                          nestrazit=[], snimace={}, udrzba_prosieb={})
+    assert [z["vec"] for z in vysledok["prosby"]] == ["dohlad bateria " + ina]
+    assert vysledok["sprava"].count("batériu meteostanice") == 1
+    assert {z[0] for z in vysledok["udrzba"]} == {"bateria " + ticha, "bateria " + ina, "obsluha " + stanica}

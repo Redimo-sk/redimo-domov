@@ -370,8 +370,12 @@ def oznacenie(cesta, nalezy_nazvu):
 def nacitaj_vynimky(cesta):
     """Načíta výnimky; výnimka pre tajomstvo alebo zakázaný údaj je chyba.
 
-    `verejny_zoznam` je jediný prípad, keď sa zakázané slovo smie objaviť: všeobecne známy zoznam, ktorý ho obsahuje
-    pre každého (kalendár menín). Platí len pre presný odtlačok celého súboru, zmena jediného znaku ju zruší."""
+    `verejny_zoznam` je jeden z dvoch prípadov, keď sa zakázané slovo smie objaviť: všeobecne známy zoznam, ktorý ho obsahuje
+    pre každého (kalendár menín). Platí len pre presný odtlačok celého súboru, zmena jediného znaku ju zruší.
+
+    `verejny_text` je druhý: jeden presný verejný text v jednom presnom súbore, napríklad meno autora v pôvode programu. Text
+    je v poli `casti` rozdelený tak, aby ho nenašla ani kontrola samotného zoznamu výnimiek. Iný text na tom istom riadku,
+    iný tvar toho istého textu alebo iný súbor výnimka nepustí."""
     try:
         with open(cesta, encoding="utf-8") as f:
             data = json.load(f)
@@ -381,6 +385,14 @@ def nacitaj_vynimky(cesta):
         raise Chyba("zoznam výnimiek musí byť JSON zoznam")
     vysledok = set()
     for zaznam in data:
+        if isinstance(zaznam, dict) and zaznam.get("druh") == "verejny_text":
+            casti = zaznam.get("casti")
+            if (not all(isinstance(zaznam.get(k), str) and zaznam[k] for k in ("subor", "dovod")) or not isinstance(casti, list)
+                    or not casti or not all(isinstance(c, str) and c for c in casti) or len("".join(casti).strip()) < 8):
+                raise Chyba("výnimka verejny_text musí mať neprázdne polia subor, dovod a casti (zoznam kúskov textu, spolu "
+                            "aspoň 8 znakov)")
+            vysledok.add((zaznam["subor"], "verejny_text", "".join(casti)))
+            continue
         cely = isinstance(zaznam, dict) and zaznam.get("druh") in ("binarny", "verejny_zoznam")
         odtlacok = "sha256" if cely else "riadok_sha256"
         if not isinstance(zaznam, dict) or not all(zaznam.get(k) for k in ("subor", "druh", odtlacok, "dovod")):
@@ -390,6 +402,13 @@ def nacitaj_vynimky(cesta):
             raise Chyba("výnimka pre tajomstvo, zakázaný údaj ani zakázaný súbor nie je povolená")
         vysledok.add((zaznam["subor"], zaznam["druh"], zaznam[odtlacok]))
     return vysledok
+
+
+def _bez_textov(riadok, texty):
+    """Riadok bez presných verejných textov. Zvyšok riadka kontrola zakázaných posúdi ako inokedy."""
+    for t in texty:
+        riadok = riadok.replace(t, " ")
+    return riadok
 
 
 def vynimka_plati(vynimky, subor, druh, riadok):
@@ -427,10 +446,13 @@ def kontroluj_obsah(subor, obsah, pravidla_zakazane, vynimky):
     except UnicodeDecodeError:
         return nalezy + [Nalez(popis, 0, "kodovanie", RADA["kodovanie"])]
     verejny = (subor, "verejny_zoznam", hashlib.sha256(obsah).hexdigest()) in set(vynimky or ())
+    texty = [t for s, d, t in (vynimky or ()) if s == subor and d == "verejny_text"]
     for cislo, riadok in enumerate(text.splitlines(), start=1):
         for druh, rada in detektory_na_riadok(riadok, pravidla_zakazane, subor.endswith(KOD)):
             if verejny and druh == "zakazane":              # len zakázané slová; tajomstvo či adresa neprejde ani tu
                 continue
+            if druh == "zakazane" and texty and not detekuj_zakazane(_bez_textov(riadok, texty), pravidla_zakazane):
+                continue                                    # zakázané bolo len v presnom verejnom texte
             if not vynimka_plati(vynimky, subor, druh, riadok):
                 nalezy.append(Nalez(popis, cislo, druh, rada))
     return nalezy

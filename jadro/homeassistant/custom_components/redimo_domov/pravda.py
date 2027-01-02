@@ -20,6 +20,8 @@ _LOGGER = logging.getLogger(__name__)
 # iný rozhovor má vlastný. Kým sa cieľ neoverí, pokus zostáva nepotvrdený.
 OVERENIA = ContextVar("redimo_domov_overenia", default=None)
 
+IZBA = ContextVar("redimo_domov_izba", default=None)
+
 ZAPNI, VYPNI, SVETLO, TEPLOTA, POLOHA = (
     "HassTurnOn", "HassTurnOff", "HassLightSet", "HassClimateSetTemperature", "HassSetPosition")
 ZAMERY = (ZAPNI, VYPNI, SVETLO, TEPLOTA, POLOHA)
@@ -199,6 +201,23 @@ def veta_o_teplote(meno: str, ma: float, mala: float) -> str:
 class Pravda:
     def __init__(self, hass, spi=asyncio.sleep):
         self.hass, self._spi = hass, spi
+        self.posledne = {}
+
+    def skontroluj(self, izba):
+        zaznam = self.posledne.get(izba)
+        if not zaznam or self.hass.loop.time() - zaznam[0] > 600:
+            return "Neviem, ktorý povel máte na mysli. Čo mám skontrolovať?"
+        _, zamer, hodnoty, ciele = zaznam
+        zle = []
+        for eid, pred in ciele.items():
+            stav = self.hass.states.get(eid)
+            chyba = (NEREAGUJE if not stav or neodpoveda(stav) or stav.attributes.get("assumed_state")
+                     else dovod(zamer, hodnoty, pred, stav))
+            if chyba:
+                zle.append((pred.name, _domena(pred), chyba))
+        if zle:
+            return veta(zamer, [], zle)
+        return "Zariadenie teraz hlási požadovaný stav. Či naozaj funguje, neviem overiť."
 
     def spusti(self) -> None:
         self.nasad()
@@ -259,6 +278,11 @@ class Pravda:
         hodnoty = {k: v.get("value") for k, v in ziadost.slots.items()}
         entity = [c for c in odpoved.success_results if c.type == intent.IntentResponseTargetType.ENTITY and c.id in pred]
         zlyhane = {c.id: NEREAGUJE if c.id in pred and neodpoveda(pred[c.id]) else NEPRIJIMA for c in odpoved.failed_results}
+        if izba := IZBA.get():
+            ciele = {c.id: pred[c.id] for c in (*entity, *odpoved.failed_results) if c.id in pred}
+            self.posledne.pop(izba, None)
+            if ciele and len(ciele) <= 100:
+                self.posledne[izba] = self.hass.loop.time(), zamer, hodnoty, ciele
         zlyhane.update({c.id: NEREAGUJE for c in entity if neodpoveda(pred[c.id])})
         zlyhane.update(await self._pockaj(zamer, hodnoty, {c.id: pred[c.id] for c in entity if c.id not in zlyhane}, do))
         if not zlyhane:

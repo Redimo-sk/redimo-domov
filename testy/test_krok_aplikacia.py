@@ -3,6 +3,7 @@ import configparser
 import json
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -54,7 +55,7 @@ class Mozog(Stroj):
             else:
                 self.bezi.add(j)
             if j == SLUZBA:
-                assert "/var/lib/redimo-app-cert/server.pem" in self.subory and {7, 10} <= self.schemy and self.balik
+                assert "/var/lib/redimo-app-cert/server.pem" in self.subory and set(k15.SCHEMY) <= self.schemy and self.balik
                 assert self.pouzivatelia == {k15.POUZIVATEL, k15.POUZIVATEL_CERT}
                 self.subory[k15.STAV_PRIECINOK] = b""
                 self.tep()
@@ -79,8 +80,7 @@ class Mozog(Stroj):
             self.balik = self.balik or "install" in p
         elif p[0] == "mariadb" and vstup:
             self.vstupy.append(vstup)
-            if "CREATE TABLE" in vstup:
-                self.schemy.add(10 if "aplikacia_merace" in vstup else 7)
+            self.schemy |= {int(v) for v in re.findall(r"INTO `rd_schema` \(`verzia`,`popis`\) VALUES \((\d+),", vstup)}
         elif p[0] == "mariadb":
             text = "\n".join(map(str, sorted(self.schemy)))
         elif p[:2] == [k15.SPUSTAC, "napln"]:
@@ -109,6 +109,7 @@ class Mozog(Stroj):
 
     def zapis(self, cesta, obsah, *, prava=0o600, vlastnik="root:root"):
         assert not self.nedostupny
+        assert cesta != PROGRAM or k15.ZAMOK_PIN_VERZIA in self.schemy, "nový program pred novou schémou"
         self.zapisy.append((cesta, prava))
         self.subory[cesta] = obsah.encode() if isinstance(obsah, str) else obsah
 
@@ -143,8 +144,47 @@ def test_krok_sa_da_dokoncit_a_druhy_beh_nic_nemeni(k, monkeypatch):
     s.volania.clear(), s.zapisy.clear()
     KROK.sprav(k)
     zmeny = [v for v in s.volania if not len_cita(v)]
-    assert s.zapisy == [] and [v[0] for v in zmeny] == ["install", "mariadb", "systemctl"]
+    assert s.zapisy == [] and [v[0] for v in zmeny] == ["mariadb", "install", "systemctl"]
     assert zmeny[-1] == ["systemctl", "start", CERT]
+
+
+def test_dom_ktory_uz_bezi_dostane_schemu_zamku_a_pinu_skor_nez_novy_program(k):
+    """Výhrada: krok najprv nahradil program a až potom zmenil tabuľku. Po páde medzi nimi by nový program nad starou schémou
+    nešiel. Zmena tabuľky preto ide prvá a len raz; zápis programu bez nej falošný stroj odmietne."""
+    s = k.stroje["mozog"]
+    s.schemy |= {7, 10}                                 # aplikácia beží z predošlého vydania
+    s.subory[PROGRAM] = b"stary program"
+    KROK.sprav(k)
+    schemy = [v for v in s.vstupy if "rd_schema" in v]
+    assert schemy == [k15.SCHEMY[v].read_text() for v in (15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26)] and 15 in s.schemy
+    assert s.volania.index(["mariadb", "kardea"]) < min(i for i, v in enumerate(s.volania) if v[0] == "install")
+    assert s.subory[PROGRAM] == (REPO / "jadro/kardea/bin/kardea_app.py").read_bytes()
+    s.vstupy.clear()
+    KROK.sprav(k)
+    assert [v for v in s.vstupy if "rd_schema" in v] == []
+
+
+def test_dom_ktory_uz_bezi_dostane_len_novu_schemu_pozvanok(k):
+    s = k.stroje["mozog"]
+    s.schemy |= {7, 10, 15, 16, 19, 20, 21, 22, 24, 25, 26}                         # aplikácia beží z predošlého vydania
+    KROK.sprav(k)
+    schemy = [v for v in s.vstupy if "rd_schema" in v]
+    assert schemy == [k15.SCHEMY[v].read_text(encoding="utf-8") for v in (17, 18)] and "CREATE TABLE" not in "".join(schemy)
+    assert {7, 17, 18} <= s.schemy and s.vstupy[-1].startswith("CREATE USER")  # práva až po zmene tabuľky
+    s.vstupy.clear()
+    KROK.sprav(k)
+    assert [v for v in s.vstupy if "rd_schema" in v] == []
+
+
+def test_dom_s_povodnou_schemou_17_dostane_stlpce_pre_spravu_o_novom_zariadeni(k):
+    """Bez stĺpcov oznamit a pozval by pridanie zariadenia skončilo chybou. Schému 17 dom, ktorý ju má, znova nespustí."""
+    s = k.stroje["mozog"]
+    s.schemy |= set(k15.SCHEMY) - {18}
+    KROK.sprav(k)
+    schemy = [v for v in s.vstupy if "rd_schema" in v]
+    assert schemy == [k15.SCHEMY[18].read_text(encoding="utf-8")] and 18 in s.schemy
+    assert "`oznamit`" in schemy[0] and "`pozval`" in schemy[0]
+    assert "`oznamit`" not in k15.SCHEMY[17].read_text(encoding="utf-8")
 
 
 def test_zmena_programu_alebo_strata_spojenia_sluzbu_restartuje(k):
@@ -213,8 +253,9 @@ def test_programy_su_na_stroji_cele(tmp_path):
     program = tmp_path / "jadro/kardea/bin/kardea_app.py"
     r = spusti(str(program))
     assert r.returncode == 2 and "Použitie" in r.stderr, r.stderr
-    r = spusti(str(program), "pozvi")                   # bez terminálu človeka sa pozvánka neukáže
-    assert r.returncode == 3 and "len človek" in r.stderr and r.stdout == ""
+    for co in ("pozvi", "priprav-tablet"):              # bez terminálu človeka sa pozvánka ani kód na prípravu neukáže
+        r = spusti(str(program), co)
+        assert r.returncode == 3 and "len človek" in r.stderr and r.stdout == "", co
     assert spusti(str(program.with_name("kardea_app_cert.py"))).returncode == 2
     r = spusti("-c", f"import sys; sys.path.insert(0, {str(program.parent)!r}); import kardea_app as a, kardea_app_mdns, "
                      "kardea_kanal, kardea_domacnost; print(len(a.kd.nacitaj_meniny(a.MENINY.read_text(encoding='utf-8'))))")
@@ -249,15 +290,29 @@ def test_sluzby_maju_vlastnych_pouzivatelov_strop_a_len_svoje_tajomstva():
 def test_databaza_len_pre_aplikaciu_a_bez_uctov_a_klucov():
     prvy, druhy, certifikat, *prava = k15.prikazy_databazy()
     assert certifikat == "GRANT SELECT ON kardea.aplikacia_listiny TO 'redimo-app-cert'@'localhost';"
-    assert "unix_socket" in prvy and "unix_socket" in druhy and all(re.search(r" ON kardea\.aplikacia_\w+ TO 'redimo-app'", p) for p in prava)
-    assert not any("DELETE" in p for p in prava) and [p for p in prava if "aplikacia_l" in p and "INSERT" in p] == []
+    assert "unix_socket" in prvy and "unix_socket" in druhy
+    assert all(re.search(r" ON kardea\.(?:aplikacia_\w+|dom_dennik) (?:TO|FROM) 'redimo-app'", p) for p in prava)
+    pozadie = re.findall(r"CREATE TABLE IF NOT EXISTS `(\w+)`", k15.SCHEMY[21].read_text())
+    assert len(pozadie) == 5
+    assert {p.split("kardea.")[1].split()[0] for p in prava if "DELETE" in p} == {
+        "dom_dennik", "aplikacia_kalendar", "aplikacia_tiche", "aplikacia_priebeh", *pozadie}
+    assert not any("ALL" in p and "REVOKE" not in p for p in prava)     # staré pozvánky maže krok
+    assert [p for p in prava if "UPDATE" in p and "aplikacia_pozvanky" in p] == [
+        f"GRANT SELECT, INSERT, UPDATE (`pouzita`, `zrusena`, `do`) ON kardea.aplikacia_pozvanky TO '{k15.POUZIVATEL}'@'localhost';"]
+    assert prava.index(f"REVOKE ALL PRIVILEGES ON kardea.aplikacia_pozvanky FROM '{k15.POUZIVATEL}'@'localhost';") < next(
+        i for i, p in enumerate(prava) if "UPDATE (" in p)                                  # dom, ktorý beží, širšie nenechá
+    assert "DELETE" in k15.UPRAC_POZVANKY and "INTERVAL 1 DAY" in k15.UPRAC_POZVANKY and "%s" not in k15.UPRAC_POZVANKY
+    assert [p for p in prava if "aplikacia_l" in p and "INSERT" in p] == []
     schema = k15.SCHEMA.read_text(encoding="utf-8")
     vznikne = re.findall(r"CREATE (?:TABLE|VIEW) IF NOT EXISTS `(\w+)`", schema)
     merace = re.findall(r"CREATE TABLE IF NOT EXISTS `(\w+)`", k15.MERACE.read_text(encoding="utf-8"))
     assert set(merace) == {"aplikacia_merace", "aplikacia_ciselniky", "aplikacia_odpocty"}
     for m in merace:
         assert [p for p in prava if f"kardea.{m} " in p] == [f"GRANT SELECT, INSERT ON kardea.{m} TO 'redimo-app'@'localhost';"]
-    assert set(re.findall(r"kardea\.(\w+)", " ".join(prava))) == set(vznikne + merace)
+    assert set(re.findall(r"kardea\.(\w+)", " ".join(prava))) == set(vznikne + merace + pozadie + ["dom_dennik", "aplikacia_kalendar", "aplikacia_tiche", "aplikacia_priebeh", "aplikacia_priebeh_dospeli", "aplikacia_priprava"])
+    # kód na prípravu tabletu vydáva správca v termináli, služba ho len prečíta a minie
+    assert [p for p in prava if "aplikacia_priprava" in p] == [
+        f"GRANT SELECT, UPDATE (`pouzita`) ON kardea.aplikacia_priprava TO '{k15.POUZIVATEL}'@'localhost';"]
     pohlad = schema[schema.index("CREATE VIEW IF NOT EXISTS `aplikacia_ludia`"):]
     assert "ucet" not in pohlad and "telefony" not in pohlad
 
@@ -270,8 +325,8 @@ def mariadb():
     d = tempfile.mkdtemp(prefix="rdapp")
     soket, server = f"{d}/s", None
 
-    def sql(text, kto="root"):
-        return subprocess.run(["mariadb", "--no-defaults", f"--socket={soket}", "-u", kto, "-N", "-B", "kardea"], input=text,
+    def sql(text, kto="root", argumenty=("-N", "-B", "kardea")):
+        return subprocess.run(["mariadb", "--no-defaults", f"--socket={soket}", "-u", kto, *argumenty], input=text,
                               capture_output=True, text=True, encoding="utf-8", timeout=60)
     try:
         subprocess.run(["mariadb-install-db", "--no-defaults", f"--datadir={d}/data", "--auth-root-authentication-method=normal",
@@ -284,7 +339,8 @@ def mariadb():
                 break
             time.sleep(0.5)
         zaklad = (REPO / "schema" / "001_zaklad.sql").read_text(encoding="utf-8")
-        for schema in (re.search(r"CREATE TABLE IF NOT EXISTS `rd_schema`.*?;", zaklad, re.S)[0],
+        for schema in (*(re.search(rf"CREATE TABLE IF NOT EXISTS `{meno}`.*?;", zaklad, re.S)[0]
+                         for meno in ("rd_schema", "portal_zmeny")),
                        *((REPO / "schema" / m).read_text(encoding="utf-8") for m in ("004_skupina.sql", "006_clenovia.sql"))):
             r = sql(schema)
             assert r.returncode == 0, r.stderr
@@ -298,13 +354,13 @@ def mariadb():
 
 def test_schema_a_prava_v_databaze(mariadb):
     for _ in range(2):                                  # dá sa spustiť znova
-        r = mariadb(k15.SCHEMA.read_text(encoding="utf-8") + "\n" + k15.MERACE.read_text(encoding="utf-8"))
+        r = mariadb("\n".join(s.read_text(encoding="utf-8") for s in k15.SCHEMY.values()))
         assert r.returncode == 0, r.stderr
     listina = "INSERT INTO skupina_listiny VALUES ('{0}', {1}, REPEAT('{2}', 64), '{{\"n\": {1}}}');"
     r = mariadb("".join(listina.format(dom, n, z) for dom, n, z in (("d_nas", 2, "b"), ("d_nas", 1, "a"), ("d_cudzi", 1, "c")))
                 + "INSERT INTO skupina_nastavenie VALUES ('dom', '\"d_nas\"'), ('ine', '\"d_cudzi\"');"
                 + "INSERT INTO clenovia_ucty VALUES ('o_1', 'jana', 'Jana', 'ucet', '[]');"
-                + "INSERT INTO aplikacia_pozvanky (odtlacok, osoba, do) VALUES (REPEAT('0', 64), 'o_1', '2027-01-01T00:00:00Z');")
+                + "INSERT INTO aplikacia_pozvanky (odtlacok, osoba, do) VALUES (REPEAT('0', 64), 'o_1', '2999-01-01T00:00:00Z');")
     assert r.returncode == 0, r.stderr
     prava = "\n".join(k15.prikazy_databazy())
     assert mariadb(prava + prava).returncode == 0        # prihlásenie cez účet stroja sa tu vyskúšať nedá, práva áno
@@ -324,11 +380,99 @@ def test_schema_a_prava_v_databaze(mariadb):
     zapis = ("INSERT INTO aplikacia_zariadenia (id, osoba, nazov, kluc, pridane, naposledy) "
              "VALUES ('{}', NULL, 'Tablet', 'k', '', '')")
     assert ako_sluzba(zapis.format("a")).returncode == 0 and "Duplicate" in ako_sluzba(zapis.format("b")).stderr
+    assert mariadb("SELECT kto, ciel FROM portal_zmeny WHERE ruka='aplik'").stdout.split() == ["pozvanka", "a"]
+    assert "denied" in ako_sluzba("SELECT * FROM portal_zmeny").stderr
     pouzi = "UPDATE aplikacia_pozvanky SET pouzita='x' WHERE pouzita IS NULL; SELECT ROW_COUNT();"
     assert [ako_sluzba(pouzi).stdout.strip() for _ in range(2)] == ["1", "0"]
+    assert ako_sluzba("UPDATE aplikacia_pozvanky SET zrusena='y', do='y'").returncode == 0
     for zakazane in ("SELECT ucet FROM clenovia_ucty", "SELECT * FROM skupina_listiny", "SELECT * FROM skupina_nastavenie",
-                     "DELETE FROM aplikacia_zariadenia", "INSERT INTO aplikacia_pozvanky (odtlacok, do) VALUES ('x', 'y')"):
+                     "DELETE FROM aplikacia_zariadenia", "DELETE FROM aplikacia_pozvanky",
+                     "UPDATE aplikacia_pozvanky SET tvorca='x'", "UPDATE aplikacia_pozvanky SET osoba='x'",
+                     "INSERT INTO aplikacia_priprava (odtlacok, do) VALUES ('x', 'y')", "UPDATE aplikacia_priprava SET do='y'",
+                     "DELETE FROM aplikacia_priprava"):
         assert "denied" in ako_sluzba(zakazane).stderr, zakazane
+    stare = ("INSERT INTO aplikacia_pozvanky (odtlacok, osoba, do) VALUES (REPEAT('5', 64), 'o_1', '2000-01-01T00:00:00Z'), "
+             "(REPEAT('6', 64), 'o_1', '2999-01-01T00:00:00Z');")
+    assert mariadb(stare).returncode == 0 and mariadb(k15.UPRAC_POZVANKY).returncode == 0
+    assert mariadb("SELECT LEFT(odtlacok, 1) FROM aplikacia_pozvanky ORDER BY odtlacok").stdout.split() == ["0", "6"]
+
+
+def test_prechod_zo_schemy_14_zachova_zariadenie_a_prava_prida_az_po_22(mariadb):
+    # K základu zo skúšobnej databázy pridáme aplikáciu a schému 14 s jej závislosťou.
+    for cesta in (k15.SCHEMA, REPO / "schema/009_siet_navrhy.sql", k15.MERACE, REPO / "schema/014_dovera.sql"):
+        r = mariadb(cesta.read_text(encoding="utf-8"))
+        assert r.returncode == 0, r.stderr
+    r = mariadb("INSERT INTO aplikacia_zariadenia (id, nazov, kluc, pridane, naposledy) VALUES ('a', 'Tablet', 'k', '', '');"
+                "SELECT MAX(verzia) FROM rd_schema")
+    assert r.returncode == 0 and r.stdout.strip() == "14", r.stderr
+    zapisy = []
+
+    def spusti(prikaz, *, vstup=None, **volby):
+        assert prikaz[0] == "mariadb"
+        r = mariadb(vstup, argumenty=prikaz[1:])
+        assert r.returncode == 0, r.stderr
+        if vstup is not None:
+            zapisy.append(vstup)
+        return Vystup(r.returncode, r.stdout, r.stderr)
+
+    KROK._databaza(SimpleNamespace(spusti=spusti))
+    assert zapisy[:-1] == [k15.SCHEMY[v].read_text(encoding="utf-8") for v in (*range(15, 23), 24, 25, 26)]
+    assert zapisy[-1].splitlines() == [*k15.prikazy_databazy(), k15.UPRAC_POZVANKY]
+    r = mariadb("SELECT verzia FROM rd_schema WHERE verzia > 14 ORDER BY verzia;"
+                "SELECT nazov, kluc, telefon, oznamit, zobudenie, zobudenie_zmena FROM aplikacia_zariadenia WHERE id='a'")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines() == ["15", "16", "17", "18", "19", "20", "21", "22", "24", "25", "26", "Tablet\tk\t0\t0\t0\t0"]
+
+
+def test_prechod_schemy_pozvanok_v_dome_ktory_uz_bezi(mariadb):
+    assert mariadb(k15.SCHEMA.read_text(encoding="utf-8")).returncode == 0
+    stara = "INSERT INTO aplikacia_pozvanky (odtlacok, osoba, do) VALUES (REPEAT('1', 64), 'o_1', '2027-01-01T00:00:00Z');"
+    assert mariadb(stara).returncode == 0
+    for _ in range(2):                                  # dá sa spustiť znova
+        r = mariadb(k15.SCHEMY[17].read_text(encoding="utf-8"))
+        assert r.returncode == 0, r.stderr
+    r = mariadb("SELECT osoba, COALESCE(tvorca, '-'), COALESCE(vydana, '-'), COALESCE(zrusena, '-') FROM aplikacia_pozvanky;"
+                "SELECT verzia FROM rd_schema WHERE verzia>=7 ORDER BY verzia;")
+    assert r.stdout.split("\n") == ["o_1\t-\t-\t-", "7", "17", ""], r.stderr
+    nova = ("INSERT INTO aplikacia_pozvanky (odtlacok, osoba, do, tvorca, vydana) "
+            "VALUES (REPEAT('2', 64), 'o_1', '2027-01-01T00:10:00Z', 'o_1', '2027-01-01T00:00:00Z');")
+    assert mariadb(nova).returncode == 0
+
+
+def test_upratovanie_rozhoduje_aj_cas_vydania():
+    """Koniec platnosti mení služba aplikácie. Čerstvo vydanú pozvánku, ktorej ho posunula do minulosti, krok nezmaže."""
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE aplikacia_pozvanky (odtlacok, `do`, vydana)")
+    davno, vcera, dnes = "2000-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+    db.executemany("INSERT INTO aplikacia_pozvanky VALUES (?, ?, ?)", [
+        ("cerstva", davno, dnes), ("stara", davno, davno), ("bez_vydania", davno, None), ("plati", dnes, dnes)])
+    sql = re.sub(r"DATE_FORMAT\(UTC_TIMESTAMP\(\) - INTERVAL 1 DAY, '[^']*'\)", f"'{vcera}'", k15.UPRAC_POZVANKY)
+    db.execute(sql.replace("kardea.", ""))
+    assert [r[0] for r in db.execute("SELECT odtlacok FROM aplikacia_pozvanky ORDER BY odtlacok")] == ["cerstva", "plati"]
+
+
+def test_prechod_z_povodnej_schemy_17_a_pouzitu_pozvanku_sluzba_nezmeni(mariadb):
+    for verzia in sorted(k15.SCHEMY.keys() - {18}):       # všetky ostatné schémy kroku, práva siahajú aj na ich tabuľky
+        r = mariadb(k15.SCHEMY[verzia].read_text(encoding="utf-8"))
+        assert r.returncode == 0, r.stderr
+    for _ in range(2):                                  # dá sa spustiť znova
+        r = mariadb(k15.SCHEMY[18].read_text(encoding="utf-8"))
+        assert r.returncode == 0, r.stderr
+    prava = "\n".join(k15.prikazy_databazy()).replace("redimo-app", "skuska").replace("IDENTIFIED VIA unix_socket", "")
+    assert mariadb(prava).returncode == 0
+    zariadenie = ("INSERT INTO aplikacia_zariadenia (id, osoba, nazov, kluc, pridane, naposledy, oznamit, pozval) "
+                  "VALUES ('a', NULL, 'Tablet', 'k', '', '', 1, 'o_1')")
+    assert mariadb(zariadenie, "skuska").returncode == 0
+    buduce = "'2999-01-01T00:00:00Z'"                   # čerstvé bez ohľadu na dnešný dátum
+    pozvanky = ("INSERT INTO aplikacia_pozvanky (odtlacok, osoba, do, tvorca, vydana, pouzita) VALUES "
+                f"(REPEAT('3', 64), 'o_1', {buduce}, 'o_1', {buduce}, {buduce}), "
+                f"(REPEAT('4', 64), 'o_1', {buduce}, 'o_1', {buduce}, NULL);")
+    assert mariadb(pozvanky, "skuska").returncode == 0
+    zmena = "UPDATE aplikacia_pozvanky SET do='2000-01-01T00:00:00Z', zrusena='2000-01-01T00:00:00Z'"
+    assert mariadb(zmena, "skuska").returncode == 0
+    assert mariadb(k15.UPRAC_POZVANKY).returncode == 0
+    r = mariadb("SELECT LEFT(odtlacok, 1), do, COALESCE(zrusena, '-') FROM aplikacia_pozvanky ORDER BY odtlacok")
+    assert r.stdout.split("\n") == ["3\t2999-01-01T00:00:00Z\t-", "4\t2000-01-01T00:00:00Z\t2000-01-01T00:00:00Z", ""], r.stderr
 
 
 # --- odklad aktualizácií ---------------------------------------------------------------------------------------------
@@ -385,6 +529,18 @@ def test_pozvanku_vidi_len_clovek(k, domov, capsys):
     assert ["systemctl", "start", CERT] in s.volania    # meno z pozvánky je v certifikáte skôr, než sa ním telefón pripojí
 
 
+def test_kod_na_pripravu_tabletu_vidi_len_clovek(k, domov, capsys):
+    s = k.stroje["mozog"]
+    KROK.sprav(k)
+    assert s.subory[f"{k15.ZAKLAD}/jadro/android/podpis.sha256"] == (REPO / "jadro/android/podpis.sha256").read_bytes()
+    capsys.readouterr()
+    assert domov("aplikacia", "priprav-tablet", terminal=False) == 3 and s.terminaly == []
+    assert "bin/domov aplikacia priprav-tablet" in capsys.readouterr().err
+    assert domov("aplikacia", "priprav-tablet", "x") == 2 and s.terminaly == []
+    assert domov("aplikacia", "priprav-tablet") == 0 and s.terminaly == [["python3", "-I", PROGRAM, "priprav-tablet"]]
+    assert capsys.readouterr().out == ""                # kód ide rovno do terminálu, cez výpis kroku neprejde
+
+
 def test_zoznam_a_odhlasenie(k, domov, capsys):
     s = k.stroje["mozog"]
     KROK.sprav(k)
@@ -418,3 +574,16 @@ def test_buduci_tep_nepotvrdi_server(monkeypatch):
     monkeypatch.setattr(type(KROK), "_stav", staticmethod(lambda s: {"tep": "2099-01-01T00:00:00Z"}))
     z = KROK._over_server(None)
     assert not z[0].ok and "budúcnosti" in z[0].co
+
+
+def test_kalendar_potrebuje_schemu_dennika_nie_zamku():
+    from rd import skupina
+
+    s = Mozog()
+    s.pouzivatelia.add(skupina.POUZIVATEL)
+    s.schemy.add(15)
+    skupina.povol_kalendar(s)
+    assert not s.vstupy
+    s.schemy.add(22)
+    skupina.povol_kalendar(s)
+    assert len(s.vstupy) == 1 and "GRANT SELECT ON kardea.skupina_kalendar" in s.vstupy[0]

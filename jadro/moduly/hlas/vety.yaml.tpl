@@ -1,9 +1,18 @@
 language: sk
 expansion_rules:
+  redimo_domov_stis: "(buď ticho|buďte ticho|neruš [ma|nás]|nevyrušuj [ma|nás]|[zapni|nastav] tichý režim)"
   redimo_domov_hlas_chcem: "[chcem|chceme|nechaj|nechajte|nastav|nastavte|vyber|vyberám|vyberáme|beriem|berieme|dobre] [si] [ten]"
   redimo_domov_kto: "(človek|žena|robot|stroj|počítač|umelá inteligencia)"
   redimo_domov_nove: "[to|tú|ten|tie|tá] [všetky] (nové|novú|nový|nová) {redimo_domov_nove_ktore:ktore}"
 intents:
+  RedimoDomovHlasHostiaZapni:
+    data:
+      - sentences:
+          - "(máme hostí|máme návštevu|zapni režim hostí)"
+  RedimoDomovHlasHostiaVypni:
+    data:
+      - sentences:
+          - "(hostia [už] odišli|návšteva odišla|vypni režim hostí)"
   RedimoDomovHlasKtoSom:
     data:
       - sentences:
@@ -11,6 +20,25 @@ intents:
           - "[a] kto [vlastne] (si|ste) [ty|vy]"
           - "[a] s kým [to] (sa [to] rozprávam|hovorím) [to]"
           - "[a] (hovorím|rozprávam sa) [to] s (človekom|robotom|strojom|počítačom|umelou inteligenciou)"
+  # Kto program vytvoril a ako sa spojiť s Redimom: pevná odpoveď z jadro/povod.json v jazyku otázky, bez modelu a bez mena asistentky.
+  RedimoDomovHlasPovod:
+    data:
+      - sentences:
+          - "[a] kto (ťa|vás) [vlastne] (vytvoril|vyrobil|naprogramoval|vymyslel)"
+          - "[a] kto (je|bol) (tvoj|váš) (vývojár|autor|tvorca|výrobca)"
+          - "ako sa (spojím|spojíme|skontaktujem|skontaktujeme) s (redimom|vývojárom|autorom)"
+          - "(aký|kde je) kontakt na (redimo|vývojára|autora)"
+        slots: {jazyk: sk}
+      - sentences:
+          - "[a] kdo (tě|vás) [vlastně] (vytvořil|vyrobil|naprogramoval|vymyslel)"
+          - "[a] kdo (je|byl) (tvůj|váš) (vývojář|autor|tvůrce|výrobce)"
+          - "jak se (spojím|spojíme|zkontaktuji|zkontaktujeme) s (redimem|vývojářem|autorem)"
+        slots: {jazyk: cs}
+      - sentences:
+          - "who (created|made|built|developed|programmed) you"
+          - "who is your (developer|creator|maker|author)"
+          - "how (do|can) (i|we) (contact|reach) (redimo|your developer|the developer)"
+        slots: {jazyk: en}
   # Na meno a na to, na čo jednotka naozaj počúva, odpovedá integrácia redimo_domov. V intent_script to nie je.
   RedimoDomovHlasAkoSaVolas:
     data:
@@ -58,11 +86,27 @@ intents:
           - "dobrú noc [všetkým|dom]"
           - "[už] (ideme|idem) [už] (spať|do postele)"
 [% endif %]
+  RedimoDomovHlasTichoDocasne:
+    data:
+      - sentences:
+          - "buď chvíľu ticho"
+          - "<redimo_domov_stis> [na] pol (hodiny|hodinu)"
+        slots: {minuty: 30}
+      - sentences:
+          - "<redimo_domov_stis> [na] štvrť (hodiny|hodinu)"
+        slots: {minuty: 15}
+      - sentences:
+          - "<redimo_domov_stis> [na] [jednu] hodinu"
+        slots: {minuty: 60}
+      - sentences:
+          - "<redimo_domov_stis> [na] {redimo_domov_ticho_min:minuty} (minútu|minúty|minút)"
+      - sentences:
+          - "<redimo_domov_stis> [na] {redimo_domov_ticho_hod:hodiny} (hodinu|hodiny|hodín)"
   RedimoDomovHlasTichoZapni:
     data:
       - sentences:
           - "(zapni|spusti|nastav) tichý režim"
-          - "buď [už|teraz|chvíľu] ticho"
+          - "buď [už|teraz] ticho"
           - "(nehovor|nerozprávaj) [už|teraz] nahlas"
           - "(nevyrušuj|neruš) [nás|ma] [teraz]"
           - "odteraz [len|iba] píš"
@@ -180,6 +224,60 @@ intents:
           - "(vypni|zruš|zakáž) súhrn dňa [(do|v|pre) (rozhovoru|rozhovore|rozhovor)]"
           - "neposielaj súhrn dňa [do rozhovoru]"
           - "(vypni|vypnite) rozhovor o dnešku"
+  # Vypnutie do štvrtej ráno. Vec, ktorú dom nerobí, sa tu neponúkne. Stráženie vody, dymu, plynu a mrazu dostane odpoveď, prečo nie.
+  RedimoDomovHlasNaDnesVypni:
+    data:
+[% if modul("rano_vecer") %]
+      - sentences:
+          - "dnes ráno [mi|nám] [už] nič (nehovor|nehovorte|nerozprávaj|nerozprávajte)"
+          - "(vypni|vypnite) [mi|nám] na dnes ranný prehľad"
+        slots: {co: rano}
+      - sentences:
+          - "dnes večer [mi|nám] nič (nepripomínaj|nepripomínajte)"
+          - "dnes večer [mi|nám] (nepripomínaj|nepripomínajte) zajtrajšok"
+        slots: {co: vecer}
+[% endif %]
+[% if modul("svetla") or modul("odchod") %]
+      - sentences:
+          - "dnes [už] [sama] [nič] (nezhasínaj|nezhasínajte) [svetlá]"
+          - "dnes [už] svetlá [sama] (nezhasínaj|nezhasínajte)"
+        slots: {co: zhasinanie}
+[% endif %]
+[% if modul("dohlad") or modul("odchod") %]
+      - sentences:
+          - "dnes (nekontroluj|nekontrolujte|nestráž|nestrážte) okná"
+          - "dnes [mi|nám] (nehlás|nehláste) [otvorené] okná"
+        slots: {co: okna}
+[% endif %]
+      - sentences:
+          - "dnes (nekontroluj|nekontrolujte|nestráž|nestrážte) (vodu|dym|plyn|mráz|únik vody|únik plynu)"
+        slots: {co: bezpecnost}
+  RedimoDomovHlasNaDnesCo:
+    data:
+      - sentences:
+          - "čo [všetko] (máš|máte) [na] dnes vypnuté"
+          - "čo [všetko] (si|ste) [mi|nám] [na] dnes (vypla|vypli)"
+  RedimoDomovHlasNaDnesZrus:
+    data:
+      - sentences:
+          - "(zruš|zrušte) [všetko] (vypnuté|vypnutie) na dnes"
+          - "(zapni|zapnite) [späť|naspäť] všetko čo (si|ste) [na] dnes (vypla|vypli)"
+  # Skúška nanečisto: dom povie, čo by spravil, a nič nezmení.
+  RedimoDomovHlasNanecisto:
+    data:
+      - sentences:
+          - "čo by sa stalo keby (som|sme) teraz (odišiel|odišla|odišli)"
+          - "čo by (si|ste) (spravila|urobila|spravili|urobili) keby (som|sme) teraz (odišiel|odišla|odišli)"
+          - "čo (spravíš|urobíš|spravíte|urobíte) keď teraz (odídem|odídeme)"
+        slots: {kedy: odchod}
+      - sentences:
+          - "čo (spravíš|urobíš|spravíte|urobíte) zajtra ráno"
+          - "čo [všetko] (budeš|budete) robiť zajtra ráno"
+        slots: {kedy: rano}
+      - sentences:
+          - "čo (spravíš|urobíš|spravíte|urobíte) [dnes] (v noci|cez noc)"
+          - "čo [všetko] (budeš|budete) robiť [dnes] (v noci|cez noc)"
+        slots: {kedy: noc}
   # Žiadosť o citlivé zariadenie potvrdzuje človek. Odpoveď dáva integrácia redimo_domov, preto v intent_script nie je.
   # Čo človek povedal pred druhom zariadenia, napríklad „zadnú“, posúdi podľa mien z Home Assistanta tiež integrácia.
   RedimoDomovPoziadaj:
@@ -220,6 +318,10 @@ intents:
           - "(vypni|vypnite) {redimo_domov_ktore:ktore} {redimo_domov_na_ohrev:zariadenie}"
         slots: {co: vypni_ohrev}
 lists:
+  redimo_domov_ticho_min:
+    range: {from: 1, to: 120}
+  redimo_domov_ticho_hod:
+    range: {from: 1, to: 24}
   redimo_domov_ktore:
     wildcard: true
   redimo_domov_hlas_meno:

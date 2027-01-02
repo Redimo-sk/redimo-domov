@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="sk.redimo.domov">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Veta povedaná asistentke po ťuknutí na mikrofón. Druhé je bežné povolenie, bez ktorého WebView mikrofón nezapne. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <!-- Odomknutie aplikácie odtlačkom alebo tvárou. Bežné povolenie, človeka sa naň Android nepýta. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+    <!-- Vyhradený tablet sa po stlačení vypínača rozsvieti sám. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON"/>
+    <!-- Aplikácia nimi aktualizuje len samu seba. Prvé z nich na nevyhradenom zariadení raz povolí človek. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
+    <!-- Beh na pozadí v telefóne: dom vie, kedy človek prišiel a odišiel. Stačí na to domáca Wi-Fi. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Bežné povolenie. Poplach smie prerušiť režim Nerušiť, až keď to človek tejto aplikácii povolí v nastaveniach Androidu. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+    <!-- Zdieľanie polohy. Android sa na ňu opýta, až keď ho človek v aplikácii sám potvrdí. Bez neho telefón polohu nemeria. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+    <uses-feature android:name="android.hardware.location" android:required="false"/>
+    <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    <!-- Prihlásenie sa otvára len v Chrome, preto musí vedieť, či v telefóne je. -->
+    <queries><package android:name="com.android.chrome"/></queries>
+    <application android:name=".Aplikacia" android:label="@string/nazov" android:icon="@mipmap/ikona" android:theme="@style/Stena" android:allowBackup="false" android:dataExtractionRules="@xml/bez_zaloh"
+        android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/siet" android:hardwareAccelerated="true" android:supportsRtl="false">
+        <!-- Domovská aplikácia: tablet ju po zapnutí spustí sám a tlačidlo domov sa vráti na ňu. -->
+        <activity android:name=".Obrazovka" android:exported="true" android:launchMode="singleTask" android:lockTaskMode="if_whitelisted"
+            android:stateNotNeeded="true" android:windowSoftInputMode="adjustPan"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.HOME"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+            <!-- Odkaz z QR kódu, ktorý tablet otvoril v prehliadači. Stránka domu ho odovzdá obalu, aby sa prihlásenie uložilo v ňom. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="*" android:path="/tablet"/>
+            </intent-filter>
+        </activity>
+        <receiver android:name=".Start" android:exported="true" android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+        <!-- Len pre tablet, ktorý správca pri prvom nastavení vyhradil tejto aplikácii. Bez toho sa správa ako bežná aplikácia. -->
+        <receiver android:name=".Spravca" android:exported="true" android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data android:name="android.app.device_admin" android:resource="@xml/spravca"/>
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED"/>
+                <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE"/>
+            </intent-filter>
+        </receiver>
+        <activity android:name=".Priprava" android:exported="true" android:permission="android.permission.BIND_DEVICE_ADMIN" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.app.action.GET_PROVISIONING_MODE"/>
+                <action android:name="android.app.action.ADMIN_POLICY_COMPLIANCE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".Znova" android:exported="false" android:process=":znova" android:theme="@android:style/Theme.NoDisplay" android:excludeFromRecents="true"/>
+        <!-- Vlastný proces: keď nová verzia padá, systém hlavnému procesu prácu na pozadí nespustí. Oprava sa musí nainštalovať aj vtedy. -->
+        <receiver android:name=".Aktualizacia" android:exported="false" android:process=":udrzba"/>
+        <service android:name=".Sluzba" android:exported="false" android:foregroundServiceType="specialUse|location">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Oznámi vlastnej domácnosti príchod a odchod človeka podľa domácej Wi-Fi a drží spojenie, ktorým mu domácnosť pošle správy."/>
+        </service>
+        <receiver android:name=".Sluzba$Budik" android:exported="false"/>
+        <service android:name=".Udrzba" android:exported="false" android:process=":udrzba" android:permission="android.permission.BIND_JOB_SERVICE"/>
+    </application>
+</manifest>

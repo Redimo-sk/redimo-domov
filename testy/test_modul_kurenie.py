@@ -38,6 +38,9 @@ def dom_s_kurenim(stavy=None, teraz=TERAZ, *, roly=None, navyse=("budik", "odcho
     with mock.patch.object(p, "vypln", lambda pr, id_, nasadene, hlas: _vypln(pr, id_, (*nasadene, *navyse), hlas)):
         dom = Dom(profil, {SPALNA: termostat(), OKNO: okno(), **(stavy or {})}, teraz, moduly=("hlas", "kurenie"),
                   sluzby={"climate.set_temperature": nastav_teplotu})
+    for e, stav in dom.stavy.items():
+        if e.startswith("climate.") and "zmenene" not in (stavy or {}).get(e, {}):
+            stav["zmenene"] = teraz
     if zaciatok:
         dom.cakaj(120)                                      # prvá minúta nastaví teploty izieb, druhá pošle plán
     return dom
@@ -718,3 +721,100 @@ def test_strazca_pusti_skripty_pre_ai_a_kotol_v_nich_nie_je():
     assert KOTOL not in str([s["sequence"] for s in skripty.values()]) and KOTOL not in str(balik["intent_script"])
     # Prepínač v spúšťači automatizácie, ktorá kúri, by strážca hlasu zobral: „ideme na dovolenku“ by prestalo platiť.
     assert "input_boolean" not in str([a["triggers"] for a in balik["automation"]])
+
+
+@pytest.mark.parametrize("teplota, studena, bezi", [(21.5, 18, True), (21.6, 18, True), (21.6, 21, False), (23, 15, True)])
+def test_strop_izby_neblokuje_ochranu(teplota, studena, bezi):
+    """Výhrada: prehriata kuchyňa nesmie zastaviť kotol, kým spálňa pýta teplo. Sama ho zastaví, len keď ho nepýta nikto."""
+    dom = s_kotlom({SPALNA: termostat(je=studena), KUCHYNA: termostat(je=teplota, izba="kuchyna")})
+    dom.cakaj(660)
+    assert zapnuty(dom) is bezi
+    if not bezi:
+        assert "prehriata" in dom.povedz(PRECO)
+
+
+def test_tolerancia_a_hlavny_teplomer():
+    profil = uprav(vzor(), udaje_modulov={"kurenie": {"tolerancia": {"kuchyna": 3}}})
+    e = "sensor.vzor_hala"
+    dom = dom_s_kurenim({SPALNA: termostat(je=18), KUCHYNA: termostat(je=23, izba="kuchyna"), e: {"stav": "22", "zmenene": TERAZ}, KOTOL: "off"},
+                        profil=profil, roly={"kurenie.kotol": KOTOL, "kurenie.hlavny_teplomer": e})
+    assert not zapnuty(dom) and "strop" in dom.povedz(PRECO)
+    dom.zmen(e, "21")
+    dom.cakaj(660)
+    assert zapnuty(dom)
+    dom.zmen(e, "22")
+    dom.cakaj(60)
+    assert zapnuty(dom)
+    dom.zmen(e, "23")
+    dom.cakaj(60)
+    assert not zapnuty(dom)
+
+
+def test_rovnaka_teplota_neomladne_restartom():
+    dom = s_kotlom({SPALNA: termostat(je=18)})
+    dom.teraz += timedelta(hours=2)
+    restart(dom)
+    dom.cakaj(60)
+    assert not zapnuty(dom) and "neozval" in dom.povedz(PRECO)
+    zmeraj(dom, 17)
+    dom.cakaj(660)
+    assert zapnuty(dom)
+
+
+def mrazivy_dom(kotol, stav, suhlas=False, vek=0):
+    e = "sensor.vzor_von"
+    dom = dom_s_kurenim({SPALNA: termostat(je=18), kotol: stav,
+                         e: {"stav": "-7", "zmenene": TERAZ - timedelta(seconds=vek)}},
+                        profil=uprav(vzor(), suhlasy={"mraz_cykly": suhlas}),
+                        roly={"kurenie.kotol": kotol, "pocasie.teplota": (e,)})
+    dom.zmen(SPALNA, "unavailable")
+    dom.cakaj(60)
+    dom.teraz += timedelta(minutes=58)
+    dom.cakaj(60)
+    return dom
+
+
+@pytest.mark.parametrize("vek, ciel", [(0, 16), (7201, 15)])
+def test_rezerva_iba_pri_cerstvom_mraze(vek, ciel):
+    e = "climate.vzor_hala"
+    dom = mrazivy_dom(e, termostat(je=20, ma=15, izba="chodba"), vek=vek)
+    assert ma(dom, e) == ciel
+    dom.zmen("sensor.vzor_von", "-4.5")
+    dom.cakaj(120)
+    assert ma(dom, e) == ciel
+    dom.zmen("sensor.vzor_von", "-4")
+    dom.cakaj(120)
+    assert ma(dom, e) == 15
+
+
+@pytest.mark.parametrize("suhlas", [True, False])
+def test_mrazivy_cyklus_len_po_potvrdeni(suhlas):
+    dom = mrazivy_dom(KOTOL, "off", suhlas)
+    assert not zapnuty(dom)
+    dom.teraz += timedelta(minutes=44)
+    dom.cakaj(60)
+    assert zapnuty(dom) is suhlas
+    dom.teraz += timedelta(minutes=14)
+    dom.cakaj(60)
+    assert not zapnuty(dom)
+
+
+def test_vypadok_kotla_v_chlade_je_naliehavy():
+    dom = s_kotlom({SPALNA: termostat(je=14)}, stav="unavailable")
+    a = next(a for a in dom.automatizacie if a["id"] == "redimo_domov_kurenie_kotol")
+    dom.teraz += timedelta(minutes=28)
+    dom.cakaj(60)
+    assert dom.premenne(a["variables"], {})["praca"]["naliehave"]
+    assert sum("Kotol neodpovedá" in x for x in oznamy(dom)) == 1
+
+
+def test_pri_plyne_ani_v_chlade_nespina():
+    dom = s_kotlom({SPALNA: termostat(je=14), "binary_sensor.vzor_plyn": {"stav": "on", "atributy": {"device_class": "gas"}}})
+    assert not zapnuty(dom) and not povely(dom)
+
+
+def test_kotol_zopakuje_povel_po_dvadsiatich_sekundach():
+    dom = s_kotlom({SPALNA: termostat(je=18)}, zaciatok=False)
+    dom.pokazene.add(KOTOL)
+    dom.cakaj(90)
+    assert [t for t, s, d in dom.volania if s == "switch.turn_on" and d["entity_id"] == [KOTOL]] == [60, 80]

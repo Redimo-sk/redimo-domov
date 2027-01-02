@@ -502,8 +502,11 @@ def test_televizor_ktorym_dom_hovori_dopovie_hlasenie_a_az_potom_sa_vypne(ako, v
         poplach()
     else:
         sleduj(h)
-        while not h.sluzby_volane("tts.speak"):
+        for _ in range(3900):
+            if h.sluzby_volane("tts.speak"):
+                break
             h.cakaj(1)
+        assert h.sluzby_volane("tts.speak")
         h.cakaj(125)
         poplach()
     h.cakaj(trva)
@@ -554,3 +557,104 @@ def test_prazdna_izba_sa_pripomenie_a_vypne_nech_skonci_chybou_hociktory_povel()
         if povel != ("script.redimo_domov_povedz", None):                      # bez upozornenia sa nevypína
             assert povedane(h)[0].startswith(PRAZDNA) and (h.states(TV) == "off" or "nepodarilo vypnúť" in povedane(h)[-1])
     p.kazdy_povel(dej, slub)
+
+
+POZERANIE = "sensor.redimo_domov_tv_pozeranie"
+SIET = "binary_sensor.vzor_dostupnost"
+OVLADAC = "remote.vzor_tv"
+
+
+def s_filmom():
+    return dom(d=uprav(vzor(), suhlasy={"tv_pozeranie": True}))
+
+
+def precitaj(h):
+    h._pamate(lambda t: t["trigger"] == "time_pattern", None)
+    return h.states(POZERANIE)
+
+
+def test_pozeranie_len_so_suhlasom_bez_historie_a_titulu():
+    from rd import suhlasy
+    assert "tv_pozeranie" in suhlasy.otazky()
+    h = dom()
+    assert "recorder" not in h.baliky[-1] and precitaj(h) == "unknown"
+    h = s_filmom()
+    assert h.baliky[-1]["recorder"] == {"exclude": {"entities": [POZERANIE]}}
+    h.zmen(TV, "playing", media_title="Názov filmu")
+    assert precitaj(h) == "pozera" and "Názov filmu" not in str(h.stavy[POZERANIE])
+    h.zmen(TV, "unavailable")
+    assert precitaj(h) == "pozera"
+    h.teraz += timedelta(seconds=120)
+    assert precitaj(h) == "neviem"
+    h.zmen(TV, "off")
+    assert precitaj(h) == "vypnuty"
+
+
+@pytest.mark.parametrize("pozicia,sekundy", [(89, 1200), (90, 120)])
+def test_prestavka_a_neaktualne_hlasenie(pozicia, sekundy):
+    h = s_filmom()
+    h.zmen(TV, "paused", media_position=pozicia, media_duration=100)
+    h.teraz += timedelta(seconds=sekundy - 1)
+    h.stavy[TV]["ohlasene"] = h.teraz
+    assert precitaj(h) == "pozera"
+    h.teraz += timedelta(seconds=1)
+    assert precitaj(h) == "volny"
+    h.teraz += timedelta(seconds=901)
+    assert precitaj(h) == "pozera"
+
+
+def test_zmena_aplikacie_a_odklad_oznamu():
+    h = s_filmom()
+    h.zmen(TV, "playing", app_id="prva")
+    assert precitaj(h) == "pozera"
+    h.zmen(TV, "idle", app_id="druha")
+    assert precitaj(h) == "pozera"
+    h.odpovede["redimo_domov.odloz_hlasenie"] = lambda *_: {"ok": True}
+    assert h.spusti("redimo_domov_povedz", text="Práčka doprala.")["odlozene"]
+    assert h.spusti("redimo_domov_povedz", text="Minútka.", bez_odkladu=True)["povedane"]
+    h.teraz = h.zaciatok + timedelta(seconds=180)
+    assert precitaj(h) == "volny"
+    assert h.spusti("redimo_domov_povedz", text="Práčka doprala.")["povedane"]
+
+
+@pytest.mark.parametrize("stav,siet,vek", [("off", "on", 0), ("unknown", "off", 0), ("off", "off", 61),
+                                           ("unavailable", "off", 61), ("off", "unknown", 0)])
+def test_prepinac_bez_istoty_nedostane_povel(stav, siet, vek):
+    h = dom({TV: televizor(stav), OVLADAC: "off", SIET: {"stav": siet, "zmenene": TERAZ - timedelta(seconds=vek)}},
+            roly={"tv.zapnutie": (OVLADAC,), "tv.dostupnost": (SIET,)})
+    assert "Neviem potvrdiť" in povedz(h, "Zapni")
+    assert not h.sluzby_volane("remote.turn_on")
+
+
+@pytest.mark.parametrize("stav,rola", [("off", False), ("unavailable", False), ("unavailable", True)],
+                         ids=["bez_roly", "bez_roly_odpojeny", "odpojeny_cerstvy_snimac"])
+def test_prepinac_bez_roly_dostupnosti_a_odpojeny_s_cerstvym_snimacom_zapne(stav, rola):
+    """Výhrada: po aktualizácii prepínací ovládač bez novej roly tv.dostupnost televízor nezapol, s ňou ani odpojený televízor."""
+    roly = {"tv.zapnutie": (OVLADAC,), **({"tv.dostupnost": (SIET,)} if rola else {})}
+    h = dom({TV: televizor(stav), OVLADAC: "off", SIET: {"stav": "off", "zmenene": TERAZ}}, roly=roly, zapina=True)
+    h.sluzby["remote.turn_on"] = lambda d, e, data: d.naplanuj(6, lambda: d._zmen(TV, "on", {"volume_level": 0.3}))
+    assert "Neviem potvrdiť" not in povedz(h, "Zapni")
+    assert len(h.sluzby_volane("remote.turn_on")) == 1 and h.states(TV) == "on"
+
+
+def test_pomaly_start_len_jeden_povel_a_sprava():
+    h = dom({TV: televizor("off"), OVLADAC: "off", SIET: {"stav": "off", "zmenene": TERAZ}},
+            roly={"tv.zapnutie": (OVLADAC,), "tv.dostupnost": (SIET,)}, zapina=True)
+    h.sluzby["remote.turn_on"] = lambda d, e, data: d.naplanuj(47, lambda: d._zmen(TV, "on"))
+    assert "zatiaľ" in povedz(h, "Zapni")
+    assert "čakám" in povedz(h, "Zapni")
+    h.cakaj(80)
+    assert len(h.sluzby_volane("remote.turn_on")) == 1
+    assert [d["message"] for _, d in h.sluzby_volane("persistent_notification.create")] == ["Televízor sa už zapol."]
+
+
+def test_lehota_a_vypadok_ovladaca():
+    h = dom({TV: televizor("off"), "input_number.redimo_domov_tv_cakanie": "30"}, zapina=True)
+    h.pokazene.add(TV)
+    povedz(h, "Zapni")
+    h.cakaj(16)
+    assert "Skontrolujte" in h.sluzby_volane("persistent_notification.create")[0][1]["message"]
+    h = dom({OVLADAC: "off"}, roly={"tv.zapnutie": (OVLADAC,)})
+    h.zmen(OVLADAC, "unavailable")
+    h.cakaj(300)
+    assert len(h.sluzby_volane("persistent_notification.create")) == 1

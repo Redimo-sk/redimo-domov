@@ -115,7 +115,8 @@ def test_v_subore_nie_je_nic_z_rozhovoru(hodiny):
     po(s, 0.0, chyba=N(status_code=401, args=(TAJNE,)))
     text = b.SUBOR.read_text(encoding="utf-8")
     assert "Jana" not in text and "máji" not in text and "narodeniny" not in text
-    assert set(json.loads(text)) == {"dni", "modely", "zlyhania", "rezervy", "strop", "strata"}
+    assert set(json.loads(text)) == {"dni", "modely", "zlyhania", "rezervy", "strop", "strata", "vynechane"}
+    assert list(json.loads(text)["vynechane"]) == ["Mistral"]
 
 
 def test_na_strope_rozhovor_nic_neposle_a_novy_mesiac_ho_pusti(hodiny):
@@ -504,6 +505,8 @@ def test_veta_zalohy_nic_nestoji_a_nie_je_odpoved_uctu(hodiny, zapisana, kod, os
     s = brana()
     urci(1)
     for i in range(1, 4):
+        # Ide o tri skutočné odmietnutia. Medzi nimi musí uplynúť prestávka po limite.
+        hodiny.nastav(f"2026-01-31 23:5{2 ** i - 1}")                                   # tá sa s každým odmietnutím zdvojnásobí
         data, chyba = pred(s, str(i)), Chyba(kod)
         if zapisana:
             po(s, 0, str(i), chyba=chyba, **data["metadata"])
@@ -586,6 +589,7 @@ def test_chyba_v_prude_pred_prvym_slovom_povie_vetu(hodiny, litellm):
     kusy = prud(s, data, "", chyba=Chyba(400, "API key expired"))
     assert "".join(k.choices[0].delta.content or "" for k in kusy) == b.DOVODY[401]
     assert kusy[-1].choices[0].finish_reason == "stop" and s.rezervy == {}
+    hodiny.nastav("2026-02-01 00:06")  # po prestávke sa účet skúsi znova
     data = pred(s, "2")
     assert prud(s, data, chyba=Chyba(408))[0].choices[0].delta.content == b.DOVODY[503] and len(s.rezervy) == 1
     for ine, casti in ((data, ("Dobr",)), ({**data, "metadata": {"redimo_domov": "skuska"}}, ()), ({"model": "vzor"}, ())):
@@ -701,3 +705,95 @@ def test_bez_suboru_brany_nie_je_co_ukazat(hodiny):
     assert n.nacitaj() is None
     n.NAPOCITANE.write_text('{"dni": 3}', encoding="utf-8")
     assert n.nacitaj() is None
+
+
+@pytest.mark.parametrize("kod", [401, 402, 429])
+def test_vynecha_ucet_napriec_modelmi_a_po_prestavke_skusi_raz(hodiny, kod):
+    s = brana()
+    po(s, 0, chyba=Chyba(kod))
+    assert n.nacitaj()["vynechane"]["Mistral"] > hodiny.time()
+    assert pred(s)["model"] == "kardea-auto-zaloha1"
+    assert pred(s, model="kardea-hlbka")["model"] == "kardea-hlbka-zaloha1"
+    assert pred(s, metadata={b.ZNACKA: "skuska"})["model"] == "kardea-auto"
+    po(s, 0, skupina="kardea-auto-zaloha1", chyba=Chyba(402))
+    assert pred(s)["mock_response"] == config.NEODPOVEDA
+    hodiny.nastav("2026-02-01 00:06")
+    assert pred(s)["model"] == "kardea-auto"
+    assert pred(s)["model"] == "kardea-auto-zaloha1"
+    po(s, 0.01)
+    assert pred(s)["model"] == "kardea-auto"
+
+
+def test_len_tri_pripojene_ucty_a_prva_zaloha_ma_vlastny_strop(hodiny, monkeypatch):
+    b.NASTAVENIE.write_text(json.dumps(config.zostav(config.POSKYTOVATELIA)))
+    s = brana()
+    urci(0.2)
+    d = pred(s, fallbacks=[{"kardea-auto": ["cudzi"]}])
+    assert d["fallbacks"] == [{"kardea-auto": ["kardea-auto-zaloha1", "kardea-auto-zaloha2", "kardea-auto-veta"]}]
+    assert b.PAUZA == 1.5
+    monkeypatch.setattr(b, "PAUZA", 0)
+
+    def nasad(model, kod):
+        meta = {**d["metadata"], "model_group": model}
+        log = N(model_call_details={"exception": Chyba(kod)})
+        return asyncio.run(s.async_pre_call_deployment_hook({**d, "metadata": meta, "litellm_logging_obj": log}, None))
+
+    assert nasad("kardea-auto", 0)["timeout"] == 6
+    assert nasad("kardea-auto-zaloha1", 408)["mock_response"] == b.MINUTE
+    assert s.rezervy["1"]["visi"]
+    urci(1)
+    assert nasad("kardea-auto-zaloha2", 408)["metadata"][b.REZERVA] != "1"
+    assert len(s.rezervy) == 2
+
+
+def test_prud_zaloha_len_pred_slovom_a_prazdny_je_platny(hodiny, litellm, monkeypatch):
+    s = brana()
+    urci(0.2)
+    volania = []
+
+    async def odpoved(**data):
+        volania.append(data)
+
+        async def kusy():
+            yield N(choices=[N(delta=N(content="Áno."))])
+        return kusy()
+
+    monkeypatch.setitem(sys.modules, "litellm.proxy.proxy_server", N(llm_router=N(acompletion=odpoved)))
+    monkeypatch.setattr(b, "PAUZA", 0)
+    d = pred(s)
+    assert prud(s, d) == []
+    with pytest.raises(Chyba):
+        prud(s, d, "Už", chyba=Chyba(402))
+    assert not volania
+    assert prud(s, d, chyba=Chyba(402))[0].choices[0].delta.content == "Áno."
+    volanie, = volania
+    assert volanie["model"] == "kardea-auto-zaloha1" and volanie["disable_fallbacks"]
+    assert list(s.rezervy) == [volanie["metadata"][b.REZERVA]]
+    assert pred(s, "dalsia")["mock_response"] == b.MINUTE
+
+
+def test_oprava_odpovede_neobide_strop(hodiny, litellm, monkeypatch):
+    import kardea_brana_pravda as pravda
+    s = brana()
+    monkeypatch.setattr(b, "strop", s)
+    monkeypatch.setitem(sys.modules, "litellm.proxy.proxy_server", N(llm_router=N()))
+    urci(0.2)
+    with pytest.raises(ValueError):
+        asyncio.run(pravda._opytaj_znova(pred(s), N(text=lambda: "Hotovo.", po_castiach=False)))
+    assert list(s.rezervy) == ["1"]
+
+
+def test_neskora_chyba_prveho_uctu_nezadrzi_cenu_zalohy(hodiny, monkeypatch):
+    s = brana()
+    urci(1)
+    monkeypatch.setattr(b, "PAUZA", 0)
+    d = pred(s)
+    model = "kardea-auto-zaloha1"
+    chyba = Chyba(408)
+    meta = {**d["metadata"], "deployment_model_name": model}
+    volanie = asyncio.run(s.async_pre_call_deployment_hook({**d, "metadata": meta}, None))
+    volanie["model"] = model
+    asyncio.run(s.log_success_fallback_event("kardea-auto", volanie, chyba))
+    po(s, 0.02, skupina=model, **volanie["metadata"])
+    assert list(s.rezervy) == ["1"] and s.rezervy["1"]["visi"]
+    assert s.mesiac() == 0.02

@@ -1,6 +1,7 @@
 {
   "poznamka": "Slová a vety pre kardea_brana_pravda.py. Vzory sú regulárne výrazy a porovnávajú sa s textom malými písmenami bez diakritiky. Vety počuje človek.",
   "slovesa": ["zapla", "vypla", "zhasla", "rozsvietila", "zasvietila", "nastavila", "stlmila", "zosilnila", "stisila", "zvysila", "znizila", "otvorila", "zatvorila", "zavrela", "zamkla", "odomkla", "spustila", "zastavila", "pustila", "stiahla", "vytiahla", "prepla", "zrusila"],
+  "slovesa_teraz": ["zapinam", "vypinam", "zhasinam", "rozsvecujem", "pustam", "spustam", "zastavujem", "otvaram", "zatvaram", "zamykam", "odomykam", "nastavujem", "stlmujem", "prepinam"],
   "hotovo": [
     "^(?:(?:ano|dobre|jasne|ok|okej|v poriadku|samozrejme|prosim)[\\s,.!]+)*(?:hotovo|vybavene|spravene|urobene|je to hotove)\\b(?!\\s+(?:bude|by|nie|este))(?!\\s*\\?)",
     "\\b(?:urobila|spravila) som (?:to|vsetko)\\b",

@@ -50,7 +50,14 @@
 
 {#- Má byť ticho? Tichý režim alebo noc. -#}
 {%- macro je_ticho() -%}
-{{- 'true' if is_state('input_boolean.redimo_domov_ticho', 'on') else je_noc() -}}
+{{- 'true' if is_state('input_boolean.redimo_domov_ticho', 'on')
+    or as_timestamp(states('input_datetime.redimo_domov_docasne_ticho_do'), 0) > now().timestamp() else je_noc() -}}
+{%- endmacro -%}
+
+{#- Prišiel povel z aplikácie v telefóne alebo na tablete? Volá sa s premennou context. Pôvod mu dá integrácia redimo_domov
+    (aplikacia.py, POVOD) a ostane aj skriptom a vetám, ktoré povel spustí. Automatizácia, ktorú povel len vyvolal, má iný kontext. -#}
+{%- macro z_aplikacie(c) -%}
+{{- 'true' if c is defined and c is not none and c.parent_id | default('', true) == '0000000000000000000000APP0' else '' -}}
 {%- endmacro -%}
 
 {#- Je práve teraz niekto hore? Rozhoduje o tom balík redimo_domov_bdenie, moduly sa len pýtajú (docs/MODULY.md). Kým sa jeho stav
@@ -77,6 +84,35 @@
 {%- if is_state('input_boolean.redimo_domov_ticho', 'on') -%}true
 {%- elif je_noc() -%}{{- upokojil_sa(zaciatok_noci()) -}}
 {%- endif -%}
+{%- endmacro -%}
+
+{#- Stíšil niekto z domácnosti túto známu poruchu a platí to ešte? Neplatí pre poruchu, ktorá po stíšení aspoň hodinu netrvala a
+    teraz sa vrátila: to je nová porucha. Kedy trvala, zapisuje modul hlas do sensor.redimo_domov_poruchy. -#}
+{%- macro porucha_stisena(porucha) -%}
+{%- set s = (state_attr('sensor.redimo_domov_stisene', 'stisene') or {}).get(porucha) or {} -%}
+{%- set r = (state_attr('sensor.redimo_domov_poruchy', 'poruchy') or {}).get(porucha) or {} -%}
+{%- set prestala = r.get('skoncila', 0) | float(0) -%}
+{%- set vratila = not r.get('trva', true) and prestala > s.get('od', 0) | float(0)
+    and now().timestamp() - prestala >= 3600 -%}
+{{- 'true' if porucha and s.get('koniec', 0) | float(0) > now().timestamp() and not vratila else '' -}}
+{%- endmacro -%}
+
+{#- Čo človek vypol len na dnes („dnes nezhasínaj“), oddelené medzerou. Pamäť je input_text.redimo_domov_vypnute_dnes s
+    položkami „čo@koniec“, koniec je štvrtá ráno vo tvare 2026-01-15T04:00. Prežije reštart a skončí sama, nikto ju nemusí
+    mazať. Vstup cas je chvíľa, na ktorú sa pýtame, v tom istom tvare; bez neho teraz. Skúška nanečisto sa tak pýta na zajtrajšie
+    ráno tou istou podmienkou, akou sa ráno rozhodne rutina. -#}
+{%- macro vypnute_na_dnes(cas='') -%}
+{%- set t = cas or now().strftime('%Y-%m-%dT%H:%M') -%}
+{%- set ns = namespace(z=[]) -%}
+{%- for x in states('input_text.redimo_domov_vypnute_dnes').split() if x.split('@') | length == 2 and x.split('@')[1] > t -%}
+{%- set ns.z = ns.z + [x.split('@')[0]] -%}
+{%- endfor -%}
+{{- ns.z | unique | join(' ') -}}
+{%- endmacro -%}
+
+{#- Je táto vec (rano, vecer, zhasinanie, okna) na dnes vypnutá? -#}
+{%- macro vypnute_dnes(co, cas='') -%}
+{{- 'true' if co in vypnute_na_dnes(cas).split() else '' -}}
 {%- endmacro -%}
 
 {#- cislo_slovom(22) = dvadsaťdva. Rod je m, z alebo s a mení len jeden a dva: jedna, dve. -#}
@@ -335,4 +371,107 @@
 {%- for e in i.svetla if e not in ns.z and states[e] is not none -%}{%- set ns.z = ns.z + [e] -%}{%- endfor -%}
 {%- endfor -%}
 {{- ns.z | join(',') -}}
+{%- endmacro -%}
+
+{%- macro hostia() -%}
+{{- 'true' if is_state('input_boolean.redimo_domov_hostia', 'on') else '' -}}
+{%- endmacro -%}
+
+{%- macro sukromie(text, oznacene=false) -%}
+{%- set slova = text | slugify | replace('_', ' ') -%}
+{%- if slova | regex_search([[ dar | y ]]) -%}dar
+{%- elif hostia() and (oznacene or slova | regex_search([[ osobne | y ]])) -%}pis
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro pozera_sa(izba='', opatrne=true) -%}
+[% if suhlas("tv_pozeranie") and modul("tv") %]
+{%- set z = state_attr('sensor.redimo_domov_tv_pozeranie', 'televizory') or {} -%}
+{%- set film = namespace(ide=false) -%}
+{%- for tv in [[ profil.roly_zoznam("tv.televizory") | list | y ]] if not izba or area_id(tv) == izba or (opatrne and not area_id(tv)) -%}
+{%- set stav = z.get(tv, {}).get('stav', 'neviem') -%}
+{%- if stav == 'pozera' or (opatrne and stav == 'neviem') -%}{%- set film.ide = true -%}{%- endif -%}
+{%- endfor -%}
+{{- 'true' if film.ide else '' -}}
+[% endif %]
+{%- endmacro -%}
+
+{%- macro nerusit() -%}
+{%- set ns = namespace(caka=false) -%}
+{%- if is_state('input_boolean.redimo_domov_odlozit_film', 'on') -%}
+[% set sleduje_tv = suhlas("tv_pozeranie") and modul("tv") %]
+{%- set ns.caka = pozera_sa() == 'true' -%}
+{%- for e in [[ (profil.roly_zoznam("media.film") or ([] if sleduje_tv else profil.roly_zoznam("tv.televizory"))) | reject("in", profil.roly_zoznam("tv.televizory") if sleduje_tv else []) | list | y ]] -%}
+{%- set s = states[e] -%}
+{%- if s is not none and s.state not in ['off', 'standby', 'unavailable']
+    and (s.state not in ['paused', 'idle'] or now().timestamp() - s.last_updated.timestamp() > 900) -%}
+{%- set ns.caka = true -%}
+{%- endif -%}
+{%- endfor -%}
+{%- endif -%}
+[% if suhlas("odklad_hovor") %]
+[% for o in profil.osoby if profil.roly_zoznam("hovor." ~ o.id) %]
+{%- if is_state('input_boolean.redimo_domov_hovor_[[ o.id ]]', 'on') -%}
+{%- for e in [[ profil.roly_zoznam("hovor." ~ o.id) | list | y ]] if states(e) in ['on', 'offhook', 'ringing', 'in_call']
+    and now().timestamp() - states[e].last_changed.timestamp() < 7200 -%}
+{%- set ns.caka = true -%}
+{%- endfor -%}
+{%- endif -%}
+[% endfor %]
+[% endif %]
+{%- set praca = states['input_boolean.redimo_domov_praca'] -%}
+{{- 'true' if ns.caka or praca is not none and praca.state == 'on'
+    and now().timestamp() - praca.last_changed.timestamp() < 28800 else '' -}}
+{%- endmacro -%}
+
+{#- Snímač má prednosť aj pred prvým zápisom dohľadu. Pamäť preklenie výpadok počas poplachu. -#}
+{%- macro poplach_svetiel(len_plyn=false) -%}
+{%- set pam = state_attr('sensor.redimo_domov_dohlad', 'poplachy') or {} -%}
+{%- set ns = namespace(stop=false) -%}
+{%- for p in pam.values() if not len_plyn or p.get('druh') == 'plyn' -%}{%- set ns.stop = true -%}{%- endfor -%}
+{%- for s in states.binary_sensor if s.state == 'on' -%}
+{%- set druh = s.attributes.get('device_class') -%}
+{%- if druh == 'gas' or (not len_plyn and druh in ['moisture', 'smoke', 'carbon_monoxide']
+    and s.entity_id not in [[ (profil.roly_zoznam("dom.nehlasit") + profil.roly_zoznam("pocasie.dazd")) | list | y ]]) -%}
+{%- set ns.stop = true -%}
+{%- endif -%}
+{%- endfor -%}
+[% for e in profil.roly_zoznam("dohlad.alarm") %]
+{%- if not len_plyn and is_state('[[ e ]]', 'triggered') -%}{%- set ns.stop = true -%}{%- endif -%}
+[% endfor %]
+{{- 'true' if ns.stop else '' -}}
+{%- endmacro -%}
+
+{#- Aj oneskorený povel musí prenechať reproduktor poplachu. -#}
+{%- macro poplach_prehravaca() -%}
+{{- 'true' if poplach_svetiel() or is_state('script.redimo_domov_povedz_poplach', 'on')
+    or is_state('script.redimo_domov_povedz_neskor', 'on') else '' -}}
+{%- endmacro -%}
+
+{#- Neznáme meranie ostáva prázdne. Aj nula môže byť platné meranie. -#}
+{%- macro meranie(e, od, do, vek=1800, atribut='') -%}
+{%- set s = states[e] if e else none -%}
+{%- if s is not none and s.state not in ['unknown', 'unavailable']
+    and now().timestamp() - (s.last_reported | default(s.last_updated)).timestamp() <= vek -%}
+{%- set x = (s.attributes.get(atribut) if atribut else s.state) | float(none) -%}
+{%- if x is not none and od <= x <= do -%}{{ x }}{%- endif -%}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro vonkajsia_teplota(vek=1800) -%}
+{%- set z = namespace(t=none, pred=none, vek=none) -%}
+{%- set zdroje = [[ (profil.roly_zoznam("pocasie.teplota") + profil.roly_zoznam("pocasie.domov")) | unique | list | y ]] -%}
+{%- for e in zdroje if e.startswith('weather.') and z.pred is none -%}
+{%- set z.pred = meranie(e, -60, 60, 7200, 'temperature') | float(none) -%}
+{%- endfor -%}
+{%- for e in zdroje if e.startswith('sensor.') and z.t is none -%}
+{%- set z.t = meranie(e, -60, 60, vek) | float(none) -%}
+{%- if states[e] is not none -%}
+{%- set z.vek = now().timestamp() - (states[e].last_reported | default(states[e].last_updated)).timestamp() -%}
+{%- endif -%}
+{%- endfor -%}
+{%- set rozdiel = (z.t - z.pred) | abs if z.t is not none and z.pred is not none else none -%}
+{%- set doma = z.t is not none and (rozdiel is none or rozdiel <= 12) -%}
+{{- {'t': z.t if doma else z.pred, 'merana': z.t, 'pred': z.pred, 'doma': doma, 'vek': z.vek,
+    'overena': rozdiel is not none and rozdiel <= 6 and is_state('input_boolean.redimo_domov_pocasie_vonku', 'on')} | to_json -}}
 {%- endmacro -%}

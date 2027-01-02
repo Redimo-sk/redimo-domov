@@ -5,7 +5,7 @@ sám poskladá rovnaký zoznam, preto netreba nikoho, kto by prácu prideľoval.
 
   ulohy(j), napis_novu(j, …), napis_spravu(j, …), vezmi(j, …), hotovo(j, …)    spoločný zoznam pre agentov
   beh_oprav(j, profil, stavy)     čo má dom nasadiť; robí to rd/aktualizacia.py so snímkou, skúškou a návratom
-  citlivost(modul, staré, nové)   čo na oprave čaká na správcu; bez neho sa smie zmeniť len čas a jas svetla
+  citlivost(modul, staré, nové)   čo na oprave čaká na správcu; bez neho sa smú meniť len poznámky bežných modulov
   na_potvrdenie(j, odtlačok)      všetko ostatné potvrdí správca, raz pre celú skupinu, a vidí pri tom starú aj novú vetu
   denny_suhrn(j)                  najviac desať viet pre správcu
   priprav_verejne(j, …)           príspevok pre verejnú sieť len skontroluje a odloží, nikdy ho neposiela
@@ -336,7 +336,7 @@ def _ponukni(j, u: Uloha, modul: str, koren: Path) -> str:
 
 # --- čo počká na správcu ---------------------------------------------------------------------------------------------------
 
-# Bez správcu ide ďalej len oprava, ktorá v module vydania zmení čas alebo jas svetla. Všetko ostatné musí byť do písmena rovnaké.
+# Bez správcu ide ďalej len oprava, ktorá v bežnom module zmení len poznámky. Všetko ostatné musí byť do písmena rovnaké.
 # Zoznam dovolených povelov by nestačil: vlastný skript modulu prepne čokoľvek, čo dostane v premennej, pomocník iného modulu
 # pustí vodu a nový snímač druhu „voda“ spustí poplach. Nestačil by ani zoznam zakázaných viet: aj svetlá by vedeli povedať, že
 # poplach je vypnutý.
@@ -345,7 +345,7 @@ VOLNE = {META, "NAVOD.md"}                      # nič nespustia a na stránku D
 VETA, CAS = "čo dom povie alebo napíše", "čas a jas"
 # Modul, ktorý tu nie je, stráži dom, kúri, počúva, hovorí o zámkoch a alarme, alebo sa podľa neho riadi iný modul. Podľa budíka
 # začína kúriť kúrenie, hudba aj televízor čakajú, kým dohovorí poplach, preto sa ich časy bez správcu nemenia.
-BEZNE = {"svetla": (CAS,), "tv": (), "hudba": (), "budik": ()}
+BEZNE = {"tv": (), "hudba": (), "budik": ()}
 VETY = ("text", "veta", "odpoved")              # pod týmito kľúčmi má modul vetu pre človeka
 CASY = ("delay", "timeout", "for", "at", "hours", "minutes", "seconds", "milliseconds", "delay_on", "delay_off", "transition",
         "brightness", "brightness_pct", "color_temp_kelvin")
@@ -443,7 +443,7 @@ _LUDIA = re.compile(r"\bperson\b|osob|clenov|opravnen|vlastnik|spravc|\bprav[ao]
 _NIE_VETA = re.compile(r"\b(?:hej|hey|okej|okay|ok|kardea|alexa|google|siri)\b|[a-z]\.[a-z]{2}|\d(?: ?\d){6}")
 _VYBRANA = re.compile(r"\b(?:action|service|service_template|perform_action)\b[\"']?\s*:\s*[\"']?\{\{-?\s*(\w+)")
 _IKONA = re.compile(r"^\s*(?:- )?icon: mdi:[a-z0-9-]+$", re.M)           # len celý riadok; vo vete by sa za ňou skryl zámok
-LEN_BEZNE = "len čas, jas svetla alebo poznámky v module"
+LEN_BEZNE = "len poznámky v module"
 NEBEZNA = "povely alebo pravidlá modulu"
 LEN_CAS = "čas v module"
 STRAZI = "modul dôležitý pre bezpečnosť alebo iné moduly"
@@ -483,7 +483,7 @@ def _zmenene(stare: dict, nove: dict) -> list:
 
 def citlivost(modul: str, stare: dict, nove: dict) -> list:
     """Prečo má zmenu potvrdiť správca; prázdny zoznam znamená, že netreba. Čo nie je výslovne bežné, je citlivé."""
-    von = set()
+    von = {STRAZI} if modul not in BEZNE and stare != nove else set()
     for cesta in _zmenene(stare, nove):
         stary, novy = stare.get(cesta, ""), nove.get(cesta, "")
         if cesta.endswith(".py"):
@@ -503,8 +503,6 @@ def citlivost(modul: str, stare: dict, nove: dict) -> list:
             von |= _zmena_popisu(stary, novy) if cesta == "modul.json" else _preco(modul, stary, novy)
         zmenene = "\n".join(set(stary.splitlines()) ^ set(novy.splitlines()))
         von |= {co for vzor, co in _CITLIVE if vzor.search(_IKONA.sub("", _bez_diakritiky(zmenene)))}
-        if modul not in BEZNE:
-            von.add(STRAZI)
     return sorted(von)
 
 
@@ -1054,7 +1052,7 @@ def _hotovo(j, cislo, vstup, ha, koren) -> tuple:
     if caka := next((x for x in cakaju(j) if x[1]["odtlacok"] == odtlacok), None):
         j.oznam(f"{veta_potvrdenia(j, *caka)} Potvrďte ju v telefóne, raz pre všetky vaše domy.")
         return TREBA_CLOVEKA, [*v, f"Najprv ju musí v telefóne potvrdiť správca, žiadosť {odtlacok}. Mení: "
-                               f"{', '.join(caka[1]['citlive'])}. Bez neho ide ďalej len iný čas alebo jas svetla."]
+                               f"{', '.join(caka[1]['citlive'])}. Bez neho sa môžu meniť len poznámky v bežných moduloch."]
     return 0, v
 
 

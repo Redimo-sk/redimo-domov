@@ -95,11 +95,12 @@ def _plati(veta: str, vzory) -> bool:
 
 
 def tvrdi(text: str) -> tuple[bool, bool]:
-    """(tvrdí slovesom, že niečo práve urobila; povedala len „hotovo“)"""
-    slovesa = "|".join(slova()["slovesa"])
-    # „Zapla som si“ a „som rada, že si zapla“ nehovoria o povele.
+    """(tvrdí slovesom, že niečo práve urobila alebo robí; povedala len „hotovo“)"""
+    slovesa, teraz = ("|".join(slova()[k]) for k in ("slovesa", "slovesa_teraz"))
+    # „Zapla som si“ a „som rada, že si zapla“ nehovoria o povele. „Zapínam“ bez povelu je rovnaký sľub ako „zapla som“.
     prva_osoba = (rf"\b(?:{slovesa}) som\b(?! (?:si|sa)\b)",
-                  rf"\bsom (?:(?!(?:si|sa|ze|ako)\b)\w+ ){{0,3}}?(?:{slovesa})\b(?! (?:si|sa)\b)")
+                  rf"\bsom (?:(?!(?:si|sa|ze|ako)\b)\w+ ){{0,3}}?(?:{slovesa})\b(?! (?:si|sa)\b)",
+                  rf"\b(?:{teraz})\b(?! (?:si|sa)\b)")
     vety = [v for v in _vety(text) if not _sedi("davno", v)]
     return any(_plati(v, prva_osoba) for v in vety), any(_plati(v, slova()["hotovo"]) for v in vety)
 
@@ -194,14 +195,19 @@ def _vysledok(nastroj: str, argumenty: dict, obsah: str) -> dict:
 
 def vysledky(spravy: list, otazka: str = "") -> list:
     """Výsledky ovládacích nástrojov; každý podľa id svojho volania."""
-    odpovede = {m.get("tool_call_id"): _text(m.get("content")) for m in spravy if m.get("role") == "tool"}
+    odpovede = {}
+    for m in spravy:
+        if m.get("role") == "tool" and (kluc := m.get("tool_call_id")) and isinstance(kluc, str):
+            odpovede[kluc] = _text(m.get("content")) if kluc not in odpovede else ""
     najdene = []
     for kolo, sprava in enumerate(spravy):
         for volanie in (sprava.get("tool_calls") or []) if sprava.get("role") == "assistant" else []:
             funkcia = volanie.get("function") or {}
             nastroj = str(funkcia.get("name") or "")
             if not _cita(nastroj):
-                v = _vysledok(nastroj, _json(funkcia.get("arguments")), odpovede.get(volanie.get("id"), ""))
+                kluc = volanie.get("id")
+                obsah = odpovede.pop(kluc, "") if isinstance(kluc, str) else ""
+                v = _vysledok(nastroj, _json(funkcia.get("arguments")), obsah)
                 najdene.append({**v, "kolo": kolo})
     return [v for v in (_bez_opraveneho(v, najdene, _kmene(otazka)) for v in najdene) if v]
 
@@ -380,8 +386,18 @@ async def _opytaj_znova(data: dict, odpoved):
     ziadost["messages"] = [*data["messages"], {"role": "assistant", "content": odpoved.text()},
                            {"role": "user", "content": slova()["pokyn_znova"]}]
     # Bez poslednej zálohy, ktorou je pevná veta brány. Že AI neodpovedá, by zakrylo, že sa nič nestalo.
+    if (data.get("metadata") or {}).get("redimo_domov_pokus"):
+        # Priame volanie smerovača obchádza vstupný háčik brány. Aj oprava musí mať vlastnú rezervu.
+        from kardea_brana_strop import POKUS, strop
+        pokus = strop.pokusy.get(data["metadata"][POKUS])
+        if not pokus:
+            raise TimeoutError
+        ziadost["model"] = pokus["uloha"]
+        await strop.async_pre_call_hook(None, None, ziadost, "acompletion")
+        if ziadost.get("mock_response"):
+            raise ValueError
     zalohy = [{model: [z for z in ciele if not str(z).endswith("-veta")]}
-              for f in getattr(llm_router, "fallbacks", None) or [] for model, ciele in f.items()]
+              for f in ziadost.get("fallbacks") or getattr(llm_router, "fallbacks", None) or [] for model, ciele in f.items()]
     if zalohy:
         ziadost["fallbacks"] = zalohy
     nova = await llm_router.acompletion(**ziadost, stream=odpoved.po_castiach)
@@ -406,6 +422,12 @@ async def over(data: dict, odpoved) -> None:
         spravy = data.get("messages")
         if not isinstance(spravy, list) or odpoved.ma_nastroje():
             return                              # AI ešte len ide použiť nástroj
+        if spravy and spravy[0].get("role") == "system" and _text(spravy[0].get("content")).startswith(
+                "Posúď slovenskú vetu pre hlasovú asistentku."):
+            veta = _norm(odpoved.text()).strip()
+            if "[ticho]" in veta or re.search(r"\b(?:nebudem (?:vam |ti )?skakat do reci|nebudem vas rusit)", veta):
+                odpoved.nahrad(" ")
+                return
         rozhodnutie = posud(spravy, odpoved.text())
         if rozhodnutie is ZNOVA:
             await _znova(data, odpoved)

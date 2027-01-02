@@ -1,9 +1,10 @@
 [# Kontroly bežia mimo Home Assistanta, aby zistili aj to, že nejde on sám. Sem posielajú len výsledok, udalosťou
    redimo_domov_samokontrola_zapis:
      hlas      strážca hlasu (kardea_strazca.py) pri každej zmene a raz za hodinu: cas, nejde {vec → co, od, dovod}, opravene,
-               miestne (prečo reč prepisuje dom sám: strop, brana, internet), aktualizacia (cas a nová verzia za posledný deň)
+               miestne (prečo reč prepisuje dom sám: strop, limit, brana, internet), aktualizacia (cas a nová verzia za posledný deň)
      naklady   odhad nákladov na AI v dolároch: den, dnes, mesiac, druhy, bez_ceny, modely, strop
      kontrola  nočná kontrola domu (rd/kontrola.py): cas, nalezy [co, rada]
+     straz     denná stráž počítača (rd/straz.py) každú štvrťhodinu, aj keď zámerne mlčí: cas, nalezy [co, rada]
      siet      sieť domácností (stav služby siete): zapnuta, dovera [uzol, veta], komu dom verí najviac a prečo
      dom       čo dom urobil sám (dennik.py v integrácii): od, riadky [den, kluc a meno automatizácie, co, cas, behov, n, kde]
    Senzor si ich pamätá aj po reštarte. #]
@@ -155,7 +156,14 @@ template:
         icon: mdi:stethoscope
         state: "{{ now().isoformat() }}"
         attributes:
-[% for cast in ["hlas", "naklady", "kontrola", "siet", "dom"] %]
+[% if suhlas("dennik_30_dni") %]
+          slova: >-
+            {{ [[ SLOVA | y ]] }}
+          dovody: >-
+            {{ [[ DOVODY | y ]] }}
+[% endif %]
+          archiv: "{{ [[ 'true' if suhlas('dennik_30_dni') else 'false' ]] }}"
+[% for cast in ["hlas", "naklady", "kontrola", "straz", "siet", "dom"] %]
           [[ cast ]]: "{{ trigger.event.data.get('[[ cast ]]') or this.attributes.get('[[ cast ]]') or {} }}"
 [% endfor %]
 
@@ -163,8 +171,8 @@ script:
   redimo_domov_samokontrola_stav:
     alias: "Zisti, čo je v neporiadku"
     description: >-
-      Vráti jednou odpoveďou, čo je v dome v neporiadku: snímače, dvere a okná, hlas a povely, a čo našla nočná kontrola. Nič
-      nemení a nič neopravuje.
+      Vráti jednou odpoveďou, čo je v dome v neporiadku: snímače, dvere a okná, počítač a jeho disky, hlas a povely, a čo našla
+      nočná kontrola. Nič nemení a nič neopravuje.
     icon: mdi:stethoscope
     mode: parallel
     max: 5
@@ -179,6 +187,11 @@ script:
             {%- set hlas = state_attr('sensor.redimo_domov_samokontrola', 'hlas') or {} -%}
             {%- set nocna = state_attr('sensor.redimo_domov_samokontrola', 'kontrola') or {} -%}
             {%- set snimace = dohlad | default({}, true) -%}
+            {#- Stráž počítača sa ozýva každú štvrťhodinu, aj keď mlčí kvôli zálohe alebo aktualizácii. Keď dlho nie, jej posledné
+                slovo už nič nehovorí: stojí stroj mozog alebo sa výsledok nedá odovzdať. -#}
+            {%- set straz = state_attr('sensor.redimo_domov_samokontrola', 'straz') or {} -%}
+            {%- set cerstva = straz and now().timestamp() - straz.get('cas', 0) < 10800 -%}
+            {%- set pocitac = (straz.get('nalezy') or []) if cerstva else [] -%}
             {%- set ns = namespace(zle=[], neviem=[]) -%}
             {%- if is_state('input_boolean.redimo_domov_samokontrola_hlas', 'off') -%}
             {%- set ns.neviem = ns.neviem + ['Stráženie hlasu je vypnuté.'] -%}
@@ -200,14 +213,20 @@ script:
             {%- set nasla = nocna.get('nalezy') or [] -%}
             {%- set stara = nocna and now().timestamp() - nocna.cas > 180000 -%}
             {%- if stara -%}{%- set ns.neviem = ns.neviem + ['Nočná kontrola domu už vyše dvoch dní nebežala.'] -%}{%- endif -%}
-            {%- set vety = ([snimace.veta] if snimace.get('veta') else []) + ns.zle + ns.neviem
+            {%- if straz and not cerstva -%}
+            {%- set ns.neviem = ns.neviem + ['Neviem, či je počítač v poriadku, jeho stráž sa vyše troch hodín neozvala.'] -%}
+            {%- endif -%}
+            {%- set vety = ([snimace.veta] if snimace.get('veta') else []) + pocitac[:2] | map(attribute='co') | list
+                + ([ [[ ("Na počítači je toho viac, povedz" if tyka else "Na počítači je toho viac, povedzte") | y ]]
+                     ~ ' to agentovi.'] if pocitac | length > 2 else []) + ns.zle + ns.neviem
                 + (['Hlas aj povely fungujú.'] if not ns.zle and not ns.neviem else [])
                 + (['Pri nočnej kontrole som našla ' ~ pocet_slovom(nasla | length, 'vec', 'veci', 'vecí', 'z') ~ '.']
                    + nasla[:2] | map(attribute='co') | list
                    + [ [[ ("Povedz" if tyka else "Povedzte") | y ]] ~ ' to agentovi, '
                       ~ ('všetko' if nasla | length > 2 else 'rady') ~ ' ukáže stránka Domov.'] if nasla
                    else ['Nočná kontrola nič nenašla.'] if nocna and not stara else []) -%}
-            {{ {'ok': snimace.get('ok', true) and not ns.zle and not ns.neviem and not nasla, 'veta': vety | join(' ')} }}
+            {{ {'ok': snimace.get('ok', true) and not pocitac and not ns.zle and not ns.neviem and not nasla,
+                'veta': vety | join(' ')} }}
       - stop: "Hotovo."
         response_variable: vysledok
 

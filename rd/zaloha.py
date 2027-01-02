@@ -494,7 +494,7 @@ DOCASNY = re.compile(r"/var/tmp/redimo-zaloha\.[A-Za-z0-9]{10}")
 BEZ_TABULIEK = ("trezor_domov", "trezor_domov_historia", "trezor_domov_audit", "portal_ucty", "portal_stare_tokeny",
                 "portal_zariadenia", "hlasove_body", "skupina_nastavenie", "skupina_cudzie", "skupina_dorucene",
                 "skupina_zalohy", "skupina_kusky", "skupina_ziadosti", "skupina_podpisy", "rd_schema", "aplikacia_zariadenia",
-                "aplikacia_pozvanky", "aplikacia_listiny", "aplikacia_ludia")
+                "aplikacia_pozvanky", "aplikacia_priprava", "aplikacia_listiny", "aplikacia_ludia")
 SAMA = "Domácnosť je sama, nie je v domácej skupine a nič navyše preto nebeží."
 ZACINA = ("zaloz", "zadaj-kod", "obnov")             # po nich má služba skupiny čo robiť
 CEZ_SIET = (*ZACINA, "pridaj", "odid", "odober", "vydaj-zalohu")

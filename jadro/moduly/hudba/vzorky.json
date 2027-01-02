@@ -1,4 +1,7 @@
 [
+  {"veta": "pokračuj v hudbe", "zamer": "RedimoDomovHudbaPokracuj", "hodnoty": {"co": "hudba"}},
+  {"veta": "pokračujte v prehrávaní hudby", "zamer": "RedimoDomovHudbaPokracuj", "hodnoty": {"co": "hudba"}},
+  {"veta": "pokračuj", "zamer": "RedimoDomovHudbaPokracuj", "hodnoty": {"co": "neurcene"}},
   {"veta": "pusti rádio", "zamer": "RedimoDomovHudbaPusti", "hodnoty": {"co": "radio"}},
   {"veta": "pusti rádio slovensko", "zamer": "RedimoDomovHudbaPusti", "hodnoty": {"co": "radio", "stanica": "slovensko"}},
   {"veta": "zapni mi expres v kuchyni", "zamer": "RedimoDomovHudbaPusti", "hodnoty": {"stanica": "expres", "izba": "kuchyna"}},

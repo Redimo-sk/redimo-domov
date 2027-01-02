@@ -25,6 +25,9 @@
 {%- set d = trigger.event.data -%}
 {%- set nova = d.get('nova') or {} -%}
 {%- set z = (this.attributes.get('bezia') or []) | rejectattr('id', 'in', d.get('prec', []) + [nova.get('id')]) | list -%}
+{%- if d.get('zrus') and d.zrus.kedy > now().timestamp() -%}
+{%- set z = z | reject('equalto', d.zrus) | list -%}
+{%- endif -%}
 {%- set z = (z + ([nova] if nova else [])) | sort(attribute='kedy') -%}
 [%- endmacro %]
 [# Kto hovorí, vie Home Assistant len z telefónu, v ktorom je človek prihlásený. Hlasová jednotka účet nemá. Patrí medzi kroky
@@ -386,6 +389,7 @@ automation:
                     variables:
                       text: "{{ text }}"
                       miestnost: "{{ c.izba or 'dom' }}"
+                      bez_odkladu: true
                       naliehave: "{{ c.izba != '' and neskoro <= 300 }}"
                 - wait_template: "{{ not is_state('script.redimo_domov_povedz', 'on') }}"
                   timeout: 90
@@ -485,6 +489,7 @@ automation:
                         entity_id: script.redimo_domov_povedz
                       data:
                         variables:
+                          bez_odkladu: true
                           text: "Minútka skončila."
                     - event: redimo_domov_casovac
                       event_data:

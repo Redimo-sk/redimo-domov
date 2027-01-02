@@ -4,6 +4,7 @@ Beží vo vlastnom vlákne a po výpadku sa pripája samo. Kým spojenie nie je,
 """
 from __future__ import annotations
 
+import http.client
 import itertools
 import json
 import sys
@@ -12,6 +13,7 @@ import time
 from concurrent.futures import Future, TimeoutError as Cakanie
 from datetime import datetime
 
+PRIPOMIENKY = "todo.redimo_domov_pamat_pripomienky"
 NAKUP = "todo.redimo_domov_nakup_zoznam"              # tu, lebo spojenie používajú aj pripojené služby bez aplikácie
 
 TIK = 20                                        # po toľkých sekundách ticha sa opýta, či Home Assistant ešte žije
@@ -69,10 +71,14 @@ class Merania:
 class Spojenie(threading.Thread):
     """`pripoj()` vráti otvorený WebSocket so `send`, `recv(timeout)` a `close`. `zmena()` sa volá po každej zmene v dome."""
 
-    def __init__(self, dom, pripoj, token: str, zmena, pauza: float = PAUZA):
+    def __init__(self, dom, pripoj, token: str, zmena, pauza: float = PAUZA, priebeh=None, spravy=None):
         super().__init__(name="home-assistant", daemon=True)
         self.dom, self._pripoj, self._token, self._zmena, self._pauza = dom, pripoj, token, zmena, pauza
         self.merania, self.dovod = Merania(), "ešte nie som spojený"
+        self._spravy, self._odber_sprav = spravy, None
+        self._priebeh, self._odber = priebeh, None
+        self._volby = set()
+        self.dom.ozvania = {}
         self._otvorene: dict = {}                       # entita, ktorej otvorenie sme videli → (odkedy, posledná zmena stavu)
         dom.kedy, dom.od = self.merania.kedy, lambda eid: self._otvorene.get(eid, (None,))[0]
         self._ws, self._cakaju, self._cisla, self._zamok = None, {}, itertools.count(1), threading.Lock()
@@ -94,19 +100,52 @@ class Spojenie(threading.Thread):
             raise BezSpojenia(m.get("veta") or ODMIETOL)
         return m.get("result")
 
+    def prepis(self, zvuk: bytes) -> str:
+        """Iba miestny Whisper, bez presmerovania alebo zápisu zvuku."""
+        spoj = http.client.HTTPConnection(self.dom.profil.adresa("ha"), timeout=20)
+        try:
+            spoj.request("POST", "/api/stt/stt.faster_whisper", zvuk, {
+                "Authorization": "Bearer " + self._token, "Content-Type": "audio/wav",
+                "X-Speech-Content": "format=wav; codec=pcm; sample_rate=16000; bit_rate=16; channel=1; language=sk"})
+            o = spoj.getresponse()
+            data = json.loads(o.read(16384))
+            if o.status == 200 and isinstance(data, dict) and data.get("result") == "success":
+                return str(data.get("text") or "").strip()
+        except (OSError, ValueError, http.client.HTTPException):
+            pass
+        finally:
+            spoj.close()
+        raise BezSpojenia(MLCI)
+
+    def snimka(self, eid: str) -> bytes:
+        spoj = http.client.HTTPConnection(self.dom.profil.adresa("ha"), timeout=8)
+        try:
+            spoj.request("GET", "/api/camera_proxy/" + eid, headers={"Authorization": "Bearer " + self._token})
+            o = spoj.getresponse()
+            if o.status == 200 and o.headers.get_content_type() == "image/jpeg":
+                data = o.read(2097153)
+                if len(data) <= 2097152 and data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"):
+                    return data
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            spoj.close()
+        raise BezSpojenia(MLCI)
+
     def skonci(self) -> None:
         self._skonci.set()
         ws = self._ws
         if ws is not None:
             ws.close()
 
-    def _posli(self, hotovo, typ: str, **polia) -> None:
+    def _posli(self, hotovo, typ: str, **polia) -> int:
         with self._zamok:                               # čísla príkazov musia na spojení rásť
             if self._ws is None:
                 raise BezSpojenia(MLCI)
             id = next(self._cisla)
             self._cakaju[id] = hotovo
             self._ws.send(json.dumps({"id": id, "type": typ, **polia}))
+            return id
 
     # --- čítacie vlákno -----------------------------------------------------------------------------------
 
@@ -134,6 +173,8 @@ class Spojenie(threading.Thread):
             except Exception:                           # zavretie už mŕtveho spojenia
                 pass
         self.dom.spojene = False
+        self.dom.rozhovor_povely = False
+        self.dom.pripomienky = None
         for hotovo in cakaju.values():
             try:
                 hotovo({"success": False, "veta": NESTIHOL})
@@ -142,13 +183,16 @@ class Spojenie(threading.Thread):
         self._zmena()
 
     def _cele_spojenie(self) -> None:
+        self._odber_sprav = None
         ws = self._pripoj()
-        self._ws, self._cisla = ws, itertools.count(1)
+        self._ws, self._cisla, self._odber = ws, itertools.count(1), None
         json.loads(ws.recv(timeout=TIK))                # auth_required
         ws.send(json.dumps({"type": "auth", "access_token": self._token}))
         if json.loads(ws.recv(timeout=TIK)).get("type") != "auth_ok":
             raise BezSpojenia("token neplatí")
         # Najprv sledovanie zmien, až potom stavy: zmena medzi nimi by sa inak stratila.
+        if self.dom.archiv:
+            self._posli(self._musi, "subscribe_events", event_type="redimo_domov_dennik_zmena")
         for udalost in ("state_changed", *REGISTRE):
             self._posli(self._musi, "subscribe_events", event_type=udalost)
         self._nove, self._stavy_o, self._zoznam_o, self._plan_o, ticho = True, 0.0, 0.0, None, False
@@ -164,9 +208,23 @@ class Spojenie(threading.Thread):
                 self._posli(lambda m: None, "ping")
                 continue
             if m.get("type") == "event":
-                self._udalost(m["event"])
+                if self._odber_sprav is not None and m.get("id") == self._odber_sprav:
+                    self._sprava(m["event"])
+                elif self._odber is not None and m.get("id") == self._odber:
+                    if self.dom.profil.suhlas("priebeh"):
+                        self._priebeh(m["event"])
+                else:
+                    self._udalost(m["event"])
             elif hotovo := self._cakaju.pop(m.get("id"), None):
                 hotovo(m)
+
+    def _sprava(self, data):
+        id = data["poziadavka"]
+        prijali = self._spravy(data)
+
+        def hotovo(odpoved):
+            self._spravy({"poziadavka": id, "prevzate": bool(odpoved.get("success") and odpoved["result"].get("ok"))})
+        self._posli(hotovo, "redimo_domov/aplikacia", poziadavka=id, prijali=prijali)
 
     def _naplanovane(self) -> None:
         teraz = time.monotonic()
@@ -184,9 +242,23 @@ class Spojenie(threading.Thread):
         """Predpoveď a rodinné kalendáre, každý zvlášť: ten, ktorý sa nedá prečítať, nevezme so sebou ostatné."""
         for eid in filter(self.dom.stavy.__contains__, {self.dom.pocasie}):
             self._opytaj_sa(self._prijmi_predpoved, eid, "get_forecasts", {"type": "daily"})
-        for eid in filter(self.dom.stavy.__contains__, self.dom.kalendare):
+        for eid in filter(self.dom.stavy.__contains__, (*self.dom.kalendare, *self.dom.osobne.values())):
             self._opytaj_sa(self._prijmi_udalosti, eid, "get_events", {"duration": {"days": 3}})
         self._vypytaj_nakup()
+        self._vypytaj_pripomienky()
+
+    def _vypytaj_pripomienky(self):
+        if PRIPOMIENKY not in self.dom.stavy or not self.dom.profil.modul("pamat"):
+            self.dom.pripomienky = None
+            return
+        stav = self.dom.stavy[PRIPOMIENKY]
+
+        def prijmi(eid, odpoved):
+            if self.dom.stavy.get(eid) is stav:
+                polia = (odpoved or {}).get("items")
+                self.dom.pripomienky = polia[:101] if isinstance(polia, list) else None
+
+        self._opytaj_sa(prijmi, PRIPOMIENKY, "get_items", {"status": ["needs_action"]})
 
     def _vypytaj_nakup(self) -> None:
         """Čo na zozname je, Home Assistant medzi stavmi neukazuje, len koľko toho je. Pri každej zmene sa preto opýta."""
@@ -209,7 +281,8 @@ class Spojenie(threading.Thread):
     def _prijmi_udalosti(self, eid: str, odpoved: dict | None) -> None:
         """Kalendár, ktorý sa nepodarilo prečítať, sa neukáže. Starý by tvrdil, že sa odvtedy nič nezmenilo."""
         ostatne = {k: v for k, v in self.dom.udalosti.items() if k != eid}
-        self.dom.udalosti = ostatne if odpoved is None else {**ostatne, eid: odpoved.get("events") or []}
+        self.dom.udalosti = ostatne if odpoved is None or eid not in (
+            *self.dom.kalendare, *self.dom.osobne.values()) else {**ostatne, eid: (odpoved.get("events") or [])[:500]}
 
     def _prijmi_nakup(self, _eid: str, odpoved: dict | None) -> None:
         self.dom.nakup = None if odpoved is None else [v for v in odpoved.get("items") or [] if v.get("uid")]
@@ -223,15 +296,32 @@ class Spojenie(threading.Thread):
         if not m.get("success"):
             raise BezSpojenia(STARA)
         if m["result"].get("ok"):                       # strážca práve nevie dom zaradiť, platí doterajší zoznam
+            if (self._spravy and self._odber_sprav is None and m["result"].get("spravy") is True
+                    and self.dom.profil.suhlas("pozadie_spravy")):
+                self._odber_sprav = self._posli(lambda odpoved: None, "redimo_domov/aplikacia", spravy=True)
+            if (self._priebeh and self._odber is None and m["result"].get("priebeh") is True
+                    and self.dom.profil.suhlas("priebeh")):
+                self._odber = self._posli(lambda odpoved: None, "redimo_domov/aplikacia", priebeh=True)
+            self.dom.rozhovor_povely = m["result"].get("rozhovor_povely") is True
             self.dom.zariadenia = m["result"]["zariadenia"]
+            self.dom.inventar = m["result"].get("inventar", {})
+            self.dom.uplny = "inventar" in m["result"]
+            self.dom.ozvania = {e: self.dom.ozvania.get(e, 0) for z in self.dom.inventar.values() for e in z["entity"]}
+            self._volby = {e for z in self.dom.zariadenia.values() for e in z.get("volby", {})}
             self._zmena()
         else:
+            self.dom.uplny = False
             self._zoznam_o = time.monotonic() + TIK
+
+    def _ozvanie(self, eid, s):
+        if eid in self.dom.ozvania and s.get("state") not in NEZNAME:
+            self.dom.ozvania[eid] = ms(s.get("last_reported") or s.get("last_updated"))
 
     def _prijmi_stavy(self, m: dict) -> None:
         self._musi(m)
         stavy = {s["entity_id"]: s for s in m["result"]}
         for eid, s in stavy.items():
+            self._ozvanie(eid, s)
             if eid.startswith(("climate.", "sensor.")):
                 self.merania.zapis(eid, s, self._nove)
         for eid, (_, zmena) in list(self._otvorene.items()):    # medzitým sa mohla zavrieť a znova otvoriť
@@ -245,6 +335,9 @@ class Spojenie(threading.Thread):
         self._zmena()
 
     def _udalost(self, udalost: dict) -> None:
+        if udalost.get("event_type") == "redimo_domov_dennik_zmena":
+            self.dom.zapis_zmenu(udalost["data"])
+            return
         if udalost.get("event_type") in REGISTRE:
             self._zoznam_o = min(self._zoznam_o, time.monotonic() + ODSTUP)
             return
@@ -253,12 +346,17 @@ class Spojenie(threading.Thread):
             self.dom.stavy.pop(eid, None)
         else:
             self.dom.stavy[eid] = novy
+            self._ozvanie(eid, novy)
             if eid.startswith(("climate.", "sensor.")):
                 self.merania.zapis(eid, novy, stary is None or stary.get("state") in NEZNAME)
         self._zapis_otvorenie(eid, novy, stary)
+        if eid == PRIPOMIENKY:
+            self.dom.pripomienky = None
+            self._vypytaj_pripomienky()
+            self._zmena()
         if eid == NAKUP:
             self._vypytaj_nakup()
-        if eid in self.dom.zariadenia or eid in self.dom.sledovane or eid.startswith(SLEDOVANE):
+        if eid in self.dom.zariadenia or eid in self._volby or eid in self.dom.sledovane or eid.startswith(SLEDOVANE):
             self._zmena()
 
     def _zapis_otvorenie(self, eid: str, novy: dict | None, stary: dict | None) -> None:
