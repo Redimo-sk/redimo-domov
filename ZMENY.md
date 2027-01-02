@@ -7,25 +7,27 @@ Súhlas: žiadny
 
 Redimo Domov je vývojová verzia. Čo je vyskúšané, hovorí README, časť V akom stave sú časti.
 
-- Pribudlo veľa nových možností pre telefón, hlas a domácnosť. Čo pracuje s údajmi ľudí, je vypnuté, kým to sami nezapnete.
-  Pozriete si ich po témach príkazom `bin/domov suhlasy`.
-- Aplikácia domu má nové obrazovky pre telefón aj tablet: hudbu, televízor, kúrenie, svetlá, budík a hodiny. Telefón sa dá
-  zamknúť odtlačkom alebo tvárou a na spoločnom tablete môžu dospelí použiť vlastný PIN.
-- Opravili sme pridanie telefónu pozvánkou a čas domu na obrazovke. Zariadenie, ktoré z domu zmizlo, z nej zmizne hneď.
-  V nastaveniach nájdete kontakt na vývojára.
-- Dom vie film, vlastné scény, farbu a odtieň svetla hlasom, pomalé zhasínanie, hudbu vo viacerých izbách a tipy na filmy
-  z knižnice, ktorú si pripojíte.
-- Na volanie o pomoc dom odpovie aj počas filmu a v tichom režime a poradí zavolať 112, sám nikomu nevolá. Keď mu poviete, že
-  máte hostí, súkromné veci nepovie nahlas.
+- Pribudlo veľa nových možností pre telefón, hlas a domácnosť. Tie, ktoré pracujú s údajmi ľudí, sú vypnuté, kým ich sami
+  nezapnete. Čo už máte nastavené, ostane. Pozriete si ich po témach príkazom `bin/domov suhlasy`.
+- Aplikácia domu má nové obrazovky: hudbu, televízor, kúrenie, svetlá, budík a hodiny. Dá sa zamknúť odtlačkom alebo tvárou,
+  na spoločnom tablete vlastným PIN. Balík pre Android ešte nevydávame, čaká ho skúška na skutočnom telefóne. Fungovať bude
+  len v domácej sieti.
+- Zdieľanie polohy z telefónu je vypnuté, kým ho človek sám nezapne. Opravili sme pridanie telefónu pozvánkou a čas domu na
+  obrazovke. Odstránené zariadenie z nej hneď zmizne. V nastaveniach nájdete kontakt na vývojára.
+- Dom pozná režim pre film, vlastné scény, farbu a odtieň svetla hlasom, pomalé zhasínanie, hudbu vo viacerých izbách a tipy
+  na filmy z knižnice, ktorú si pripojíte. Keď mu poviete, že máte hostí, súkromné veci nepovie nahlas.
+- Na volanie o pomoc dom odpovie aj počas filmu a v tichom režime a poradí zavolať 112, sám nikomu nevolá. Pri úniku plynu
+  upozorní a upozornenie opakuje, sám pri ňom nič nezapína ani nevypína.
 - Kúrenie má strop, pri mraze a mlčiacich teplomeroch drží bezpečnú teplotu a o neodpovedajúcom kotle pošle naliehavú správu.
-  Pri úniku plynu dom sám nič nespína.
-- Dom sleduje batérie, časté výpadky a nezvyčajnú spotrebu. Počítač stráži aj cez deň. Známu poruchu môžete stíšiť, poplach nie.
-- Keď poplach skončí, príde jedna správa o tom, čo sa skončilo a čo dom nevie potvrdiť. Všeobecne pomenované vypínače dostanú
-  mená podľa miestnosti, mená od vás sa nemenia.
-- Správca vidí limity služieb AI, ktoré si domácnosť pripojila, a dom pri ich vyčerpaní použije povolenú náhradu. Pribudli návody
-  na stavbu domu bez agenta aj na jednotlivé zapojenia, vypíše ich `bin/domov navod`.
-- Známe obmedzenie: aplikácia funguje len v domácej sieti. Heslá a čísla, ktoré asistentke poviete, dom pred umelou
-  inteligenciou zatiaľ neskrýva.
+- Volanie o pomoc, strop kúrenia, film, scény a hudba vo viacerých izbách ešte neboli vyskúšané so skutočnými zariadeniami.
+  Kúrenie a poplachy si najprv vyskúšajte u seba, až potom sa na ne spoliehajte.
+- Dom sleduje batérie, časté výpadky, nezvyčajnú spotrebu a cez deň aj stav počítača, na ktorom beží. Po poplachu príde
+  správa, čo sa skončilo a čo dom nevie potvrdiť. Všeobecne pomenované vypínače dostanú mená podľa miestnosti, vaše mená sa
+  nemenia.
+- Správca vidí limity pripojených služieb AI a dom pri ich vyčerpaní použije povolenú náhradu. Pribudli návody na zapojenia a
+  na stavbu domu bez agenta, vypíše ich `bin/domov navod`. Celý dom podľa nich ešte nikto nepostavil.
+- Známe obmedzenie: ak máte pripojený účet AI, heslá a čísla, ktoré asistentke poviete, sa môžu dostať k jeho poskytovateľovi.
+  Dom ich zatiaľ neskrýva.
 
 
 ## 2026.12.12
